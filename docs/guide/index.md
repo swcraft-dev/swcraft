@@ -79,7 +79,7 @@ lists the warning afterwards.
 | doing a common task step by step, by hand or through the assistant | [How-to](how-to/index.md) |
 | working over SSH, or wiring up a build | [Command line](cli.md) |
 | trying to read a generated diagram | [Diagrams](diagrams.md) |
-| handing component placement and runnable scheduling to the test team, and reading what they accepted | [Test tables](test-tables.md) |
+| handing the components and the task scheduling to the test team, and reading what they accepted | [Test tables](test-tables.md) |
 | asking where a component could move to another partition, and what it would buy | [Experiments](experiments.md) |
 | about to commit, and asking what the change does to the architecture | [The Change Report](change-report.md) |
 | asking what state the architecture is in and where it is heading | [Architecture metrics](metrics.md) |
@@ -115,7 +115,15 @@ leaves the browser alone.
 
 <!-- purpose: Which platforms SWCraft has been measured on, and where to find the guide's version -->
 
-SWCraft is exercised on macOS and Linux. Windows has not been measured, so treat the paths
-and the keyboard shortcuts in this guide as the shapes rather than as tested facts on that
-platform. Which version of SWCraft this copy of the guide was built from is written on its
+SWCraft is exercised on all three platforms it ships for, though not in the same way on each.
+On Windows and Linux every change to SWCraft passes its whole set of automated tests — the
+commands, the model checks, the ARXML generation and the VS Code extension's own tests among
+them — and every release's archive is built on that platform, installed with its own installer
+and run: `swcraft --version`, then `swcraft init` and `swcraft validate` on the new project and
+`swcraft validate` on a generated example model. On macOS (Apple silicon) every release passes
+the automated tests of its published source before it is published, and the macOS archive that is published is
+built in that same run, with the tests that install SWCraft into a project run against it.
+Working in VS Code by hand — the panel, the diagrams, the assistant and its review tab — has been
+done on macOS; on Windows and Linux that side rests on the automated tests alone, so treat the
+keyboard shortcuts in this guide as the shapes rather than as tested facts there. Which version of SWCraft this copy of the guide was built from is written on its
 own `version` page, at `/version/` in the built site.

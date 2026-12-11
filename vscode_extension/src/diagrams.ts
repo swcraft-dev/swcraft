@@ -7,9 +7,9 @@
 // shows the index in the diagrams' tab (`diagramsTab.ts`). Nothing outlives the
 // press: no child session, no port.
 //
-// No `vscode` import, so it runs under plain `node --test`. The adapter
-// (commands.ts) supplies the watcher, the manifest reader and what a change
-// marks. It reads the disk only in `newestSourceChange()`.
+// No `vscode` import, so it runs under plain `node --test`. modelChanges.ts
+// supplies the watcher, the manifest reader and what a change marks, behind a
+// host commands.ts builds. It reads the disk only in `newestSourceChange()`.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -139,8 +139,8 @@ export function reportDiagramsPress(press: DiagramsPress): DiagramsPressReport {
 // --- the watch over the model: it marks, it never regenerates ---------------
 //
 // Regenerating on save costs seconds per save on a large model and would still
-// leave the ARXML stale, so the watch only reports a change; the adapter turns it
-// into the artifacts' *out of date* state (treeView.ts's `decideArtifactState()`).
+// leave the ARXML stale, so the watch only reports a change; modelChanges.ts turns
+// it into the artifacts' *out of date* state (treeView.ts's `decideArtifactState()`).
 
 /** `vscode.Disposable`'s shape, without importing `vscode`. */
 export interface WatchDisposable {

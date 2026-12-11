@@ -36,8 +36,16 @@ from data_event_support import (
     data_event_model,
 )
 from external_stubs_support import change, put
+from fixed_uuids import without_uuids
 from project_support import init_project
-from swcraft_tools.arxml_import import map_data_types, map_interfaces, map_swcs, run_import
+from swcraft_tools.arxml_import import (
+    ExportDecisions,
+    MappedInterfaces,
+    map_data_types,
+    map_interfaces,
+    map_swcs,
+    run_import,
+)
 from swcraft_tools.arxml_import.report import ImportReport
 from swcraft_tools.arxml_import.swc_mapping import UnansweredRecord
 from swcraft_tools.arxml_import.unresolved import UnresolvedReferences
@@ -137,7 +145,7 @@ def _import(tmp_path: Path, source: Path, packages: list[str] | None = None) -> 
 
 def _document(model_root: Path, layer: str, name: str) -> dict[str, Any]:
     (path,) = list((model_root / layer).rglob(f"{name}.yaml"))
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return without_uuids(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
 def _component(model_root: Path) -> dict[str, Any]:
@@ -153,12 +161,16 @@ def _entries(report: ImportReport) -> list[tuple[str, str, str]]:
     return [(entry.path, entry.tag, entry.reason) for entry in report.skip_entries if entry.tag != "SWC-IMPLEMENTATION"]
 
 
+#: The line a skipped event adds after its own where its source states a ``UUID``, as the fixture's events do.
+UUID_LINE = ("UUID", "UUID not carried: the model holds no UUID for this element -- not imported or preserved")
+
+
 def _event_entries(report: ImportReport, name: str = FRONT_LEFT_EVENT) -> list[tuple[str, str]]:
     return [(tag, reason) for path, tag, reason in _entries(report) if path == f"{BEHAVIOUR_PATH}/{name}"]
 
 
 def _unread(child: str, parent_tag: str) -> str:
-    """The closed tables' sentence for an unread child (``arxml_reader._unread_reason``)."""
+    """The closed tables' sentence for an unread child (``arxml_reader.reporting._unread_reason``)."""
     return f"{child} of a {parent_tag} is not read by SWCraft -- no SWCraft representation, not imported or preserved"
 
 
@@ -305,6 +317,7 @@ class TestTheReader:
         assert _event_entries(report) == [
             ("DATA-IREF", _unread("X-WRAPPER", EVENT_TAG)),
             (EVENT_TAG, "data-received event has no CONTEXT-R-PORT-REF in a DATA-IREF"),
+            UUID_LINE,
         ]
         assert _events(model_root)[FILTER] == []
 
@@ -593,7 +606,8 @@ def test_a_skipped_runnable_s_event_is_not_imported_and_keeps_today_s_line(tmp_p
         (
             EVENT_TAG,
             f"unresolved reference '{BEHAVIOUR_PATH}/{FILTER}' (runnable not found on SWC '{COMPONENT}')",
-        )
+        ),
+        UUID_LINE,
     ]
 
 
@@ -616,7 +630,8 @@ class TestTheStubSeam:
                 "/Foreign/ModeInterfaces/EcuModeIf/EcuMode names (a stub lists the operations or data elements the "
                 "source names directly under its path, of the kind its DEST admits), so there is no member to "
                 "resolve it against",
-            )
+            ),
+            UUID_LINE,
         ]
         assert _events(model_root)[FILTER] == []
         assert "data_elements" not in _document(model_root, "interfaces", "EcuModeIf_ext0")
@@ -650,13 +665,11 @@ def test_a_late_resolving_policy_records_a_missing_element_with_the_event_kind(t
     model = read_arxml(str(source))
     forms: list = []
     data_types, registry, _ = map_data_types(model, elements=forms)
-    interfaces, iface_skips = map_interfaces(model, registry, data_types, elements=forms)
+    interfaces, iface_skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
 
     (imported,), skip_log = map_swcs(
-        model,
-        interfaces,
-        iface_skip_log=iface_skips,
-        unresolved=UnresolvedReferences.for_component_import(model),
+        ExportDecisions(model, unresolved=UnresolvedReferences.for_component_import(model)),
+        MappedInterfaces(interfaces, iface_skips),
         port_inits={},
         variable_types={},
     )

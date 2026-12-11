@@ -34,6 +34,9 @@ from typing import Any
 
 import pytest
 import yaml
+from emission_scan import cross_element_layer_failures, emission_layers
+from model_contract_fixtures import load_contract
+from swcraft_tools import model_view
 from swcraft_tools.diagnostics import Subject, field_step
 from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, RULE_CODES
 from swcraft_tools.validator import (
@@ -42,12 +45,6 @@ from swcraft_tools.validator import (
     check_component_asil,
     check_cross_layer_consistency,
     effective_asil_levels,
-    model_view,
-)
-from test_model_contract_conformance import (
-    cross_element_layer_failures,
-    emission_layers,
-    load_contract,
 )
 
 RULE = "safety.component-below-requirements"

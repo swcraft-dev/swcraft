@@ -3,3 +3,5 @@ kind: sender_receiver
 data_elements:
 - name: status
   implementation_type: Status_T
+  uuid: ad78056e-0a05-4169-a967-ed644d5d00c1
+uuid: c8e0a1bd-0375-4bbe-b36c-736d97b14404

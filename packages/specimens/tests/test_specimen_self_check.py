@@ -37,6 +37,7 @@ from swcraft_specimens.passport import (
 )
 from swcraft_specimens.sidecar import (
     SPECIMEN_SCHEMA_VERSION,
+    WatersGeneration,
     project_tree_sha256,
     sidecar_kind,
     validate_sidecar,
@@ -49,6 +50,7 @@ from swcraft_specimens.specimen.build import (
     self_check,
 )
 from swcraft_specimens.specimen.compositions import build_compositions
+from swcraft_specimens.specimen.connectors import ConnectorPlan
 from swcraft_specimens.specimen.delegations import build_delegations
 from swcraft_specimens.specimen.feasibility import check_feasibility
 from swcraft_specimens.specimen.interfaces import InterfacePlan, build_interfaces
@@ -368,8 +370,7 @@ def one_root_passport() -> dict[str, Any]:
 def one_delegation_moved(
     compositions: Sequence[Composition],
     component_names: Sequence[str],
-    ports: Sequence[Sequence[Port]],
-    open_ports: Sequence[Sequence[str]],
+    wiring: ConnectorPlan,
     layout: Layout,
     *rest: Any,
 ) -> tuple[Composition, ...]:
@@ -378,19 +379,23 @@ def one_delegation_moved(
     D, U and u1 are kept, so the pass sees nothing, but the component the delegation left gains
     an unconnected port and the one it reached loses one.
     """
-    root, *others = build_delegations(compositions, component_names, ports, open_ports, layout, *rest)
+    root, *others = build_delegations(compositions, component_names, wiring, layout, *rest)
     types = {m.name: m.type for m in root.members if m.type is not None}
     member_of = {component: member for member, component in types.items()}
     delegated = {(types[d.member], d.member_port) for d in root.delegations if d.member in types}
     index = {name: j for j, name in enumerate(component_names)}
-    free = [(name, port) for name in member_of for port in open_ports[index[name]] if (name, port) not in delegated]
+    free = [
+        (name, port) for name in member_of for port in wiring.open_ports[index[name]] if (name, port) not in delegated
+    ]
     target, target_port = free[0]
     moved = next(
         d
         for d in root.delegations
-        if d.member in types and types[d.member] != target and d.member_port in open_ports[index[str(types[d.member])]]
+        if d.member in types
+        and types[d.member] != target
+        and d.member_port in wiring.open_ports[index[str(types[d.member])]]
     )
-    inner = next(p for p in ports[index[target]] if p.name == target_port)
+    inner = next(p for p in wiring.ports[index[target]] if p.name == target_port)
     boundary = tuple(
         CompositionPort(p.name, inner.direction, inner.interface) if p.name == moved.port else p for p in root.ports
     )
@@ -490,19 +495,15 @@ def _delegations_with(
     def changed(
         compositions: Sequence[Composition],
         component_names: Sequence[str],
-        ports: Sequence[Sequence[Port]],
-        open_ports: Sequence[Sequence[str]],
+        wiring: ConnectorPlan,
         layout: Layout,
-        given: Any,
         stubs: frozenset[str],
     ) -> tuple[Composition, ...]:
         return build_delegations(
             compositions,
             component_names,
-            ports,
-            open_ports,
+            wiring if centres is None else dataclasses.replace(wiring, centres=centres(wiring.ports)),
             dataclasses.replace(layout, **changes(layout)),
-            given if centres is None else centres(ports),
             stubs,
         )
 
@@ -680,10 +681,12 @@ class TestSpecimenSidecar:
         with pytest.raises(GenerationError, match="kind"):
             validate_sidecar(
                 files["generation.json"],
-                cast(Any, None),
-                cast(Any, None),
-                cast(Any, None),
-                cast(Any, None),
+                WatersGeneration(
+                    architecture=cast(Any, None),
+                    result=cast(Any, None),
+                    project=cast(Any, None),
+                    preset=cast(Any, None),
+                ),
                 files,
                 documents={},
             )

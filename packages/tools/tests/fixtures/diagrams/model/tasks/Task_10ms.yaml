@@ -6,5 +6,8 @@ wcet: 2000us
 runnables:
   - swc: Sensor
     runnable: SensorRun
+    uuid: 83200436-d066-4478-bba6-4c39fc0e7958
   - swc: Controller
     runnable: ControlRun
+    uuid: 939a2a42-fe4b-4c9b-af0e-5c2fe39b8284
+uuid: 5eec01aa-397e-4f40-8a6a-5842ce5ce8e9

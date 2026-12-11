@@ -39,7 +39,7 @@ import {
   type ToolchainInput,
   UNDETECTABLE,
 } from "./healthCheck";
-import { functionBody, productionModules, readManifest, readSource } from "./testSupport";
+import { productionModules, readManifest, readSource } from "./testSupport";
 import { resolveSwcraft } from "./toolchain";
 import { UPDATE_TOOLCHAIN_TITLE } from "./toolchainInstall";
 
@@ -1103,38 +1103,6 @@ test("buildHealthReport: the model guard row is printed after the profile; its w
   );
 });
 
-test("the Health adapter passes the hook reading and the PATH probe into HealthInput", () => {
-  // The adapter is VS Code glue and cannot run here; its body is read as text.
-  const source = readSource("src/commands.ts");
-  const reader = functionBody(source, "async function readModelGuardHealth(");
-  assert.match(reader, /checkModelGuard\(/);
-  assert.match(reader, /hook: readBytesOrUndefined\(hookPath\(projectDir\)\)/);
-  assert.match(
-    reader,
-    /bundled: readBytesOrUndefined\(path\.join\(onboardingAssetsDir\(context\), HOOK_ASSET_NAME\)\)/,
-  );
-  // PATH and the probe come from the run's one reading, never a second resolution.
-  assert.match(reader, /const \{ pathResolution \} = reading;/);
-  assert.match(reader, /await reading\.probe\(pathResolution\)/);
-  assert.doesNotMatch(reader, /resolveOnPath\(|probeToolchainVersion\(/);
-  assert.match(reader, /extensionVersion: extensionVersion\(context\)/);
-  const once = functionBody(source, "function readToolchainOnce(");
-  assert.match(once, /resolveOnPath\(process\.env, platform, fs\.existsSync\)/);
-  assert.match(
-    once,
-    /probeOncePerPath\(\(executable\) => probeToolchainVersion\(executable\), platform\)/,
-  );
-  const toolchain = functionBody(source, "async function readToolchainHealth(");
-  assert.match(toolchain, /pathResolution: reading\.pathResolution/);
-  assert.match(toolchain, /await reading\.probe\(resolution\.executable\)/);
-  assert.doesNotMatch(toolchain, /resolveOnPath\(|probeToolchainVersion\(/);
-  const command = functionBody(source, "async function checkEditorToolingCommand(");
-  assert.match(command, /const reading = readToolchainOnce\(\);/);
-  assert.match(command, /await readToolchainHealth\(context, executableSetting\(\), reading\)/);
-  assert.match(command, /await readModelGuardHealth\(context, reading\)/);
-  assert.match(command, /\bmodelGuard,/);
-});
-
 test("probeOncePerPath: one executable is probed once and both callers get that answer", async () => {
   const probed: string[] = [];
   const probe = probeOncePerPath(async (executable) => {
@@ -1282,28 +1250,6 @@ test("the declared pack is the manifest's — checkPackHealth reports whatever i
   }
 });
 
-test("the adapter reads the declared pack from the extension's own packageJSON", () => {
-  const source = readSource("src/commands.ts");
-  assert.match(
-    source,
-    /context\.extension\.packageJSON\??\.extensionPack/,
-    "commands.ts must read the pack from its own manifest, not from a list in TypeScript",
-  );
-});
-
-test("the adapter reads the required schema inventory from the extension's own packageJSON", () => {
-  // The same rule as the pack above, for the same reason: the required
-  // inventory is declared in `contributes.yamlValidation`, and a list of schema
-  // basenames retyped in TypeScript would go stale silently on the one surface
-  // whose job is noticing something missing.
-  const source = readSource("src/commands.ts");
-  assert.match(
-    source,
-    /declaredSchemaFiles\(\s*context\.extension\.packageJSON\??\.contributes\??\.yamlValidation/,
-    "commands.ts must derive the required schema files from its own contributes.yamlValidation",
-  );
-});
-
 test("no production module names a schema basename — contributes.yamlValidation is the declaration", () => {
   const declared = declaredSchemaFiles(readManifest().contributes?.yamlValidation);
   assert.ok(declared.length > 0, "the manifest must declare schema urls for this to bite");
@@ -1364,16 +1310,5 @@ test("copilotNotUsed: a project set up for another client alone gets an ok row n
     assert.match(row.message, new RegExp(`^${label}: not checked`));
     assert.match(row.message, /none of the client's/);
     assert.equal(row.message.includes("\n"), false);
-  }
-  // The adapter asks the client table before either Copilot row compares anything.
-  const commands = readSource("src/commands.ts");
-  for (const [reader, label] of [
-    ["function readAgentProfileHealth(", "Copilot agent profile"],
-    ["async function readModelGuardHealth(", "Copilot model guard"],
-  ]) {
-    const body = functionBody(commands, reader);
-    assert.match(body, /const copilot = copilotUnused\(context, projectDir\);/);
-    assert.ok(body.includes(`return copilotNotUsed("${label}", copilot);`), reader);
-    assert.ok(body.indexOf("copilotUnused(") < body.indexOf("return check"), reader);
   }
 });

@@ -14,7 +14,7 @@
 
 What it does **not** cover: the real tool exports (``dev.py test-internal``), and the
 CLI's wrapping, which prints :meth:`ImportReport.render` unchanged
-(``test_arxml_import_cli.py``).
+(``test_arxml_import_report.py``).
 """
 
 from __future__ import annotations

@@ -30,9 +30,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, model_element_path, write_model_element
 from model_contract_fixtures import load_contract
+from model_files import model_element_path, write_model_element
 from project_support import files_of
+from repo_paths import REPO_ROOT
 from swcraft_tools.component_exchange import export_component
 from swcraft_tools.component_exchange.closure import ComponentExchangeError
 from swcraft_tools.component_exchange.export import ClosureValidationError

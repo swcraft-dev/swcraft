@@ -1,11 +1,9 @@
 """The implementation record, the implementation array and the pointer through both write paths.
 
-``writer/yaml_documents.py``'s hand-written ``data_type_to_dict`` is what the ARXML
-importer and component exchange write a data type through; ``writer/elements.py``'s
-generic ``element_to_dict`` is what the editing protocol writes through. Over a copy of
-``examples/basic`` this module holds that the two agree, that the legacy
-``mutations.create_data_type`` refuses the three kinds, and that the protocol creates,
-updates, removes and reads them, every refusal code they reach leaving the model
+``writer/elements.py``'s ``element_to_dict`` is what the ARXML importer, the component
+exchange and the editing protocol write a data type through. Over a copy of
+``examples/basic`` this module holds that it writes a description only when set, and that
+the protocol creates, updates, removes and reads them, every refusal code they reach leaving the model
 byte-identical.
 
 What this module does **not** reach:
@@ -29,14 +27,14 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import pytest
 import yaml
+from engine_refusal import refused
+from fixed_uuids import without_uuids
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.engine import handle_request
 from swcraft_tools.reader import read_data_types
 from swcraft_tools.schema import ImplementationArrayDataType, ImplementationRecordDataType, PointerDataType
 from swcraft_tools.validator import check_cross_layer_consistency
-from swcraft_tools.writer import mutations
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.yaml_documents import data_type_to_dict
 
 #: The three kinds as the tests author them: a record over two value types, a
 #: fixed-size array of the record, and a pointer to the record.
@@ -61,18 +59,15 @@ KINDS: dict[str, tuple[type, dict[str, Any]]] = {
 }
 
 
-def _tree(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"), key=lambda path: path.as_posix())
-        if path.is_file()
-    }
-
-
-def _file(project: Path, name: str) -> dict[str, Any]:
+def _stored_file(project: Path, name: str) -> dict[str, Any]:
     return yaml.safe_load(
         (project / "model" / "data_types" / "implementation" / f"{name}.yaml").read_text(encoding="utf-8")
     )
+
+
+def _file(project: Path, name: str) -> dict[str, Any]:
+    """The stored document without the UUIDs the engine minted."""
+    return without_uuids(_stored_file(project, name))
 
 
 def _findings(project: Path) -> list[Any]:
@@ -140,24 +135,19 @@ def _committed_all_three(project: Path) -> None:
 
 
 def _refused(project: Path, operations: list[dict[str, Any]], error: str) -> dict[str, Any]:
-    """Send *operations*, assert the refusal is *error* and the model did not move."""
-    before = _tree(project / "model")
-    response = _change_set(project, operations)
-    assert response.get("error") == error, response
-    assert _tree(project / "model") == before
+    """Assert :func:`engine_refusal.refused` answers *operations* with *error*; return the response."""
+    response = refused(project, *operations)
+    assert response["error"] == error, response
     return response
 
 
-class TestTheTwoSerializersAgree:
+class TestTheSerializer:
     @pytest.mark.parametrize("kind", sorted(KINDS))
     @pytest.mark.parametrize("description", ["", "kept"])
-    def test_the_hand_written_arm_is_the_generic_document(self, kind: str, description: str) -> None:
+    def test_the_description_is_written_only_when_set(self, kind: str, description: str) -> None:
         model_class, document = KINDS[kind]
-        element = model_class.model_validate({**document, "description": description})
-        hand_written, generic = data_type_to_dict(element), element_to_dict(element)
-        assert hand_written == generic
-        assert list(hand_written) == list(generic)
-        assert ("description" in hand_written) is bool(description)
+        written = element_to_dict(model_class.model_validate({**document, "description": description}))
+        assert written == ({**document, "description": description} if description else document)
 
     @pytest.mark.parametrize("kind", sorted(KINDS))
     def test_a_protocol_create_writes_every_field(self, project: Path, kind: str) -> None:
@@ -166,23 +156,12 @@ class TestTheTwoSerializersAgree:
         response = _change_set(project, [_update(document["name"], {"field": "description"}, value="kept")])
         assert response["status"] == "committed", response
 
-        written = _file(project, document["name"])
-        assert written == {**document, "description": "kept"}
+        written = _stored_file(project, document["name"])
+        assert without_uuids(written) == {**document, "description": "kept"}
         (loaded,) = (dt for dt in read_data_types(str(project / "model")) if dt.name == document["name"])
         assert isinstance(loaded, model_class)
-        assert data_type_to_dict(loaded) == written
-        assert list(data_type_to_dict(loaded)) == list(written)
-
-
-class TestTheLegacyEntryPointRefusesTheKinds:
-    """``create_data_type`` takes no ``external_type`` either; the protocol is the authoring surface."""
-
-    @pytest.mark.parametrize("kind", sorted(KINDS))
-    def test_it_refuses_the_kind_and_writes_nothing(self, project: Path, kind: str) -> None:
-        before = _tree(project / "model")
-        with pytest.raises(ValueError, match=f"Unknown data type kind '{kind}'"):
-            mutations.create_data_type(str(project / "model"), KINDS[kind][1]["name"], kind)
-        assert _tree(project / "model") == before
+        assert element_to_dict(loaded) == written
+        assert list(element_to_dict(loaded)) == list(written)
 
 
 class TestTheProtocolCreates:
@@ -540,7 +519,8 @@ class TestTheProtocolReads:
             {"operation": "read", "address": _address(ARRAY["name"]), "form": "full"}, project=str(project)
         )
         # `package` since contract 7.10.0: the full form publishes it at its `null` default.
-        assert response["value"] == {**ARRAY, "description": "", "package": None}
+        assert isinstance(response["value"]["uuid"], str)
+        assert without_uuids(response["value"]) == {**ARRAY, "description": "", "package": None}
 
     def test_the_elements_collection(self, project: Path) -> None:
         _committed_all_three(project)
@@ -550,4 +530,5 @@ class TestTheProtocolReads:
         )
         # The full form publishes a field at its default: since contract 7.10.0
         # every element carries its `description`, `""` here.
-        assert response["value"] == [{**element, "description": ""} for element in RECORD["elements"]]
+        assert all(isinstance(element["uuid"], str) for element in response["value"])
+        assert without_uuids(response["value"]) == [{**element, "description": ""} for element in RECORD["elements"]]

@@ -37,6 +37,8 @@ from ..arxml_import.report import (
     QUEUE_LENGTH_HEADING_TAIL,
     REPRESENTED_HEADING,
     UNREAD_PHYSICS_HEADING,
+    UUIDS_NOT_KEPT_HEADING,
+    UUIDS_NOT_KEPT_HEADING_TAIL,
     file_suffix_heading,
     package_placement_heading,
 )
@@ -99,6 +101,12 @@ class ComponentExportReport:
 
 #: The heading of :attr:`ComponentImportReport.descriptions_not_taken_lines`.
 DESCRIPTIONS_NOT_TAKEN_HEADING = "Descriptions not taken from the file"
+#: The heading of :attr:`ComponentImportReport.uuids_not_taken_lines`, and why the file's value is written nowhere.
+UUIDS_NOT_TAKEN_HEADING = "UUIDs not taken from the file"
+UUIDS_NOT_TAKEN_HEADING_TAIL = (
+    "a definition the target already holds keeps its own identity, so the file's UUID is written nowhere; "
+    "the import is not refused for them"
+)
 #: The heading of :attr:`ComponentImportReport.not_carried_lines`.
 NOT_CARRIED_HEADING = "Not carried from the file"
 NOT_CARRIED_HEADING_TAIL = (
@@ -215,6 +223,12 @@ class ComponentImportReport:
     preserved_operation_events: dict[str, dict[str, int | bool]] = field(default_factory=dict)
     queue_length_lines: list[str] = field(default_factory=list)
     descriptions_not_taken_lines: list[str] = field(default_factory=list)
+    #: One line per UUID the file states for a part of a definition the target holds under another (or none):
+    #: the target's identity is kept.
+    uuids_not_taken_lines: list[str] = field(default_factory=list)
+    #: One line per UUID the file states that another element of the resulting model holds, the written part
+    #: given a fresh one instead.
+    uuid_lines: list[str] = field(default_factory=list)
     #: One line per descriptive entry of the import's skip logs (a ``SW-CALIBRATION-ACCESS``
     #: where the model holds none, a ``CONSTR-LEVEL``, a label, a ``UUID``, package content, a
     #: name the writer generates itself). Report-only, never an abort.
@@ -315,6 +329,22 @@ class ComponentImportReport:
 
     def blocks(self) -> list[ReportLine | ReportList]:
         """The report below its title, in order: the one list both spellings are written from."""
+        blocks = self._opening_blocks()
+        blocks.extend(self._preserved_blocks())
+        # The capability-marker families in ``CAPABILITIES``' order: lines before the regime
+        # line, the regime line, then what the family's carry kept.
+        for capability in CAPABILITIES:
+            blocks.extend(capability.blocks_before(self))
+            regime = getattr(self, capability.regime_field)
+            if regime != NONE:
+                blocks.append(ReportLine(f"{capability.heading} regime: {regime} -- {capability.sentences[regime]}"))
+            blocks.extend(capability.blocks_after(self))
+        blocks.extend(self._finding_and_element_blocks())
+        blocks.extend(self._note_blocks())
+        return blocks
+
+    def _opening_blocks(self) -> list[ReportLine | ReportList]:
+        """The dry-run line, the component's action and the missing references."""
         blocks: list[ReportLine | ReportList] = []
         if self.dry_run:
             blocks.append(ReportLine("(DRY RUN -- no files were written)"))
@@ -332,6 +362,11 @@ class ComponentImportReport:
                     list(self.missing_references),
                 )
             )
+        return blocks
+
+    def _preserved_blocks(self) -> list[ReportLine | ReportList]:
+        """The update's diff preview, then what it preserved from the target and what it did not carry."""
+        blocks: list[ReportLine | ReportList] = []
         if self.swc_diff_preview:
             blocks.append(ReportList("Update diff preview:", self.swc_diff_preview.splitlines(), verbatim=True))
         if self.preserved_memory:
@@ -383,14 +418,11 @@ class ComponentImportReport:
             )
         if self.dropped_links:
             blocks.append(ReportList("LINKS NOT carried from the target project:", list(self.dropped_links)))
-        # The capability-marker families in ``CAPABILITIES``' order: lines before the regime
-        # line, the regime line, then what the family's carry kept.
-        for capability in CAPABILITIES:
-            blocks.extend(capability.blocks_before(self))
-            regime = getattr(self, capability.regime_field)
-            if regime != NONE:
-                blocks.append(ReportLine(f"{capability.heading} regime: {regime} -- {capability.sentences[regime]}"))
-            blocks.extend(capability.blocks_after(self))
+        return blocks
+
+    def _finding_and_element_blocks(self) -> list[ReportLine | ReportList]:
+        """The asynchronous call and implicit read findings, then the created and reused elements."""
+        blocks: list[ReportLine | ReportList] = []
         for heading, tail, findings in (
             (ASYNC_WITHOUT_RESULT_HEADING, ASYNC_WITHOUT_RESULT_HEADING_TAIL, self.async_without_result_lines),
             (ASYNC_CALL_FINDINGS_HEADING, ASYNC_CALL_FINDINGS_HEADING_TAIL, self.async_call_finding_lines),
@@ -435,6 +467,11 @@ class ComponentImportReport:
                 also = f" (named by {', '.join(named_by)})" if named_by else ""
                 extended.append(f"{name}: adds {', '.join(added)}{also}")
             blocks.append(ReportList(f"EXTENDED {len(self.extended_mapping_sets)} mapping set(s)", extended))
+        return blocks
+
+    def _note_blocks(self) -> list[ReportLine | ReportList]:
+        """The notes, from the collapsed access points to what was not carried, then the skips and the files."""
+        blocks: list[ReportLine | ReportList] = []
         if self.access_collapse_lines:
             blocks.append(ReportList("Collapsed duplicate access points:", list(self.access_collapse_lines)))
         if self.file_suffix_lines:
@@ -468,6 +505,12 @@ class ComponentImportReport:
                     list(self.descriptions_not_taken_lines),
                 )
             )
+        for heading, tail, lines in (
+            (UUIDS_NOT_TAKEN_HEADING, UUIDS_NOT_TAKEN_HEADING_TAIL, self.uuids_not_taken_lines),
+            (UUIDS_NOT_KEPT_HEADING, UUIDS_NOT_KEPT_HEADING_TAIL, self.uuid_lines),
+        ):
+            if lines:
+                blocks.append(ReportList(f"{heading} ({len(lines)}; {tail}):", list(lines)))
         if self.not_carried_lines:
             blocks.append(
                 ReportList(

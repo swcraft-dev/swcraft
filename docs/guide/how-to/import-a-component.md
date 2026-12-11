@@ -149,6 +149,14 @@ update (`update: true`, `--update`) when divergent. An update carries the projec
 and its requirement links over: `satisfies` on the component and on each port and runnable the
 file keeps.
 
+**UUIDs.** Every part of the component the file gives an AUTOSAR `UUID` keeps it as its `uuid`, and a
+new part the file gives none gets a new one, made once. A definition the project already has — a
+reused interface or type, or the component on an update — keeps the project's own `UUID`, part by
+part, and the report lists each differing value of the file under *UUIDs not taken from the file*; a
+part the project has without one takes the file's. A `UUID` difference never stops the import. A
+`UUID` that another element of the project, or an earlier element of the file, already holds is
+replaced by a new one and listed under *UUIDs not kept*, naming both.
+
 **References the project does not have.** A reference the component's behaviour makes is answered
 first by the file's own declaration at that exact path, then by the project's interface of the kind
 the reference names, or its mapping set, of the same name. When neither answers one, the plan still

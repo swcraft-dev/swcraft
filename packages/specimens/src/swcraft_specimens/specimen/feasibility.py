@@ -182,6 +182,24 @@ def check_feasibility(passport: Mapping[str, Any]) -> list[Refusal]:
         for refusal in ceiling:
             by_leaf.setdefault(refusal.leaf, refusal)
         return [by_leaf[path] for path in LEAVES if path in by_leaf]
+    refused = _record_element_refusals(stated, by_leaf)
+    connectors = connector_spec(stated).connectors
+    shape, connectors = _decided_shape(stated, refused, connectors, by_leaf)
+    for refusal in hardware_refusals(stated):
+        by_leaf.setdefault(refusal.leaf, refusal)
+    for refusal in task_refusals(stated):
+        by_leaf.setdefault(refusal.leaf, refusal)
+    ports: int | None = int(stated[PORTS_TOTAL]) if PORTS_TOTAL in stated else None
+    if ports is None and isinstance(shape, Shape):
+        ports = sum(shape.counts)
+    for refusal in requirement_refusals(stated, ports):
+        by_leaf.setdefault(refusal.leaf, refusal)
+    _record_identifier_refusals(stated, by_leaf, shape, connectors)
+    return [by_leaf[path] for path in LEAVES if path in by_leaf]
+
+
+def _record_element_refusals(stated: Mapping[str, Any], by_leaf: dict[str, Refusal]) -> set[str]:
+    """Record the component, composition and interface refusals; return the leaves they refuse."""
     components = component_refusals(stated)
     for refusal in components:
         by_leaf.setdefault(refusal.leaf, refusal)
@@ -191,8 +209,13 @@ def check_feasibility(passport: Mapping[str, Any]) -> list[Refusal]:
     interfaces = interface_refusals(stated)
     for refusal in interfaces:
         by_leaf.setdefault(refusal.leaf, refusal)
-    connectors = connector_spec(stated).connectors
-    refused = {refusal.leaf for refusal in [*components, *compositions, *interfaces]}
+    return {refusal.leaf for refusal in [*components, *compositions, *interfaces]}
+
+
+def _decided_shape(
+    stated: Mapping[str, Any], refused: set[str], connectors: int | None, by_leaf: dict[str, Refusal]
+) -> tuple[Shape | list[Refusal] | None, int | None]:
+    """The shape and the connector count, when no leaf the shape reads is refused; its refusals recorded."""
     shape: Shape | list[Refusal] | None = None
     # The shape reads C only for the delegations: with D > 0 and C refused it is not decided
     # against a count the passport cannot have.
@@ -206,15 +229,16 @@ def check_feasibility(passport: Mapping[str, Any]) -> list[Refusal]:
         else:
             for refusal in shape:
                 by_leaf.setdefault(refusal.leaf, refusal)
-    for refusal in hardware_refusals(stated):
-        by_leaf.setdefault(refusal.leaf, refusal)
-    for refusal in task_refusals(stated):
-        by_leaf.setdefault(refusal.leaf, refusal)
-    ports: int | None = int(stated[PORTS_TOTAL]) if PORTS_TOTAL in stated else None
-    if ports is None and isinstance(shape, Shape):
-        ports = sum(shape.counts)
-    for refusal in requirement_refusals(stated, ports):
-        by_leaf.setdefault(refusal.leaf, refusal)
+    return shape, connectors
+
+
+def _record_identifier_refusals(
+    stated: Mapping[str, Any],
+    by_leaf: dict[str, Refusal],
+    shape: Shape | list[Refusal] | None,
+    connectors: int | None,
+) -> None:
+    """Record the identifier refusals, over the layers no refusal so far leaves unchecked."""
     unchecked = frozenset(layer for layer, leaves in _COUNT_LEAVES.items() if leaves & set(by_leaf))
     if connectors is None:
         unchecked |= {"connectors"}
@@ -232,4 +256,3 @@ def check_feasibility(passport: Mapping[str, Any]) -> list[Refusal]:
             # construction's choice of A, not a stated one.
             refusal = derived_refusal(refusal, [f"{ASSEMBLY} derived as {counts.connectors}"])
         by_leaf.setdefault(refusal.leaf, refusal)
-    return [by_leaf[path] for path in LEAVES if path in by_leaf]

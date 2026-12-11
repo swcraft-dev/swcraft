@@ -72,7 +72,7 @@ class TestTheContractDeclaresTheStubs:
     def test_the_contract_version_is_the_minor_that_adds_them(self) -> None:
         """The shipped contract version; adding kinds and rules without removing any is a minor."""
         # The contract version in force; every contract bump moves it.
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     @pytest.mark.parametrize(("kind_id", "layer", "model_class", "refused_key"), STUB_KINDS)
     def test_each_kind_is_a_top_level_kind_discriminated_by_kind(

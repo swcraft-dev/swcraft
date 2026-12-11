@@ -4,8 +4,11 @@ description: >-
   The narrower sender-receiver interface: two of `IStatusFull`'s three elements,
   written in `Tally` rather than `Count` — the same resolved structure, so the
   pair is a subset by name (`[constr_1069]` 1(a)).
+uuid: 2093023a-8bb5-4465-bc3c-b743770d4794
 data_elements:
   - name: speed
     implementation_type: Tally
+    uuid: a44f064a-3a08-4d46-8092-be881ee21cb6
   - name: level
     implementation_type: Tally
+    uuid: cfe3d96f-bd6d-4b92-9593-5044cbb93b4d

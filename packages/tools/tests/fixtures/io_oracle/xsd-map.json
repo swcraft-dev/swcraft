@@ -1,0 +1,6214 @@
+{
+ "decided_by": {
+  "double": [
+   "FLOAT--SIMPLE",
+   "TIME-VALUE--SIMPLE"
+  ],
+  "formula": [
+   "FLOAT-VALUE-VARIATION-POINT (FloatValueVariationPoint)",
+   "INTEGER-VALUE-VARIATION-POINT (IntegerValueVariationPoint)",
+   "LIMIT (LimitValueVariationPoint)",
+   "NUMERICAL-VALUE-VARIATION-POINT (NumericalValueVariationPoint)",
+   "POSITIVE-INTEGER-VALUE-VARIATION-POINT (PositiveIntegerValueVariationPoint)",
+   "UNLIMITED-INTEGER-VALUE-VARIATION-POINT (UnlimitedIntegerValueVariationPoint)"
+  ],
+  "integer": [
+   "INTEGER--SIMPLE",
+   "UNLIMITED-INTEGER--SIMPLE"
+  ],
+  "numerical": [
+   "LIMIT-VALUE--SIMPLE",
+   "NUMERICAL-VALUE--SIMPLE"
+  ],
+  "positive-integer": [
+   "ALIGNMENT-TYPE--SIMPLE",
+   "POSITIVE-INTEGER--SIMPLE",
+   "POSITIVE-UNLIMITED-INTEGER--SIMPLE"
+  ]
+ },
+ "excluded": {},
+ "numeric_contexts": {
+  "ABSOLUTE-TOLERANCE": {
+   "ABSOLUTE": "double"
+  },
+  "ACCESS-COUNT": {
+   "VALUE": "formula"
+  },
+  "ACK-REQUEST": {
+   "TIMEOUT": "double"
+  },
+  "AGE": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "AGGREGATION-CONDITION": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "ALLOWED-I-PV-6-EXT-HEADERS": {
+   "ALLOWED-I-PV-6-EXT-HEADER": "positive-integer"
+  },
+  "ALLOWED-TCP-OPTIONS": {
+   "ALLOWED-TCP-OPTION": "positive-integer"
+  },
+  "APPLICATION-ENDPOINT": {
+   "PRIORITY": "positive-integer"
+  },
+  "APPLICATION-ENTRY": {
+   "DELAY": "double",
+   "POSITION-IN-TABLE": "integer"
+  },
+  "APPLICATION-ERROR": {
+   "ERROR-CODE": "integer"
+  },
+  "ASSIGN-FRAME-ID": {
+   "DELAY": "double",
+   "MESSAGE-ID": "positive-integer",
+   "POSITION-IN-TABLE": "integer"
+  },
+  "ASSIGN-FRAME-ID-RANGE": {
+   "DELAY": "double",
+   "POSITION-IN-TABLE": "integer",
+   "START-INDEX": "integer"
+  },
+  "ASSIGN-NAD": {
+   "DELAY": "double",
+   "NEW-NAD": "integer",
+   "POSITION-IN-TABLE": "integer"
+  },
+  "ASSIGNED-TRAFFIC-CLASSS": {
+   "ASSIGNED-TRAFFIC-CLASS": "positive-integer"
+  },
+  "ASYNCHRONOUS-SERVER-CALL-POINT": {
+   "TIMEOUT": "double"
+  },
+  "BEST-CASE-EXECUTION-TIME": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "BLUEPRINT-POLICY-LIST": {
+   "MAX-NUMBER-OF-ELEMENTS": "formula",
+   "MIN-NUMBER-OF-ELEMENTS": "formula"
+  },
+  "BSW-CALLED-ENTITY": {
+   "MINIMUM-START-INTERVAL": "double"
+  },
+  "BSW-IMPLEMENTATION": {
+   "VENDOR-ID": "positive-integer"
+  },
+  "BSW-INTERRUPT-ENTITY": {
+   "MINIMUM-START-INTERVAL": "double"
+  },
+  "BSW-MODE-SENDER-POLICY": {
+   "QUEUE-LENGTH": "positive-integer"
+  },
+  "BSW-MODULE-DEPENDENCY": {
+   "TARGET-MODULE-ID": "positive-integer"
+  },
+  "BSW-MODULE-DESCRIPTION": {
+   "MODULE-ID": "positive-integer"
+  },
+  "BSW-MODULE-ENTRY": {
+   "SERVICE-ID": "positive-integer"
+  },
+  "BSW-QUEUED-DATA-RECEPTION-POLICY": {
+   "QUEUE-LENGTH": "positive-integer"
+  },
+  "BSW-SCHEDULABLE-ENTITY": {
+   "MINIMUM-START-INTERVAL": "double"
+  },
+  "BSW-TIMING-EVENT": {
+   "PERIOD": "double"
+  },
+  "BUFFER-COMPUTATION": {
+   "LOWER-LIMIT": "formula",
+   "MASK": "positive-integer",
+   "UPPER-LIMIT": "formula"
+  },
+  "BUFFER-PROPERTIES": {
+   "HEADER-LENGTH": "integer"
+  },
+  "BURST-PATTERN-EVENT-TRIGGERING": {
+   "MAX-NUMBER-OF-OCCURRENCES": "positive-integer",
+   "MIN-NUMBER-OF-OCCURRENCES": "positive-integer"
+  },
+  "BUS-OFF-RECOVERY": {
+   "BOR-COUNTER-L-1-TO-L-2": "positive-integer",
+   "BOR-TIME-L-1": "double",
+   "BOR-TIME-L-2": "double",
+   "BOR-TIME-TX-ENSURED": "double",
+   "MAIN-FUNCTION-PERIOD": "double"
+  },
+  "BYTE-VALUES": {
+   "BYTE-VALUE": "integer"
+  },
+  "CAN-CLUSTER-CONDITIONAL": {
+   "BAUDRATE": "positive-integer",
+   "CAN-FD-BAUDRATE": "positive-integer",
+   "SPEED": "integer"
+  },
+  "CAN-COMMUNICATION-CONNECTOR": {
+   "PNC-WAKEUP-CAN-ID": "positive-integer",
+   "PNC-WAKEUP-CAN-ID-MASK": "positive-integer",
+   "PNC-WAKEUP-DATA-MASK": "positive-integer",
+   "PNC-WAKEUP-DLC": "positive-integer"
+  },
+  "CAN-CONTROLLER-CONFIGURATION": {
+   "PROP-SEG": "integer",
+   "SYNC-JUMP-WIDTH": "integer",
+   "TIME-SEG-1": "integer",
+   "TIME-SEG-2": "integer"
+  },
+  "CAN-CONTROLLER-CONFIGURATION-REQUIREMENTS": {
+   "MAX-NUMBER-OF-TIME-QUANTA-PER-BIT": "integer",
+   "MAX-SAMPLE-POINT": "double",
+   "MAX-SYNC-JUMP-WIDTH": "double",
+   "MIN-NUMBER-OF-TIME-QUANTA-PER-BIT": "integer",
+   "MIN-SAMPLE-POINT": "double",
+   "MIN-SYNC-JUMP-WIDTH": "double"
+  },
+  "CAN-CONTROLLER-FD-ATTRIBUTES": {
+   "PADDING-VALUE": "positive-integer",
+   "PROP-SEG": "positive-integer",
+   "SYNC-JUMP-WIDTH": "positive-integer",
+   "TIME-SEG-1": "positive-integer",
+   "TIME-SEG-2": "positive-integer",
+   "TRCV-DELAY-COMPENSATION-OFFSET": "double"
+  },
+  "CAN-CONTROLLER-FD-REQUIREMENTS": {
+   "MAX-NUMBER-OF-TIME-QUANTA-PER-BIT": "integer",
+   "MAX-SAMPLE-POINT": "double",
+   "MAX-SYNC-JUMP-WIDTH": "double",
+   "MAX-TRCV-DELAY-COMPENSATION-OFFSET": "double",
+   "MIN-NUMBER-OF-TIME-QUANTA-PER-BIT": "integer",
+   "MIN-SAMPLE-POINT": "double",
+   "MIN-SYNC-JUMP-WIDTH": "double",
+   "MIN-TRCV-DELAY-COMPENSATION-OFFSET": "double",
+   "PADDING-VALUE": "positive-integer"
+  },
+  "CAN-FRAME": {
+   "FRAME-LENGTH": "integer"
+  },
+  "CAN-FRAME-TRIGGERING": {
+   "IDENTIFIER": "integer",
+   "RX-MASK": "positive-integer",
+   "TX-MASK": "positive-integer"
+  },
+  "CAN-NM-CLUSTER": {
+   "NM-CAR-WAKE-UP-BIT-POSITION": "positive-integer",
+   "NM-CAR-WAKE-UP-FILTER-NODE-ID": "positive-integer",
+   "NM-CBV-POSITION": "integer",
+   "NM-CHANNEL-ID": "positive-integer",
+   "NM-IMMEDIATE-NM-CYCLE-TIME": "double",
+   "NM-IMMEDIATE-NM-TRANSMISSIONS": "positive-integer",
+   "NM-MESSAGE-TIMEOUT-TIME": "double",
+   "NM-MSG-CYCLE-TIME": "double",
+   "NM-NETWORK-TIMEOUT": "double",
+   "NM-NID-POSITION": "integer",
+   "NM-REMOTE-SLEEP-INDICATION-TIME": "double",
+   "NM-REPEAT-MESSAGE-TIME": "double",
+   "NM-USER-DATA-LENGTH": "integer",
+   "NM-WAIT-BUS-SLEEP-TIME": "double"
+  },
+  "CAN-NM-NODE": {
+   "NM-COORD-CLUSTER": "positive-integer",
+   "NM-MSG-CYCLE-OFFSET": "double",
+   "NM-MSG-REDUCED-TIME": "double",
+   "NM-NODE-ID": "integer"
+  },
+  "CAN-TP-ADDRESS": {
+   "TP-ADDRESS": "integer",
+   "TP-ADDRESS-EXTENSION-VALUE": "integer"
+  },
+  "CAN-TP-CHANNEL": {
+   "CHANNEL-ID": "positive-integer"
+  },
+  "CAN-TP-CONNECTION": {
+   "MAX-BLOCK-SIZE": "integer",
+   "TIMEOUT-BR": "double",
+   "TIMEOUT-BS": "double",
+   "TIMEOUT-CR": "double",
+   "TIMEOUT-CS": "double"
+  },
+  "CAN-TP-ECU": {
+   "CYCLE-TIME-MAIN-FUNCTION": "double"
+  },
+  "CAN-TP-NODE": {
+   "MAX-FC-WAIT": "integer",
+   "ST-MIN": "double",
+   "TIMEOUT-AR": "double",
+   "TIMEOUT-AS": "double"
+  },
+  "CLIENT-ID-DEFINITION": {
+   "CLIENT-ID": "numerical"
+  },
+  "CLIENT-ID-RANGE": {
+   "LOWER-LIMIT": "formula",
+   "UPPER-LIMIT": "formula"
+  },
+  "CLIENT-SERVER-TO-SIGNAL-MAPPING": {
+   "LENGTH-CLIENT-ID": "positive-integer",
+   "LENGTH-SEQUENCE-COUNTER": "positive-integer"
+  },
+  "COMPOSITE-RULE-BASED-VALUE-SPECIFICATION": {
+   "MAX-SIZE-TO-FILL": "positive-integer"
+  },
+  "COMPU-CONST": {
+   "V": "numerical",
+   "VF": "formula"
+  },
+  "COMPU-DEFAULT-VALUE": {
+   "V": "numerical",
+   "VF": "formula"
+  },
+  "COMPU-DENOMINATOR": {
+   "V": "formula"
+  },
+  "COMPU-INVERSE-VALUE": {
+   "V": "numerical",
+   "VF": "formula"
+  },
+  "COMPU-NUMERATOR": {
+   "V": "formula"
+  },
+  "COMPU-SCALE": {
+   "LOWER-LIMIT": "formula",
+   "MASK": "positive-integer",
+   "UPPER-LIMIT": "formula"
+  },
+  "CONDITIONAL-CHANGE-NAD": {
+   "BYTE": "integer",
+   "DELAY": "double",
+   "ID": "positive-integer",
+   "INVERT": "integer",
+   "MASK": "integer",
+   "NEW-NAD": "integer",
+   "POSITION-IN-TABLE": "integer"
+  },
+  "CONFIDENCE-INTERVAL": {
+   "PROPABILITY": "double"
+  },
+  "CONSUMED-EVENT-GROUP": {
+   "EVENT-GROUP-IDENTIFIER": "positive-integer",
+   "INSTANCE-IDENTIFIER": "positive-integer",
+   "PRIORITY": "positive-integer"
+  },
+  "CONTAINED-I-PDU-PROPS": {
+   "HEADER-ID-LONG-HEADER": "positive-integer",
+   "HEADER-ID-SHORT-HEADER": "positive-integer",
+   "TIMEOUT": "double"
+  },
+  "CONTAINER-I-PDU": {
+   "CONTAINER-TIMEOUT": "double",
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer",
+   "THRESHOLD-SIZE": "positive-integer"
+  },
+  "COUPLING-PORT": {
+   "COUPLING-PORT-SPEED": "positive-integer"
+  },
+  "COUPLING-PORT-FIFO": {
+   "MINIMUM-FIFO-LENGTH": "positive-integer"
+  },
+  "COUPLING-PORT-RATE-POLICY": {
+   "DATA-LENGTH": "positive-integer",
+   "PRIORITY": "positive-integer",
+   "TIME-INTERVAL": "double"
+  },
+  "COUPLING-PORT-SHAPER": {
+   "IDLE-SLOPE": "positive-integer"
+  },
+  "COUPLING-PORT-TRAFFIC-CLASS-ASSIGNMENT": {
+   "TRAFFIC-CLASS": "positive-integer"
+  },
+  "CRYPTO-SERVICE-NEEDS": {
+   "MAXIMUM-KEY-LENGTH": "positive-integer"
+  },
+  "CYCLE-COUNTER": {
+   "CYCLE-COUNTER": "integer"
+  },
+  "CYCLE-REPETITION": {
+   "BASE-CYCLE": "integer"
+  },
+  "DATA-CONSTR-RULE": {
+   "CONSTR-LEVEL": "integer"
+  },
+  "DATA-DUMP-ENTRY": {
+   "DELAY": "double",
+   "POSITION-IN-TABLE": "integer"
+  },
+  "DATA-FILTER": {
+   "MASK": "integer",
+   "MAX": "integer",
+   "MIN": "integer",
+   "OFFSET": "positive-integer",
+   "PERIOD": "positive-integer",
+   "X": "integer"
+  },
+  "DATA-IDS": {
+   "DATA-ID": "positive-integer"
+  },
+  "DCM-I-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer"
+  },
+  "DEFAULT-VALUE-ELEMENT": {
+   "ELEMENT-BYTE-VALUE": "integer",
+   "ELEMENT-POSITION": "integer"
+  },
+  "DEVELOPMENT-ERROR": {
+   "ID": "positive-integer"
+  },
+  "DIAG-EVENT-DEBOUNCE-COUNTER-BASED": {
+   "COUNTER-BASED-FDC-THRESHOLD-STORAGE-VALUE": "integer",
+   "COUNTER-DECREMENT-STEP-SIZE": "integer",
+   "COUNTER-FAILED-THRESHOLD": "integer",
+   "COUNTER-INCREMENT-STEP-SIZE": "integer",
+   "COUNTER-JUMP-DOWN-VALUE": "integer",
+   "COUNTER-JUMP-UP-VALUE": "integer",
+   "COUNTER-PASSED-THRESHOLD": "integer"
+  },
+  "DIAG-EVENT-DEBOUNCE-TIME-BASED": {
+   "TIME-BASED-FDC-THRESHOLD-STORAGE-VALUE": "double",
+   "TIME-FAILED-THRESHOLD": "double",
+   "TIME-PASSED-THRESHOLD": "double"
+  },
+  "DIAGNOSTIC-AGING": {
+   "THRESHOLD": "formula"
+  },
+  "DIAGNOSTIC-COM-CONTROL": {
+   "CUSTOM-SUB-FUNCTION-NUMBER": "positive-integer"
+  },
+  "DIAGNOSTIC-COM-CONTROL-SPECIFIC-CHANNEL": {
+   "SUBNET-NUMBER": "positive-integer"
+  },
+  "DIAGNOSTIC-COM-CONTROL-SUB-NODE-CHANNEL": {
+   "SUB-NODE-NUMBER": "positive-integer"
+  },
+  "DIAGNOSTIC-COMMON-PROPS-CONDITIONAL": {
+   "DTC-STATUS-AVAILABILITY-MASK": "positive-integer",
+   "MAX-NUMBER-OF-EVENT-ENTRIES": "positive-integer",
+   "MAX-NUMBER-OF-REQUEST-CORRECTLY-RECEIVED-RESPONSE-PENDING": "positive-integer",
+   "SECURITY-DELAY-TIME-ON-BOOT": "double"
+  },
+  "DIAGNOSTIC-COMMUNICATION-MANAGER-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-COMPONENT-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-CONTROL-DTC-SETTING": {
+   "DTC-SETTING-PARAMETER": "positive-integer"
+  },
+  "DIAGNOSTIC-CONTROL-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-CUSTOM-SERVICE-CLASS": {
+   "CUSTOM-SERVICE-ID": "positive-integer"
+  },
+  "DIAGNOSTIC-DATA-ELEMENT": {
+   "MAX-NUMBER-OF-ELEMENTS": "positive-integer"
+  },
+  "DIAGNOSTIC-DATA-IDENTIFIER": {
+   "DID-SIZE": "positive-integer",
+   "ID": "positive-integer"
+  },
+  "DIAGNOSTIC-DYNAMIC-DATA-IDENTIFIER": {
+   "ID": "positive-integer"
+  },
+  "DIAGNOSTIC-DYNAMICALLY-DEFINE-DATA-IDENTIFIER": {
+   "MAX-SOURCE-ELEMENT": "positive-integer"
+  },
+  "DIAGNOSTIC-ECU-INSTANCE-PROPS": {
+   "DTC-STATUS-AVAILABILITY-MASK": "positive-integer"
+  },
+  "DIAGNOSTIC-ECU-RESET": {
+   "CUSTOM-SUB-FUNCTION-NUMBER": "positive-integer"
+  },
+  "DIAGNOSTIC-ENABLE-CONDITION-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-ENV-CONDITION-FORMULA": {
+   "NRC-VALUE": "positive-integer"
+  },
+  "DIAGNOSTIC-EVENT": {
+   "EVENT-FAILURE-CYCLE-COUNTER-THRESHOLD": "formula"
+  },
+  "DIAGNOSTIC-EVENT-INFO-NEEDS": {
+   "DTC-NUMBER": "positive-integer",
+   "OBD-DTC-NUMBER": "positive-integer",
+   "SECURITY-ACCESS-LEVEL": "positive-integer",
+   "UDS-DTC-NUMBER": "positive-integer"
+  },
+  "DIAGNOSTIC-EVENT-MANAGER-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-EVENT-NEEDS": {
+   "DTC-NUMBER": "positive-integer",
+   "OBD-DTC-NUMBER": "positive-integer",
+   "SECURITY-ACCESS-LEVEL": "positive-integer",
+   "UDS-DTC-NUMBER": "positive-integer"
+  },
+  "DIAGNOSTIC-EXTENDED-DATA-RECORD": {
+   "RECORD-NUMBER": "positive-integer"
+  },
+  "DIAGNOSTIC-FREEZE-FRAME": {
+   "RECORD-NUMBER": "formula"
+  },
+  "DIAGNOSTIC-INDICATOR": {
+   "HEALING-CYCLE-COUNTER-THRESHOLD": "formula"
+  },
+  "DIAGNOSTIC-INFO-TYPE": {
+   "ID": "positive-integer"
+  },
+  "DIAGNOSTIC-IO-CONTROL-NEEDS": {
+   "DID-NUMBER": "positive-integer",
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-J-1939-SPN": {
+   "SPN": "positive-integer"
+  },
+  "DIAGNOSTIC-MEASUREMENT-IDENTIFIER": {
+   "OBD-MID": "positive-integer"
+  },
+  "DIAGNOSTIC-MEMORY-DESTINATION-USER-DEFINED": {
+   "MEMORY-ID": "positive-integer"
+  },
+  "DIAGNOSTIC-MEMORY-IDENTIFIER": {
+   "ID": "positive-integer",
+   "MEMORY-HIGH-ADDRESS": "positive-integer",
+   "MEMORY-LOW-ADDRESS": "positive-integer"
+  },
+  "DIAGNOSTIC-OPERATION-CYCLE-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-PARAMETER": {
+   "BIT-OFFSET": "positive-integer"
+  },
+  "DIAGNOSTIC-PARAMETER-IDENTIFIER": {
+   "ID": "positive-integer",
+   "PID-SIZE": "positive-integer"
+  },
+  "DIAGNOSTIC-PERIODIC-RATE": {
+   "PERIOD": "double"
+  },
+  "DIAGNOSTIC-PROTOCOL": {
+   "PRIORITY": "positive-integer"
+  },
+  "DIAGNOSTIC-READ-DATA-BY-IDENTIFIER-CLASS": {
+   "MAX-DID-TO-READ": "positive-integer"
+  },
+  "DIAGNOSTIC-READ-DATA-BY-PERIODIC-ID-CLASS": {
+   "MAX-PERIODIC-DID-TO-READ": "positive-integer",
+   "SCHEDULER-MAX-NUMBER": "positive-integer"
+  },
+  "DIAGNOSTIC-RESPONSE-ON-EVENT-CLASS": {
+   "INTER-MESSAGE-TIME": "double"
+  },
+  "DIAGNOSTIC-RESPONSE-ON-EVENT-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-ROUTINE": {
+   "ID": "formula",
+   "ROUTINE-INFO": "positive-integer"
+  },
+  "DIAGNOSTIC-ROUTINE-NEEDS": {
+   "RID-NUMBER": "positive-integer",
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-SECURITY-ACCESS": {
+   "REQUEST-SEED-ID": "positive-integer"
+  },
+  "DIAGNOSTIC-SECURITY-LEVEL": {
+   "ACCESS-DATA-RECORD-SIZE": "positive-integer",
+   "KEY-SIZE": "positive-integer",
+   "NUM-FAILED-SECURITY-ACCESS": "positive-integer",
+   "SECURITY-DELAY-TIME": "double",
+   "SEED-SIZE": "positive-integer"
+  },
+  "DIAGNOSTIC-SESSION": {
+   "ID": "positive-integer",
+   "P-2-SERVER-MAX": "double",
+   "P-2-STAR-SERVER-MAX": "double"
+  },
+  "DIAGNOSTIC-STORAGE-CONDITION-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTIC-TEST-ROUTINE-IDENTIFIER": {
+   "ID": "positive-integer",
+   "REQUEST-DATA-SIZE": "positive-integer",
+   "RESPONSE-DATA-SIZE": "positive-integer"
+  },
+  "DIAGNOSTIC-TROUBLE-CODE-GROUP": {
+   "GROUP-NUMBER": "formula"
+  },
+  "DIAGNOSTIC-TROUBLE-CODE-J-1939": {
+   "FMI": "positive-integer",
+   "J-1939-DTC-VALUE": "formula"
+  },
+  "DIAGNOSTIC-TROUBLE-CODE-OBD": {
+   "OBD-DTC-VALUE": "formula"
+  },
+  "DIAGNOSTIC-TROUBLE-CODE-PROPS": {
+   "FDC-THRESHOLD-STORAGE-VALUE": "positive-integer",
+   "MAX-NUMBER-FREEZE-FRAME-RECORDS": "positive-integer",
+   "PRIORITY": "positive-integer"
+  },
+  "DIAGNOSTIC-TROUBLE-CODE-UDS": {
+   "FUNCTIONAL-UNIT": "positive-integer",
+   "UDS-DTC-VALUE": "positive-integer"
+  },
+  "DIAGNOSTIC-VALUE-NEEDS": {
+   "DATA-LENGTH": "positive-integer",
+   "DID-NUMBER": "positive-integer",
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DIAGNOSTICS-COMMUNICATION-SECURITY-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DO-IP-LOGIC-ADDRESS": {
+   "ADDRESS": "integer"
+  },
+  "DO-IP-ROUTING-ACTIVATION-AUTHENTICATION-NEEDS": {
+   "DATA-LENGTH-REQUEST": "positive-integer",
+   "DATA-LENGTH-RESPONSE": "positive-integer"
+  },
+  "DO-IP-ROUTING-ACTIVATION-CONFIRMATION-NEEDS": {
+   "DATA-LENGTH-REQUEST": "positive-integer",
+   "DATA-LENGTH-RESPONSE": "positive-integer"
+  },
+  "DTC-STATUS-CHANGE-NOTIFICATION-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "DYNAMIC-PART-ALTERNATIVE": {
+   "SELECTOR-FIELD-CODE": "integer"
+  },
+  "ECU-INSTANCE": {
+   "COM-CONFIGURATION-GW-TIME-BASE": "double",
+   "COM-CONFIGURATION-RX-TIME-BASE": "double",
+   "COM-CONFIGURATION-TX-TIME-BASE": "double",
+   "DIAGNOSTIC-ADDRESS": "integer",
+   "PN-RESET-TIME": "double",
+   "PNC-PREPARE-SLEEP-TIMER": "double"
+  },
+  "ECUC-ADD-INFO-PARAM-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-ADD-INFO-PARAM-VALUE": {
+   "INDEX": "positive-integer"
+  },
+  "ECUC-BOOLEAN-PARAM-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-CHOICE-CONTAINER-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-CHOICE-REFERENCE-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-CONTAINER-VALUE": {
+   "INDEX": "positive-integer"
+  },
+  "ECUC-ENUMERATION-PARAM-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-FLOAT-PARAM-DEF": {
+   "DEFAULT-VALUE": "formula",
+   "LOWER-MULTIPLICITY": "formula",
+   "MAX": "formula",
+   "MIN": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-FOREIGN-REFERENCE-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-FUNCTION-NAME-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-FUNCTION-NAME-DEF-CONDITIONAL": {
+   "MAX-LENGTH": "positive-integer",
+   "MIN-LENGTH": "positive-integer"
+  },
+  "ECUC-INSTANCE-REFERENCE-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-INSTANCE-REFERENCE-VALUE": {
+   "INDEX": "positive-integer"
+  },
+  "ECUC-INTEGER-PARAM-DEF": {
+   "DEFAULT-VALUE": "formula",
+   "LOWER-MULTIPLICITY": "formula",
+   "MAX": "formula",
+   "MIN": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-LINKER-SYMBOL-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-LINKER-SYMBOL-DEF-CONDITIONAL": {
+   "MAX-LENGTH": "positive-integer",
+   "MIN-LENGTH": "positive-integer"
+  },
+  "ECUC-MODULE-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-MULTILINE-STRING-PARAM-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-MULTILINE-STRING-PARAM-DEF-CONDITIONAL": {
+   "MAX-LENGTH": "positive-integer",
+   "MIN-LENGTH": "positive-integer"
+  },
+  "ECUC-NUMERICAL-PARAM-VALUE": {
+   "INDEX": "positive-integer",
+   "VALUE": "formula"
+  },
+  "ECUC-PARAM-CONF-CONTAINER-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-REFERENCE-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-REFERENCE-VALUE": {
+   "INDEX": "positive-integer"
+  },
+  "ECUC-STRING-PARAM-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-STRING-PARAM-DEF-CONDITIONAL": {
+   "MAX-LENGTH": "positive-integer",
+   "MIN-LENGTH": "positive-integer"
+  },
+  "ECUC-SYMBOLIC-NAME-REFERENCE-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ECUC-TEXTUAL-PARAM-VALUE": {
+   "INDEX": "positive-integer"
+  },
+  "ECUC-URI-REFERENCE-DEF": {
+   "LOWER-MULTIPLICITY": "formula",
+   "UPPER-MULTIPLICITY": "formula"
+  },
+  "ELEMENT": {
+   "MAX-NUMBER-OF-ELEMENTS": "formula"
+  },
+  "END-TO-END-PROFILE": {
+   "COUNTER-OFFSET": "positive-integer",
+   "CRC-OFFSET": "positive-integer",
+   "DATA-ID-MODE": "positive-integer",
+   "DATA-ID-NIBBLE-OFFSET": "positive-integer",
+   "DATA-LENGTH": "positive-integer",
+   "MAX-DELTA-COUNTER-INIT": "positive-integer",
+   "MAX-NO-NEW-OR-REPEATED-DATA": "positive-integer",
+   "SYNC-COUNTER-INIT": "positive-integer"
+  },
+  "END-TO-END-PROTECTION-I-SIGNAL-I-PDU": {
+   "DATA-OFFSET": "integer"
+  },
+  "END-TO-END-TRANSFORMATION-COM-SPEC-PROPS": {
+   "MAX-DELTA-COUNTER": "positive-integer",
+   "MAX-ERROR-STATE-INIT": "positive-integer",
+   "MAX-ERROR-STATE-INVALID": "positive-integer",
+   "MAX-ERROR-STATE-VALID": "positive-integer",
+   "MAX-NO-NEW-OR-REPEATED-DATA": "positive-integer",
+   "MIN-OK-STATE-INIT": "positive-integer",
+   "MIN-OK-STATE-INVALID": "positive-integer",
+   "MIN-OK-STATE-VALID": "positive-integer",
+   "SYNC-COUNTER-INIT": "positive-integer",
+   "WINDOW-SIZE": "positive-integer"
+  },
+  "END-TO-END-TRANSFORMATION-DESCRIPTION": {
+   "COUNTER-OFFSET": "positive-integer",
+   "CRC-OFFSET": "positive-integer",
+   "DATA-ID-NIBBLE-OFFSET": "positive-integer",
+   "MAX-DELTA-COUNTER": "positive-integer",
+   "MAX-ERROR-STATE-INIT": "positive-integer",
+   "MAX-ERROR-STATE-INVALID": "positive-integer",
+   "MAX-ERROR-STATE-VALID": "positive-integer",
+   "MAX-NO-NEW-OR-REPEATED-DATA": "positive-integer",
+   "MIN-OK-STATE-INIT": "positive-integer",
+   "MIN-OK-STATE-INVALID": "positive-integer",
+   "MIN-OK-STATE-VALID": "positive-integer",
+   "OFFSET": "positive-integer",
+   "SYNC-COUNTER-INIT": "positive-integer",
+   "UPPER-HEADER-BITS-TO-SHIFT": "positive-integer",
+   "WINDOW-SIZE": "positive-integer"
+  },
+  "END-TO-END-TRANSFORMATION-I-SIGNAL-PROPS-CONDITIONAL": {
+   "DATA-LENGTH": "positive-integer",
+   "MAX-DATA-LENGTH": "positive-integer",
+   "MIN-DATA-LENGTH": "positive-integer"
+  },
+  "ENTRY": {
+   "NUMERICAL-VALUE": "positive-integer"
+  },
+  "EOC-EXECUTABLE-ENTITY-REF-GROUP": {
+   "MAX-CYCLES": "integer",
+   "MAX-SLOTS": "integer"
+  },
+  "ESTIMATED-EXECUTION-TIME": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "ETH-GLOBAL-TIME-DOMAIN-PROPS": {
+   "VLAN-PRIORITY": "positive-integer"
+  },
+  "ETH-GLOBAL-TIME-MANAGED-COUPLING-PORT": {
+   "PDELAY-REQUEST-PERIOD": "double"
+  },
+  "ETHERNET-CLUSTER-CONDITIONAL": {
+   "BAUDRATE": "positive-integer",
+   "COUPLING-PORT-SWITCHOFF-DELAY": "double",
+   "SPEED": "integer"
+  },
+  "ETHERNET-COMMUNICATION-CONNECTOR": {
+   "IP-V-6-PATH-MTU-TIMEOUT": "double",
+   "MAXIMUM-TRANSMISSION-UNIT": "positive-integer",
+   "NEIGHBOR-CACHE-SIZE": "positive-integer",
+   "PATH-MTU-TIMEOUT": "double",
+   "PNC-FILTER-DATA-MASK": "positive-integer"
+  },
+  "ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL": {
+   "MAXIMUM-RECEIVE-BUFFER-LENGTH": "integer",
+   "MAXIMUM-TRANSMISSION-UNIT": "positive-integer",
+   "MAXIMUM-TRANSMIT-BUFFER-LENGTH": "integer"
+  },
+  "ETHERNET-FRAME": {
+   "FRAME-LENGTH": "integer"
+  },
+  "ETHERNET-PRIORITY-REGENERATION": {
+   "INGRESS-PRIORITY": "positive-integer",
+   "REGENERATED-PRIORITY": "positive-integer"
+  },
+  "EVENT-CONTROLLED-TIMING": {
+   "NUMBER-OF-REPETITIONS": "integer"
+  },
+  "EVENT-HANDLER": {
+   "MULTICAST-THRESHOLD": "positive-integer"
+  },
+  "EXECUTABLE-ENTITY-ACTIVATION-REASON": {
+   "BIT-POSITION": "positive-integer"
+  },
+  "FILTER": {
+   "MASK": "integer",
+   "MAX": "integer",
+   "MIN": "integer",
+   "OFFSET": "positive-integer",
+   "PERIOD": "positive-integer",
+   "X": "integer"
+  },
+  "FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING": {
+   "SLOT-ID": "positive-integer"
+  },
+  "FLEXRAY-AR-TP-CHANNEL": {
+   "MAX-AR": "integer",
+   "MAX-AS": "integer",
+   "MAX-BS": "integer",
+   "MAX-BUFFER-REQUEST": "integer",
+   "MAX-FC-WAIT": "positive-integer",
+   "MAX-FR-IF": "integer",
+   "MAX-RETRIES": "integer",
+   "MINIMUM-MULTICAST-SEPERATION-TIME": "double",
+   "MINIMUM-SEPARATION-TIME": "double",
+   "TIME-BR": "double",
+   "TIME-BUFFER": "double",
+   "TIME-CS": "double",
+   "TIME-FR-IF": "double",
+   "TIMEOUT-AR": "double",
+   "TIMEOUT-AS": "double",
+   "TIMEOUT-BS": "double",
+   "TIMEOUT-CR": "double"
+  },
+  "FLEXRAY-AR-TP-CONNECTION": {
+   "CONNECTION-PRIO-PDUS": "integer"
+  },
+  "FLEXRAY-CLUSTER-CONDITIONAL": {
+   "ACTION-POINT-OFFSET": "integer",
+   "BAUDRATE": "positive-integer",
+   "BIT": "double",
+   "CAS-RX-LOW-MAX": "integer",
+   "COLD-START-ATTEMPTS": "integer",
+   "CYCLE": "double",
+   "CYCLE-COUNT-MAX": "integer",
+   "DYNAMIC-SLOT-IDLE-PHASE": "integer",
+   "IGNORE-AFTER-TX": "integer",
+   "LISTEN-NOISE": "integer",
+   "MACRO-PER-CYCLE": "integer",
+   "MACROTICK-DURATION": "double",
+   "MAX-WITHOUT-CLOCK-CORRECTION-FATAL": "integer",
+   "MAX-WITHOUT-CLOCK-CORRECTION-PASSIVE": "integer",
+   "MINISLOT-ACTION-POINT-OFFSET": "integer",
+   "MINISLOT-DURATION": "integer",
+   "NETWORK-IDLE-TIME": "integer",
+   "NETWORK-MANAGEMENT-VECTOR-LENGTH": "integer",
+   "NUMBER-OF-MINISLOTS": "integer",
+   "NUMBER-OF-STATIC-SLOTS": "integer",
+   "OFFSET-CORRECTION-START": "integer",
+   "PAYLOAD-LENGTH-STATIC": "integer",
+   "SAFETY-MARGIN": "integer",
+   "SAMPLE-CLOCK-PERIOD": "double",
+   "SPEED": "integer",
+   "STATIC-SLOT-DURATION": "integer",
+   "SYMBOL-WINDOW": "integer",
+   "SYMBOL-WINDOW-ACTION-POINT-OFFSET": "integer",
+   "SYNC-FRAME-ID-COUNT-MAX": "integer",
+   "TRANCEIVER-STANDBY-DELAY": "double",
+   "TRANSMISSION-START-SEQUENCE-DURATION": "integer",
+   "WAKEUP-RX-IDLE": "integer",
+   "WAKEUP-RX-LOW": "integer",
+   "WAKEUP-RX-WINDOW": "integer",
+   "WAKEUP-TX-ACTIVE": "integer",
+   "WAKEUP-TX-IDLE": "integer"
+  },
+  "FLEXRAY-COMMUNICATION-CONNECTOR": {
+   "NM-READY-SLEEP-TIME": "double",
+   "PNC-FILTER-DATA-MASK": "positive-integer"
+  },
+  "FLEXRAY-COMMUNICATION-CONTROLLER-CONDITIONAL": {
+   "ACCEPTED-STARTUP-RANGE": "integer",
+   "ALLOW-PASSIVE-TO-ACTIVE": "integer",
+   "CLUSTER-DRIFT-DAMPING": "integer",
+   "DECODING-CORRECTION": "integer",
+   "DELAY-COMPENSATION-A": "integer",
+   "DELAY-COMPENSATION-B": "integer",
+   "EXTERN-OFFSET-CORRECTION": "integer",
+   "EXTERN-RATE-CORRECTION": "integer",
+   "KEY-SLOT-ID": "positive-integer",
+   "LATEST-TX": "integer",
+   "LISTEN-TIMEOUT": "integer",
+   "MACRO-INITIAL-OFFSET-A": "integer",
+   "MACRO-INITIAL-OFFSET-B": "integer",
+   "MAXIMUM-DYNAMIC-PAYLOAD-LENGTH": "integer",
+   "MICRO-INITIAL-OFFSET-A": "integer",
+   "MICRO-INITIAL-OFFSET-B": "integer",
+   "MICRO-PER-CYCLE": "integer",
+   "MICROTICK-DURATION": "double",
+   "OFFSET-CORRECTION-OUT": "integer",
+   "RATE-CORRECTION-OUT": "integer",
+   "SAMPLES-PER-MICROTICK": "integer",
+   "SECOND-KEY-SLOT-ID": "positive-integer",
+   "WAKE-UP-PATTERN": "integer"
+  },
+  "FLEXRAY-FIFO-CONFIGURATION": {
+   "BASE-CYCLE": "integer",
+   "CYCLE-REPETITION": "integer",
+   "FIFO-DEPTH": "integer",
+   "MSG-ID-MASK": "integer",
+   "MSG-ID-MATCH": "integer"
+  },
+  "FLEXRAY-FIFO-RANGE": {
+   "RANGE-MAX": "integer",
+   "RANGE-MIN": "integer"
+  },
+  "FLEXRAY-FRAME": {
+   "FRAME-LENGTH": "integer"
+  },
+  "FLEXRAY-FRAME-TRIGGERING": {
+   "MESSAGE-ID": "positive-integer"
+  },
+  "FLEXRAY-NM-CLUSTER": {
+   "NM-CAR-WAKE-UP-BIT-POSITION": "positive-integer",
+   "NM-CAR-WAKE-UP-FILTER-NODE-ID": "positive-integer",
+   "NM-CHANNEL-ID": "positive-integer",
+   "NM-DATA-CYCLE": "integer",
+   "NM-DETECTION-LOCK": "double",
+   "NM-MAIN-FUNCTION-PERIOD": "double",
+   "NM-MESSAGE-TIMEOUT-TIME": "double",
+   "NM-READY-SLEEP-COUNT": "integer",
+   "NM-REMOTE-SLEEP-INDICATION-TIME": "double",
+   "NM-REPEAT-MESSAGE-TIME": "double",
+   "NM-REPETITION-CYCLE": "integer",
+   "NM-VOTING-CYCLE": "integer"
+  },
+  "FLEXRAY-NM-NODE": {
+   "NM-COORD-CLUSTER": "positive-integer",
+   "NM-INSTANCE-ID": "positive-integer",
+   "NM-NODE-ID": "integer"
+  },
+  "FLEXRAY-TP-CONNECTION-CONTROL": {
+   "MAX-AR": "integer",
+   "MAX-AS": "integer",
+   "MAX-BUFFER-SIZE": "integer",
+   "MAX-FC-WAIT": "integer",
+   "MAX-FR-IF": "integer",
+   "MAX-NUMBER-OF-NPDU-PER-CYCLE": "integer",
+   "MAX-RETRIES": "integer",
+   "SEPARATION-CYCLE-EXPONENT": "integer",
+   "TIME-BR": "double",
+   "TIME-BUFFER": "double",
+   "TIME-CS": "double",
+   "TIME-FR-IF": "double",
+   "TIMEOUT-AR": "double",
+   "TIMEOUT-AS": "double",
+   "TIMEOUT-BR": "double",
+   "TIMEOUT-BS": "double",
+   "TIMEOUT-CR": "double",
+   "TIMEOUT-CS": "double"
+  },
+  "FLEXRAY-TP-ECU": {
+   "CYCLE-TIME-MAIN-FUNCTION": "double"
+  },
+  "FM-ATTRIBUTE-DEF": {
+   "DEFAULT-VALUE": "numerical",
+   "MAX": "numerical",
+   "MIN": "numerical"
+  },
+  "FM-ATTRIBUTE-VALUE": {
+   "VALUE": "numerical"
+  },
+  "FM-FEATURE-DECOMPOSITION": {
+   "MAX": "positive-integer",
+   "MIN": "positive-integer"
+  },
+  "FORMULA": {
+   "NRC-VALUE": "positive-integer"
+  },
+  "FRAME-PID": {
+   "INDEX": "integer",
+   "PID": "positive-integer"
+  },
+  "FREE-FORMAT": {
+   "DELAY": "double",
+   "POSITION-IN-TABLE": "integer"
+  },
+  "FUP-DATA-ID-LISTS": {
+   "FUP-DATA-ID-LIST": "positive-integer"
+  },
+  "GENERAL-PURPOSE-I-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer"
+  },
+  "GENERAL-PURPOSE-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer"
+  },
+  "GENERIC-ETHERNET-FRAME": {
+   "FRAME-LENGTH": "integer"
+  },
+  "GLOBAL-TIME-CAN-MASTER": {
+   "FOLLOW-UP-OFFSET": "double",
+   "IMMEDIATE-RESUME-TIME": "double",
+   "SYNC-CONFIRMATION-TIMEOUT": "double",
+   "SYNC-PERIOD": "double"
+  },
+  "GLOBAL-TIME-CAN-SLAVE": {
+   "FOLLOW-UP-TIMEOUT-VALUE": "double",
+   "SEQUENCE-COUNTER-JUMP-WIDTH": "positive-integer",
+   "TIME-LEAP-FUTURE-THRESHOLD": "double",
+   "TIME-LEAP-HEALING-COUNTER": "positive-integer",
+   "TIME-LEAP-PAST-THRESHOLD": "double"
+  },
+  "GLOBAL-TIME-DOMAIN": {
+   "DEBOUNCE-TIME": "double",
+   "DOMAIN-ID": "positive-integer",
+   "FOLLOW-UP-TIMEOUT-VALUE": "double",
+   "SYNC-LOSS-THRESHOLD": "double",
+   "SYNC-LOSS-TIMEOUT": "double"
+  },
+  "GLOBAL-TIME-ETH-MASTER": {
+   "IMMEDIATE-RESUME-TIME": "double",
+   "SYNC-PERIOD": "double"
+  },
+  "GLOBAL-TIME-ETH-SLAVE": {
+   "FOLLOW-UP-TIMEOUT-VALUE": "double",
+   "TIME-HARDWARE-CORRECTION-THRESHOLD": "double",
+   "TIME-LEAP-FUTURE-THRESHOLD": "double",
+   "TIME-LEAP-HEALING-COUNTER": "positive-integer",
+   "TIME-LEAP-PAST-THRESHOLD": "double"
+  },
+  "GLOBAL-TIME-FR-MASTER": {
+   "IMMEDIATE-RESUME-TIME": "double",
+   "SYNC-PERIOD": "double"
+  },
+  "GLOBAL-TIME-FR-SLAVE": {
+   "FOLLOW-UP-TIMEOUT-VALUE": "double",
+   "SEQUENCE-COUNTER-JUMP-WIDTH": "positive-integer",
+   "TIME-LEAP-FUTURE-THRESHOLD": "double",
+   "TIME-LEAP-HEALING-COUNTER": "positive-integer",
+   "TIME-LEAP-PAST-THRESHOLD": "double"
+  },
+  "GLOBAL-TIME-PROPS": {
+   "PROPAGATION-DELAY": "double"
+  },
+  "HW-ATTRIBUTE-VALUE": {
+   "V": "formula"
+  },
+  "HW-PIN": {
+   "PIN-NUMBER": "integer"
+  },
+  "I-PDU-MAPPING": {
+   "PDUR-TP-CHUNK-SIZE": "positive-integer"
+  },
+  "I-PDU-PORT": {
+   "KEY-ID": "positive-integer",
+   "TIMESTAMP-RX-ACCEPTANCE-WINDOW": "double"
+  },
+  "I-PDU-TIMING": {
+   "MINIMUM-DELAY": "double"
+  },
+  "I-SIGNAL": {
+   "LENGTH": "integer"
+  },
+  "I-SIGNAL-I-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer",
+   "UNUSED-BIT-PATTERN": "integer"
+  },
+  "I-SIGNAL-PORT": {
+   "FIRST-TIMEOUT": "double",
+   "TIMEOUT": "double"
+  },
+  "I-SIGNAL-TO-I-PDU-MAPPING": {
+   "START-POSITION": "integer",
+   "UPDATE-INDICATION-BIT-POSITION": "integer"
+  },
+  "IEEE-1722-TP": {
+   "RELATIVE-REPRESENTATION-TIME": "double",
+   "STREAM-IDENTIFIER": "positive-integer",
+   "SUB-TYPE": "positive-integer",
+   "VERSION": "positive-integer"
+  },
+  "IEEE-1722-TP-ETHERNET-FRAME": {
+   "FRAME-LENGTH": "integer",
+   "RELATIVE-REPRESENTATION-TIME": "double",
+   "STREAM-IDENTIFIER": "positive-integer",
+   "SUB-TYPE": "positive-integer",
+   "VERSION": "positive-integer"
+  },
+  "IMPLEMENTATION-DATA-TYPE-ELEMENT": {
+   "ARRAY-SIZE": "formula"
+  },
+  "INDEXED-ARRAY-ELEMENT": {
+   "INDEX": "integer"
+  },
+  "INITIAL-FIND-BEHAVIOR": {
+   "INITIAL-DELAY-MAX-VALUE": "double",
+   "INITIAL-DELAY-MIN-VALUE": "double",
+   "INITIAL-REPETITIONS-BASE-DELAY": "double",
+   "INITIAL-REPETITIONS-MAX": "positive-integer"
+  },
+  "INITIAL-OFFER-BEHAVIOR": {
+   "INITIAL-DELAY-MAX-VALUE": "double",
+   "INITIAL-DELAY-MIN-VALUE": "double",
+   "INITIAL-REPETITIONS-BASE-DELAY": "double",
+   "INITIAL-REPETITIONS-MAX": "positive-integer"
+  },
+  "INSTANTIATION-TIMING-EVENT-PROPS": {
+   "PERIOD": "double"
+  },
+  "INTERNAL-CONSTRS": {
+   "LOWER-LIMIT": "formula",
+   "MAX-DIFF": "numerical",
+   "MAX-GRADIENT": "numerical",
+   "UPPER-LIMIT": "formula"
+  },
+  "IO-HW-ABSTRACTION-SERVER-ANNOTATION": {
+   "BSW-RESOLUTION": "double"
+  },
+  "IPV-4-CONFIGURATION": {
+   "ASSIGNMENT-PRIORITY": "positive-integer",
+   "TTL": "positive-integer"
+  },
+  "IPV-4-DHCP-SERVER-CONFIGURATION": {
+   "DEFAULT-LEASE-TIME": "double"
+  },
+  "IPV-6-CONFIGURATION": {
+   "ASSIGNMENT-PRIORITY": "positive-integer",
+   "HOP-COUNT": "positive-integer",
+   "IP-ADDRESS-PREFIX-LENGTH": "positive-integer"
+  },
+  "IPV-6-DHCP-SERVER-CONFIGURATION": {
+   "DEFAULT-LEASE-TIME": "double"
+  },
+  "J-1939-CLUSTER-CONDITIONAL": {
+   "BAUDRATE": "positive-integer",
+   "CAN-FD-BAUDRATE": "positive-integer",
+   "NETWORK-ID": "positive-integer",
+   "SPEED": "integer"
+  },
+  "J-1939-CONTROLLER-APPLICATION": {
+   "FUNCTION-ID": "positive-integer"
+  },
+  "J-1939-DCM-I-PDU": {
+   "DIAGNOSTIC-MESSAGE-TYPE": "positive-integer",
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer"
+  },
+  "J-1939-NM-CLUSTER": {
+   "NM-CHANNEL-ID": "positive-integer"
+  },
+  "J-1939-NM-NODE": {
+   "NM-COORD-CLUSTER": "positive-integer",
+   "NM-NODE-ID": "integer"
+  },
+  "J-1939-TP-CONNECTION": {
+   "BUFFER-RATIO": "positive-integer",
+   "MAX-BS": "positive-integer",
+   "MAX-EXP-BS": "positive-integer"
+  },
+  "J-1939-TP-PG": {
+   "PGN": "integer"
+  },
+  "JITTER": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "LIN-CLUSTER-CONDITIONAL": {
+   "BAUDRATE": "positive-integer",
+   "SPEED": "integer"
+  },
+  "LIN-COMMUNICATION-CONNECTOR": {
+   "INITIAL-NAD": "integer"
+  },
+  "LIN-CONFIGURABLE-FRAME": {
+   "MESSAGE-ID": "positive-integer"
+  },
+  "LIN-ERROR-RESPONSE": {
+   "RESPONSE-ERROR-POSITION": "integer"
+  },
+  "LIN-EVENT-TRIGGERED-FRAME": {
+   "FRAME-LENGTH": "integer"
+  },
+  "LIN-FRAME-TRIGGERING": {
+   "IDENTIFIER": "integer"
+  },
+  "LIN-MASTER-CONDITIONAL": {
+   "TIME-BASE": "double",
+   "TIME-BASE-JITTER": "double"
+  },
+  "LIN-NM-CLUSTER": {
+   "NM-CHANNEL-ID": "positive-integer"
+  },
+  "LIN-ORDERED-CONFIGURABLE-FRAME": {
+   "INDEX": "integer"
+  },
+  "LIN-SLAVE-CONDITIONAL": {
+   "CONFIGURED-NAD": "integer",
+   "FUNCTION-ID": "positive-integer",
+   "SUPPLIER-ID": "positive-integer",
+   "VARIANT-ID": "positive-integer"
+  },
+  "LIN-SLAVE-CONFIG": {
+   "CONFIGURED-NAD": "integer",
+   "FUNCTION-ID": "positive-integer",
+   "INITIAL-NAD": "integer",
+   "SUPPLIER-ID": "positive-integer",
+   "VARIANT-ID": "positive-integer"
+  },
+  "LIN-SPORADIC-FRAME": {
+   "FRAME-LENGTH": "integer"
+  },
+  "LIN-TP-CONNECTION": {
+   "TIMEOUT-AS": "double",
+   "TIMEOUT-CR": "double",
+   "TIMEOUT-CS": "double"
+  },
+  "LIN-TP-NODE": {
+   "MAX-NUMBER-OF-RESP-PENDING-FRAMES": "integer",
+   "P-2-MAX": "double",
+   "P-2-TIMING": "double"
+  },
+  "LIN-UNCONDITIONAL-FRAME": {
+   "FRAME-LENGTH": "integer"
+  },
+  "LOGIC-ADDRESS": {
+   "ADDRESS": "integer"
+  },
+  "LOWER-BOUND": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "MAXIMUM": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "MAXIMUM-EXECUTION-TIME": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "MAXIMUM-INTER-ARRIVAL-TIME": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "MC-DATA-INSTANCE": {
+   "ARRAY-SIZE": "positive-integer"
+  },
+  "MEASURED-HEAP-USAGE": {
+   "AVERAGE-MEMORY-CONSUMPTION": "positive-integer",
+   "MAXIMUM-MEMORY-CONSUMPTION": "positive-integer",
+   "MINIMUM-MEMORY-CONSUMPTION": "positive-integer"
+  },
+  "MEASURED-STACK-USAGE": {
+   "AVERAGE-MEMORY-CONSUMPTION": "positive-integer",
+   "MAXIMUM-MEMORY-CONSUMPTION": "positive-integer",
+   "MINIMUM-MEMORY-CONSUMPTION": "positive-integer"
+  },
+  "MEMORY-SECTION": {
+   "ALIGNMENT": "positive-integer",
+   "SIZE": "positive-integer"
+  },
+  "MINIMUM": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "MINIMUM-EXECUTION-TIME": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "MINIMUM-INTER-ARRIVAL-TIME": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "MODE-DECLARATION": {
+   "VALUE": "positive-integer"
+  },
+  "MODE-DECLARATION-GROUP": {
+   "ON-TRANSITION-VALUE": "positive-integer"
+  },
+  "MODE-SWITCH-SENDER-COM-SPEC": {
+   "QUEUE-LENGTH": "positive-integer"
+  },
+  "MODE-SWITCHED-ACK": {
+   "TIMEOUT": "double"
+  },
+  "MULTIPLEXED-I-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer",
+   "SELECTOR-FIELD-LENGTH": "integer",
+   "SELECTOR-FIELD-START-POSITION": "integer",
+   "UNUSED-BIT-PATTERN": "integer"
+  },
+  "MULTIPLICITY-RESTRICTION": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "N-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer"
+  },
+  "NETWORK-ENDPOINT": {
+   "PRIORITY": "positive-integer"
+  },
+  "NM-COORDINATOR": {
+   "INDEX": "integer",
+   "NM-GLOBAL-COORDINATOR-TIME": "double",
+   "NM-SHUTDOWN-DELAY-TIMER": "double"
+  },
+  "NM-ECU": {
+   "NM-CYCLETIME-MAIN-FUNCTION": "double"
+  },
+  "NM-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer",
+   "UNUSED-BIT-PATTERN": "integer"
+  },
+  "NM-RANGE-CONFIG": {
+   "LOWER-CAN-ID": "positive-integer",
+   "UPPER-CAN-ID": "positive-integer"
+  },
+  "NODE-NAME": {
+   "ECU-INSTANCE": "integer",
+   "FUNCTION": "integer",
+   "FUNCTION-INSTANCE": "integer",
+   "IDENTITIY-NUMBER": "integer",
+   "INDUSTRY-GROUP": "integer",
+   "MANUFACTURER-CODE": "integer",
+   "VEHICLE-SYSTEM": "integer",
+   "VEHICLE-SYSTEM-INSTANCE": "integer"
+  },
+  "NOMINAL": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "NOMINAL-EXECUTION-TIME": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "NONQUEUED-RECEIVER-COM-SPEC": {
+   "ALIVE-TIMEOUT": "double",
+   "MAX-DELTA-COUNTER-INIT": "formula",
+   "MAX-NO-NEW-OR-REPEATED-DATA": "positive-integer",
+   "SYNC-COUNTER-INIT": "positive-integer"
+  },
+  "NUMERICAL-VALUE-SPECIFICATION": {
+   "VALUE": "formula"
+  },
+  "NV-BLOCK-NEEDS": {
+   "CYCLIC-WRITING-PERIOD": "double",
+   "N-DATA-SETS": "positive-integer",
+   "N-ROM-BLOCKS": "positive-integer",
+   "WRITING-FREQUENCY": "positive-integer"
+  },
+  "OBD-CONTROL-SERVICE-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer",
+   "TEST-ID": "positive-integer"
+  },
+  "OBD-INFO-SERVICE-NEEDS": {
+   "DATA-LENGTH": "positive-integer",
+   "INFO-TYPE": "positive-integer",
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "OBD-MONITOR-SERVICE-NEEDS": {
+   "ON-BOARD-MONITOR-ID": "positive-integer",
+   "SECURITY-ACCESS-LEVEL": "positive-integer",
+   "TEST-ID": "positive-integer",
+   "UNIT-AND-SCALING-ID": "positive-integer"
+  },
+  "OBD-PID-SERVICE-NEEDS": {
+   "DATA-LENGTH": "positive-integer",
+   "PARAMETER-ID": "positive-integer",
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "OBD-RATIO-SERVICE-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "OFNS-DATA-ID-LISTS": {
+   "OFNS-DATA-ID-LIST": "positive-integer"
+  },
+  "OFS-DATA-ID-LISTS": {
+   "OFS-DATA-ID-LIST": "positive-integer"
+  },
+  "ORDERED-MASTER": {
+   "INDEX": "positive-integer"
+  },
+  "PATTERN-JITTER": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "PATTERN-LENGTH": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "PATTERN-PERIOD": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "PDU-TO-FRAME-MAPPING": {
+   "START-POSITION": "integer",
+   "UPDATE-INDICATION-BIT-POSITION": "integer"
+  },
+  "PER-INSTANCE-MEMORY-SIZE": {
+   "ALIGNMENT": "positive-integer",
+   "SIZE": "formula"
+  },
+  "PERIOD": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "PHYS-CONSTRS": {
+   "LOWER-LIMIT": "formula",
+   "MAX-DIFF": "numerical",
+   "MAX-GRADIENT": "numerical",
+   "UPPER-LIMIT": "formula"
+  },
+  "PHYSICAL-DIMENSION": {
+   "CURRENT-EXP": "numerical",
+   "LENGTH-EXP": "numerical",
+   "LUMINOUS-INTENSITY-EXP": "numerical",
+   "MASS-EXP": "numerical",
+   "MOLAR-AMOUNT-EXP": "numerical",
+   "TEMPERATURE-EXP": "numerical",
+   "TIME-EXP": "numerical"
+  },
+  "PNC-MAPPING": {
+   "PNC-IDENTIFIER": "positive-integer"
+  },
+  "POSSIBLE-ERROR-REACTION": {
+   "REACTION-CODE": "positive-integer"
+  },
+  "POST-BUILD-VARIANT-CONDITION": {
+   "VALUE": "formula"
+  },
+  "POST-BUILD-VARIANT-CRITERION-VALUE": {
+   "VALUE": "formula"
+  },
+  "PRIMITIVE-ATTRIBUTE-CONDITION": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "MAX": "numerical",
+   "MAX-LENGTH": "positive-integer",
+   "MIN": "numerical",
+   "MIN-LENGTH": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "PRIORITYS": {
+   "PRIORITY": "positive-integer"
+  },
+  "PRM-CHAR": {
+   "ABS": "numerical",
+   "MAX": "numerical",
+   "MIN": "numerical",
+   "TOL": "numerical",
+   "TYP": "numerical"
+  },
+  "PROVIDED-SERVICE-INSTANCE": {
+   "INSTANCE-IDENTIFIER": "positive-integer",
+   "PRIORITY": "positive-integer",
+   "SERVICE-IDENTIFIER": "positive-integer"
+  },
+  "QUEUED-RECEIVER-COM-SPEC": {
+   "MAX-DELTA-COUNTER-INIT": "formula",
+   "MAX-NO-NEW-OR-REPEATED-DATA": "positive-integer",
+   "QUEUE-LENGTH": "positive-integer",
+   "SYNC-COUNTER-INIT": "positive-integer"
+  },
+  "REFERENCE-CONDITION": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "RELATIVE-TOLERANCE": {
+   "RELATIVE": "integer"
+  },
+  "REPETITION-PERIOD": {
+   "VALUE": "double"
+  },
+  "REQUEST-RESPONSE-DELAY": {
+   "MAX-VALUE": "double",
+   "MIN-VALUE": "double"
+  },
+  "ROUGH-ESTIMATE-HEAP-USAGE": {
+   "MEMORY-CONSUMPTION": "positive-integer"
+  },
+  "ROUGH-ESTIMATE-STACK-USAGE": {
+   "MEMORY-CONSUMPTION": "positive-integer"
+  },
+  "RPT-EXECUTABLE-ENTITY-EVENT": {
+   "RPT-EVENT-ID": "positive-integer"
+  },
+  "RPT-EXECUTABLE-ENTITY-PROPERTIES": {
+   "MAX-RPT-EVENT-ID": "positive-integer",
+   "MIN-RPT-EVENT-ID": "positive-integer"
+  },
+  "RPT-PROFILE": {
+   "MAX-SERVICE-POINT-ID": "positive-integer",
+   "MIN-SERVICE-POINT-ID": "positive-integer"
+  },
+  "RPT-SERVICE-POINT": {
+   "SERVICE-ID": "positive-integer"
+  },
+  "RTP-TP": {
+   "SSRC": "positive-integer"
+  },
+  "RULE-ARGUMENTS": {
+   "V": "numerical",
+   "VF": "formula"
+  },
+  "RULE-BASED-VALUES": {
+   "MAX-SIZE-TO-FILL": "integer"
+  },
+  "RUNNABLE-ENTITY": {
+   "MINIMUM-START-INTERVAL": "double"
+  },
+  "RUNTIME-ERROR": {
+   "ID": "positive-integer"
+  },
+  "RX-IDENTIFIER-RANGE": {
+   "LOWER-CAN-ID": "positive-integer",
+   "UPPER-CAN-ID": "positive-integer"
+  },
+  "SAVE-CONFIGURATION-ENTRY": {
+   "DELAY": "double",
+   "POSITION-IN-TABLE": "integer"
+  },
+  "SCALE-CONSTR": {
+   "LOWER-LIMIT": "formula",
+   "UPPER-LIMIT": "formula"
+  },
+  "SD-CLIENT-CONFIG": {
+   "CLIENT-SERVICE-MAJOR-VERSION": "positive-integer",
+   "CLIENT-SERVICE-MINOR-VERSION": "positive-integer",
+   "TTL": "positive-integer"
+  },
+  "SD-SERVER-CONFIG": {
+   "OFFER-CYCLIC-DELAY": "double",
+   "SERVER-SERVICE-MAJOR-VERSION": "positive-integer",
+   "SERVER-SERVICE-MINOR-VERSION": "positive-integer",
+   "TTL": "positive-integer"
+  },
+  "SDF": {
+   "VALUE": "formula"
+  },
+  "SDG-AGGREGATION-WITH-VARIATION": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "SDG-FOREIGN-REFERENCE": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "SDG-FOREIGN-REFERENCE-WITH-VARIATION": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "SDG-PRIMITIVE-ATTRIBUTE": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "MAX": "numerical",
+   "MAX-LENGTH": "positive-integer",
+   "MIN": "numerical",
+   "MIN-LENGTH": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "SDG-PRIMITIVE-ATTRIBUTE-WITH-VARIATION": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "MAX": "numerical",
+   "MAX-LENGTH": "positive-integer",
+   "MIN": "numerical",
+   "MIN-LENGTH": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "SDG-REFERENCE": {
+   "LOWER-MULTIPLICITY": "positive-integer",
+   "UPPER-MULTIPLICITY": "positive-integer"
+  },
+  "SECURE-COMMUNICATION-AUTHENTICATION-PROPS": {
+   "AUTH-INFO-TX-LENGTH": "positive-integer"
+  },
+  "SECURE-COMMUNICATION-FRESHNESS-PROPS": {
+   "FRESHNESS-COUNTER-SYNC-ATTEMPTS": "positive-integer",
+   "FRESHNESS-TIMESTAMP-TIME-PERIOD-FACTOR": "positive-integer",
+   "FRESHNESS-VALUE-LENGTH": "positive-integer",
+   "FRESHNESS-VALUE-TX-LENGTH": "positive-integer"
+  },
+  "SECURE-COMMUNICATION-PROPS": {
+   "AUTH-DATA-FRESHNESS-LENGTH": "positive-integer",
+   "AUTH-DATA-FRESHNESS-START-POSITION": "positive-integer",
+   "AUTH-INFO-TX-LENGTH": "positive-integer",
+   "AUTHENTICATION-BUILD-ATTEMPTS": "positive-integer",
+   "AUTHENTICATION-RETRIES": "positive-integer",
+   "DATA-ID": "positive-integer",
+   "FRESHNESS-COUNTER-SYNC-ATTEMPTS": "positive-integer",
+   "FRESHNESS-TIMESTAMP-TIME-PERIOD-FACTOR": "positive-integer",
+   "FRESHNESS-VALUE-ID": "positive-integer",
+   "FRESHNESS-VALUE-LENGTH": "positive-integer",
+   "FRESHNESS-VALUE-TX-LENGTH": "positive-integer",
+   "MESSAGE-LINK-LENGTH": "positive-integer",
+   "MESSAGE-LINK-POSITION": "positive-integer",
+   "SECONDARY-FRESHNESS-VALUE-ID": "positive-integer"
+  },
+  "SECURED-I-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer"
+  },
+  "SEGMENT-POSITION": {
+   "SEGMENT-LENGTH": "integer",
+   "SEGMENT-POSITION": "integer"
+  },
+  "SERVER-COM-SPEC": {
+   "QUEUE-LENGTH": "positive-integer"
+  },
+  "SIGNAL-AGE": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "SIGNAL-I-PDU-COUNTER": {
+   "PDU-COUNTER-SIZE": "integer",
+   "PDU-COUNTER-START-POSITION": "integer",
+   "PDU-COUNTER-THRESHOLD": "integer"
+  },
+  "SIGNAL-I-PDU-REPLICATION": {
+   "PDU-REPLICATION-VOTING": "integer"
+  },
+  "SOCKET-ADDRESS": {
+   "PORT-ADDRESS": "integer"
+  },
+  "SOCKET-CONNECTION": {
+   "PDU-COLLECTION-MAX-BUFFER-SIZE": "positive-integer",
+   "PDU-COLLECTION-TIMEOUT": "double"
+  },
+  "SOCKET-CONNECTION-BUNDLE": {
+   "DIFFERENTIATED-SERVICE-FIELD": "positive-integer",
+   "FLOW-LABEL": "positive-integer"
+  },
+  "SOCKET-CONNECTION-IPDU-IDENTIFIER": {
+   "HEADER-ID": "positive-integer",
+   "PDU-COLLECTION-PDU-TIMEOUT": "double"
+  },
+  "SOMEIP-TP-CONNECTION": {
+   "SEPARATION-TIME": "double"
+  },
+  "SOMEIP-TRANSFORMATION-DESCRIPTION": {
+   "ALIGNMENT": "positive-integer",
+   "INTERFACE-VERSION": "positive-integer"
+  },
+  "SOMEIP-TRANSFORMATION-I-SIGNAL-PROPS-CONDITIONAL": {
+   "INTERFACE-VERSION": "positive-integer",
+   "SIZE-OF-ARRAY-LENGTH-FIELDS": "positive-integer",
+   "SIZE-OF-STRUCT-LENGTH-FIELDS": "positive-integer",
+   "SIZE-OF-UNION-LENGTH-FIELDS": "positive-integer"
+  },
+  "SOMEIP-TRANSFORMATION-PROPS": {
+   "ALIGNMENT": "positive-integer",
+   "SIZE-OF-ARRAY-LENGTH-FIELD": "positive-integer",
+   "SIZE-OF-STRUCT-LENGTH-FIELD": "positive-integer",
+   "SIZE-OF-UNION-LENGTH-FIELD": "positive-integer"
+  },
+  "SUPERVISED-ENTITY-NEEDS": {
+   "EXPECTED-ALIVE-CYCLE": "double",
+   "MAX-ALIVE-CYCLE": "double",
+   "MIN-ALIVE-CYCLE": "double",
+   "TOLERATED-FAILED-CYCLES": "positive-integer"
+  },
+  "SUPPORT-INFO": {
+   "SUPPORT-INFO-BIT": "positive-integer"
+  },
+  "SUPPORT-INFO-BYTE": {
+   "POSITION": "positive-integer",
+   "SIZE": "positive-integer"
+  },
+  "SW-ARRAYSIZE": {
+   "V": "numerical",
+   "VF": "formula"
+  },
+  "SW-AXIS-GENERIC": {
+   "SW-NUMBER-OF-AXIS-POINTS": "formula"
+  },
+  "SW-AXIS-GROUPED": {
+   "MAX-GRADIENT": "double"
+  },
+  "SW-AXIS-INDIVIDUAL": {
+   "MAX-GRADIENT": "double",
+   "SW-MAX-AXIS-POINTS": "formula",
+   "SW-MIN-AXIS-POINTS": "formula"
+  },
+  "SW-BASE-TYPE": {
+   "BASE-TYPE-SIZE": "positive-integer",
+   "MAX-BASE-TYPE-SIZE": "positive-integer",
+   "MEM-ALIGNMENT": "positive-integer"
+  },
+  "SW-BIT-REPRESENTATION": {
+   "BIT-POSITION": "integer",
+   "NUMBER-OF-BITS": "integer"
+  },
+  "SW-DATA-DEF-PROPS-CONDITIONAL": {
+   "STEP-SIZE": "double",
+   "SW-ALIGNMENT": "positive-integer",
+   "SW-INTENDED-RESOLUTION": "numerical",
+   "SW-VALUE-BLOCK-SIZE": "formula"
+  },
+  "SW-GENERIC-AXIS-PARAM": {
+   "VF": "formula"
+  },
+  "SW-RECORD-LAYOUT-GROUP": {
+   "SW-RECORD-LAYOUT-GROUP-STEP": "integer"
+  },
+  "SW-RECORD-LAYOUT-V": {
+   "SW-RECORD-LAYOUT-V-FIX-VALUE": "integer"
+  },
+  "SW-REFRESH-TIMING": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "SW-SYSTEMCONST-VALUE": {
+   "VALUE": "formula"
+  },
+  "SW-TEXT-PROPS": {
+   "SW-FILL-CHARACTER": "integer",
+   "SW-MAX-TEXT-SIZE": "formula"
+  },
+  "SW-VALUES-PHYS": {
+   "V": "numerical",
+   "VF": "formula"
+  },
+  "SWC-IMPLEMENTATION": {
+   "VENDOR-ID": "positive-integer"
+  },
+  "SYNC-DATA-ID-LISTS": {
+   "SYNC-DATA-ID-LIST": "positive-integer"
+  },
+  "SYNCHRONOUS-SERVER-CALL-POINT": {
+   "TIMEOUT": "double"
+  },
+  "SYSTEM": {
+   "PNC-VECTOR-LENGTH": "positive-integer",
+   "PNC-VECTOR-OFFSET": "positive-integer"
+  },
+  "TCP-TP": {
+   "KEEP-ALIVE-INTERVAL": "double",
+   "KEEP-ALIVE-PROBES-MAX": "positive-integer",
+   "KEEP-ALIVE-TIME": "double",
+   "RECEIVE-WINDOW-MIN": "positive-integer"
+  },
+  "TCP-TP-CONFIG": {
+   "KEEP-ALIVE-INTERVAL": "double",
+   "KEEP-ALIVE-PROBES-MAX": "positive-integer",
+   "KEEP-ALIVE-TIME": "double",
+   "RECEIVE-WINDOW-MIN": "positive-integer"
+  },
+  "TCP-TP-PORT": {
+   "PORT-NUMBER": "positive-integer"
+  },
+  "TD-EVENT-FR-CLUSTER-CYCLE-START": {
+   "CYCLE-REPETITION": "integer"
+  },
+  "TD-EVENT-TT-CAN-CYCLE-START": {
+   "CYCLE-REPETITION": "integer"
+  },
+  "TD-HEADER-ID-RANGE": {
+   "MAX-HEADER-ID": "integer",
+   "MIN-HEADER-ID": "integer"
+  },
+  "TEST-IDENTIFIER": {
+   "ID": "positive-integer",
+   "UAS-ID": "positive-integer"
+  },
+  "TEXT-TABLE-MAPPING": {
+   "BITFIELD-TEXT-TABLE-MASK-FIRST": "formula",
+   "BITFIELD-TEXT-TABLE-MASK-SECOND": "formula"
+  },
+  "TEXT-TABLE-VALUE-PAIR": {
+   "FIRST-VALUE": "formula",
+   "SECOND-VALUE": "formula"
+  },
+  "TIME-OFFSET": {
+   "VALUE": "double"
+  },
+  "TIME-PERIOD": {
+   "VALUE": "double"
+  },
+  "TIME-SYNC-SERVER": {
+   "PRIORITY": "positive-integer",
+   "SYNC-INTERVAL": "double"
+  },
+  "TIME-VALUE": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "TIMING-EVENT": {
+   "PERIOD": "double"
+  },
+  "TOLERANCE": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "TP-ADDRESS": {
+   "TP-ADDRESS": "integer"
+  },
+  "TRANSIENT-FAULT": {
+   "ID": "positive-integer"
+  },
+  "TRANSMISSION-ACKNOWLEDGE": {
+   "TIMEOUT": "double"
+  },
+  "TRIGGER-PERIOD": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "TTCAN-ABSOLUTELY-SCHEDULED-TIMING": {
+   "TIME-MARK": "integer"
+  },
+  "TTCAN-CLUSTER-CONDITIONAL": {
+   "BASIC-CYCLE-LENGTH": "integer",
+   "BAUDRATE": "positive-integer",
+   "CAN-FD-BAUDRATE": "positive-integer",
+   "NTU": "double",
+   "SPEED": "integer"
+  },
+  "TTCAN-COMMUNICATION-CONTROLLER-CONDITIONAL": {
+   "APPL-WATCHDOG-LIMIT": "integer",
+   "EXPECTED-TX-TRIGGER": "integer",
+   "INITIAL-REF-OFFSET": "integer",
+   "TIME-MASTER-PRIORITY": "integer",
+   "TIME-TRIGGERED-CAN-LEVEL": "integer",
+   "TX-ENABLE-WINDOW-LENGTH": "integer"
+  },
+  "UDP-NM-CLUSTER": {
+   "NM-CBV-POSITION": "integer",
+   "NM-CHANNEL-ID": "positive-integer",
+   "NM-IMMEDIATE-NM-CYCLE-TIME": "double",
+   "NM-IMMEDIATE-NM-TRANSMISSIONS": "positive-integer",
+   "NM-MESSAGE-TIMEOUT-TIME": "double",
+   "NM-MSG-CYCLE-TIME": "double",
+   "NM-NETWORK-TIMEOUT": "double",
+   "NM-NID-POSITION": "integer",
+   "NM-REMOTE-SLEEP-INDICATION-TIME": "double",
+   "NM-REPEAT-MESSAGE-TIME": "double",
+   "NM-USER-DATA-LENGTH": "integer",
+   "NM-WAIT-BUS-SLEEP-TIME": "double"
+  },
+  "UDP-NM-NODE": {
+   "NM-COORD-CLUSTER": "positive-integer",
+   "NM-MSG-CYCLE-OFFSET": "double",
+   "NM-NODE-ID": "integer"
+  },
+  "UDP-TP-PORT": {
+   "PORT-NUMBER": "positive-integer"
+  },
+  "UNASSIGN-FRAME-ID": {
+   "DELAY": "double",
+   "MESSAGE-ID": "positive-integer",
+   "POSITION-IN-TABLE": "integer"
+  },
+  "UNIT": {
+   "FACTOR-SI-TO-UNIT": "double",
+   "OFFSET-SI-TO-UNIT": "double"
+  },
+  "UPPER-BOUND": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "USER-DEFINED-CLUSTER-CONDITIONAL": {
+   "BAUDRATE": "positive-integer",
+   "SPEED": "integer"
+  },
+  "USER-DEFINED-ETHERNET-FRAME": {
+   "FRAME-LENGTH": "integer"
+  },
+  "USER-DEFINED-GLOBAL-TIME-MASTER": {
+   "IMMEDIATE-RESUME-TIME": "double",
+   "SYNC-PERIOD": "double"
+  },
+  "USER-DEFINED-GLOBAL-TIME-SLAVE": {
+   "FOLLOW-UP-TIMEOUT-VALUE": "double",
+   "TIME-LEAP-FUTURE-THRESHOLD": "double",
+   "TIME-LEAP-HEALING-COUNTER": "positive-integer",
+   "TIME-LEAP-PAST-THRESHOLD": "double"
+  },
+  "USER-DEFINED-I-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer"
+  },
+  "USER-DEFINED-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer"
+  },
+  "VALUE-ACCESS": {
+   "FLOAT-VALUE-VARIATION-POINT": "formula",
+   "INTEGER-VALUE-VARIATION-POINT": "formula",
+   "LIMIT": "formula",
+   "NUMERICAL-VALUE-VARIATION-POINT": "formula",
+   "POSITIVE-INTEGER-VALUE-VARIATION-POINT": "formula",
+   "UNLIMITED-INTEGER-VALUE-VARIATION-POINT": "formula"
+  },
+  "VALUE-RESTRICTION": {
+   "MAX": "numerical",
+   "MAX-LENGTH": "positive-integer",
+   "MIN": "numerical",
+   "MIN-LENGTH": "positive-integer"
+  },
+  "VG": {
+   "V": "numerical",
+   "VF": "formula"
+  },
+  "VLAN": {
+   "VLAN-IDENTIFIER": "positive-integer"
+  },
+  "VLAN-MEMBERSHIP": {
+   "DEFAULT-PRIORITY": "positive-integer"
+  },
+  "VTF": {
+   "VF": "formula"
+  },
+  "WAIT-POINT": {
+   "TIMEOUT": "double"
+  },
+  "WARNING-INDICATOR-REQUESTED-BIT-NEEDS": {
+   "SECURITY-ACCESS-LEVEL": "positive-integer"
+  },
+  "WORST-CASE-EXECUTION-TIME": {
+   "CSE-CODE-FACTOR": "integer"
+  },
+  "WORST-CASE-HEAP-USAGE": {
+   "MEMORY-CONSUMPTION": "positive-integer"
+  },
+  "WORST-CASE-STACK-USAGE": {
+   "MEMORY-CONSUMPTION": "positive-integer"
+  },
+  "XCP-PDU": {
+   "LENGTH": "integer",
+   "META-DATA-LENGTH": "positive-integer"
+  }
+ },
+ "release_differences": {
+  "class_changes": [],
+  "only_in_4.2.2": 0,
+  "only_in_4.3.0": 1839
+ },
+ "schemas": [
+  {
+   "file": "AUTOSAR_4-2-2.xsd",
+   "pair_count": 11208,
+   "release": "4.2.2",
+   "sha256": "8d3de665d0188d49ad28eb053b543297eeab43169782315fac211c984f386970"
+  },
+  {
+   "file": "AUTOSAR_4-3-0.xsd",
+   "pair_count": 13047,
+   "release": "4.3.0",
+   "sha256": "b14be7842a5f6475d95dec0a05b0f8e4b1dcc492510f273f216d3c4252ee467d"
+  }
+ ],
+ "wrapper_contexts": {
+  "ABSTRACT-CLASS-TAILORING": [
+   "ANNOTATIONS",
+   "CLASS-CONTENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ACCESS-COUNT-SET": [
+   "ACCESS-COUNTS"
+  ],
+  "ACL-OBJECT-SET": [
+   "ACL-OBJECT-CLASSS",
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "DERIVED-FROM-BLUEPRINT-REFS",
+   "ENGINEERING-OBJECTS",
+   "OBJECT-DEFINITION-REFS",
+   "OBJECT-DEFINTION-REFS",
+   "OBJECT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ACL-OPERATION": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "IMPLIED-OPERATION-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ACL-PERMISSION": [
+   "ACL-CONTEXTS",
+   "ACL-OBJECT-REFS",
+   "ACL-OPERATION-REFS",
+   "ACL-ROLE-REFS",
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ACL-ROLE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ADMIN-DATA": [
+   "DOC-REVISIONS",
+   "SDGS"
+  ],
+  "AGE-CONSTRAINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "AGGREGATION-TAILORING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TYPE-TAILORINGS"
+  ],
+  "ALIAS-NAME-SET": [
+   "ALIAS-NAMES",
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ANALYZED-EXECUTION-TIME": [
+   "ANNOTATIONS",
+   "INCLUDED-LIBRARY-REFS",
+   "MEMORY-SECTION-LOCATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "APPLICATION-ARRAY-DATA-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "APPLICATION-ENDPOINT": [
+   "ANNOTATIONS",
+   "CONSUMED-SERVICE-INSTANCES",
+   "PROVIDED-SERVICE-INSTANCES",
+   "SHORT-NAME-FRAGMENTS",
+   "TP-CONFIGURATION"
+  ],
+  "APPLICATION-ERROR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "APPLICATION-PARTITION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "APPLICATION-PARTITION-TO-ECU-PARTITION-MAPPING": [
+   "ANNOTATIONS",
+   "APPLICATION-PARTITION-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "APPLICATION-PRIMITIVE-DATA-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "APPLICATION-RECORD-DATA-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "ELEMENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "APPLICATION-RECORD-ELEMENT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "APPLICATION-RULE-BASED-VALUE-SPECIFICATION": [
+   "SW-AXIS-CONTS"
+  ],
+  "APPLICATION-SW-COMPONENT-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CONSISTENCY-NEEDSS",
+   "INTERNAL-BEHAVIORS",
+   "PORT-GROUPS",
+   "PORTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-COMPONENT-DOCUMENTATIONS",
+   "UNIT-GROUP-REFS"
+  ],
+  "APPLICATION-VALUE-SPECIFICATION": [
+   "SW-AXIS-CONTS"
+  ],
+  "AR-PACKAGE": [
+   "ANNOTATIONS",
+   "AR-PACKAGES",
+   "BLUEPRINT-POLICYS",
+   "ELEMENTS",
+   "REFERENCE-BASES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ARBITRARY-EVENT-TRIGGERING": [
+   "ANNOTATIONS",
+   "CONFIDENCE-INTERVALS",
+   "MAXIMUM-DISTANCES",
+   "MINIMUM-DISTANCES",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "ARGUMENT-DATA-PROTOTYPE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TYPE-BLUEPRINTS"
+  ],
+  "ARRAY-VALUE-SPECIFICATION": [
+   "ELEMENTS"
+  ],
+  "ARTIFACT-DESCRIPTOR": [
+   "REVISION-LABELS"
+  ],
+  "ASSEMBLY-SW-CONNECTOR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ASSIGN-FRAME-ID-RANGE": [
+   "FRAME-PIDS"
+  ],
+  "ASYNCHRONOUS-SERVER-CALL-POINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ASYNCHRONOUS-SERVER-CALL-RESULT-POINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ASYNCHRONOUS-SERVER-CALL-RETURNS-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "AUTOSAR": [
+   "AR-PACKAGES"
+  ],
+  "AUTOSAR-ENGINEERING-OBJECT": [
+   "REVISION-LABELS"
+  ],
+  "AUTOSAR-OPERATION-ARGUMENT-INSTANCE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "AUTOSAR-VARIABLE-IN-IMPL-DATATYPE": [
+   "CONTEXT-DATA-PROTOTYPE-REFS"
+  ],
+  "AUTOSAR-VARIABLE-INSTANCE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BACKGROUND-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BLUEPRINT-MAPPING-SET": [
+   "ANNOTATIONS",
+   "BLUEPRINT-MAPS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-ASYNCHRONOUS-SERVER-CALL-POINT": [
+   "CONTEXT-LIMITATION-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-ASYNCHRONOUS-SERVER-CALL-RESULT-POINT": [
+   "CONTEXT-LIMITATION-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-ASYNCHRONOUS-SERVER-CALL-RETURNS-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-BACKGROUND-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-CALLED-ENTITY": [
+   "ACCESSED-MODE-GROUPS",
+   "ACTIVATION-POINTS",
+   "ACTIVATION-REASONS",
+   "ANNOTATIONS",
+   "CALL-POINTS",
+   "CALLED-ENTRYS",
+   "CAN-ENTER-EXCLUSIVE-AREA-REFS",
+   "DATA-RECEIVE-POINTS",
+   "DATA-SEND-POINTS",
+   "EXCLUSIVE-AREA-NESTING-ORDER-REFS",
+   "ISSUED-TRIGGERS",
+   "MANAGED-MODE-GROUPS",
+   "RUNS-INSIDE-EXCLUSIVE-AREA-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-DATA-RECEIVED-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-DEBUG-INFO": [
+   "ANNOTATIONS",
+   "LOCAL-DEBUG-DATAS",
+   "PARAMETER-ACCESSED-FOR-DEBUG-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "VARIABLE-ACCESSED-FOR-DEBUG-REFS"
+  ],
+  "BSW-DIRECT-CALL-POINT": [
+   "CONTEXT-LIMITATION-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-DISTINGUISHED-PARTITION": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-ENTRY-RELATIONSHIP-SET": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "BSW-ENTRY-RELATIONSHIPS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-EXTERNAL-TRIGGER-OCCURRED-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-IMPLEMENTATION": [
+   "ANNOTATIONS",
+   "BUILD-ACTION-MANIFESTS",
+   "CODE-DESCRIPTORS",
+   "COMPILERS",
+   "DEBUG-INFOS",
+   "GENERATED-ARTIFACTS",
+   "HW-ELEMENT-REFS",
+   "LINKERS",
+   "PRECONFIGURED-CONFIGURATION-REFS",
+   "RECOMMENDED-CONFIGURATION-REFS",
+   "REQUIRED-ARTIFACTS",
+   "REQUIRED-GENERATOR-TOOLS",
+   "SHORT-NAME-FRAGMENTS",
+   "VENDOR-SPECIFIC-MODULE-DEF-REFS"
+  ],
+  "BSW-INTERNAL-BEHAVIOR": [
+   "ANNOTATIONS",
+   "AR-TYPED-PER-INSTANCE-MEMORYS",
+   "BSW-PER-INSTANCE-MEMORY-POLICYS",
+   "CLIENT-POLICYS",
+   "CONSTANT-MEMORYS",
+   "CONSTANT-VALUE-MAPPING-REFS",
+   "DATA-TYPE-MAPPING-REFS",
+   "DISTINGUISHED-PARTITIONS",
+   "ENTITYS",
+   "EVENTS",
+   "EXCLUSIVE-AREA-NESTING-ORDERS",
+   "EXCLUSIVE-AREA-POLICYS",
+   "EXCLUSIVE-AREAS",
+   "INCLUDED-DATA-TYPE-SETS",
+   "INTERNAL-TRIGGERING-POINT-POLICYS",
+   "INTERNAL-TRIGGERING-POINTS",
+   "MODE-RECEIVER-POLICYS",
+   "MODE-SENDER-POLICYS",
+   "PARAMETER-POLICYS",
+   "PER-INSTANCE-PARAMETERS",
+   "RECEPTION-POLICYS",
+   "RELEASED-TRIGGER-POLICYS",
+   "SCHEDULER-NAME-PREFIXS",
+   "SEND-POLICYS",
+   "SERVICE-DEPENDENCYS",
+   "SHORT-NAME-FRAGMENTS",
+   "STATIC-MEMORYS",
+   "TRIGGER-DIRECT-IMPLEMENTATIONS",
+   "VARIATION-POINT-PROXYS"
+  ],
+  "BSW-INTERNAL-TRIGGER-OCCURRED-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-INTERNAL-TRIGGERING-POINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-INTERRUPT-ENTITY": [
+   "ACCESSED-MODE-GROUPS",
+   "ACTIVATION-POINTS",
+   "ACTIVATION-REASONS",
+   "ANNOTATIONS",
+   "CALL-POINTS",
+   "CALLED-ENTRYS",
+   "CAN-ENTER-EXCLUSIVE-AREA-REFS",
+   "DATA-RECEIVE-POINTS",
+   "DATA-SEND-POINTS",
+   "EXCLUSIVE-AREA-NESTING-ORDER-REFS",
+   "ISSUED-TRIGGERS",
+   "MANAGED-MODE-GROUPS",
+   "RUNS-INSIDE-EXCLUSIVE-AREA-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-MGR-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-MODE-MANAGER-ERROR-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-MODE-SWITCH-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-MODE-SWITCHED-ACK-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-MODULE-CLIENT-SERVER-ENTRY": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-MODULE-DEPENDENCY": [
+   "ANNOTATIONS",
+   "EXPECTED-CALLBACKS",
+   "REQUIRED-ENTRYS",
+   "SERVICE-ITEMS",
+   "SHORT-NAME-FRAGMENTS",
+   "TARGET-MODULE-REFS"
+  ],
+  "BSW-MODULE-DESCRIPTION": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "BSW-MODULE-DEPENDENCYS",
+   "BSW-MODULE-DOCUMENTATIONS",
+   "EXPECTED-ENTRYS",
+   "IMPLEMENTED-ENTRYS",
+   "INTERNAL-BEHAVIORS",
+   "OUTGOING-CALLBACKS",
+   "PROVIDED-CLIENT-SERVER-ENTRYS",
+   "PROVIDED-DATAS",
+   "PROVIDED-ENTRYS",
+   "PROVIDED-MODE-GROUPS",
+   "RELEASED-TRIGGERS",
+   "REQUIRED-CLIENT-SERVER-ENTRYS",
+   "REQUIRED-DATAS",
+   "REQUIRED-MODE-GROUPS",
+   "REQUIRED-TRIGGERS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-MODULE-ENTRY": [
+   "ANNOTATIONS",
+   "ARGUMENTS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-MODULE-TIMING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TIMING-CONDITIONS",
+   "TIMING-DESCRIPTIONS",
+   "TIMING-GUARANTEES",
+   "TIMING-REQUIREMENTS"
+  ],
+  "BSW-OPERATION-INVOKED-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-RESOURCE-ESTIMATION": [
+   "ACCESS-COUNT-SETS",
+   "ANNOTATIONS",
+   "EXECUTION-TIMES",
+   "HEAP-USAGES",
+   "MEMORY-SECTIONS",
+   "SECTION-NAME-PREFIXS",
+   "SHORT-NAME-FRAGMENTS",
+   "STACK-USAGES"
+  ],
+  "BSW-SCHEDULABLE-ENTITY": [
+   "ACCESSED-MODE-GROUPS",
+   "ACTIVATION-POINTS",
+   "ACTIVATION-REASONS",
+   "ANNOTATIONS",
+   "CALL-POINTS",
+   "CALLED-ENTRYS",
+   "CAN-ENTER-EXCLUSIVE-AREA-REFS",
+   "DATA-RECEIVE-POINTS",
+   "DATA-SEND-POINTS",
+   "EXCLUSIVE-AREA-NESTING-ORDER-REFS",
+   "ISSUED-TRIGGERS",
+   "MANAGED-MODE-GROUPS",
+   "RUNS-INSIDE-EXCLUSIVE-AREA-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-SCHEDULER-NAME-PREFIX": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-SERVICE-DEPENDENCY": [
+   "ASSIGNED-DATA-TYPES",
+   "ASSIGNED-DATAS",
+   "ASSIGNED-ENTRY-ROLES",
+   "SERVICE-NEEDS"
+  ],
+  "BSW-SYNCHRONOUS-SERVER-CALL-POINT": [
+   "CONTEXT-LIMITATION-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-TIMING-EVENT": [
+   "ANNOTATIONS",
+   "CONTEXT-LIMITATION-REFS",
+   "DISABLED-IN-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BSW-VARIABLE-ACCESS": [
+   "CONTEXT-LIMITATION-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BUILD-ACTION": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CREATED-DATAS",
+   "DELIVERY-ARTIFACTS",
+   "FOLLOW-UP-ACTION-REFS",
+   "INPUT-DATAS",
+   "MODIFIED-DATAS",
+   "PREDECESSOR-ACTION-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BUILD-ACTION-ENVIRONMENT": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SDGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "BUILD-ACTION-IO-ELEMENT": [
+   "SDGS"
+  ],
+  "BUILD-ACTION-MANIFEST": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "BUILD-ACTION-ENVIRONMENTS",
+   "BUILD-ACTIONS",
+   "DYNAMIC-ACTION-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "START-ACTION-REFS",
+   "TEAR-DOWN-ACTION-REFS"
+  ],
+  "BURST-PATTERN-EVENT-TRIGGERING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "CALIBRATION-PARAMETER-VALUE": [
+   "APPL-INIT-VALUE",
+   "IMPL-INIT-VALUE"
+  ],
+  "CALIBRATION-PARAMETER-VALUE-SET": [
+   "ANNOTATIONS",
+   "CALIBRATION-PARAMETER-VALUES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-CLUSTER": [
+   "ANNOTATIONS",
+   "CAN-CLUSTER-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-CLUSTER-CONDITIONAL": [
+   "PHYSICAL-CHANNELS"
+  ],
+  "CAN-COMMUNICATION-CONNECTOR": [
+   "ANNOTATIONS",
+   "ECU-COMM-PORT-INSTANCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-COMMUNICATION-CONTROLLER": [
+   "ANNOTATIONS",
+   "CAN-COMMUNICATION-CONTROLLER-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-COMMUNICATION-CONTROLLER-CONDITIONAL": [
+   "CAN-CONTROLLER-ATTRIBUTES"
+  ],
+  "CAN-FRAME": [
+   "ANNOTATIONS",
+   "PDU-TO-FRAME-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-FRAME-TRIGGERING": [
+   "ABSOLUTELY-SCHEDULED-TIMINGS",
+   "ANNOTATIONS",
+   "FRAME-PORT-REFS",
+   "PDU-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-GLOBAL-TIME-DOMAIN-PROPS": [
+   "FUP-DATA-ID-LISTS",
+   "OFNS-DATA-ID-LISTS",
+   "OFS-DATA-ID-LISTS",
+   "SYNC-DATA-ID-LISTS"
+  ],
+  "CAN-NM-CLUSTER": [
+   "ANNOTATIONS",
+   "NM-NODES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-NM-CLUSTER-COUPLING": [
+   "COUPLED-CLUSTER-REFS"
+  ],
+  "CAN-NM-NODE": [
+   "ANNOTATIONS",
+   "RX-NM-PDU-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "TX-NM-PDU-REFS"
+  ],
+  "CAN-PHYSICAL-CHANNEL": [
+   "ANNOTATIONS",
+   "COMM-CONNECTORS",
+   "FRAME-TRIGGERINGS",
+   "I-SIGNAL-TRIGGERINGS",
+   "PDU-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-TP-ADDRESS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-TP-CHANNEL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CAN-TP-CONFIG": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TP-ADDRESSS",
+   "TP-CHANNELS",
+   "TP-CONNECTIONS",
+   "TP-ECUS",
+   "TP-NODES"
+  ],
+  "CAN-TP-CONNECTION": [
+   "RECEIVER-REFS"
+  ],
+  "CAN-TP-NODE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CHAPTER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CLASS-CONTENT-CONDITIONAL": [
+   "ANNOTATIONS",
+   "ATTRIBUTE-TAILORINGS",
+   "CONDITION",
+   "CONSTRAINT-TAILORINGS",
+   "SDG-TAILORINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CLIENT-COM-SPEC": [
+   "TRANSFORMATION-COM-SPEC-PROPSS"
+  ],
+  "CLIENT-ID-DEFINITION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CLIENT-ID-DEFINITION-SET": [
+   "ANNOTATIONS",
+   "CLIENT-ID-DEFINITIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CLIENT-SERVER-ARRAY-ELEMENT-MAPPING": [
+   "COMPLEX-TYPE-MAPPING"
+  ],
+  "CLIENT-SERVER-ARRAY-TYPE-MAPPING": [
+   "ARRAY-ELEMENT-MAPPINGS"
+  ],
+  "CLIENT-SERVER-INTERFACE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "OPERATIONS",
+   "POSSIBLE-ERRORS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CLIENT-SERVER-INTERFACE-MAPPING": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "ERROR-MAPPINGS",
+   "OPERATION-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CLIENT-SERVER-INTERFACE-TO-BSW-MODULE-ENTRY-BLUEPRINT-MAPPING": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "OPERATION-MAPPINGS",
+   "PORT-DEFINED-ARGUMENT-BLUEPRINTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CLIENT-SERVER-OPERATION": [
+   "ANNOTATIONS",
+   "ARGUMENTS",
+   "POSSIBLE-ERROR-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CLIENT-SERVER-OPERATION-MAPPING": [
+   "ARGUMENT-MAPPINGS"
+  ],
+  "CLIENT-SERVER-RECORD-ELEMENT-MAPPING": [
+   "COMPLEX-TYPE-MAPPING"
+  ],
+  "CLIENT-SERVER-RECORD-TYPE-MAPPING": [
+   "RECORD-ELEMENT-MAPPINGS"
+  ],
+  "CLIENT-SERVER-TO-SIGNAL-GROUP-MAPPING": [
+   "COMPOSITE-TYPE-MAPPINGS",
+   "EVENT-GROUP-REFS",
+   "EVENT-HANDLER-REFS",
+   "PRIMITIVE-TYPE-MAPPINGS",
+   "SERVICE-INSTANCE-REFS"
+  ],
+  "CLIENT-SERVER-TO-SIGNAL-MAPPING": [
+   "EVENT-GROUP-REFS",
+   "EVENT-HANDLER-REFS",
+   "SERVICE-INSTANCE-REFS"
+  ],
+  "CODE": [
+   "ANNOTATIONS",
+   "ARTIFACT-DESCRIPTORS",
+   "CALLBACK-HEADER-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "COLLECTION": [
+   "ANNOTATIONS",
+   "COLLECTED-INSTANCE-IREFS",
+   "ELEMENT-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "SOURCE-ELEMENT-REFS",
+   "SOURCE-INSTANCE-IREFS"
+  ],
+  "COM-MGR-USER-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "COMMON-PROPERTIES": [
+   "DIAGNOSTIC-COMMON-PROPS-VARIANTS"
+  ],
+  "COMMON-SIGNAL-PATH": [
+   "OPERATIONS",
+   "SIGNALS"
+  ],
+  "COMPILER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "COMPLEX-DEVICE-DRIVER-SW-COMPONENT-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CONSISTENCY-NEEDSS",
+   "HARDWARE-ELEMENT-REFS",
+   "INTERNAL-BEHAVIORS",
+   "PORT-GROUPS",
+   "PORTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-COMPONENT-DOCUMENTATIONS",
+   "UNIT-GROUP-REFS"
+  ],
+  "COMPONENT-CLUSTERING": [
+   "CLUSTERED-COMPONENT-IREFS"
+  ],
+  "COMPONENT-SEPARATION": [
+   "SEPARATED-COMPONENT-IREFS"
+  ],
+  "COMPOSITE-RULE-BASED-VALUE-SPECIFICATION": [
+   "ARGUMENTS"
+  ],
+  "COMPOSITION-SW-COMPONENT-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "COMPONENTS",
+   "CONNECTORS",
+   "CONSISTENCY-NEEDSS",
+   "CONSTANT-VALUE-MAPPING-REFS",
+   "DATA-TYPE-MAPPING-REFS",
+   "INSTANTIATION-RTE-EVENT-PROPSS",
+   "PORT-GROUPS",
+   "PORTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-COMPONENT-DOCUMENTATIONS",
+   "UNIT-GROUP-REFS"
+  ],
+  "COMPU-INTERNAL-TO-PHYS": [
+   "COMPU-SCALES"
+  ],
+  "COMPU-METHOD": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "COMPU-PHYS-TO-INTERNAL": [
+   "COMPU-SCALES"
+  ],
+  "CONCRETE-CLASS-TAILORING": [
+   "ANNOTATIONS",
+   "CLASS-CONTENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CONCRETE-PATTERN-EVENT-TRIGGERING": [
+   "ANNOTATIONS",
+   "OFFSETS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "CONFIGURATION-CLASS-AFFECTION": [
+   "AFFECTED-REFS"
+  ],
+  "CONSISTENCY-NEEDS": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "DPG-DOES-NOT-REQUIRE-COHERENCYS",
+   "DPG-REQUIRES-COHERENCYS",
+   "REG-DOES-NOT-REQUIRE-STABILITYS",
+   "REG-REQUIRES-STABILITYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CONSISTENCY-NEEDS-BLUEPRINT-SET": [
+   "ANNOTATIONS",
+   "CONSISTENCY-NEEDSS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CONSTANT-SPECIFICATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-SPEC"
+  ],
+  "CONSTANT-SPECIFICATION-MAPPING-SET": [
+   "ANNOTATIONS",
+   "MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CONSTRAINT-TAILORING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CONSUMED-EVENT-GROUP": [
+   "ANNOTATIONS",
+   "ROUTING-GROUP-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CONSUMED-SERVICE-INSTANCE": [
+   "ANNOTATIONS",
+   "CONSUMED-EVENT-GROUPS",
+   "ROUTING-GROUP-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CONTAINER-I-PDU": [
+   "ANNOTATIONS",
+   "CONTAINED-PDU-TRIGGERING-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "COUPLING-ELEMENT": [
+   "ANNOTATIONS",
+   "COUPLING-PORTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "COUPLING-PORT": [
+   "ANNOTATIONS",
+   "MAC-MULTICAST-ADDRESS-REFS",
+   "PNC-MAPPING-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "VLAN-MEMBERSHIPS"
+  ],
+  "COUPLING-PORT-DETAILS": [
+   "COUPLING-PORT-STRUCTURAL-ELEMENTS",
+   "ETHERNET-PRIORITY-REGENERATIONS",
+   "ETHERNET-TRAFFIC-CLASS-ASSIGNMENTS",
+   "RATE-POLICYS"
+  ],
+  "COUPLING-PORT-FIFO": [
+   "ANNOTATIONS",
+   "ASSIGNED-TRAFFIC-CLASSS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "COUPLING-PORT-RATE-POLICY": [
+   "V-LAN-REFS"
+  ],
+  "COUPLING-PORT-SCHEDULER": [
+   "ANNOTATIONS",
+   "PREDECESSOR-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "COUPLING-PORT-SHAPER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "COUPLING-PORT-TRAFFIC-CLASS-ASSIGNMENT": [
+   "PRIORITYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "CRYPTO-SERVICE-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DATA-CONSTR": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "DATA-CONSTR-RULES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DATA-DUMP-ENTRY": [
+   "BYTE-VALUES"
+  ],
+  "DATA-EXCHANGE-POINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DATA-FORMAT-TAILORING": [
+   "CLASS-TAILORINGS",
+   "CONSTRAINT-TAILORINGS"
+  ],
+  "DATA-PROTOTYPE-GROUP": [
+   "ANNOTATIONS",
+   "DATA-PROTOTYPE-GROUP-IREFS",
+   "IMPLICIT-DATA-ACCESS-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DATA-PROTOTYPE-MAPPING": [
+   "SUB-ELEMENT-MAPPINGS",
+   "TEXT-TABLE-MAPPINGS"
+  ],
+  "DATA-PROTOTYPE-TRANSFORMATION-PROPS": [
+   "DATA-PROTOTYPE-REF"
+  ],
+  "DATA-RECEIVE-ERROR-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DATA-RECEIVED-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DATA-SEND-COMPLETED-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DATA-TRANSFORMATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRANSFORMER-CHAIN-REFS"
+  ],
+  "DATA-TRANSFORMATION-SET": [
+   "ANNOTATIONS",
+   "DATA-TRANSFORMATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRANSFORMATION-TECHNOLOGYS"
+  ],
+  "DATA-TYPE-MAPPING-SET": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "DATA-TYPE-MAPS",
+   "MODE-REQUEST-TYPE-MAPS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DATA-WRITE-COMPLETED-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DCM-I-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DEF-CALPRM-SET": [
+   "MC-FUNCTION-DATA-REF-SET-VARIANTS"
+  ],
+  "DEF-ITEM": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DEFAULT-VALUE": [
+   "DEFAULT-VALUE-ELEMENTS"
+  ],
+  "DELEGATION-SW-CONNECTOR": [
+   "ANNOTATIONS",
+   "INNER-PORT-IREF",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DEPENDENCY-ON-ARTIFACT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "USAGES"
+  ],
+  "DERIVATION": [
+   "ECUC-QUERYS"
+  ],
+  "DESTINATION-URI-POLICY": [
+   "CONTAINERS",
+   "PARAMETERS",
+   "REFERENCES"
+  ],
+  "DEVELOPMENT-ERROR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAG-EVENT-DEBOUNCE-COUNTER-BASED": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAG-EVENT-DEBOUNCE-MONITOR-INTERNAL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAG-EVENT-DEBOUNCE-TIME-BASED": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ACCESS-PERMISSION": [
+   "ANNOTATIONS",
+   "DIAGNOSTIC-SESSION-REFS",
+   "SECURITY-LEVEL-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-AGING": [
+   "AGING-CYCLES",
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CLEAR-DIAGNOSTIC-INFORMATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CLEAR-DIAGNOSTIC-INFORMATION-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CLEAR-RESET-EMISSION-RELATED-INFO": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CLEAR-RESET-EMISSION-RELATED-INFO-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-COM-CONTROL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-COM-CONTROL-CLASS": [
+   "ALL-CHANNELS-REFS",
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SPECIFIC-CHANNELS",
+   "SUB-NODE-CHANNELS"
+  ],
+  "DIAGNOSTIC-COMMON-PROPS-CONDITIONAL": [
+   "DEBOUNCE-ALGORITHM-PROPSS"
+  ],
+  "DIAGNOSTIC-COMMUNICATION-MANAGER-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-COMPONENT-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CONNECTED-INDICATOR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CONNECTION": [
+   "ANNOTATIONS",
+   "FUNCTIONAL-REQUEST-REFS",
+   "PERIODIC-RESPONSE-UUDT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CONTRIBUTION-SET": [
+   "ANNOTATIONS",
+   "ECU-INSTANCE-REFS",
+   "ELEMENTS",
+   "SERVICE-TABLES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CONTROL-DTC-SETTING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CONTROL-DTC-SETTING-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CONTROL-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-CUSTOM-SERVICE-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DATA-ELEMENT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DATA-IDENTIFIER": [
+   "ANNOTATIONS",
+   "DATA-ELEMENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DATA-IDENTIFIER-SET": [
+   "ANNOTATIONS",
+   "DATA-IDENTIFIER-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DATA-TRANSFER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DATA-TRANSFER-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DEBOUNCE-ALGORITHM-PROPS": [
+   "DEBOUNCE-ALGORITHM",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DEM-PROVIDED-DATA-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DYNAMIC-DATA-IDENTIFIER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DYNAMICALLY-DEFINE-DATA-IDENTIFIER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-DYNAMICALLY-DEFINE-DATA-IDENTIFIER-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUBFUNCTIONS"
+  ],
+  "DIAGNOSTIC-ECU-INSTANCE-PROPS": [
+   "ANNOTATIONS",
+   "ECU-INSTANCE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ECU-RESET": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ECU-RESET-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ENABLE-CONDITION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ENABLE-CONDITION-GROUP": [
+   "ANNOTATIONS",
+   "ENABLE-CONDITIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ENABLE-CONDITION-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ENABLE-CONDITION-PORT-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ENV-BSW-MODE-ELEMENT": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ENV-CONDITION-FORMULA": [
+   "PARTS"
+  ],
+  "DIAGNOSTIC-ENV-DATA-CONDITION": [
+   "COMPARE-VALUE"
+  ],
+  "DIAGNOSTIC-ENV-SWC-MODE-ELEMENT": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ENVIRONMENTAL-CONDITION": [
+   "ANNOTATIONS",
+   "MODE-ELEMENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT": [
+   "ANNOTATIONS",
+   "CONNECTED-INDICATORS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT-INFO-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT-MANAGER-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "DEFERRING-FID-REFS",
+   "DIAG-EVENT-DEBOUNCE-ALGORITHM",
+   "INHIBITING-SECONDARY-FID-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT-PORT-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT-TO-DEBOUNCE-ALGORITHM-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT-TO-ENABLE-CONDITION-GROUP-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT-TO-OPERATION-CYCLE-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT-TO-STORAGE-CONDITION-GROUP-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EVENT-TO-TROUBLE-CODE-UDS-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-EXTENDED-DATA-RECORD": [
+   "ANNOTATIONS",
+   "RECORD-ELEMENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FIM-ALIAS-EVENT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FIM-ALIAS-EVENT-GROUP": [
+   "ANNOTATIONS",
+   "GROUPED-ALIAS-EVENT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FIM-ALIAS-EVENT-GROUP-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FIM-ALIAS-EVENT-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FIM-EVENT-GROUP": [
+   "ANNOTATIONS",
+   "EVENT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FIM-FUNCTION-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FREEZE-FRAME": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FUNCTION-IDENTIFIER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FUNCTION-IDENTIFIER-INHIBIT": [
+   "ANNOTATIONS",
+   "INHIBIT-SOURCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-FUNCTION-INHIBIT-SOURCE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-INDICATOR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-INFO-TYPE": [
+   "ANNOTATIONS",
+   "DATA-ELEMENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-INHIBIT-SOURCE-EVENT-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-IO-CONTROL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-IO-CONTROL-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-IO-CONTROL-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-IUMPR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-IUMPR-DENOMINATOR-GROUP": [
+   "ANNOTATIONS",
+   "IUMPR-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-IUMPR-GROUP": [
+   "ANNOTATIONS",
+   "IUMPR-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-J-1939-EXPANDED-FREEZE-FRAME": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SPN-REFS"
+  ],
+  "DIAGNOSTIC-J-1939-FREEZE-FRAME": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SPN-REFS"
+  ],
+  "DIAGNOSTIC-J-1939-NODE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-J-1939-SPN": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-J-1939-SPN-MAPPING": [
+   "ANNOTATIONS",
+   "SENDING-NODE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-J-1939-SW-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-MEASUREMENT-IDENTIFIER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-MEMORY-DESTINATION-MIRROR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-MEMORY-DESTINATION-PRIMARY": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-MEMORY-DESTINATION-USER-DEFINED": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-MEMORY-IDENTIFIER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-OPERATION-CYCLE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-OPERATION-CYCLE-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-OPERATION-CYCLE-PORT-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-PARAMETER": [
+   "DATA-ELEMENTS"
+  ],
+  "DIAGNOSTIC-PARAMETER-IDENTIFIER": [
+   "ANNOTATIONS",
+   "DATA-ELEMENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-POWERTRAIN-FREEZE-FRAME": [
+   "ANNOTATIONS",
+   "PID-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-PROTOCOL": [
+   "ANNOTATIONS",
+   "DIAGNOSTIC-CONNECTIONS",
+   "SERVICE-TABLES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-READ-DATA-BY-IDENTIFIER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-READ-DATA-BY-IDENTIFIER-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-READ-DATA-BY-PERIODIC-ID": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-READ-DATA-BY-PERIODIC-ID-CLASS": [
+   "ANNOTATIONS",
+   "PERIODIC-RATES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-READ-DTC-INFORMATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-READ-DTC-INFORMATION-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-READ-MEMORY-BY-ADDRESS": [
+   "ANNOTATIONS",
+   "MEMORY-RANGE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-READ-MEMORY-BY-ADDRESS-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-CONTROL-OF-ON-BOARD-DEVICE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-CONTROL-OF-ON-BOARD-DEVICE-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-CURRENT-POWERTRAIN-DATA": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-CURRENT-POWERTRAIN-DATA-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-DOWNLOAD": [
+   "ANNOTATIONS",
+   "MEMORY-RANGE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-DOWNLOAD-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-EMISSION-RELATED-DTC": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-EMISSION-RELATED-DTC-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-EMISSION-RELATED-DTC-PERMANENT-STATUS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-EMISSION-RELATED-DTC-PERMANENT-STATUS-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-FILE-TRANSFER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-FILE-TRANSFER-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-ON-BOARD-MONITORING-TEST-RESULTS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-ON-BOARD-MONITORING-TEST-RESULTS-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-POWERTRAIN-FREEZE-FRAME-DATA": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-POWERTRAIN-FREEZE-FRAME-DATA-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-UPLOAD": [
+   "ANNOTATIONS",
+   "MEMORY-RANGE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-UPLOAD-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-VEHICLE-INFO": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-REQUEST-VEHICLE-INFO-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-RESPONSE-ON-EVENT": [
+   "ANNOTATIONS",
+   "EVENT-WINDOWS",
+   "EVENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-RESPONSE-ON-EVENT-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-RESPONSE-ON-EVENT-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ROUTINE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ROUTINE-CONTROL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ROUTINE-CONTROL-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-ROUTINE-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-SECURITY-ACCESS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-SECURITY-ACCESS-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-SECURITY-LEVEL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-SERVICE-DATA-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-SERVICE-SW-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-SERVICE-TABLE": [
+   "ANNOTATIONS",
+   "DIAGNOSTIC-CONNECTIONS",
+   "SERVICE-INSTANCE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-SESSION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-SESSION-CONTROL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-SESSION-CONTROL-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-STORAGE-CONDITION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-STORAGE-CONDITION-GROUP": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "STORAGE-CONDITIONS"
+  ],
+  "DIAGNOSTIC-STORAGE-CONDITION-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-STORAGE-CONDITION-PORT-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TEST-RESULT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TEST-ROUTINE-IDENTIFIER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TRANSFER-EXIT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TRANSFER-EXIT-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TROUBLE-CODE-GROUP": [
+   "ANNOTATIONS",
+   "DTCS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TROUBLE-CODE-J-1939": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TROUBLE-CODE-OBD": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TROUBLE-CODE-PROPS": [
+   "ANNOTATIONS",
+   "EXTENDED-DATA-RECORDS",
+   "FREEZE-FRAMES",
+   "MEMORY-DESTINATION-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TROUBLE-CODE-UDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-TROUBLE-CODE-UDS-TO-TROUBLE-CODE-OBD-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-VALUE-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-WRITE-DATA-BY-IDENTIFIER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-WRITE-DATA-BY-IDENTIFIER-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-WRITE-MEMORY-BY-ADDRESS": [
+   "ANNOTATIONS",
+   "MEMORY-RANGE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTIC-WRITE-MEMORY-BY-ADDRESS-CLASS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DIAGNOSTICS-COMMUNICATION-SECURITY-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DLT-USER-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DO-IP-ACTIVATION-LINE-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DO-IP-GID-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DO-IP-GID-SYNCHRONIZATION-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DO-IP-LOGIC-ADDRESS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DO-IP-POWER-MODE-STATUS-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DO-IP-ROUTING-ACTIVATION-AUTHENTICATION-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DO-IP-ROUTING-ACTIVATION-CONFIRMATION-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DO-IP-TP-CONFIG": [
+   "ANNOTATIONS",
+   "DO-IP-LOGIC-ADDRESSS",
+   "SHORT-NAME-FRAGMENTS",
+   "TP-CONNECTIONS"
+  ],
+  "DOC-REVISION": [
+   "MODIFICATIONS"
+  ],
+  "DOCUMENT-ELEMENT-SCOPE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TAILORING-REFS"
+  ],
+  "DOCUMENTATION": [
+   "ANNOTATIONS",
+   "CONTEXTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DOCUMENTATION-CONTEXT": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DTC-STATUS-CHANGE-NOTIFICATION-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "DYNAMIC-PART": [
+   "DYNAMIC-PART-ALTERNATIVES",
+   "SEGMENT-POSITIONS"
+  ],
+  "ECU-ABSTRACTION-SW-COMPONENT-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CONSISTENCY-NEEDSS",
+   "HARDWARE-ELEMENT-REFS",
+   "INTERNAL-BEHAVIORS",
+   "PORT-GROUPS",
+   "PORTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-COMPONENT-DOCUMENTATIONS",
+   "UNIT-GROUP-REFS"
+  ],
+  "ECU-INSTANCE": [
+   "ANNOTATIONS",
+   "ASSOCIATED-COM-I-PDU-GROUP-REFS",
+   "ASSOCIATED-PDUR-I-PDU-GROUP-REFS",
+   "CAN-TP-ADDRESS-REFS",
+   "COMM-CONTROLLERS",
+   "CONNECTORS",
+   "PARTITIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TP-ADDRESS-REFS"
+  ],
+  "ECU-MAPPING": [
+   "ANNOTATIONS",
+   "COMM-CONTROLLER-MAPPINGS",
+   "HW-PORT-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECU-PARTITION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECU-RESOURCE-ESTIMATION": [
+   "SW-COMP-TO-ECU-MAPPING-REFS"
+  ],
+  "ECU-STATE-MGR-USER-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECU-TIMING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TIMING-CONDITIONS",
+   "TIMING-DESCRIPTIONS",
+   "TIMING-GUARANTEES",
+   "TIMING-REQUIREMENTS"
+  ],
+  "ECUC-ADD-INFO-PARAM-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-ADD-INFO-PARAM-VALUE": [
+   "ANNOTATIONS"
+  ],
+  "ECUC-BOOLEAN-PARAM-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-CHOICE-CONTAINER-DEF": [
+   "ANNOTATIONS",
+   "CHOICES",
+   "DESTINATION-URI-REFS",
+   "ECUC-VALIDATION-CONDS",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECUC-CHOICE-REFERENCE-DEF": [
+   "ANNOTATIONS",
+   "DESTINATION-REFS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-COND": [
+   "ECUC-QUERYS"
+  ],
+  "ECUC-CONTAINER-VALUE": [
+   "ANNOTATIONS",
+   "PARAMETER-VALUES",
+   "REFERENCE-VALUES",
+   "SHORT-NAME-FRAGMENTS",
+   "SUB-CONTAINERS"
+  ],
+  "ECUC-DEFINITION-COLLECTION": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "MODULE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECUC-DESTINATION-URI-DEF": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECUC-DESTINATION-URI-DEF-SET": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "DESTINATION-URI-DEFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECUC-ENUMERATION-LITERAL-DEF": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECUC-ENUMERATION-PARAM-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "LITERALS",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-FLOAT-PARAM-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-FOREIGN-REFERENCE-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-FUNCTION-NAME-DEF": [
+   "ANNOTATIONS",
+   "ECUC-FUNCTION-NAME-DEF-VARIANTS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-INSTANCE-REFERENCE-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-INSTANCE-REFERENCE-VALUE": [
+   "ANNOTATIONS"
+  ],
+  "ECUC-INTEGER-PARAM-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-LINKER-SYMBOL-DEF": [
+   "ANNOTATIONS",
+   "ECUC-LINKER-SYMBOL-DEF-VARIANTS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-MODULE-CONFIGURATION-VALUES": [
+   "ANNOTATIONS",
+   "CONTAINERS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECUC-MODULE-DEF": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CONTAINERS",
+   "ECUC-VALIDATION-CONDS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUPPORTED-CONFIG-VARIANTS"
+  ],
+  "ECUC-MULTILINE-STRING-PARAM-DEF": [
+   "ANNOTATIONS",
+   "ECUC-MULTILINE-STRING-PARAM-DEF-VARIANTS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-NUMERICAL-PARAM-VALUE": [
+   "ANNOTATIONS"
+  ],
+  "ECUC-PARAM-CONF-CONTAINER-DEF": [
+   "ANNOTATIONS",
+   "DESTINATION-URI-REFS",
+   "ECUC-VALIDATION-CONDS",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "PARAMETERS",
+   "REFERENCES",
+   "SHORT-NAME-FRAGMENTS",
+   "SUB-CONTAINERS"
+  ],
+  "ECUC-QUERY": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECUC-REFERENCE-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-REFERENCE-VALUE": [
+   "ANNOTATIONS"
+  ],
+  "ECUC-STRING-PARAM-DEF": [
+   "ANNOTATIONS",
+   "ECUC-STRING-PARAM-DEF-VARIANTS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-SYMBOLIC-NAME-REFERENCE-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-TEXTUAL-PARAM-VALUE": [
+   "ANNOTATIONS"
+  ],
+  "ECUC-URI-REFERENCE-DEF": [
+   "ANNOTATIONS",
+   "ECUC-VALIDATION-CONDS",
+   "IMPLEMENTATION-CONFIG-CLASSES",
+   "MULTIPLICITY-CONFIG-CLASSES",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-CONFIG-CLASSES"
+  ],
+  "ECUC-VALIDATION-CONDITION": [
+   "ANNOTATIONS",
+   "ECUC-QUERYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ECUC-VALUE-COLLECTION": [
+   "ANNOTATIONS",
+   "ECUC-VALUES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ELEMENT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "END-TO-END-PROFILE": [
+   "DATA-IDS"
+  ],
+  "END-TO-END-PROTECTION": [
+   "ANNOTATIONS",
+   "END-TO-END-PROTECTION-I-SIGNAL-I-PDUS",
+   "END-TO-END-PROTECTION-VARIABLE-PROTOTYPES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "END-TO-END-PROTECTION-SET": [
+   "ANNOTATIONS",
+   "END-TO-END-PROTECTIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "END-TO-END-PROTECTION-VARIABLE-PROTOTYPE": [
+   "RECEIVER-IREFS"
+  ],
+  "END-TO-END-TRANSFORMATION-I-SIGNAL-PROPS": [
+   "END-TO-END-TRANSFORMATION-I-SIGNAL-PROPS-VARIANTS"
+  ],
+  "END-TO-END-TRANSFORMATION-I-SIGNAL-PROPS-CONDITIONAL": [
+   "DATA-IDS",
+   "DATA-PROTOTYPE-TRANSFORMATION-PROPSS"
+  ],
+  "ENGINEERING-OBJECT": [
+   "REVISION-LABELS"
+  ],
+  "ENUMERATION-MAPPING-TABLE": [
+   "ANNOTATIONS",
+   "ENTRYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "EOC-EVENT-REF": [
+   "ANNOTATIONS",
+   "DIRECT-SUCCESSOR-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUCCESSOR-REFS"
+  ],
+  "EOC-EXECUTABLE-ENTITY-REF": [
+   "ANNOTATIONS",
+   "DIRECT-SUCCESSOR-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUCCESSOR-REFS"
+  ],
+  "EOC-EXECUTABLE-ENTITY-REF-GROUP": [
+   "ANNOTATIONS",
+   "DIRECT-SUCCESSOR-REFS",
+   "NESTED-ELEMENT-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUCCESSOR-REFS"
+  ],
+  "ERROR-TRACER-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACED-FAILURES"
+  ],
+  "ETH-GLOBAL-TIME-DOMAIN-PROPS": [
+   "FUP-DATA-ID-LISTS",
+   "MANAGED-COUPLING-PORTS"
+  ],
+  "ETHERNET-CLUSTER": [
+   "ANNOTATIONS",
+   "ETHERNET-CLUSTER-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ETHERNET-CLUSTER-CONDITIONAL": [
+   "COUPLING-PORT-CONNECTIONS",
+   "MAC-MULTICAST-GROUPS",
+   "PHYSICAL-CHANNELS"
+  ],
+  "ETHERNET-COMMUNICATION-CONNECTOR": [
+   "ANNOTATIONS",
+   "ECU-COMM-PORT-INSTANCES",
+   "NETWORK-ENDPOINT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ETHERNET-COMMUNICATION-CONTROLLER": [
+   "ANNOTATIONS",
+   "ETHERNET-COMMUNICATION-CONTROLLER-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ETHERNET-COMMUNICATION-CONTROLLER-CONDITIONAL": [
+   "COUPLING-PORTS"
+  ],
+  "ETHERNET-FRAME": [
+   "ANNOTATIONS",
+   "PDU-TO-FRAME-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ETHERNET-FRAME-TRIGGERING": [
+   "ANNOTATIONS",
+   "FRAME-PORT-REFS",
+   "PDU-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ETHERNET-PHYSICAL-CHANNEL": [
+   "ANNOTATIONS",
+   "COMM-CONNECTORS",
+   "FRAME-TRIGGERINGS",
+   "I-SIGNAL-TRIGGERINGS",
+   "NETWORK-ENDPOINTS",
+   "PDU-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ETHERNET-PRIORITY-REGENERATION": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "EVALUATED-VARIANT-SET": [
+   "ANNOTATIONS",
+   "EVALUATED-ELEMENT-REFS",
+   "EVALUATED-VARIANT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "EVENT-HANDLER": [
+   "CONSUMED-EVENT-GROUP-REFS",
+   "ROUTING-GROUP-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "EXCLUSIVE-AREA": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "EXCLUSIVE-AREA-NESTING-ORDER": [
+   "EXCLUSIVE-AREA-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "EXECUTABLE-ENTITY-ACTIVATION-REASON": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "EXECUTION-ORDER-CONSTRAINT": [
+   "ANNOTATIONS",
+   "ORDERED-ELEMENTS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "EXECUTION-TIME-CONSTRAINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "EXTERNAL-TRIGGER-OCCURRED-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "EXTERNAL-TRIGGERING-POINT": [
+   "TRIGGER-IREF"
+  ],
+  "FIGURE-CAPTION": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLAT-INSTANCE-DESCRIPTOR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLAT-MAP": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "INSTANCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-ABSOLUTELY-SCHEDULED-TIMING": [
+   "COMMUNICATION-CYCLE"
+  ],
+  "FLEXRAY-AR-TP-CHANNEL": [
+   "N-PDU-REFS",
+   "PDU-POOLS",
+   "TP-CONNECTIONS"
+  ],
+  "FLEXRAY-AR-TP-CONFIG": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TP-ADDRESSS",
+   "TP-CHANNELS",
+   "TP-NODES"
+  ],
+  "FLEXRAY-AR-TP-CONNECTION": [
+   "TARGET-REFS",
+   "TRANSMIT-PDU-REFS"
+  ],
+  "FLEXRAY-AR-TP-NODE": [
+   "ANNOTATIONS",
+   "CONNECTOR-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-CLUSTER": [
+   "ANNOTATIONS",
+   "FLEXRAY-CLUSTER-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-CLUSTER-CONDITIONAL": [
+   "PHYSICAL-CHANNELS"
+  ],
+  "FLEXRAY-COMMUNICATION-CONNECTOR": [
+   "ANNOTATIONS",
+   "ECU-COMM-PORT-INSTANCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-COMMUNICATION-CONTROLLER": [
+   "ANNOTATIONS",
+   "FLEXRAY-COMMUNICATION-CONTROLLER-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-COMMUNICATION-CONTROLLER-CONDITIONAL": [
+   "FLEXRAY-FIFOS"
+  ],
+  "FLEXRAY-FIFO-CONFIGURATION": [
+   "FIFO-RANGES"
+  ],
+  "FLEXRAY-FRAME": [
+   "ANNOTATIONS",
+   "PDU-TO-FRAME-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-FRAME-TRIGGERING": [
+   "ABSOLUTELY-SCHEDULED-TIMINGS",
+   "ANNOTATIONS",
+   "FRAME-PORT-REFS",
+   "PDU-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-NM-CLUSTER": [
+   "ANNOTATIONS",
+   "NM-NODES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-NM-CLUSTER-COUPLING": [
+   "COUPLED-CLUSTER-REFS"
+  ],
+  "FLEXRAY-NM-NODE": [
+   "ANNOTATIONS",
+   "RX-NM-PDU-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "TX-NM-PDU-REFS"
+  ],
+  "FLEXRAY-PHYSICAL-CHANNEL": [
+   "ANNOTATIONS",
+   "COMM-CONNECTORS",
+   "FRAME-TRIGGERINGS",
+   "I-SIGNAL-TRIGGERINGS",
+   "PDU-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-TP-CONFIG": [
+   "ANNOTATIONS",
+   "PDU-POOLS",
+   "SHORT-NAME-FRAGMENTS",
+   "TP-ADDRESSS",
+   "TP-CONNECTION-CONTROLS",
+   "TP-CONNECTIONS",
+   "TP-ECUS",
+   "TP-NODES"
+  ],
+  "FLEXRAY-TP-CONNECTION": [
+   "RECEIVER-REFS"
+  ],
+  "FLEXRAY-TP-CONNECTION-CONTROL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-TP-NODE": [
+   "ANNOTATIONS",
+   "CONNECTOR-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FLEXRAY-TP-PDU-POOL": [
+   "ANNOTATIONS",
+   "N-PDU-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-ATTRIBUTE-DEF": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-FEATURE": [
+   "ANNOTATIONS",
+   "ATTRIBUTE-DEFS",
+   "DECOMPOSITIONS",
+   "RELATIONS",
+   "RESTRICTIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-FEATURE-DECOMPOSITION": [
+   "FEATURE-REFS"
+  ],
+  "FM-FEATURE-MAP": [
+   "ANNOTATIONS",
+   "MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-FEATURE-MAP-ASSERTION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-FEATURE-MAP-CONDITION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-FEATURE-MAP-ELEMENT": [
+   "ANNOTATIONS",
+   "ASSERTIONS",
+   "CONDITIONS",
+   "POST-BUILD-VARIANT-CRITERION-VALUE-SET-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-SYSTEMCONSTANT-VALUE-SET-REFS"
+  ],
+  "FM-FEATURE-MODEL": [
+   "ANNOTATIONS",
+   "FEATURE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-FEATURE-RELATION": [
+   "ANNOTATIONS",
+   "FEATURE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-FEATURE-RESTRICTION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-FEATURE-SELECTION": [
+   "ANNOTATIONS",
+   "ATTRIBUTE-VALUES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FM-FEATURE-SELECTION-SET": [
+   "ANNOTATIONS",
+   "FEATURE-MODEL-REFS",
+   "INCLUDE-REFS",
+   "SELECTIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FORBIDDEN-SIGNAL-PATH": [
+   "OPERATIONS",
+   "PHYSICAL-CHANNEL-REFS",
+   "SIGNALS"
+  ],
+  "FORMULA": [
+   "PARTS"
+  ],
+  "FORMULA-CAPTION": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FR-GLOBAL-TIME-DOMAIN-PROPS": [
+   "OFS-DATA-ID-LISTS",
+   "SYNC-DATA-ID-LISTS"
+  ],
+  "FRAME-PORT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "FREE-FORMAT": [
+   "BYTE-VALUES"
+  ],
+  "FUNCTION-INHIBITION-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GATEWAY": [
+   "ANNOTATIONS",
+   "FRAME-MAPPINGS",
+   "I-PDU-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS",
+   "SIGNAL-MAPPINGS"
+  ],
+  "GENERAL-PURPOSE-I-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GENERAL-PURPOSE-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GENERIC-ETHERNET-FRAME": [
+   "ANNOTATIONS",
+   "PDU-TO-FRAME-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GLOBAL-SUPERVISION-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GLOBAL-TIME-CAN-MASTER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GLOBAL-TIME-CAN-SLAVE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GLOBAL-TIME-DOMAIN": [
+   "ANNOTATIONS",
+   "COMMUNICATION-CLUSTER-REFS",
+   "GATEWAYS",
+   "GLOBAL-TIME-DOMAIN-PROPS",
+   "MASTER",
+   "SHORT-NAME-FRAGMENTS",
+   "SLAVES",
+   "SUB-DOMAIN-REFS"
+  ],
+  "GLOBAL-TIME-ETH-MASTER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GLOBAL-TIME-ETH-SLAVE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GLOBAL-TIME-FR-MASTER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GLOBAL-TIME-FR-SLAVE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GLOBAL-TIME-GATEWAY": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "GRAPHIC": [
+   "REVISION-LABELS"
+  ],
+  "HW-ATTRIBUTE-DEF": [
+   "ANNOTATIONS",
+   "HW-ATTRIBUTE-LITERALS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "HW-ATTRIBUTE-LITERAL-DEF": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "HW-CATEGORY": [
+   "ANNOTATIONS",
+   "HW-ATTRIBUTE-DEFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "HW-ELEMENT": [
+   "ANNOTATIONS",
+   "HW-ATTRIBUTE-VALUES",
+   "HW-CATEGORY-REFS",
+   "HW-ELEMENT-CONNECTIONS",
+   "HW-PIN-GROUPS",
+   "NESTED-ELEMENTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "HW-ELEMENT-CONNECTOR": [
+   "HW-ELEMENT-REFS",
+   "HW-PIN-CONNECTIONS",
+   "HW-PIN-GROUP-CONNECTIONS"
+  ],
+  "HW-PIN": [
+   "ANNOTATIONS",
+   "HW-ATTRIBUTE-VALUES",
+   "HW-CATEGORY-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "HW-PIN-CONNECTOR": [
+   "HW-PIN-REFS"
+  ],
+  "HW-PIN-GROUP": [
+   "ANNOTATIONS",
+   "HW-ATTRIBUTE-VALUES",
+   "HW-CATEGORY-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "HW-PIN-GROUP-CONNECTOR": [
+   "HW-PIN-CONNECTIONS",
+   "HW-PIN-GROUP-REFS"
+  ],
+  "HW-TYPE": [
+   "ANNOTATIONS",
+   "HW-ATTRIBUTE-VALUES",
+   "HW-CATEGORY-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "I-PDU-PORT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "I-PV-6-EXT-HEADER-FILTER-LIST": [
+   "ALLOWED-I-PV-6-EXT-HEADERS",
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "I-PV-6-EXT-HEADER-FILTER-SET": [
+   "ANNOTATIONS",
+   "EXT-HEADER-FILTER-LISTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "I-SIGNAL": [
+   "ANNOTATIONS",
+   "DATA-TRANSFORMATIONS",
+   "INIT-VALUE",
+   "SHORT-NAME-FRAGMENTS",
+   "TIMEOUT-SUBSTITUTION-VALUE",
+   "TRANSFORMATION-I-SIGNAL-PROPSS"
+  ],
+  "I-SIGNAL-GROUP": [
+   "ANNOTATIONS",
+   "COM-BASED-SIGNAL-GROUP-TRANSFORMATIONS",
+   "I-SIGNAL-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRANSFORMATION-I-SIGNAL-PROPSS"
+  ],
+  "I-SIGNAL-I-PDU": [
+   "ANNOTATIONS",
+   "I-PDU-TIMING-SPECIFICATIONS",
+   "I-SIGNAL-TO-PDU-MAPPINGS",
+   "PDU-COUNTERS",
+   "PDU-REPLICATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "I-SIGNAL-I-PDU-GROUP": [
+   "ANNOTATIONS",
+   "CONTAINED-I-SIGNAL-I-PDU-GROUP-REFS",
+   "I-SIGNAL-I-PDUS",
+   "NM-PDUS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "I-SIGNAL-PORT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "I-SIGNAL-TO-I-PDU-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "I-SIGNAL-TRIGGERING": [
+   "ANNOTATIONS",
+   "I-SIGNAL-PORT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "IDENT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "IEEE-1722-TP-ETHERNET-FRAME": [
+   "ANNOTATIONS",
+   "PDU-TO-FRAME-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "IMPLEMENTATION-DATA-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUB-ELEMENTS"
+  ],
+  "IMPLEMENTATION-DATA-TYPE-ELEMENT": [
+   "ANNOTATIONS",
+   "CONTEXT-DATA-PROTOTYPE-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUB-ELEMENTS"
+  ],
+  "IMPLEMENTATION-DATA-TYPE-ELEMENT-IN-SYSTEM-REF": [
+   "CONTEXT-IMPLEMENTATION-DATA-ELEMENT-REFS",
+   "CONTEXT-SWC-PROTOTYPE-REFS"
+  ],
+  "IN-MEASUREMENT-SET": [
+   "MC-FUNCTION-DATA-REF-SET-VARIANTS"
+  ],
+  "INCLUDED-DATA-TYPE-SET": [
+   "DATA-TYPE-REFS"
+  ],
+  "INCLUDED-MODE-DECLARATION-GROUP-SET": [
+   "MODE-DECLARATION-GROUP-REFS"
+  ],
+  "INIT-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "INTERNAL-CONSTRS": [
+   "SCALE-CONSTRS"
+  ],
+  "INTERNAL-TRIGGER-OCCURRED-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "INTERNAL-TRIGGERING-POINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "INTERPOLATION-ROUTINE-MAPPING": [
+   "INTERPOLATION-ROUTINES"
+  ],
+  "INTERPOLATION-ROUTINE-MAPPING-SET": [
+   "ANNOTATIONS",
+   "INTERPOLATION-ROUTINE-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "INVERT-CONDITION": [
+   "CONDITION"
+  ],
+  "INVOCATION": [
+   "SDGS"
+  ],
+  "IPV-4-CONFIGURATION": [
+   "DNS-SERVER-ADDRESSES"
+  ],
+  "IPV-4-DHCP-SERVER-CONFIGURATION": [
+   "DNS-SERVER-ADDRESSES"
+  ],
+  "IPV-6-CONFIGURATION": [
+   "DNS-SERVER-ADDRESSES"
+  ],
+  "IPV-6-DHCP-SERVER-CONFIGURATION": [
+   "DNS-SERVER-ADDRESSES"
+  ],
+  "J-1939-CLUSTER": [
+   "ANNOTATIONS",
+   "J-1939-CLUSTER-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "J-1939-CLUSTER-CONDITIONAL": [
+   "PHYSICAL-CHANNELS"
+  ],
+  "J-1939-CONTROLLER-APPLICATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "J-1939-DCM-I-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "J-1939-NM-CLUSTER": [
+   "ANNOTATIONS",
+   "NM-NODES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "J-1939-NM-NODE": [
+   "ANNOTATIONS",
+   "RX-NM-PDU-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "TX-NM-PDU-REFS"
+  ],
+  "J-1939-RM-INCOMING-REQUEST-SERVICE-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "J-1939-RM-OUTGOING-REQUEST-SERVICE-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "J-1939-SHARED-ADDRESS-CLUSTER": [
+   "ANNOTATIONS",
+   "PARTICIPATING-J-1939-CLUSTER-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "J-1939-TP-CONFIG": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TP-ADDRESSS",
+   "TP-CONNECTIONS",
+   "TP-NODES"
+  ],
+  "J-1939-TP-CONNECTION": [
+   "FLOW-CONTROL-PDU-REFS",
+   "RECEIVER-REFS",
+   "TP-PGS",
+   "TP-SDU-REFS"
+  ],
+  "J-1939-TP-NODE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "J-1939-TP-PG": [
+   "SDU-REFS"
+  ],
+  "KEYWORD": [
+   "ANNOTATIONS",
+   "CLASSIFICATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "KEYWORD-SET": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "KEYWORDS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LATENCY-TIMING-CONSTRAINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "LIFE-CYCLE-INFO": [
+   "USE-INSTEAD-REFS"
+  ],
+  "LIFE-CYCLE-INFO-SET": [
+   "ANNOTATIONS",
+   "LIFE-CYCLE-INFOS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIFE-CYCLE-STATE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIFE-CYCLE-STATE-DEFINITION-GROUP": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "LC-STATES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-CLUSTER": [
+   "ANNOTATIONS",
+   "LIN-CLUSTER-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-CLUSTER-CONDITIONAL": [
+   "PHYSICAL-CHANNELS"
+  ],
+  "LIN-COMMUNICATION-CONNECTOR": [
+   "ANNOTATIONS",
+   "ECU-COMM-PORT-INSTANCES",
+   "LIN-CONFIGURABLE-FRAMES",
+   "LIN-ORDERED-CONFIGURABLE-FRAMES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-EVENT-TRIGGERED-FRAME": [
+   "ANNOTATIONS",
+   "LIN-UNCONDITIONAL-FRAME-REFS",
+   "PDU-TO-FRAME-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-FRAME-TRIGGERING": [
+   "ANNOTATIONS",
+   "FRAME-PORT-REFS",
+   "PDU-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-MASTER": [
+   "ANNOTATIONS",
+   "LIN-MASTER-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-MASTER-CONDITIONAL": [
+   "LIN-SLAVES"
+  ],
+  "LIN-NM-CLUSTER": [
+   "ANNOTATIONS",
+   "NM-NODES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-PHYSICAL-CHANNEL": [
+   "ANNOTATIONS",
+   "COMM-CONNECTORS",
+   "FRAME-TRIGGERINGS",
+   "I-SIGNAL-TRIGGERINGS",
+   "PDU-TRIGGERINGS",
+   "SCHEDULE-TABLES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-SCHEDULE-TABLE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TABLE-ENTRYS"
+  ],
+  "LIN-SLAVE": [
+   "ANNOTATIONS",
+   "LIN-SLAVE-VARIANTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-SPORADIC-FRAME": [
+   "ANNOTATIONS",
+   "PDU-TO-FRAME-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUBSTITUTED-FRAME-REFS"
+  ],
+  "LIN-TP-CONFIG": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TP-ADDRESSS",
+   "TP-CONNECTIONS",
+   "TP-NODES"
+  ],
+  "LIN-TP-CONNECTION": [
+   "RECEIVER-REFS"
+  ],
+  "LIN-TP-NODE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LIN-UNCONDITIONAL-FRAME": [
+   "ANNOTATIONS",
+   "PDU-TO-FRAME-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LINKER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "LOC-MEASUREMENT-SET": [
+   "MC-FUNCTION-DATA-REF-SET-VARIANTS"
+  ],
+  "LOGIC-ADDRESS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MAC-MULTICAST-GROUP": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MC-DATA-ACCESS-DETAILS": [
+   "RTE-EVENT-IREFS",
+   "VARIABLE-ACCESS-IREFS"
+  ],
+  "MC-DATA-INSTANCE": [
+   "ANNOTATIONS",
+   "MC-DATA-ASSIGNMENTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUB-ELEMENTS"
+  ],
+  "MC-FUNCTION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUB-FUNCTION-REFS"
+  ],
+  "MC-FUNCTION-DATA-REF-SET-CONDITIONAL": [
+   "FLAT-MAP-ENTRY-REFS",
+   "MC-DATA-INSTANCE-REFS"
+  ],
+  "MC-SUPPORT": [
+   "EMULATION-SUPPORTS",
+   "MC-PARAMETER-INSTANCES",
+   "MC-VARIABLE-INSTANCES",
+   "MEASURABLE-SYSTEM-CONSTANT-VALUES-REFS"
+  ],
+  "MC-SW-EMULATION-METHOD-SUPPORT": [
+   "ELEMENT-GROUPS"
+  ],
+  "MEASURED-EXECUTION-TIME": [
+   "ANNOTATIONS",
+   "INCLUDED-LIBRARY-REFS",
+   "MEMORY-SECTION-LOCATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MEASURED-HEAP-USAGE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MEASURED-STACK-USAGE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MEMORY-SECTION": [
+   "ANNOTATIONS",
+   "EXECUTABLE-ENTITY-REFS",
+   "OPTIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-ACCESS-POINT": [
+   "MODE-GROUP-IREF"
+  ],
+  "MODE-DECLARATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-DECLARATION-GROUP": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "MODE-DECLARATIONS",
+   "MODE-TRANSITIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-DECLARATION-GROUP-PROTOTYPE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-DECLARATION-MAPPING": [
+   "ANNOTATIONS",
+   "FIRST-MODE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-DECLARATION-MAPPING-SET": [
+   "ANNOTATIONS",
+   "MODE-DECLARATION-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-DRIVEN-TRANSMISSION-MODE-CONDITION": [
+   "MODE-DECLARATION-REFS"
+  ],
+  "MODE-GROUP": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-INTERFACE-MAPPING": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-SWITCH-INTERFACE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-SWITCH-POINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-SWITCHED-ACK-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MODE-TRANSITION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "MULTIPLEXED-I-PDU": [
+   "ANNOTATIONS",
+   "DYNAMIC-PARTS",
+   "SHORT-NAME-FRAGMENTS",
+   "STATIC-PARTS"
+  ],
+  "N-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "NETWORK-ENDPOINT": [
+   "ANNOTATIONS",
+   "NETWORK-ENDPOINT-ADDRESSES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "NETWORK-REPRESENTATION": [
+   "SW-DATA-DEF-PROPS-VARIANTS"
+  ],
+  "NETWORK-REPRESENTATION-PROPS": [
+   "SW-DATA-DEF-PROPS-VARIANTS"
+  ],
+  "NM-CONFIG": [
+   "ANNOTATIONS",
+   "NM-CLUSTER-COUPLINGS",
+   "NM-CLUSTERS",
+   "NM-IF-ECUS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "NM-COORDINATOR": [
+   "NM-NODE-REFS"
+  ],
+  "NM-ECU": [
+   "ANNOTATIONS",
+   "BUS-DEPENDENT-NM-ECUS",
+   "BUS-SPECIFIC-NM-ECU",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "NM-PDU": [
+   "ANNOTATIONS",
+   "I-SIGNAL-TO-I-PDU-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "NONQUEUED-RECEIVER-COM-SPEC": [
+   "COMPOSITE-NETWORK-REPRESENTATIONS",
+   "INIT-VALUE",
+   "TIMEOUT-SUBSTITUTION-VALUE",
+   "TRANSFORMATION-COM-SPEC-PROPSS"
+  ],
+  "NONQUEUED-SENDER-COM-SPEC": [
+   "COMPOSITE-NETWORK-REPRESENTATIONS",
+   "INIT-VALUE"
+  ],
+  "NV-BLOCK-DESCRIPTOR": [
+   "ANNOTATIONS",
+   "CLIENT-SERVER-PORTS",
+   "CONSTANT-VALUE-MAPPING-REFS",
+   "DATA-TYPE-MAPPING-REFS",
+   "INSTANTIATION-DATA-DEF-PROPSS",
+   "MODE-SWITCH-EVENT-TRIGGERED-ACTIVITYS",
+   "NV-BLOCK-DATA-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "NV-BLOCK-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "NV-BLOCK-SW-COMPONENT-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CONSISTENCY-NEEDSS",
+   "INTERNAL-BEHAVIORS",
+   "NV-BLOCK-DESCRIPTORS",
+   "PORT-GROUPS",
+   "PORTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-COMPONENT-DOCUMENTATIONS",
+   "UNIT-GROUP-REFS"
+  ],
+  "NV-DATA-INTERFACE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "NV-DATAS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "NV-PROVIDE-COM-SPEC": [
+   "RAM-BLOCK-INIT-VALUE",
+   "ROM-BLOCK-INIT-VALUE"
+  ],
+  "NV-REQUIRE-COM-SPEC": [
+   "INIT-VALUE"
+  ],
+  "OBD-CONTROL-SERVICE-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "OBD-INFO-SERVICE-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "OBD-MONITOR-SERVICE-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "OBD-PID-SERVICE-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "OBD-RATIO-SERVICE-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS",
+   "USED-SECONDARY-FID-REFS"
+  ],
+  "OCCURRENCE-EXPRESSION": [
+   "ARGUMENTS",
+   "MODES",
+   "VARIABLES"
+  ],
+  "OFFSET-TIMING-CONSTRAINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "OPERATION-INVOKED-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "OUT-MEASUREMENT-SET": [
+   "MC-FUNCTION-DATA-REF-SET-VARIANTS"
+  ],
+  "OUT-MEASURMENT-SET": [
+   "MC-FUNCTION-DATA-REF-SET-VARIANTS"
+  ],
+  "P-PORT-PROTOTYPE": [
+   "ANNOTATIONS",
+   "CLIENT-SERVER-ANNOTATIONS",
+   "IO-HW-ABSTRACTION-SERVER-ANNOTATIONS",
+   "MODE-PORT-ANNOTATIONS",
+   "NV-DATA-PORT-ANNOTATIONS",
+   "PARAMETER-PORT-ANNOTATIONS",
+   "PROVIDED-COM-SPECS",
+   "SENDER-RECEIVER-ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRIGGER-PORT-ANNOTATIONS"
+  ],
+  "PARAMETER-ACCESS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PARAMETER-DATA-PROTOTYPE": [
+   "ANNOTATIONS",
+   "INIT-VALUE",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PARAMETER-INTERFACE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "PARAMETERS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PARAMETER-PROVIDE-COM-SPEC": [
+   "INIT-VALUE"
+  ],
+  "PARAMETER-REQUIRE-COM-SPEC": [
+   "INIT-VALUE"
+  ],
+  "PARAMETER-SW-COMPONENT-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CONSISTENCY-NEEDSS",
+   "CONSTANT-MAPPING-REFS",
+   "DATA-TYPE-MAPPING-REFS",
+   "INSTANTIATION-DATA-DEF-PROPSS",
+   "PORT-GROUPS",
+   "PORTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-COMPONENT-DOCUMENTATIONS",
+   "UNIT-GROUP-REFS"
+  ],
+  "PASS-THROUGH-SW-CONNECTOR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PDU-TO-FRAME-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PDU-TRIGGERING": [
+   "ANNOTATIONS",
+   "I-PDU-PORT-REFS",
+   "I-SIGNAL-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRIGGER-I-PDU-SEND-CONDITIONS"
+  ],
+  "PDUR-I-PDU-GROUP": [
+   "ANNOTATIONS",
+   "I-PDUS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PER-INSTANCE-MEMORY": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PERIODIC-EVENT-TRIGGERING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "PERMISSIBLE-SIGNAL-PATH": [
+   "OPERATIONS",
+   "PHYSICAL-CHANNEL-REFS",
+   "SIGNALS"
+  ],
+  "PHYS-CONSTRS": [
+   "SCALE-CONSTRS"
+  ],
+  "PHYSICAL-DIMENSION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PHYSICAL-DIMENSION-MAPPING-SET": [
+   "ANNOTATIONS",
+   "PHYSICAL-DIMENSION-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PHYSICAL-PROPS": [
+   "SW-DATA-DEF-PROPS-VARIANTS"
+  ],
+  "PNC-MAPPING": [
+   "PNC-GROUP-REFS",
+   "VFC-IREFS",
+   "WAKEUP-FRAME-REFS"
+  ],
+  "PORT-API-OPTION": [
+   "PORT-ARG-VALUES",
+   "SUPPORTED-FEATURES"
+  ],
+  "PORT-DEFINED-ARGUMENT-VALUE": [
+   "VALUE"
+  ],
+  "PORT-GROUP": [
+   "ANNOTATIONS",
+   "INNER-GROUP-IREFS",
+   "OUTER-PORTS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PORT-INTERFACE-MAPPING-SET": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "PORT-INTERFACE-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PORT-PROTOTYPE-BLUEPRINT": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "INIT-VALUES",
+   "PROVIDED-COM-SPECS",
+   "REQUIRED-COM-SPECS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PORT-PROTOTYPE-BLUEPRINT-INIT-VALUE": [
+   "VALUE"
+  ],
+  "POSSIBLE-ERROR-REACTION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "POST-BUILD-VARIANT-CRITERION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "POST-BUILD-VARIANT-CRITERION-VALUE": [
+   "ANNOTATIONS"
+  ],
+  "POST-BUILD-VARIANT-CRITERION-VALUE-SET": [
+   "ANNOTATIONS",
+   "POST-BUILD-VARIANT-CRITERION-VALUES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PR-PORT-PROTOTYPE": [
+   "ANNOTATIONS",
+   "CLIENT-SERVER-ANNOTATIONS",
+   "IO-HW-ABSTRACTION-SERVER-ANNOTATIONS",
+   "MODE-PORT-ANNOTATIONS",
+   "NV-DATA-PORT-ANNOTATIONS",
+   "PARAMETER-PORT-ANNOTATIONS",
+   "PROVIDED-COM-SPECS",
+   "REQUIRED-COM-SPECS",
+   "SENDER-RECEIVER-ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRIGGER-PORT-ANNOTATIONS"
+  ],
+  "PREDEFINED-VARIANT": [
+   "ANNOTATIONS",
+   "INCLUDED-VARIANT-REFS",
+   "POST-BUILD-VARIANT-CRITERION-VALUE-SET-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-SYSTEMCONSTANT-VALUE-SET-REFS"
+  ],
+  "PRIMITIVE-ATTRIBUTE-TAILORING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SUB-ATTRIBUTE-TAILORINGS"
+  ],
+  "PRM": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "PROVIDED-SERVICE-INSTANCE": [
+   "ANNOTATIONS",
+   "EVENT-HANDLERS",
+   "ROUTING-GROUP-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "QUEUED-RECEIVER-COM-SPEC": [
+   "COMPOSITE-NETWORK-REPRESENTATIONS",
+   "TRANSFORMATION-COM-SPEC-PROPSS"
+  ],
+  "QUEUED-SENDER-COM-SPEC": [
+   "COMPOSITE-NETWORK-REPRESENTATIONS"
+  ],
+  "R-PORT-PROTOTYPE": [
+   "ANNOTATIONS",
+   "CLIENT-SERVER-ANNOTATIONS",
+   "IO-HW-ABSTRACTION-SERVER-ANNOTATIONS",
+   "MODE-PORT-ANNOTATIONS",
+   "NV-DATA-PORT-ANNOTATIONS",
+   "PARAMETER-PORT-ANNOTATIONS",
+   "REQUIRED-COM-SPECS",
+   "SENDER-RECEIVER-ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRIGGER-PORT-ANNOTATIONS"
+  ],
+  "RAM-BLOCK": [
+   "ANNOTATIONS",
+   "INIT-VALUE",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RAPID-PROTOTYPING-SCENARIO": [
+   "ANNOTATIONS",
+   "RPT-CONTAINERS",
+   "RPT-PROFILES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RECORD-VALUE-SPECIFICATION": [
+   "FIELDS"
+  ],
+  "REF-CALPRM-SET": [
+   "MC-FUNCTION-DATA-REF-SET-VARIANTS"
+  ],
+  "REFERENCE-BASE": [
+   "GLOBAL-ELEMENTS",
+   "GLOBAL-IN-PACKAGE-REFS"
+  ],
+  "REFERENCE-TAILORING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TYPE-TAILORINGS"
+  ],
+  "REFERENCED-BASELINE": [
+   "CUSTOM-SDG-DEF-REFS",
+   "CUSTOM-SPECIFICATION-REFS",
+   "STANDARD-REVISIONS"
+  ],
+  "REPETITION-PERIOD": [
+   "TOLERANCE"
+  ],
+  "REPLACE-WITH": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "REQUEST-RESULT": [
+   "ANNOTATIONS",
+   "RESPONSES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RESOURCE-CONSUMPTION": [
+   "ACCESS-COUNT-SETS",
+   "ANNOTATIONS",
+   "EXECUTION-TIMES",
+   "HEAP-USAGES",
+   "MEMORY-SECTIONS",
+   "SECTION-NAME-PREFIXS",
+   "SHORT-NAME-FRAGMENTS",
+   "STACK-USAGES"
+  ],
+  "RESULTING-PROPERTIES": [
+   "SW-DATA-DEF-PROPS-VARIANTS"
+  ],
+  "RETURN-TYPE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ROLE-BASED-MC-DATA-ASSIGNMENT": [
+   "EXECUTION-CONTEXT-REFS",
+   "MC-DATA-INSTANCE-REFS"
+  ],
+  "ROM-BLOCK": [
+   "ANNOTATIONS",
+   "INIT-VALUE",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ROOT-SW-COMPOSITION-PROTOTYPE": [
+   "ANNOTATIONS",
+   "CALIBRATION-PARAMETER-VALUE-SET-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ROUGH-ESTIMATE-HEAP-USAGE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ROUGH-ESTIMATE-OF-EXECUTION-TIME": [
+   "ANNOTATIONS",
+   "INCLUDED-LIBRARY-REFS",
+   "MEMORY-SECTION-LOCATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "ROUGH-ESTIMATE-STACK-USAGE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RPT-COMPONENT": [
+   "ANNOTATIONS",
+   "MC-DATA-ASSIGNMENTS",
+   "RPT-EXECUTABLE-ENTITYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RPT-CONTAINER": [
+   "ANNOTATIONS",
+   "BY-PASS-POINT-IREFS",
+   "EXPLICIT-RPT-PROFILE-SELECTION-REFS",
+   "RPT-CONTAINERS",
+   "RPT-HOOKS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RPT-EXECUTABLE-ENTITY": [
+   "ANNOTATIONS",
+   "RPT-EXECUTABLE-ENTITY-EVENTS",
+   "RPT-READS",
+   "RPT-WRITES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RPT-EXECUTABLE-ENTITY-EVENT": [
+   "ANNOTATIONS",
+   "EXECUTION-CONTEXT-REFS",
+   "MC-DATA-ASSIGNMENTS",
+   "RPT-SERVICE-POINT-POST-REFS",
+   "RPT-SERVICE-POINT-PRE-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RPT-EXECUTION-CONTEXT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RPT-HOOK": [
+   "SDGS"
+  ],
+  "RPT-PROFILE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RPT-SERVICE-POINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RPT-SUPPORT-DATA": [
+   "EXECUTION-CONTEXTS",
+   "RPT-COMPONENTS",
+   "RPT-SERVICE-POINTS"
+  ],
+  "RTE-RESOURCE-ESTIMATION": [
+   "ACCESS-COUNT-SETS",
+   "ANNOTATIONS",
+   "EXECUTION-TIMES",
+   "HEAP-USAGES",
+   "MEMORY-SECTIONS",
+   "SECTION-NAME-PREFIXS",
+   "SHORT-NAME-FRAGMENTS",
+   "STACK-USAGES"
+  ],
+  "RTP-TP": [
+   "TCP-UDP-CONFIG"
+  ],
+  "RULE-BASED-VALUES": [
+   "ARGUMENTSS"
+  ],
+  "RUNNABLE-ENTITY": [
+   "ACTIVATION-REASONS",
+   "ANNOTATIONS",
+   "ARGUMENTS",
+   "ASYNCHRONOUS-SERVER-CALL-RESULT-POINTS",
+   "CAN-ENTER-EXCLUSIVE-AREA-REFS",
+   "DATA-READ-ACCESSS",
+   "DATA-RECEIVE-POINT-BY-ARGUMENTS",
+   "DATA-RECEIVE-POINT-BY-VALUES",
+   "DATA-SEND-POINTS",
+   "DATA-WRITE-ACCESSS",
+   "EXCLUSIVE-AREA-NESTING-ORDER-REFS",
+   "EXTERNAL-TRIGGERING-POINTS",
+   "INTERNAL-TRIGGERING-POINTS",
+   "MODE-ACCESS-POINTS",
+   "MODE-SWITCH-POINTS",
+   "PARAMETER-ACCESSS",
+   "READ-LOCAL-VARIABLES",
+   "RUNS-INSIDE-EXCLUSIVE-AREA-REFS",
+   "SERVER-CALL-POINTS",
+   "SHORT-NAME-FRAGMENTS",
+   "WAIT-POINTS",
+   "WRITTEN-LOCAL-VARIABLES"
+  ],
+  "RUNNABLE-ENTITY-GROUP": [
+   "ANNOTATIONS",
+   "RUNNABLE-ENTITY-GROUP-IREFS",
+   "RUNNABLE-ENTITY-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "RUNTIME-ERROR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SD-CLIENT-CONFIG": [
+   "CAPABILITY-RECORDS"
+  ],
+  "SD-SERVER-CONFIG": [
+   "CAPABILITY-RECORDS"
+  ],
+  "SDG-AGGREGATION-WITH-VARIATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "VALID-BINDING-TIMES"
+  ],
+  "SDG-CAPTION": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SDG-CLASS": [
+   "ANNOTATIONS",
+   "ATTRIBUTES",
+   "SDG-CONSTRAINT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SDG-DEF": [
+   "ANNOTATIONS",
+   "SDG-CLASSES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SDG-FOREIGN-REFERENCE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SDG-FOREIGN-REFERENCE-WITH-VARIATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "VALID-BINDING-TIMES"
+  ],
+  "SDG-PRIMITIVE-ATTRIBUTE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SDG-PRIMITIVE-ATTRIBUTE-WITH-VARIATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "VALID-BINDING-TIMES"
+  ],
+  "SDG-REFERENCE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SDG-TAILORING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SECTION-NAME-PREFIX": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SECURE-COMMUNICATION-AUTHENTICATION-PROPS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SECURE-COMMUNICATION-FRESHNESS-PROPS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SECURE-COMMUNICATION-PROPS-SET": [
+   "ANNOTATIONS",
+   "AUTHENTICATION-PROPSS",
+   "FRESHNESS-PROPSS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SECURE-ON-BOARD-COMMUNICATION-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SECURED-I-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SENDER-REC-ARRAY-ELEMENT-MAPPING": [
+   "COMPLEX-TYPE-MAPPING"
+  ],
+  "SENDER-REC-ARRAY-TYPE-MAPPING": [
+   "ARRAY-ELEMENT-MAPPINGS"
+  ],
+  "SENDER-REC-RECORD-ELEMENT-MAPPING": [
+   "COMPLEX-TYPE-MAPPING"
+  ],
+  "SENDER-REC-RECORD-TYPE-MAPPING": [
+   "RECORD-ELEMENT-MAPPINGS"
+  ],
+  "SENDER-RECEIVER-COMPOSITE-ELEMENT-TO-SIGNAL-MAPPING": [
+   "EVENT-GROUP-REFS",
+   "EVENT-HANDLER-REFS",
+   "SERVICE-INSTANCE-REFS",
+   "TYPE-MAPPING"
+  ],
+  "SENDER-RECEIVER-INTERFACE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "DATA-ELEMENTS",
+   "INVALIDATION-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SENDER-RECEIVER-TO-SIGNAL-GROUP-MAPPING": [
+   "EVENT-GROUP-REFS",
+   "EVENT-HANDLER-REFS",
+   "SERVICE-INSTANCE-REFS",
+   "TYPE-MAPPING"
+  ],
+  "SENDER-RECEIVER-TO-SIGNAL-MAPPING": [
+   "EVENT-GROUP-REFS",
+   "EVENT-HANDLER-REFS",
+   "SERVICE-INSTANCE-REFS"
+  ],
+  "SENSOR-ACTUATOR-SW-COMPONENT-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CONSISTENCY-NEEDSS",
+   "INTERNAL-BEHAVIORS",
+   "PORT-GROUPS",
+   "PORTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-COMPONENT-DOCUMENTATIONS",
+   "UNIT-GROUP-REFS"
+  ],
+  "SEPARATE-SIGNAL-PATH": [
+   "OPERATIONS",
+   "SIGNALS"
+  ],
+  "SERIALIZATION-TECHNOLOGY": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SERVER-COM-SPEC": [
+   "TRANSFORMATION-COM-SPEC-PROPSS"
+  ],
+  "SERVICE-PROXY-SW-COMPONENT-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CONSISTENCY-NEEDSS",
+   "INTERNAL-BEHAVIORS",
+   "PORT-GROUPS",
+   "PORTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-COMPONENT-DOCUMENTATIONS",
+   "UNIT-GROUP-REFS"
+  ],
+  "SERVICE-SW-COMPONENT-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "CONSISTENCY-NEEDSS",
+   "INTERNAL-BEHAVIORS",
+   "PORT-GROUPS",
+   "PORTS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-COMPONENT-DOCUMENTATIONS",
+   "UNIT-GROUP-REFS"
+  ],
+  "SIGNAL-I-PDU-REPLICATION": [
+   "REPLICA-PDUS-REFS"
+  ],
+  "SIMULATED-EXECUTION-TIME": [
+   "ANNOTATIONS",
+   "INCLUDED-LIBRARY-REFS",
+   "MEMORY-SECTION-LOCATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SO-AD-CONFIG": [
+   "CONNECTION-BUNDLES",
+   "CONNECTIONS",
+   "LOGIC-ADDRESSS",
+   "SOCKET-ADDRESSS"
+  ],
+  "SO-AD-ROUTING-GROUP": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SOCKET-ADDRESS": [
+   "ANNOTATIONS",
+   "MULTICAST-CONNECTOR-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SOCKET-CONNECTION": [
+   "PDUS"
+  ],
+  "SOCKET-CONNECTION-BUNDLE": [
+   "BUNDLED-CONNECTIONS",
+   "PDUS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SOCKET-CONNECTION-IPDU-IDENTIFIER": [
+   "ROUTING-GROUP-REFS"
+  ],
+  "SOMEIP-TP-CONFIG": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TP-CONNECTIONS"
+  ],
+  "SOMEIP-TRANSFORMATION-I-SIGNAL-PROPS": [
+   "SOMEIP-TRANSFORMATION-I-SIGNAL-PROPS-VARIANTS"
+  ],
+  "SOMEIP-TRANSFORMATION-I-SIGNAL-PROPS-CONDITIONAL": [
+   "DATA-PROTOTYPE-TRANSFORMATION-PROPSS"
+  ],
+  "SOMEIP-TRANSFORMATION-PROPS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SPECIFICATION-DOCUMENT-SCOPE": [
+   "ANNOTATIONS",
+   "DOCUMENT-ELEMENT-SCOPES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SPECIFICATION-SCOPE": [
+   "SPECIFICATION-DOCUMENT-SCOPES"
+  ],
+  "SPORADIC-EVENT-TRIGGERING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "START": [
+   "ANNOTATIONS",
+   "REQUESTS",
+   "RESPONSES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "STATIC-PART": [
+   "SEGMENT-POSITIONS"
+  ],
+  "STD": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "STOP": [
+   "ANNOTATIONS",
+   "REQUESTS",
+   "RESPONSES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "STRUCTURED-REQ": [
+   "ANNOTATIONS",
+   "APPLIES-TO-DEPENDENCIES",
+   "SHORT-NAME-FRAGMENTS",
+   "TESTED-ITEM-REFS",
+   "TRACE-REFS"
+  ],
+  "SUB-ELEMENT-MAPPING": [
+   "FIRST-ELEMENTS",
+   "SECOND-ELEMENTS",
+   "TEXT-TABLE-MAPPINGS"
+  ],
+  "SUPERVISED-ENTITY-CHECKPOINT-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SUPERVISED-ENTITY-NEEDS": [
+   "ANNOTATIONS",
+   "CHECKPOINTSS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-ADDR-METHOD": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "OPTIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-AXIS-GENERIC": [
+   "SW-GENERIC-AXIS-PARAMS"
+  ],
+  "SW-AXIS-INDIVIDUAL": [
+   "SW-VARIABLE-REFS"
+  ],
+  "SW-AXIS-TYPE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-GENERIC-AXIS-PARAM-TYPES"
+  ],
+  "SW-BASE-TYPE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-CALIBRATION-NOTES": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-CARB-DOC": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-COMPONENT-PROTOTYPE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-DATA-DEF-PROPS": [
+   "SW-DATA-DEF-PROPS-VARIANTS"
+  ],
+  "SW-DATA-DEF-PROPS-CONDITIONAL": [
+   "ANNOTATIONS",
+   "INVALID-VALUE",
+   "SW-COMPARISON-VARIABLES"
+  ],
+  "SW-DIAGNOSTICS-NOTES": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-FEATURE-DEF": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-FEATURE-DESC": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-GENERIC-AXIS-PARAM-TYPE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-MAINTENANCE-NOTES": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-RECORD-LAYOUT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-SERVICE-ARG": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-SYSTEMCONST": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SW-SYSTEMCONST-VALUE": [
+   "ANNOTATIONS"
+  ],
+  "SW-SYSTEMCONSTANT-VALUE-SET": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SW-SYSTEMCONSTANT-VALUES"
+  ],
+  "SW-TEST-DESC": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SWC-BSW-MAPPING": [
+   "ANNOTATIONS",
+   "RUNNABLE-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS",
+   "SYNCHRONIZED-MODE-GROUPS",
+   "SYNCHRONIZED-TRIGGERS"
+  ],
+  "SWC-IMPLEMENTATION": [
+   "ANNOTATIONS",
+   "BUILD-ACTION-MANIFESTS",
+   "CODE-DESCRIPTORS",
+   "COMPILERS",
+   "GENERATED-ARTIFACTS",
+   "HW-ELEMENT-REFS",
+   "LINKERS",
+   "PER-INSTANCE-MEMORY-SIZES",
+   "REQUIRED-ARTIFACTS",
+   "REQUIRED-GENERATOR-TOOLS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SWC-INTERNAL-BEHAVIOR": [
+   "ANNOTATIONS",
+   "AR-TYPED-PER-INSTANCE-MEMORYS",
+   "CONSTANT-MEMORYS",
+   "CONSTANT-VALUE-MAPPING-REFS",
+   "DATA-TYPE-MAPPING-REFS",
+   "EVENTS",
+   "EXCLUSIVE-AREA-NESTING-ORDERS",
+   "EXCLUSIVE-AREA-POLICYS",
+   "EXCLUSIVE-AREAS",
+   "EXPLICIT-INTER-RUNNABLE-VARIABLES",
+   "IMPLICIT-INTER-RUNNABLE-VARIABLES",
+   "INCLUDED-DATA-TYPE-SETS",
+   "INCLUDED-MODE-DECLARATION-GROUP-SETS",
+   "INSTANTIATION-DATA-DEF-PROPSS",
+   "PER-INSTANCE-MEMORYS",
+   "PER-INSTANCE-PARAMETERS",
+   "PORT-API-OPTIONS",
+   "RUNNABLES",
+   "SERVICE-DEPENDENCYS",
+   "SHARED-PARAMETERS",
+   "SHORT-NAME-FRAGMENTS",
+   "STATIC-MEMORYS",
+   "VARIATION-POINT-PROXYS"
+  ],
+  "SWC-MODE-MANAGER-ERROR-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SWC-MODE-SWITCH-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SWC-SERVICE-DEPENDENCY": [
+   "ANNOTATIONS",
+   "ASSIGNED-DATA-TYPES",
+   "ASSIGNED-DATAS",
+   "ASSIGNED-PORTS",
+   "SERVICE-NEEDS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SWC-TIMING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TIMING-CONDITIONS",
+   "TIMING-DESCRIPTIONS",
+   "TIMING-GUARANTEES",
+   "TIMING-REQUIREMENTS"
+  ],
+  "SWC-TO-APPLICATION-PARTITION-MAPPING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SWC-TO-ECU-MAPPING": [
+   "ANNOTATIONS",
+   "COMPONENT-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SWC-TO-ECU-MAPPING-CONSTRAINT": [
+   "ECU-INSTANCE-REFS"
+  ],
+  "SWC-TO-IMPL-MAPPING": [
+   "ANNOTATIONS",
+   "COMPONENT-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SWC-TO-SWC-OPERATION-ARGUMENTS": [
+   "OPERATION-IREFS"
+  ],
+  "SWC-TO-SWC-SIGNAL": [
+   "DATA-ELEMENT-IREFS"
+  ],
+  "SYMBOL-PROPS": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SYMBOLIC-NAME-PROPS": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SYNC-TIME-BASE-MGR-USER-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SYNCHRONIZATION-TIMING-CONSTRAINT": [
+   "ANNOTATIONS",
+   "SCOPE-EVENT-REFS",
+   "SCOPE-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "SYNCHRONOUS-SERVER-CALL-POINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SYSTEM": [
+   "ANNOTATIONS",
+   "CLIENT-ID-DEFINITION-SET-REFS",
+   "FIBEX-ELEMENTS",
+   "J-1939-SHARED-ADDRESS-CLUSTERS",
+   "MAPPINGS",
+   "ROOT-SOFTWARE-COMPOSITIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SYSTEM-DOCUMENTATIONS"
+  ],
+  "SYSTEM-MAPPING": [
+   "ANNOTATIONS",
+   "APPLICATION-PARTITION-TO-ECU-PARTITION-MAPPINGS",
+   "DATA-MAPPINGS",
+   "ECU-RESOURCE-MAPPINGS",
+   "J-1939-CONTROLLER-APPLICATION-TO-J-1939-NM-NODE-MAPPINGS",
+   "MAPPING-CONSTRAINTS",
+   "PNC-MAPPINGS",
+   "RESOURCE-ESTIMATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SIGNAL-PATH-CONSTRAINTS",
+   "SW-IMPL-MAPPINGS",
+   "SW-MAPPINGS",
+   "SWC-TO-APPLICATION-PARTITION-MAPPINGS"
+  ],
+  "SYSTEM-SIGNAL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "SYSTEM-SIGNAL-GROUP": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "SYSTEM-SIGNAL-REFS"
+  ],
+  "SYSTEM-TIMING": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TIMING-CONDITIONS",
+   "TIMING-DESCRIPTIONS",
+   "TIMING-GUARANTEES",
+   "TIMING-REQUIREMENTS"
+  ],
+  "TABLE-CAPTION": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TCP-OPTION-FILTER-LIST": [
+   "ALLOWED-TCP-OPTIONS",
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TCP-OPTION-FILTER-SET": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TCP-OPTION-FILTER-LISTS"
+  ],
+  "TD-EVENT-BSW-INTERNAL-BEHAVIOR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-BSW-MODE-DECLARATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-BSW-MODULE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-COMPLEX": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-FR-CLUSTER-CYCLE-START": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-FRAME": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-FRAME-ETHERNET": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TD-HEADER-ID-FILTERS",
+   "TD-PDU-TRIGGERING-FILTER-REFS"
+  ],
+  "TD-EVENT-I-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-I-SIGNAL": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-MODE-DECLARATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-OPERATION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-SWC-INTERNAL-BEHAVIOR": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-SWC-INTERNAL-BEHAVIOR-REFERENCE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-TRIGGER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-TT-CAN-CYCLE-START": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-VARIABLE-DATA-PROTOTYPE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TD-EVENT-VFB-REFERENCE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TEXT-TABLE-MAPPING": [
+   "VALUE-PAIRS"
+  ],
+  "TIME-OFFSET": [
+   "TOLERANCE"
+  ],
+  "TIME-PERIOD": [
+   "TOLERANCE"
+  ],
+  "TIME-SYNC-CLIENT": [
+   "ORDERED-MASTER-LIST"
+  ],
+  "TIME-SYNC-SERVER": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TIMING-CONDITION": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TIMING-DESCRIPTION-EVENT-CHAIN": [
+   "ANNOTATIONS",
+   "SEGMENT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TIMING-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TIMING-MODE-INSTANCE": [
+   "ANNOTATIONS",
+   "MODE-INSTANCE",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TIMING-RESOURCE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TIMING-ARGUMENTS",
+   "TIMING-MODES",
+   "TIMING-VARIABLES"
+  ],
+  "TOPIC-1": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TP-ADDRESS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TRACE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRACE-REFS"
+  ],
+  "TRANSFORMATION-PROPS-SET": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRANSFORMATION-PROPSS"
+  ],
+  "TRANSFORMATION-TECHNOLOGY": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRANSFORMATION-DESCRIPTIONS"
+  ],
+  "TRANSFORMER-HARD-ERROR-EVENT": [
+   "ANNOTATIONS",
+   "DISABLED-MODE-IREFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TRANSIENT-FAULT": [
+   "ANNOTATIONS",
+   "POSSIBLE-ERROR-REACTIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TRANSMISSION-MODE-DECLARATION": [
+   "MODE-DRIVEN-FALSE-CONDITIONS",
+   "MODE-DRIVEN-TRUE-CONDITIONS",
+   "TRANSMISSION-MODE-CONDITIONS"
+  ],
+  "TRIGGER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TRIGGER-I-PDU-SEND-CONDITION": [
+   "MODE-DECLARATION-REFS"
+  ],
+  "TRIGGER-INTERFACE": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRIGGERS"
+  ],
+  "TRIGGER-INTERFACE-MAPPING": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS",
+   "TRIGGER-MAPPINGS"
+  ],
+  "TRIGGER-TO-SIGNAL-MAPPING": [
+   "EVENT-GROUP-REFS",
+   "EVENT-HANDLER-REFS",
+   "SERVICE-INSTANCE-REFS"
+  ],
+  "TTCAN-ABSOLUTELY-SCHEDULED-TIMING": [
+   "COMMUNICATION-CYCLE"
+  ],
+  "TTCAN-CLUSTER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TTCAN-CLUSTER-VARIANTS"
+  ],
+  "TTCAN-CLUSTER-CONDITIONAL": [
+   "PHYSICAL-CHANNELS"
+  ],
+  "TTCAN-COMMUNICATION-CONNECTOR": [
+   "ANNOTATIONS",
+   "ECU-COMM-PORT-INSTANCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "TTCAN-COMMUNICATION-CONTROLLER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "TTCAN-COMMUNICATION-CONTROLLER-VARIANTS"
+  ],
+  "TTCAN-COMMUNICATION-CONTROLLER-CONDITIONAL": [
+   "CAN-CONTROLLER-ATTRIBUTES"
+  ],
+  "TTCAN-PHYSICAL-CHANNEL": [
+   "ANNOTATIONS",
+   "COMM-CONNECTORS",
+   "FRAME-TRIGGERINGS",
+   "I-SIGNAL-TRIGGERINGS",
+   "PDU-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "UDP-NM-CLUSTER": [
+   "ANNOTATIONS",
+   "NM-NODES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "UDP-NM-CLUSTER-COUPLING": [
+   "COUPLED-CLUSTER-REFS"
+  ],
+  "UDP-NM-NODE": [
+   "ANNOTATIONS",
+   "RX-NM-PDU-REFS",
+   "SHORT-NAME-FRAGMENTS",
+   "TX-NM-PDU-REFS"
+  ],
+  "UNIT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "UNIT-GROUP": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "UNIT-REFS"
+  ],
+  "USER-DEFINED-CLUSTER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "USER-DEFINED-CLUSTER-VARIANTS"
+  ],
+  "USER-DEFINED-CLUSTER-CONDITIONAL": [
+   "PHYSICAL-CHANNELS"
+  ],
+  "USER-DEFINED-COMMUNICATION-CONNECTOR": [
+   "ANNOTATIONS",
+   "ECU-COMM-PORT-INSTANCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "USER-DEFINED-COMMUNICATION-CONTROLLER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "USER-DEFINED-COMMUNICATION-CONTROLLER-VARIANTS"
+  ],
+  "USER-DEFINED-ETHERNET-FRAME": [
+   "ANNOTATIONS",
+   "PDU-TO-FRAME-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "USER-DEFINED-GLOBAL-TIME-MASTER": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "USER-DEFINED-GLOBAL-TIME-SLAVE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "USER-DEFINED-I-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "USER-DEFINED-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "USER-DEFINED-PHYSICAL-CHANNEL": [
+   "ANNOTATIONS",
+   "COMM-CONNECTORS",
+   "FRAME-TRIGGERINGS",
+   "I-SIGNAL-TRIGGERINGS",
+   "PDU-TRIGGERINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "USER-DEFINED-TRANSFORMATION-I-SIGNAL-PROPS": [
+   "USER-DEFINED-TRANSFORMATION-I-SIGNAL-PROPS-VARIANTS"
+  ],
+  "USER-DEFINED-TRANSFORMATION-I-SIGNAL-PROPS-CONDITIONAL": [
+   "DATA-PROTOTYPE-TRANSFORMATION-PROPSS"
+  ],
+  "V-2-X-FAC-USER-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "V-2-X-M-USER-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "VARIABLE-ACCESS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "VARIABLE-AND-PARAMETER-INTERFACE-MAPPING": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "DATA-MAPPINGS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "VARIABLE-DATA-PROTOTYPE": [
+   "ANNOTATIONS",
+   "INIT-VALUE",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "VARIATION-POINT": [
+   "POST-BUILD-VARIANT-CONDITIONS"
+  ],
+  "VARIATION-POINT-PROXY": [
+   "ANNOTATIONS",
+   "POST-BUILD-VARIANT-CONDITIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "VALUE-ACCESS"
+  ],
+  "VARIATION-RESTRICTION": [
+   "VALID-BINDING-TIMES"
+  ],
+  "VENDOR-SPECIFIC-SERVICE-NEEDS": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "VFB-TIMING": [
+   "ANNOTATIONS",
+   "BLUEPRINT-POLICYS",
+   "SHORT-NAME-FRAGMENTS",
+   "TIMING-CONDITIONS",
+   "TIMING-DESCRIPTIONS",
+   "TIMING-GUARANTEES",
+   "TIMING-REQUIREMENTS"
+  ],
+  "VIEW-MAP": [
+   "ANNOTATIONS",
+   "FIRST-ELEMENT-INSTANCE-IREFS",
+   "FIRST-ELEMENT-REFS",
+   "SECOND-ELEMENT-INSTANCE-IREFS",
+   "SECOND-ELEMENT-REFS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "VIEW-MAP-SET": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS",
+   "VIEW-MAPS"
+  ],
+  "VLAN": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "WAIT-POINT": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "WARNING-INDICATOR-REQUESTED-BIT-NEEDS": [
+   "ANNOTATIONS",
+   "AUDIENCES",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "WORST-CASE-HEAP-USAGE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "WORST-CASE-STACK-USAGE": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "XCP-PDU": [
+   "ANNOTATIONS",
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "XDOC": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "XFILE": [
+   "SHORT-NAME-FRAGMENTS"
+  ],
+  "XREF-TARGET": [
+   "SHORT-NAME-FRAGMENTS"
+  ]
+ }
+}

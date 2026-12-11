@@ -9,7 +9,7 @@
 // one equal to a fresh run of the CLI, so the drift check is on the Python
 // side, where the CLI is. Re-record them all, after reading the difference, with
 //
-//   .venv/bin/python packages/tools/tests/test_impact_panel_fixtures.py
+//   .venv/bin/python scripts/panel_fixtures.py impact
 //
 // — never to make a red run green.
 import assert from "node:assert/strict";

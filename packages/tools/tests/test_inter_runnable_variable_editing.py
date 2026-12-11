@@ -1,13 +1,12 @@
-"""The inter-runnable variables through both write paths.
+"""The inter-runnable variables through the write paths.
 
-``writer/yaml_documents.py``'s hand-written ``swc_to_dict``/``runnable_to_dict`` (both importers, the
-component export, every ``add_*`` mutation) and ``writer/elements.py``'s ``write_element`` (the editing
-protocol). Guards a defect: the first pair dropped a component's ``variables`` and a runnable's access
-lists, and the second wrote them without checking the names they emit. The serializer writes the
-three lists only when non-empty, equal to ``element_to_dict`` over a component populating every field
-of the ``swc`` layer; the mutations and the export's closure keep them; ``write_element`` refuses an
-illegal or overlong name before anything is written; the editing protocol creates, updates and
-removes them, with an **empty** safety verdict beside the ordinary scope review.
+``writer/elements.py``'s ``element_to_dict`` is what both importers, the component export and the editing
+protocol's ``write_element`` write through. Guards a defect: a hand-written serializer once dropped a
+component's ``variables`` and a runnable's access lists, and the writer once wrote them without checking the
+names they emit. The serializer writes the three lists only when non-empty, over a component populating every
+field of the ``swc`` layer; an engine edit of the component and the export's closure keep them;
+``write_element`` refuses an illegal or overlong name before anything is written; the editing protocol creates,
+updates and removes them, with an **empty** safety verdict beside the ordinary scope review.
 
 **Not reached:** the ARXML, the importer, the component import's regimes and the differ; every rated
 model's safety verdict (the safety rules read no variable, and one rated shape shows it); the
@@ -23,7 +22,10 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import pytest
 import yaml
+from engine_model import commit, create, float32_types, remove, sender_receiver, update
+from engine_refusal import model_tree, refused
 from external_stubs_support import change, put
+from fixed_uuids import fixed_uuid, without_uuids
 from inter_runnable_variable_support import (
     COMPONENT,
     COMPONENT_FILE,
@@ -53,10 +55,8 @@ from swcraft_tools.schema import (
     TimingEvent,
 )
 from swcraft_tools.validator import check_cross_layer_consistency
-from swcraft_tools.writer import mutations
 from swcraft_tools.writer.elements import element_to_dict, write_element
-from swcraft_tools.writer.mutations import ReservedNameError
-from swcraft_tools.writer.yaml_documents import runnable_to_dict, swc_to_dict
+from swcraft_tools.writer.write_checks import ReservedNameError
 
 
 def _load(model_root: Path, relative: str = COMPONENT_FILE) -> dict[str, Any]:
@@ -79,20 +79,12 @@ def _variable_lists(document: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _tree(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"), key=lambda path: path.as_posix())
-        if path.is_file()
-    }
-
-
 @pytest.fixture
 def model(tmp_path: Path) -> Path:
     return variable_model(tmp_path / "model")
 
 
-# The hand-written serializer
+# The serializer
 
 
 def _populated() -> SWComponent:
@@ -129,6 +121,7 @@ def _populated() -> SWComponent:
                     )
                 ],
                 satisfies=["REQ_P@1"],
+                uuid=fixed_uuid(2),
             )
         ],
         runnables=[
@@ -142,22 +135,33 @@ def _populated() -> SWComponent:
                         period=0.01,
                         disabled_modes=[{"port": "pMode", "mode_group_ref": "/M/G", "mode_ref": "/M/G/OFF"}],
                         name="TMT_Stated",
+                        uuid=fixed_uuid(4),
                     ),
-                    InitEvent(type="init", name="INIT_Stated"),
-                    OperationEvent(type="operation", port="pServe", operation="Op", name="OIT_Stated"),
+                    InitEvent(type="init", name="INIT_Stated", uuid=fixed_uuid(5)),
+                    OperationEvent(
+                        type="operation", port="pServe", operation="Op", name="OIT_Stated", uuid=fixed_uuid(6)
+                    ),
                     DataEvent(
                         type="data",
                         port="pIn",
                         element="Speed",
                         disabled_modes=[{"port": "pMode", "mode_group_ref": "/M/G", "mode_ref": "/M/G/OFF"}],
                         name="DRT_Stated",
+                        uuid=fixed_uuid(7),
                     ),
                     CallReturnedEvent(
-                        type="call_returned", port="pCall", operation="Op", result="Returned", name="ASRT_Stated"
+                        type="call_returned",
+                        port="pCall",
+                        operation="Op",
+                        result="Returned",
+                        name="ASRT_Stated",
+                        uuid=fixed_uuid(8),
                     ),
                 ],
-                reads=[{"port": "pIn", "element": "Speed", "by": "value", "name": "R_Stated"}],
-                writes=[{"port": "pOut", "element": "Speed", "by": "implicit", "name": "W_Stated"}],
+                reads=[{"port": "pIn", "element": "Speed", "by": "value", "name": "R_Stated", "uuid": fixed_uuid(9)}],
+                writes=[
+                    {"port": "pOut", "element": "Speed", "by": "implicit", "name": "W_Stated", "uuid": fixed_uuid(10)}
+                ],
                 calls=[
                     {
                         "port": "pCall",
@@ -167,10 +171,11 @@ def _populated() -> SWComponent:
                         "result": "Polled",
                         "timeout": 0.5,
                         "name": "Call_Stated",
+                        "uuid": fixed_uuid(11),
                     }
                 ],
-                reads_variables=[{"variable": "Shared", "name": "RV_Stated"}],
-                writes_variables=[{"variable": "Other", "name": "WV_Stated"}],
+                reads_variables=[{"variable": "Shared", "name": "RV_Stated", "uuid": fixed_uuid(12)}],
+                writes_variables=[{"variable": "Other", "name": "WV_Stated", "uuid": fixed_uuid(13)}],
                 can_enter=[{"area": "Guard"}],
                 runs_inside=[{"area": "Guard"}],
                 description="A runnable.",
@@ -178,6 +183,7 @@ def _populated() -> SWComponent:
                 wcet="400us",
                 wcet_type="gross",
                 satisfies=["REQ_R@1"],
+                uuid=fixed_uuid(3),
             )
         ],
         variables=[
@@ -188,10 +194,11 @@ def _populated() -> SWComponent:
                 "init": 0,
                 "description": "A variable.",
                 "sw_calibration_access": "read_only",
+                "uuid": fixed_uuid(14),
             },
             {"name": "Other", "access": "explicit", "implementation_type": "uint8", "init": [1, 2]},
         ],
-        exclusive_areas=[{"name": "Guard", "description": "An area."}],
+        exclusive_areas=[{"name": "Guard", "description": "An area.", "uuid": fixed_uuid(15)}],
         memory={"RAM0": 64},
         asil="B",
         handle_termination_and_restart="no_support",
@@ -199,20 +206,22 @@ def _populated() -> SWComponent:
         behavior_name="PopulatedBehaviour",
         package="Chassis",
         satisfies=["REQ_C@1"],
+        # The AUTOSAR UUID, a stated value, written last.
+        uuid=fixed_uuid(1),
     )
 
 
 class TestTheHandWrittenSerializer:
     def test_it_writes_the_fixture_s_three_lists_in_field_order(self, model: Path) -> None:
-        written = swc_to_dict(_component(model))
+        written = element_to_dict(_component(model))
 
         assert _variable_lists(written) == _variable_lists(_load(model))
         assert list(written).index("variables") == list(written).index("runnables") + 1
         (monitor,) = (runnable for runnable in written["runnables"] if runnable["name"] == MONITOR)
-        assert list(monitor) == ["name", "events", "reads_variables", "writes_variables"]
+        assert list(monitor) == ["name", "events", "reads_variables", "writes_variables", "uuid"]
 
     def test_a_component_without_them_writes_no_key(self) -> None:
-        written = swc_to_dict(SWComponent(name="Plain", runnables=[Runnable(name="Run")]))
+        written = element_to_dict(SWComponent(name="Plain", runnables=[Runnable(name="Run")]))
 
         assert "variables" not in written
         assert list(written["runnables"][0]) == ["name", "events"]
@@ -221,36 +230,19 @@ class TestTheHandWrittenSerializer:
         (logger,) = (runnable for runnable in _component(model).runnables if runnable.name == LOGGER)
         (monitor,) = (runnable for runnable in _component(model).runnables if runnable.name == MONITOR)
 
-        assert runnable_to_dict(logger)["reads_variables"] == [{"variable": FILTERED, "name": "RV_Logged"}]
-        assert runnable_to_dict(monitor)["writes_variables"] == [{"variable": PEAK}]
+        assert element_to_dict(logger)["reads_variables"] == [
+            {"variable": FILTERED, "name": "RV_Logged", "uuid": "40fe081c-54b1-471b-951a-dc86acf7a573"}
+        ]
+        assert element_to_dict(monitor)["writes_variables"] == [
+            {"variable": PEAK, "uuid": "0660a975-ee0a-43f2-a7ad-ed7aee4a6312"}
+        ]
 
-    def test_it_agrees_with_the_generic_serializer_over_the_fixture(self, model: Path) -> None:
-        swc = _component(model)
-        hand_written, generic = swc_to_dict(swc), element_to_dict(swc)
-
-        assert hand_written == generic
-        assert list(hand_written) == list(generic)
-
-    def test_it_agrees_with_the_generic_serializer_over_a_populated_component(self) -> None:
-        """``swc_to_dict(c) == element_to_dict(c)``, key order included, member by member."""
-        swc = _populated()
-        hand_written, generic = swc_to_dict(swc), element_to_dict(swc)
-
-        assert hand_written == generic
-        assert list(hand_written) == list(generic)
-        for ours, theirs in zip(hand_written["runnables"], generic["runnables"], strict=True):
-            assert list(ours) == list(theirs)
-        for ours, theirs in zip(hand_written["variables"], generic["variables"], strict=True):
-            assert list(ours) == list(theirs)
-        for ours, theirs in zip(hand_written["exclusive_areas"], generic["exclusive_areas"], strict=True):
-            assert list(ours) == list(theirs)
-
-    def test_the_two_serializers_produce_the_same_bytes(self, tmp_path: Path) -> None:
+    def test_the_written_file_is_the_serializers_document(self, tmp_path: Path) -> None:
         swc = _populated()
         written = Path(write_element(str(tmp_path), "swc/chassis/Populated.yaml", swc, create=True))
 
         assert written.read_text(encoding="utf-8") == yaml.safe_dump(
-            swc_to_dict(swc), default_flow_style=False, sort_keys=False
+            element_to_dict(swc), default_flow_style=False, sort_keys=False
         )
 
     def test_the_populated_component_really_populates_every_declared_field(self) -> None:
@@ -301,10 +293,11 @@ class TestTheHandWrittenSerializer:
             )
 
 
-# The add_* mutations
+# An engine edit of the component
 
 
-#: A declared memory, so the two budget mutations have a pool to name.
+#: A declared memory, so the two budget edits have a pool to name: advisory, so the fixture's other components may
+#: leave it unbudgeted.
 RAM0: dict[str, Any] = {
     "name": "RAM0",
     "kind": "memory",
@@ -312,9 +305,10 @@ RAM0: dict[str, Any] = {
     "size": 4096,
     "accessible": ["CORE0"],
     "threshold": 0.8,
+    "enforcement": "advisory",
 }
 
-#: A requirement the trace-link mutation can link the component to.
+#: A requirement the trace-link edit can link the component to.
 REQUIREMENT: dict[str, Any] = {
     "id": "REQ_SPEED_001",
     "title": "Estimate the vehicle speed",
@@ -324,73 +318,57 @@ REQUIREMENT: dict[str, Any] = {
     "source": "architecture",
 }
 
-
-def _with_other_runnable(model_root: Path) -> None:
-    change(model_root, COMPONENT_FILE, lambda document: document["runnables"].append({"name": "Other", "events": []}))
-
-
-def _with_a_budget(model_root: Path) -> None:
-    put(model_root, "hardware/RAM0.yaml", RAM0)
-    change(model_root, COMPONENT_FILE, lambda document: document.update({"memory": {"RAM0": 64}}))
+_OTHER = create("swc", COMPONENT, {"name": "Other"}, [{"field": "runnables"}, {"member": "Other"}])
+_BUDGET = [create("hardware", "RAM0", RAM0), create("swc", COMPONENT, 64, [{"field": "memory"}, {"key": "RAM0"}])]
+_LINK = "REQ_SPEED_001@1"
 
 
-def _with_a_requirement(model_root: Path) -> None:
-    put(model_root, "requirements/REQ_SPEED_001.yaml", REQUIREMENT)
+def _other_event(event: dict[str, Any]) -> dict[str, Any]:
+    path = [{"field": "runnables"}, {"member": "Other"}, {"field": "events"}, {"member": event}]
+    return create("swc", COMPONENT, event, path)
 
 
-#: Every mutation that rewrites an existing component through `swc_to_dict` (`create_swc` writes a new
-#: file with no runnable and no variable, so it has nothing to keep): ``(prepare, call)``.
-REWRITING_MUTATIONS: dict[str, tuple[Any, Any]] = {
-    "add_port": (lambda _root: None, lambda root: mutations.add_port(root, COMPONENT, "pSpeed", "require", "ISpeed")),
-    "add_runnable": (lambda _root: None, lambda root: mutations.add_runnable(root, COMPONENT, "Other")),
-    "add_timing_event": (_with_other_runnable, lambda root: mutations.add_timing_event(root, COMPONENT, "Other", 0.02)),
-    "add_init_event": (_with_other_runnable, lambda root: mutations.add_init_event(root, COMPONENT, "Other")),
-    "set_swc_memory_budget": (
-        _with_a_budget,
-        lambda root: mutations.set_swc_memory_budget(root, COMPONENT, "RAM0", 128),
+#: An engine edit of each shape that rewrites an existing component's file, keyed by what it adds or changes:
+#: ``(setup, edit)``, committed in turn.
+REWRITING_EDITS: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {
+    "a-port": (
+        [*float32_types(), sender_receiver("ISpeed", "speed", "float32")],
+        create(
+            "swc",
+            COMPONENT,
+            {"name": "pSpeed", "direction": "require", "interface": "ISpeed"},
+            [{"field": "ports"}, {"member": "pSpeed"}],
+        ),
     ),
-    "unset_swc_memory_budget": (
-        _with_a_budget,
-        lambda root: mutations.unset_swc_memory_budget(root, COMPONENT, "RAM0"),
+    "a-runnable": ([], _OTHER),
+    "a-timing-event": ([_OTHER], _other_event({"type": "timing", "period": 0.02})),
+    "an-init-event": ([_OTHER], _other_event({"type": "init"})),
+    "a-memory-budget": (_BUDGET, update("swc", COMPONENT, [{"field": "memory"}, {"key": "RAM0"}], 128)),
+    "no-memory-budget": (_BUDGET, remove("swc", COMPONENT, [{"field": "memory"}, {"key": "RAM0"}])),
+    "a-trace-link": (
+        [create("requirements", REQUIREMENT["id"], REQUIREMENT)],
+        create("swc", COMPONENT, _LINK, [{"field": "satisfies"}, {"member": _LINK}]),
     ),
-    "add_trace_link": (_with_a_requirement, lambda root: mutations.add_trace_link(root, "REQ_SPEED_001", COMPONENT)),
 }
 
 
-class TestEveryRewritingMutationKeepsTheVariables:
-    """A preservation test per calling mutation: a hand-written dump never erases a field."""
+class TestEveryRewritingEditKeepsTheVariables:
+    """An engine edit of the component keeps the variables and every access it does not name."""
 
-    @pytest.mark.parametrize("mutation", sorted(REWRITING_MUTATIONS))
-    def test_it_keeps_the_variables_and_every_access(self, model: Path, mutation: str) -> None:
-        prepare, call = REWRITING_MUTATIONS[mutation]
-        prepare(model)
-        before = _variable_lists(_load(model))
+    @pytest.mark.parametrize("shape", sorted(REWRITING_EDITS))
+    def test_it_keeps_the_variables_and_every_access(self, project: Path, shape: str) -> None:
+        setup, edit = REWRITING_EDITS[shape]
+        if setup:
+            commit(project, *setup)
+        before = _variable_lists(_load(project / "model"))
         assert before["variables"] and before["accesses"][MONITOR][0]
 
-        call(str(model))
+        commit(project, edit)
 
-        after = _variable_lists(_load(model))
+        after = _variable_lists(_load(project / "model"))
         assert after["variables"] == before["variables"]
         for runnable, accesses in before["accesses"].items():
             assert after["accesses"][runnable] == accesses
-
-    def test_the_mutation_set_is_every_rewriting_caller(self) -> None:
-        """The table above against the module: every function calling ``swc_to_dict`` but ``create_swc``."""
-        import ast
-        import inspect
-
-        tree = ast.parse(inspect.getsource(mutations))
-        callers = {
-            node.name
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef)
-            and any(
-                isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "swc_to_dict"
-                for call in ast.walk(node)
-            )
-        }
-
-        assert callers - {"create_swc"} == set(REWRITING_MUTATIONS)
 
 
 # The component export's closure
@@ -398,7 +376,7 @@ class TestEveryRewritingMutationKeepsTheVariables:
 
 class TestTheComponentExportClosure:
     def test_the_materialized_component_keeps_the_variables_and_every_access(self, model: Path, tmp_path: Path) -> None:
-        """The mini model ``_materialize_closure`` writes through ``swc_to_dict`` keeps the variables and accesses."""
+        """The mini model ``_materialize_closure`` writes keeps the variables and accesses."""
         root = tmp_path / "closure"
         _materialize_closure(compute_closure(str(model), COMPONENT), root)
 
@@ -425,23 +403,23 @@ def _runnable_of(document: dict[str, Any], name: str) -> dict[str, Any]:
 class TestTheWritePathGuards:
     def test_an_illegal_variable_name_is_refused_before_anything_is_written(self, model: Path) -> None:
         swc = _with(model, lambda document: document["variables"].append({**document["variables"][2], "name": "a b"}))
-        before = _tree(model)
+        before = model_tree(model)
 
         with pytest.raises(ValueError, match="variable name") as raised:
             write_element(str(model), COMPONENT_FILE, swc)
 
         assert not isinstance(raised.value, ReservedNameError)
         assert "'a b'" in str(raised.value)
-        assert _tree(model) == before
+        assert model_tree(model) == before
 
     def test_an_illegal_stated_access_name_is_refused(self, model: Path) -> None:
         swc = _with(model, lambda document: _runnable_of(document, LOGGER)["reads_variables"][0].update(name="RV a"))
-        before = _tree(model)
+        before = model_tree(model)
 
         with pytest.raises(ValueError, match="stated name"):
             write_element(str(model), COMPONENT_FILE, swc)
 
-        assert _tree(model) == before
+        assert model_tree(model) == before
 
     @pytest.mark.parametrize(("list_name", "prefix"), [("reads_variables", "RV_"), ("writes_variables", "WV_")])
     def test_an_overlong_derived_access_name_is_refused(self, model: Path, list_name: str, prefix: str) -> None:
@@ -452,12 +430,12 @@ class TestTheWritePathGuards:
             _runnable_of(document, WRITER).setdefault(list_name, []).append({"variable": long_name})
 
         swc = _with(model, mutate)
-        before = _tree(model)
+        before = model_tree(model)
 
         with pytest.raises(ValueError, match=f"{prefix}{long_name}"):
             write_element(str(model), COMPONENT_FILE, swc)
 
-        assert _tree(model) == before
+        assert model_tree(model) == before
 
     def test_a_derived_access_name_on_its_budget_is_written(self, model: Path) -> None:
         name = "V" * 125
@@ -491,13 +469,13 @@ class TestTheWritePathGuards:
 
     def test_a_variable_init_the_dump_cannot_write_is_refused_as_the_rule(self, model: Path) -> None:
         swc = _with(model, lambda document: document["variables"][1].update(init=10**5000))
-        before = _tree(model)
+        before = model_tree(model)
 
         with pytest.raises(ReservedNameError, match="interface.init-unwritable-integer") as raised:
             write_element(str(model), COMPONENT_FILE, swc)
 
         assert f"variable '{PEAK}'" in str(raised.value)
-        assert _tree(model) == before
+        assert model_tree(model) == before
 
 
 # The editing protocol
@@ -571,11 +549,11 @@ def _remove(address: dict[str, Any]) -> dict[str, Any]:
 
 
 def _variables(project: Path) -> list[dict[str, Any]]:
-    return _load(project / "model").get("variables", [])
+    return without_uuids(_load(project / "model").get("variables", []))
 
 
 def _accesses(project: Path, runnable: str, list_name: str) -> list[dict[str, Any]]:
-    return _runnable_of(_load(project / "model"), runnable).get(list_name, [])
+    return without_uuids(_runnable_of(_load(project / "model"), runnable).get(list_name, []))
 
 
 def _findings(project: Path) -> list[Any]:
@@ -613,12 +591,9 @@ class TestTheProtocolOnAVariable:
         assert _variables(project)[2]["description"] == "Spare."
 
     def test_a_rename_by_update_is_refused(self, project: Path) -> None:
-        before = _tree(project / "model")
-
-        response = _change_set(project, [_update(_variable_address(SPARE, {"field": "name"}), "Renamed")])
+        response = refused(project, _update(_variable_address(SPARE, {"field": "name"}), "Renamed"))
 
         assert response.get("error") == "immutable-field", response
-        assert _tree(project / "model") == before
 
     def test_a_rename_is_a_remove_and_a_create(self, project: Path) -> None:
         renamed = {"name": "SpareCount", "access": "explicit", "implementation_type": "uint8"}
@@ -638,13 +613,10 @@ class TestTheProtocolOnAVariable:
 
     def test_removing_a_variable_an_access_names_is_refused_at_pass_d(self, project: Path) -> None:
         """The dangling access: every entry naming the removed variable is the broken reference."""
-        before = _tree(project / "model")
-
-        response = _change_set(project, [_remove(_variable_address(PEAK))])
+        response = refused(project, _remove(_variable_address(PEAK)))
 
         assert response.get("error") == "broken-reference", response
         assert f"declares no variable '{PEAK}'" in response["message"], response
-        assert _tree(project / "model") == before
 
     def test_a_read_answers_the_full_values(self, project: Path) -> None:
         response = handle_request({"operation": "read", "address": _variable_address(SPARE)}, project=str(project))
@@ -657,6 +629,7 @@ class TestTheProtocolOnAVariable:
             "init": None,
             "description": "",
             "sw_calibration_access": None,
+            "uuid": "8362dad5-14d3-416d-b88b-ea815ba33390",
         }
 
 
@@ -681,14 +654,11 @@ class TestTheProtocolOnAnAccess:
         assert _accesses(project, MONITOR, "writes_variables") == [{"variable": PEAK}]
 
     def test_repointing_an_access_by_update_is_refused(self, project: Path) -> None:
-        before = _tree(project / "model")
-
-        response = _change_set(
-            project, [_update(_access_address(MONITOR, "reads_variables", PEAK, {"field": "variable"}), SPARE)]
+        response = refused(
+            project, _update(_access_address(MONITOR, "reads_variables", PEAK, {"field": "variable"}), SPARE)
         )
 
         assert response.get("error") == "immutable-field", response
-        assert _tree(project / "model") == before
 
     @pytest.mark.parametrize(
         ("runnable", "list_name", "variable", "kept"),
@@ -720,22 +690,16 @@ class TestTheProtocolOnAnAccess:
         assert _findings(project) == []
 
     def test_an_illegal_stated_access_name_is_refused_with_its_code(self, project: Path) -> None:
-        before = _tree(project / "model")
-
-        response = _change_set(
-            project, [_update(_access_address(LOGGER, "reads_variables", FILTERED, {"field": "name"}), "RV a")]
+        response = refused(
+            project, _update(_access_address(LOGGER, "reads_variables", FILTERED, {"field": "name"}), "RV a")
         )
 
         assert response.get("error") == "invalid-identifier", response
-        assert _tree(project / "model") == before
 
     def test_a_variable_init_the_dump_cannot_write_is_refused_as_the_rule_s_code(self, project: Path) -> None:
-        before = _tree(project / "model")
-
-        response = _change_set(project, [_update(_variable_address(PEAK, {"field": "init"}), 10**5000)])
+        response = refused(project, _update(_variable_address(PEAK, {"field": "init"}), 10**5000))
 
         assert response.get("error") == "consistency-violation", response
-        assert _tree(project / "model") == before
 
 
 # The authorization boundary: an empty safety verdict, the ordinary review
@@ -778,12 +742,12 @@ class TestNoSafetyQuestionAndTheOrdinaryReview:
 
     @pytest.mark.parametrize("case", sorted(SAFETY_CASES))
     def test_an_empty_scope_refuses_it(self, project: Path, case: str) -> None:
-        before = _tree(project / "model")
+        before = model_tree(project / "model")
 
         response = _change_set(project, SAFETY_CASES[case], approved_scope=[])
 
         assert response.get("error") == "unauthorized-delta", response
-        assert _tree(project / "model") == before
+        assert model_tree(project / "model") == before
 
     @pytest.mark.parametrize("case", sorted(SAFETY_CASES))
     def test_the_scope_that_covers_it_commits(self, project: Path, case: str) -> None:

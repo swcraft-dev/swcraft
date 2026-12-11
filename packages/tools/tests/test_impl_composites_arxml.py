@@ -24,7 +24,7 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import pytest
 import yaml
-from conftest import golden_slice, make_empty_model_root, model_element_storage_name
+from golden_models import golden_slice
 from impl_composites_support import (
     DATA_ELEMENTS,
     DATA_TYPES,
@@ -34,6 +34,7 @@ from impl_composites_support import (
 )
 from lxml import etree
 from model_contract_fixtures import load_contract
+from model_files import make_empty_model_root, model_element_storage_name
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.engine import handle_request
 from swcraft_tools.schema import (
@@ -733,14 +734,18 @@ class TestTheMapsAreJudgedByTheSharedPredicates:
         assert "<SHORT-NAME>Speaker</SHORT-NAME>" in _generated(model_root, tmp_path)
 
     def test_the_writer_imports_the_validators_statements(self) -> None:
-        """One statement per judgement: the writer's refusal module names the validator's predicates."""
+        """One statement per judgement: the writer's refusal modules name the validator's predicates."""
         from swcraft_tools.writer import arxml_generation
 
-        # The import statements themselves, read from the syntax tree: a comment
-        # or a docstring naming a predicate satisfies nothing here.
-        tree = ast.parse(Path(arxml_generation.__file__).read_text(encoding="utf-8"))
+        # The import statements themselves, read from the syntax trees of every file of
+        # the package: a comment or a docstring naming a predicate satisfies nothing here.
+        package = Path(arxml_generation.__file__).parent
+        trees = [
+            ast.parse(path.read_text(encoding="utf-8")) for path in sorted(package.glob("*.py"), key=Path.as_posix)
+        ]
         imported = {
             alias.name
+            for tree in trees
             for node in ast.walk(tree)
             if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("swcraft_tools.validator")
             for alias in node.names
@@ -752,14 +757,14 @@ class TestTheMapsAreJudgedByTheSharedPredicates:
             "MAP_MAY_IMPLEMENTATION_KINDS",
             "MAP_APPLICATION_KINDS",
         } <= imported
-        used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        used = {node.id for tree in trees for node in ast.walk(tree) if isinstance(node, ast.Name)}
         assert "MAP_IMPLEMENTATION_KINDS" not in used | imported
 
 
 class TestTheWritersKindTablesAreTheValidators:
     def test_every_implementation_role_kind_resolves_to_an_implementation_data_type(self) -> None:
         from swcraft_tools.validator.compatibility import _IMPLEMENTATION_ROLE_CLASSES
-        from swcraft_tools.writer.arxml_generation import _TYPE_REF_DEST
+        from swcraft_tools.writer.arxml_generation.naming import _TYPE_REF_DEST
 
         declared = set(_IMPLEMENTATION_ROLE_CLASSES) - {ExternalDataType}
         assert {kind: _TYPE_REF_DEST.get(kind) for kind in declared} == dict.fromkeys(
@@ -776,7 +781,7 @@ class TestTheWritersKindTablesAreTheValidators:
     def test_every_data_type_kind_is_accounted_for_by_a_pass(self) -> None:
         """A kind no pass selects is refused, never left out of the document."""
         from swcraft_tools.schema import DataType
-        from swcraft_tools.writer.arxml_generation import _DATA_TYPE_PASS_KINDS
+        from swcraft_tools.writer.arxml_generation.document import _DATA_TYPE_PASS_KINDS
 
         (union, _discriminator) = typing.get_args(DataType)
         assert _DATA_TYPE_PASS_KINDS == frozenset(typing.get_args(union))

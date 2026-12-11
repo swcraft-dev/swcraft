@@ -18,7 +18,7 @@ and a runnable names areas of its own component it ``can_enter``
 What this module does **not** reach: no cross-element rule is exercised
 (``swc.exclusive-area.unknown-area`` is the validator's tests'); nothing here emits
 ARXML, imports an export, compares a component export or writes through
-``writer.yaml_documents.swc_to_dict``.
+``writer.elements.element_to_dict``.
 """
 
 from __future__ import annotations
@@ -108,7 +108,7 @@ class TestTheContractDeclaresTheAreas:
     def test_the_contract_version_is_the_minor_that_admits_them(self) -> None:
         """The shipped contract version; kinds, fields and rules added without removal are a minor."""
         # The contract version in force; every contract bump moves it.
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     def test_the_area_is_a_member_of_the_components_exclusive_areas(self) -> None:
         kind = _kinds()["kind:swc.exclusive_area"]
@@ -116,7 +116,7 @@ class TestTheContractDeclaresTheAreas:
 
         assert (kind["kind"], kind["memberOnly"]) == ("exclusive_area", True)
         assert kind["memberOf"] == [{"kind": "swc", "field": "exclusive_areas"}]
-        assert list(fields) == ["name", "description"]
+        assert list(fields) == ["name", "description", "uuid"]
         assert (fields["name"]["required"], fields["name"]["immutable"]) == (True, True)
         assert (fields["description"]["required"], fields["description"]["default"]) == (False, "")
 

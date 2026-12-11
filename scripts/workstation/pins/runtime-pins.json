@@ -54,19 +54,19 @@
     },
     {
       "id": "redhat.vscode-xml",
-      "version": "0.29.3",
+      "version": "0.30.0",
       "platforms": {
         "linux-x64": {
           "target": "linux-x64",
-          "sha256": "70ffe8167d7d099fc6de48dd1cd646a97be80c4d6a52d83ac6b83fd8c3b5e0ba"
+          "sha256": "82dbd075699a3e57d641b5a9a1d2b65fb67e742cef2bb37d744e2aa63785a46a"
         },
         "macos-arm64": {
           "target": "darwin-arm64",
-          "sha256": "5d87705680ea2bef3c658526e803f26a614dc7a5e5623cb447808885232e4665"
+          "sha256": "c776b4fc9280bbc15ebf4de05b9c3b6de37b3d65b704b79f6557a0895c92c041"
         },
         "windows-x64": {
           "target": "win32-x64",
-          "sha256": "d79028a93e591fc757425544c9423cd65d8529036e4793486a356efabc9c730c"
+          "sha256": "8a8d05383f99bd724e0bbeac3f2f2f4d8e807dc481ecba1bc75a7e9495732da4"
         }
       }
     }

@@ -1,11 +1,12 @@
-// Sync guard: every command id `commands.ts`'s `registerCommands()` registers must be declared in
+// Sync guard: every command id the command table (`commandTable.ts`) registers must be declared in
 // package.json's `contributes.commands`, and vice versa. A handler with no manifest entry never
 // appears in the Command Palette; a manifest entry with no handler appears and errors when invoked.
 // Neither drift produces any other signal.
 //
-// commands.ts imports "vscode", so it cannot be imported under plain `node --test`; as in
-// treeViewId.test.ts, it is read as raw text and the registered ids are regex-extracted.
-// treeView.ts's TREE_COMMAND_DEFINITIONS is vscode-free and imported directly.
+// The registered ids are the table's (`tableCommandIds()`), and treeView.ts's
+// TREE_COMMAND_DEFINITIONS; both are vscode-free and imported directly. What this does not reach:
+// the loop line of commands.ts that registers the table, which the activation smoke runs and
+// adapterBoundary.test.ts's `registerCommand(` sweep holds to one registration path.
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -13,22 +14,27 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import { DIAGRAM_EDITOR_COMMANDS } from "./diagramsTab";
-import { IMPACT_VIEW_COMMANDS } from "./impactCore";
+import { IMPACT_VIEW_COMMANDS, impactNodes } from "./impactCore";
+import { IMPACT_VIEW_ID, impactNodeCommand } from "./impactView";
+import { parseImpactDocument } from "./navigationCore";
 import { MANIFEST_FILENAME } from "./project";
 import { RESOURCE_VIEW_COMMANDS } from "./resourceCore";
+import { RESOURCES_VIEW_ID } from "./resourceView";
 import {
   REVIEW_OPEN_COMMAND,
   REVIEW_REFRESH_COMMAND,
   REVIEW_VIEW_COMMANDS,
   REVIEW_VIEW_ID,
 } from "./reviewCore";
-import { functionBody, readManifest, readSource, withoutCommentLines } from "./testSupport";
+import { reviewNodeCommand } from "./reviewTabs";
+import { impactFixture, readManifest, shippedReferences, tableCommandIds } from "./testSupport";
 import { TRACE_VIEW_COMMANDS } from "./traceCore";
+import { TRACE_VIEW_ID } from "./traceLinks";
 import { PANEL_MENU_COMMANDS, TREE_COMMAND_DEFINITIONS } from "./treeView";
+import { UUID_EDITOR_COMMANDS } from "./uuidHelp";
 
 // tsc emits src/**/*.ts -> out/ (rootDir: src), so this compiled test lives
-// at out/packageCommands.test.js; src/ and package.json are one level up.
-const SRC_DIR = path.join(__dirname, "..", "src");
+// at out/packageCommands.test.js; package.json is one level up.
 const PACKAGE_JSON_PATH = path.join(__dirname, "..", "package.json");
 
 function manifestCommands(): Array<{ command: string; title: string; category?: string }> {
@@ -44,33 +50,16 @@ const PANEL_COMMAND_IDS: readonly string[] = [
   ...PANEL_MENU_COMMANDS.map((entry) => entry.commandId),
 ];
 
-/** Every command id `commands.ts` registers. */
-function registeredCommandIds(): string[] {
-  const content = withoutCommentLines(fs.readFileSync(path.join(SRC_DIR, "commands.ts"), "utf8"));
-  const ids: string[] = [];
-  const pattern = /registerCommand\(\s*"([^"]+)"/g;
-  let match = pattern.exec(content);
-  while (match !== null) {
-    ids.push(match[1]);
-    match = pattern.exec(content);
-  }
-  return ids;
-}
-
 test("the retired counted-references lens command is declared, registered and shown nowhere", () => {
   // The *references* lens carries no count, so its click is Find All References and no lens-only
   // command lists a counted capture: not in the registrations, contributes.commands or the panel.
+  // That no production module names it is adapterBoundary.test.ts's sweep.
   const everywhere = [
     ...manifestCommands().map((cmd) => cmd.command),
     ...TREE_COMMAND_DEFINITIONS.map((def) => def.commandId),
-    ...registeredCommandIds(),
+    ...tableCommandIds(),
   ];
   assert.equal(everywhere.includes("swcraft.showCountedReferences"), false);
-  assert.equal(
-    readSource("src/commands.ts").includes("swcraft.showCountedReferences"),
-    false,
-    "commands.ts still names the retired lens command",
-  );
 });
 
 /**
@@ -82,28 +71,24 @@ const ACTIVATION_EVENT_FLOOR = 3;
 
 test("every activation event package.json declares is one the code handles", () => {
   // An `onCommand:` event wakes the extension for a command it registers, `onUri` for the URI
-  // handler `registerCommands()` registers, `workspaceContains:` for the manifest file name; any
-  // other kind is new. What it does not reach: that the activation path reads that manifest (the
-  // event is compared with MANIFEST_FILENAME only), and the call's spelling in a string literal or a
-  // trailing `//` comment of that body, which still counts.
+  // handler, `workspaceContains:` for the manifest file name; any other kind is new. That the URI
+  // handler is registered, once and inside `registerCommands()`, is adapterBoundary.test.ts's
+  // sweep. What it does not reach: that the activation path reads that manifest (the event is
+  // compared with MANIFEST_FILENAME only).
   const declared = readManifest().activationEvents ?? [];
   assert.ok(
     declared.length >= ACTIVATION_EVENT_FLOOR,
     `package.json declares only ${declared.length} activation events`,
   );
   const contributed = new Set(manifestCommands().map((cmd) => cmd.command));
-  const registered = new Set(registeredCommandIds());
-  const registering = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "export function registerCommands(",
-  );
+  const registered = new Set(tableCommandIds());
   const unhandled = declared.filter((event) => {
     if (event.startsWith("onCommand:")) {
       const id = event.slice("onCommand:".length);
       return !(contributed.has(id) && registered.has(id));
     }
     if (event === "onUri") {
-      return !registering.includes("vscode.window.registerUriHandler(");
+      return false;
     }
     if (event.startsWith("workspaceContains:")) {
       return event.slice("workspaceContains:".length) !== MANIFEST_FILENAME;
@@ -133,16 +118,16 @@ test("package.json declares the allocation experiment under the title the palett
   assert.match(entry.title, /^SWCraft: Allocation Experiment \(CARMA\)$/);
 });
 
-test("package.json's contributes.commands and commands.ts's registerCommands() declare the same command ids", () => {
+test("package.json's contributes.commands and the command table declare the same command ids", () => {
   const manifest = manifestCommands()
     .map((cmd) => cmd.command)
     .sort();
-  const registered = [...registeredCommandIds()].sort();
-  assert.ok(registered.length > 0, "expected registerCommand(...) calls in commands.ts");
+  const registered = [...tableCommandIds()].sort();
+  assert.ok(registered.length > 0, "expected entries in the command table");
   assert.deepEqual(
     manifest,
     registered,
-    "contributes.commands (package.json) and registerCommands() (commands.ts) must stay in sync",
+    "contributes.commands (package.json) and the command table (commandTable.ts) must stay in sync",
   );
 });
 
@@ -161,10 +146,11 @@ test("every TreeView command item invokes a command declared in package.json", (
 // reachable from the SWCraft panel. A view's own commands are reached from its menus, each list
 // held to the manifest below: `TRACE_VIEW_COMMANDS`, `PANEL_MENU_COMMANDS`, `REVIEW_VIEW_COMMANDS`,
 // `RESOURCE_VIEW_COMMANDS` and `IMPACT_VIEW_COMMANDS` (`swcraft.impact` among them, reached from
-// the panel by a dependent row's inline action). The one command reached from the editor alone is
+// the panel by a dependent row's inline action). The commands reached from the editor alone are
 // `DIAGRAM_EDITOR_COMMANDS` (Show in Diagram), the *diagram* lens on every element the diagrams'
-// index lists: it needs an element and a cursor, which the panel cannot supply. A command in none
-// of the seven still fails.
+// index lists, and `UUID_EDITOR_COMMANDS`, the *assign UUIDs* lens and the duplicate-UUID quick
+// fix: each needs an element, which the panel cannot supply. A command in none of the eight still
+// fails.
 test("every command declared in package.json is reachable from the SWCraft panel or one of its views", () => {
   const reachable = new Set([
     ...PANEL_COMMAND_IDS,
@@ -173,6 +159,7 @@ test("every command declared in package.json is reachable from the SWCraft panel
     ...RESOURCE_VIEW_COMMANDS,
     ...IMPACT_VIEW_COMMANDS,
     ...DIAGRAM_EDITOR_COMMANDS,
+    ...UUID_EDITOR_COMMANDS,
   ]);
   for (const cmd of manifestCommands()) {
     assert.ok(
@@ -184,7 +171,7 @@ test("every command declared in package.json is reachable from the SWCraft panel
   }
 });
 
-test("package.json, registerCommands() and the TreeView name exactly the same commands", () => {
+test("package.json, the command table and the TreeView name exactly the same commands", () => {
   // The count is derived, not restated: a literal would be a fourth declaration of a fact the three
   // lists carry, stale on the next command added or removed. What is asserted is the relation: the
   // three lists are one set, every id is unique, and there is at least one, so the comparison is
@@ -199,8 +186,9 @@ test("package.json, registerCommands() and the TreeView name exactly the same co
     ...RESOURCE_VIEW_COMMANDS,
     ...IMPACT_VIEW_COMMANDS,
     ...DIAGRAM_EDITOR_COMMANDS,
+    ...UUID_EDITOR_COMMANDS,
   ].sort();
-  const registered = [...registeredCommandIds()].sort();
+  const registered = [...tableCommandIds()].sort();
   assert.ok(manifest.length > 0, "package.json must declare at least one command");
   assert.deepEqual(
     manifest,
@@ -222,7 +210,7 @@ test("the retired MCP config commands are declared, registered and shown nowhere
   const everywhere = [
     ...manifestCommands().map((cmd) => cmd.command),
     ...TREE_COMMAND_DEFINITIONS.map((def) => def.commandId),
-    ...registeredCommandIds(),
+    ...tableCommandIds(),
   ];
   for (const retired of ["swcraft.openMcpConfig", "swcraft.repairMcpConfig"]) {
     assert.equal(everywhere.includes(retired), false, `${retired} is back`);
@@ -236,7 +224,7 @@ test("the three retired pipeline commands are declared, registered and shown now
   const everywhere = [
     ...manifestCommands().map((cmd) => cmd.command),
     ...TREE_COMMAND_DEFINITIONS.map((def) => def.commandId),
-    ...registeredCommandIds(),
+    ...tableCommandIds(),
   ];
   for (const retired of ["swcraft.validate", "swcraft.generateC4", "swcraft.openGeneratedC4"]) {
     assert.equal(everywhere.includes(retired), false, `${retired} is back`);
@@ -257,7 +245,7 @@ test("the retired Diff command is declared, registered and shown nowhere", () =>
   const everywhere = [
     ...manifestCommands().map((cmd) => cmd.command),
     ...TREE_COMMAND_DEFINITIONS.map((def) => def.commandId),
-    ...registeredCommandIds(),
+    ...tableCommandIds(),
   ];
   assert.equal(everywhere.includes("swcraft.diff"), false, "swcraft.diff is back");
   const titles = manifestCommands().map((cmd) => cmd.title);
@@ -420,7 +408,8 @@ test("the Trace Links view is contributed below the panel when a project is dete
     name: "Trace Links",
     when: "swcraft.trace.available",
   });
-  assert.match(readSource("src/commands.ts"), /const TRACE_VIEW_ID = "swcraftTrace";/);
+  // The view the code registers and focuses is the one contributed.
+  assert.equal(views[1].id, TRACE_VIEW_ID);
 });
 
 /** What is wrong with the panel's `…` menu against `PANEL_MENU_COMMANDS`, as messages. */
@@ -506,8 +495,7 @@ test("the Pending Change Sets view is contributed last, when a project is detect
   assert.equal(welcome.length, 1);
   assert.match(welcome[0].contents, /No change set is waiting/);
   assert.match(welcome[0].contents, /SWCRAFT_REVIEW=panel/);
-  // The id commands.ts creates the view under is the core's constant.
-  assert.match(readSource("src/commands.ts"), /vscode\.window\.createTreeView\(REVIEW_VIEW_ID, \{/);
+  // That the adapter creates the view under the core's constant is adapterBoundary.test.ts's sweep.
 });
 
 test("the review view's two commands: Refresh in its title bar, both hidden from the palette, Open on the row", () => {
@@ -534,27 +522,26 @@ test("the review view's two commands: Refresh in its title bar, both hidden from
     );
   }
   // A row's click is the open command, by the core's constant.
-  const provider = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "class ReviewTreeDataProvider ",
-  );
-  assert.match(provider, /command: REVIEW_OPEN_COMMAND,/);
+  const changeSetId = "cs-20261025T120000Z-0a1b2c";
+  const row = {
+    key: `${changeSetId}.delta`,
+    changeSetId,
+    question: "delta" as const,
+    label: "",
+    description: "",
+    tooltip: "",
+  };
+  assert.equal(reviewNodeCommand(row).command, REVIEW_OPEN_COMMAND);
 });
 
-test("no contributed or registered command approves or rejects a change set", () => {
+test("no contributed or registered command id names a decision, and the review view's commands are exactly its two", () => {
   // Approve and Reject exist only as the review tab's buttons, so an assistant
-  // that can run VS Code commands (Copilot can) has nothing to call.
-  //
-  // Two halves. By name: no command id but the trace view's own (a trace link
-  // candidate's Accept and Reject, which edit the proposals file) says approve,
-  // reject, decide or answer, and the review view's commands are exactly its two.
-  // By reach: `writeDecision(`, the one call that writes a decision, appears
-  // exactly once in commands.ts, inside the tab's message handler, and no command
-  // handler names that handler.
-  //
-  // What this does NOT reach: a command that writes a decision file by hand,
-  // through `fs` rather than `writeDecision` — the reviewer of that code is the guard.
-  const ids = new Set([...manifestCommands().map((cmd) => cmd.command), ...registeredCommandIds()]);
+  // that can run VS Code commands (Copilot can) has nothing to call. No command id
+  // but the trace view's own (a trace link candidate's Accept and Reject, which
+  // edit the proposals file) says approve, reject, decide or answer. That only a
+  // tab's message writes a decision is reviewTabs.test.ts's, and that one module
+  // calls `writeDecision(` is adapterBoundary.test.ts's.
+  const ids = new Set([...manifestCommands().map((cmd) => cmd.command), ...tableCommandIds()]);
   for (const id of ids) {
     if (TRACE_VIEW_COMMANDS.includes(id)) {
       continue;
@@ -564,57 +551,6 @@ test("no contributed or registered command approves or rejects a change set", ()
   assert.deepEqual(
     [...ids].filter((id) => /review/i.test(id)).sort(),
     [...REVIEW_VIEW_COMMANDS].sort(),
-  );
-  const code = withoutCommentLines(readSource("src/commands.ts"));
-  assert.equal(code.match(/\bwriteDecision\(/g)?.length, 1, "writeDecision is called once");
-  assert.match(functionBody(code, "function answerReviewTab("), /\bwriteDecision\(/);
-  assert.match(
-    code,
-    /onDidReceiveMessage\(\(message: unknown\) => answerReviewTab\(tab, message\)\)/,
-  );
-  assert.equal(
-    code.match(/\banswerReviewTab\(/g)?.length,
-    2,
-    "answerReviewTab is declared and called from the tab's message handler only",
-  );
-  for (const handler of ["function reviewOpenCommand(", "function reviewRefreshCommand("]) {
-    assert.doesNotMatch(functionBody(code, handler), /answerReviewTab|writeDecision/);
-  }
-});
-
-test("a click that met an earlier answer leaves the review tab live", () => {
-  // `writeDecision`'s `live` refusal (an answer to an earlier copy of the
-  // question at the name) is a note, never `disableReviewTab`: the question is
-  // still unanswered, and a disabled tab would never be enabled again.
-  const body = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "function answerReviewTab(",
-  );
-  assert.match(
-    body,
-    /if \(!written\.ok && written\.live === true\) \{\s*void tab\.panel\.webview\.postMessage\(\{ type: "note", line: written\.reason \}\);\s*return;\s*\}/,
-  );
-  assert.ok(
-    body.indexOf("written.live === true") < body.indexOf("disableReviewTab(tab, written.reason)"),
-    "the live refusal is decided before the tab is disabled",
-  );
-});
-
-test("a click on a disabled review tab answers nothing and re-sends the tab's disabled line", () => {
-  // A hidden tab's page is rebuilt with its buttons enabled when it is shown
-  // again, until the re-sent disable message arrives; a click in that moment
-  // must not be dropped without a word.
-  const body = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "function answerReviewTab(",
-  );
-  assert.match(
-    body,
-    /if \(tab\.disabled !== undefined\) \{\s*disableReviewTab\(tab, tab\.disabled\);\s*return;\s*\}/,
-  );
-  assert.ok(
-    body.indexOf("tab.disabled !== undefined") < body.indexOf("writeDecision("),
-    "the disabled check comes before the write",
   );
 });
 
@@ -658,16 +594,16 @@ function resourceMenuProblems(manifest: {
 test("the Resources view is contributed below Trace Links, collapsed, with its welcome", () => {
   const manifest = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
   const views = manifest.contributes.views.swcraft as Array<Record<string, string>>;
+  // The id the code registers the view under.
   assert.deepEqual(views[2], {
-    id: "swcraftResources",
+    id: RESOURCES_VIEW_ID,
     name: "Resources",
     when: "swcraft.resources.available",
     visibility: "collapsed",
   });
-  assert.match(readSource("src/commands.ts"), /const RESOURCES_VIEW_ID = "swcraftResources";/);
   // One welcome, one button: Resource Report, the run that fills the view without a Build.
   const welcome = (manifest.contributes.viewsWelcome as Array<Record<string, string>>).filter(
-    (entry) => entry.view === "swcraftResources",
+    (entry) => entry.view === RESOURCES_VIEW_ID,
   );
   assert.equal(welcome.length, 1);
   assert.equal(
@@ -724,7 +660,7 @@ test("Does It Fit… is contributed, registered and shown nowhere: the question 
   const everywhere = [
     ...manifestCommands().map((cmd) => cmd.command),
     ...TREE_COMMAND_DEFINITIONS.map((def) => def.commandId),
-    ...registeredCommandIds(),
+    ...tableCommandIds(),
   ];
   const menus = manifest.contributes.menus as Record<string, MenuEntry[]>;
   for (const id of retired) {
@@ -822,10 +758,10 @@ test("the Impact view is contributed below Resources, collapsed, with its welcom
     when: "swcraft.impact.available",
     visibility: "collapsed",
   });
-  assert.match(readSource("src/commands.ts"), /const IMPACT_VIEW_ID = "swcraftImpact";/);
+  assert.equal(views[3].id, IMPACT_VIEW_ID);
   // One welcome, no button: a question needs an element file in the editor.
   const welcome = (manifest.contributes.viewsWelcome as Array<Record<string, string>>).filter(
-    (entry) => entry.view === "swcraftImpact",
+    (entry) => entry.view === IMPACT_VIEW_ID,
   );
   assert.equal(welcome.length, 1);
   assert.equal(
@@ -885,11 +821,19 @@ test("the Impact view's commands: titled, in their menus, the view's own hidden 
     "swcraft.impact is in editor/title",
   ]);
   // A row's click is the open: the TreeItem's command, on a node that carries an element.
-  const item = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "function impactTreeItem(",
-  );
-  assert.match(item, /if \(node\.element !== undefined\) \{[^}]*command: "swcraft\.impactOpen"/);
+  const [root] = impactNodes(
+    parseImpactDocument(impactFixture("IExample.json")),
+    shippedReferences(),
+    {
+      outOfDate: false,
+      failed: false,
+    },
+  ).nodes;
+  assert.ok(root.element !== undefined);
+  assert.equal(impactNodeCommand(root)?.command, "swcraft.impactOpen");
+  const layer = root.children[0];
+  assert.equal(layer.element, undefined);
+  assert.equal(impactNodeCommand(layer), undefined);
 });
 
 test("Show in Diagram: declared with its title, in the editor menu after Impact and in the palette for a model file only", () => {
@@ -921,6 +865,40 @@ test("Show in Diagram: declared with its title, in the editor menu after Impact 
       (menus[menu] ?? []).some((entry) => entry.command === "swcraft.showInDiagram"),
       false,
       menu,
+    );
+  }
+});
+
+test("the UUID editor commands: declared with their titles and hidden from the palette, reached by the lens and the quick fix alone", () => {
+  const manifest = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
+  const byId = new Map(manifestCommands().map((cmd) => [cmd.command, cmd.title]));
+  assert.deepEqual(
+    [...UUID_EDITOR_COMMANDS],
+    ["swcraft.assignElementUuids", "swcraft.renewElementUuids"],
+  );
+  assert.equal(byId.get("swcraft.assignElementUuids"), "SWCraft: Assign UUIDs to This Element");
+  assert.equal(byId.get("swcraft.renewElementUuids"), "SWCraft: Give This Element New UUIDs");
+  // The panel's own command over the whole model is a tree item, shown in the palette.
+  assert.equal(byId.get("swcraft.assignUuids"), "SWCraft: Assign UUIDs");
+  assert.ok(TREE_COMMAND_DEFINITIONS.some((def) => def.commandId === "swcraft.assignUuids"));
+  const menus = manifest.contributes.menus as Record<string, MenuEntry[]>;
+  for (const id of UUID_EDITOR_COMMANDS) {
+    assert.deepEqual(
+      (menus.commandPalette ?? []).filter((entry) => entry.command === id),
+      [{ command: id, when: "false" }],
+      id,
+    );
+    for (const menu of ["view/title", "view/item/context", "editor/title", "editor/context"]) {
+      assert.equal(
+        (menus[menu] ?? []).some((entry) => entry.command === id),
+        false,
+        `${id} in ${menu}`,
+      );
+    }
+    assert.equal(
+      TREE_COMMAND_DEFINITIONS.some((def) => def.commandId === id),
+      false,
+      `${id} is no panel item`,
     );
   }
 });

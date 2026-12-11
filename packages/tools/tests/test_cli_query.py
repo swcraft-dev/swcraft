@@ -10,14 +10,9 @@ from typing import Any, ClassVar
 import pytest
 import yaml
 from cli_projects import dump_yaml, write_query_project
-from conftest import (
-    REPO_ROOT,
-    _write_manifest,
-    parser_option_strings,
-    parser_positional_dests,
-    subcommand_parser,
-    write_model_element,
-)
+from model_files import write_model_element, write_project_manifest
+from parser_support import parser_option_strings, parser_positional_dests, subcommand_parser
+from repo_paths import REPO_ROOT
 from swcraft_tools import query
 from swcraft_tools.cli import main, query_command
 from swcraft_tools.cli.dispatch import build_parser
@@ -127,8 +122,9 @@ class TestCliQuery:
 
     Read-only: a successful run exits 0, an empty slice included; a project it could not
     *read*, or a **request** the declarations cannot answer, exits non-zero. The projections
-    are tested in `test_query.py`; these tests own the CLI boundary, plus that the CLI and
-    the editing protocol are one answer and that `query --dependents` is not `impact`'s bytes.
+    are tested in `test_query_slice.py` and `test_query_rows.py`; these tests own the CLI
+    boundary, plus that the CLI and the editing protocol are one answer and that
+    `query --dependents` is not `impact`'s bytes.
     """
 
     def test_cli_query_requires_project(self, monkeypatch) -> None:
@@ -678,7 +674,7 @@ class TestCliQuery:
         """`exists` through `swcraft query --request` and the protocol's `read` agree.
 
         A field not carried, a `null` and the empty string are no value; `0` and `false` are
-        values. The empty map is asserted in `test_query.py`: no non-collection field holds one.
+        values. The empty map is asserted in `test_query_slice.py`: no non-collection field holds one.
         """
         manifest = write_query_project(tmp_path)
         model_root = tmp_path / "model"
@@ -1378,7 +1374,7 @@ class TestCliQuery:
         """
         project = tmp_path / "basic"
         shutil.copytree(REPO_ROOT / "examples" / "basic" / "model", project / "model")
-        manifest = _write_manifest(project)
+        manifest = write_project_manifest(project)
 
         monkeypatch.setattr(
             "sys.argv", ["swcraft", "query", "--dependents", "CORE0", "--depth", "2", "--project", str(manifest)]

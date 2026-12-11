@@ -33,7 +33,11 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, SAFETY_MODEL_ROOT, _safety_reading
+from emission_scan import cross_element_layer_failures, emission_layers
+from golden_models import SAFETY_MODEL_ROOT
+from model_builders import model_safety_reading
+from model_contract_fixtures import load_contract
+from repo_paths import REPO_ROOT
 from swcraft_tools import cli
 from swcraft_tools.diagnostics import Subject, field_step, key_step, member_step
 from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, RULE_CODES
@@ -42,11 +46,6 @@ from swcraft_tools.validator import (
     CONSISTENCY_RULES,
     check_cross_layer_consistency,
     check_safety_coexistence,
-)
-from test_model_contract_conformance import (
-    cross_element_layer_failures,
-    emission_layers,
-    load_contract,
 )
 
 PROVIDER = "safety.provider-below-element"
@@ -603,7 +602,7 @@ class TestTheTaskRuleCountsLevelsByX:
 
     @staticmethod
     def _mixed_tasks(model_root: Path) -> frozenset[str]:
-        return frozenset(_safety_reading(model_root).mixed_tasks)
+        return frozenset(model_safety_reading(model_root).mixed_tasks)
 
     def _two(self, model_root: Path, first: str, second: str) -> Path:
         _swc(model_root, "One", runnables=[_runnable("Run")], asil=first)
@@ -1150,7 +1149,7 @@ class TestTheSafetyReadingIsTheSameQuestionAsTheRULES:
 
     def test_the_fixture_really_carries_an_answered_argument_of_each_kind(self) -> None:
         """Or the equivalence above would hold vacuously on both projects."""
-        reading = _safety_reading(SAFETY_MODEL_ROOT)
+        reading = model_safety_reading(SAFETY_MODEL_ROOT)
 
         # TWO answering owners — `TorqueLimiter.rPlainMeasured`'s named profile
         # and `PlainWorker.rPlainBlank`'s BLANK one, which closes the finding
@@ -1210,23 +1209,24 @@ class TestTheSafetyReadingIsTheSameQuestionAsTheRULES:
         ``TorqueLimiter`` at `D` and ``Monitor`` at `QM` run in one task; what
         moves per *shape* is what the task's ``partition`` name resolves to.
         """
-        from conftest import _core, _swc, _task, _write
+        from model_builders import write_core, write_swc, write_task
+        from model_files import write_yaml_file
 
-        _core(root, "CORE0", partition=False)
-        _swc(root, "TorqueLimiter", asil="D", runnables=[{"name": "Run"}])
-        _swc(root, "Monitor", asil="QM", runnables=[{"name": "Run"}])
+        write_core(root, "CORE0", partition=False)
+        write_swc(root, "TorqueLimiter", asil="D", runnables=[{"name": "Run"}])
+        write_swc(root, "Monitor", asil="QM", runnables=[{"name": "Run"}])
         hardware = root / "hardware"
         if shape == "mixed":
-            _write(hardware / "P_X.yaml", {"name": "P_X", "kind": "partition", "core": "CORE0", "asil": "D"})
+            write_yaml_file(hardware / "P_X.yaml", {"name": "P_X", "kind": "partition", "core": "CORE0", "asil": "D"})
         elif shape == "duplicate, rated second":
-            _write(hardware / "P_X.yaml", {"name": "P_X", "kind": "partition", "core": "CORE0"})
-            _write(hardware / "P_X~1.yaml", {"name": "P_X", "kind": "partition", "core": "CORE0", "asil": "D"})
+            write_yaml_file(hardware / "P_X.yaml", {"name": "P_X", "kind": "partition", "core": "CORE0"})
+            write_yaml_file(hardware / "P_X~1.yaml", {"name": "P_X", "kind": "partition", "core": "CORE0", "asil": "D"})
         elif shape == "rated on an undeclared core":
-            _write(hardware / "P_X.yaml", {"name": "P_X", "kind": "partition", "core": "CORE9", "asil": "D"})
+            write_yaml_file(hardware / "P_X.yaml", {"name": "P_X", "kind": "partition", "core": "CORE9", "asil": "D"})
         elif shape == "name resolves to a core":
-            _write(hardware / "P_X.yaml", {"name": "P_X", "kind": "core", "threshold": 0.7})
-            _write(hardware / "P_X~1.yaml", {"name": "P_X", "kind": "partition", "core": "CORE0", "asil": "D"})
-        _task(
+            write_yaml_file(hardware / "P_X.yaml", {"name": "P_X", "kind": "core", "threshold": 0.7})
+            write_yaml_file(hardware / "P_X~1.yaml", {"name": "P_X", "kind": "partition", "core": "CORE0", "asil": "D"})
+        write_task(
             root,
             "T",
             partition="P_X",

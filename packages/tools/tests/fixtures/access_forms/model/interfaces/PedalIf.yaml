@@ -1,6 +1,8 @@
 name: PedalIf
 kind: sender_receiver
 description: The brake pedal position.
+uuid: fd925c0c-78e4-47cf-864e-0e877032ef17
 data_elements:
 - name: position
   implementation_type: uint16
+  uuid: 867861b7-7395-4dba-9f45-87820ebc0123

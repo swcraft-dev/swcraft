@@ -17,6 +17,7 @@ import {
   isUnderModelRoot,
   LAYER_FILE_CONTEXT_KEY,
   type LayerDirectoryRule,
+  LayerFileContext,
   type LayerStorageFacts,
   layerDirectoryRules,
   layerOf,
@@ -279,9 +280,60 @@ test("the shipped data description layers are each a layer file, and the retired
 });
 
 test("the context key is the one the walkthrough step names", () => {
-  // The single source: commands.ts passes it to `setContext` and `walkthrough.test.ts` checks
+  // The single source: `LayerFileContext` sets it and `walkthrough.test.ts` checks
   // package.json's `onContext:` event against it. Pinned so a rename is a deliberate edit.
   assert.equal(LAYER_FILE_CONTEXT_KEY, "swcraft.activeEditorIsLayerFile");
+});
+
+// --- LayerFileContext: the key kept in step with the active editor -----
+
+/** A `LayerFileContext` over the shipped globs and *modelRoot*, recording every key it sets. */
+function recordedContext(modelRoot: string | undefined): {
+  context: LayerFileContext;
+  set: Array<[string, unknown]>;
+} {
+  const set: Array<[string, unknown]> = [];
+  const context = new LayerFileContext(
+    { setContext: (key, value) => void set.push([key, value]), modelRoot: () => modelRoot },
+    shippedBlock().flatMap((entry) => entry.fileMatch ?? []),
+  );
+  return { context, set };
+}
+
+test("LayerFileContext sets the key true for a layer file on disk, and back to false off it", () => {
+  // What this does not reach: the adapter's subscription to editor changes and its seed from the
+  // active editor (the activation smoke runs them), and VS Code's `setContext` itself.
+  const { context, set } = recordedContext(MODEL_ROOT);
+  const layerFile = path.join(MODEL_ROOT, "interfaces", "ISpeed.yaml");
+  context.update({ scheme: "file", file: layerFile });
+  context.update({ scheme: "untitled", file: layerFile });
+  context.update({ scheme: "file", file: layerFile });
+  context.update({ scheme: "file", file: path.join(path.dirname(MODEL_ROOT), "ISpeed.yaml") });
+  context.update({ scheme: "file", file: layerFile });
+  context.update(undefined);
+  assert.deepEqual(set, [
+    [LAYER_FILE_CONTEXT_KEY, true],
+    [LAYER_FILE_CONTEXT_KEY, false],
+    [LAYER_FILE_CONTEXT_KEY, true],
+    [LAYER_FILE_CONTEXT_KEY, false],
+    [LAYER_FILE_CONTEXT_KEY, true],
+    [LAYER_FILE_CONTEXT_KEY, false],
+  ]);
+});
+
+test("LayerFileContext reads the model root at every update: no project sets the key false", () => {
+  let modelRoot: string | undefined;
+  const set: unknown[] = [];
+  const context = new LayerFileContext(
+    { setContext: (_key, value) => void set.push(value), modelRoot: () => modelRoot },
+    shippedBlock().flatMap((entry) => entry.fileMatch ?? []),
+  );
+  const layerFile = path.join(MODEL_ROOT, "interfaces", "ISpeed.yaml");
+  context.update({ scheme: "file", file: layerFile });
+  modelRoot = MODEL_ROOT;
+  context.update({ scheme: "file", file: layerFile });
+  assert.deepEqual(set, [false, true]);
+  assert.deepEqual(recordedContext(undefined).set, [], "nothing is set before an update");
 });
 
 // --- layerOf: the layer NAME of a file, from references.json -----

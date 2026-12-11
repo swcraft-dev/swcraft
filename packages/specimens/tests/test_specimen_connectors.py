@@ -37,9 +37,12 @@ from swcraft_specimens.specimen.build import build_specimen_files, render_specim
 from swcraft_specimens.specimen.components import place_ports, port_spec
 from swcraft_specimens.specimen.connectors import (
     PACK_BUDGET,
+    ConnectorBuildOptions,
+    ConnectorNaming,
     ConnectorPlan,
     ConnectorSpec,
     Search,
+    StarPlan,
     build_connectors,
     configuration_solution,
     connector_count,
@@ -127,9 +130,11 @@ def build(counts: Sequence[int], fan_outs: Sequence[int], leaves: ConnectorSpec)
         leaves,
         counts,
         fan_outs,
-        named_interfaces(fan_outs),
-        names(len(counts)),
-        tuple(f"Conn{index:04d}" for index in range(1, connectors + 1)),
+        ConnectorNaming(
+            named_interfaces(fan_outs),
+            names(len(counts)),
+            tuple(f"Conn{index:04d}" for index in range(1, connectors + 1)),
+        ),
     )
 
 
@@ -763,10 +768,8 @@ class TestStubs:
             spec(1, 1, 1),
             [2, 1],
             [2, 1],
-            interfaces,
-            names(2),
-            ("Conn1",),
-            connectable=1,
+            ConnectorNaming(interfaces, names(2), ("Conn1",)),
+            ConnectorBuildOptions(connectable=1),
         )
         stub_ports = [p for ports in plan.ports for p in ports if p.interface == "If2"]
         assert len(stub_ports) == 1
@@ -830,6 +833,80 @@ class TestThePostCheck:
         with pytest.raises(GenerationError):
             build([5, 3, 2, 2], [5, 4, 3], spec(2, 2, assembly=5, links=3))
 
+    _CASE = ([5, 3, 2, 2], [5, 4, 3], spec(2, 2, assembly=5, links=3))
+
+    def test_a_construction_missing_a_connector_is_refused_as_stars_left_unfilled(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = connectors_module._edges
+
+        def one_short(*arguments: Any) -> list[list[int]]:
+            targets = original(*arguments)
+            next(row for row in targets if row).pop()
+            return targets
+
+        monkeypatch.setattr(connectors_module, "_edges", one_short)
+        with pytest.raises(GenerationError, match=r"\bdo not fill the stars\b"):
+            build(*self._CASE)
+
+    def test_a_search_that_finds_nothing_after_feasibility_is_a_generation_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(connectors_module, "_solve", lambda *arguments: None)
+        with pytest.raises(GenerationError, match=r"\brefused after feasibility\b"):
+            build(*self._CASE)
+
+    def test_a_construction_with_a_connector_too_many_is_a_generation_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        original = connectors_module._edges
+
+        def one_more(*arguments: Any) -> list[list[int]]:
+            targets = original(*arguments)
+            next(row for row in targets if row).append(0)
+            return targets
+
+        monkeypatch.setattr(connectors_module, "_edges", one_more)
+        with pytest.raises(GenerationError, match=r"\bstars do not take\b"):
+            build(*self._CASE)
+
+    def test_a_stub_s_ports_no_component_holds_unconnected_are_a_generation_error(self) -> None:
+        # The solution places the connectable interfaces' ports only: a stub's two ports are left over.
+        counts, fan_outs, leaves = self._CASE
+        solution = connectors_module._solve(leaves, counts, fan_outs)
+        assert solution is not None
+        connectors = connector_count(leaves, counts, fan_outs)
+        assert connectors is not None
+        with_stub = [*fan_outs, 2]
+        with pytest.raises(GenerationError, match=r"\binterfaces do not hold\b"):
+            build_connectors(
+                leaves,
+                counts,
+                with_stub,
+                ConnectorNaming(
+                    named_interfaces(with_stub),
+                    names(len(counts)),
+                    tuple(f"Conn{index:04d}" for index in range(1, connectors + 1)),
+                ),
+                ConnectorBuildOptions(connectable=len(fan_outs), solution=solution),
+            )
+
+    def test_an_identifier_plan_of_another_count_is_a_generation_error(self) -> None:
+        counts, fan_outs, leaves = self._CASE
+        connectors = connector_count(leaves, counts, fan_outs)
+        assert connectors is not None
+        with pytest.raises(GenerationError, match=r"\bidentifier plan\b"):
+            build_connectors(
+                leaves,
+                counts,
+                fan_outs,
+                ConnectorNaming(
+                    named_interfaces(fan_outs),
+                    names(len(counts)),
+                    tuple(f"Conn{index:04d}" for index in range(1, connectors)),
+                ),
+            )
+
     def test_a_plan_that_misses_a_leaf_is_a_generation_error(self) -> None:
         plan = build([2, 2], [2, 2], spec(assembly=2, links=1))
         with pytest.raises(GenerationError, match="connector leaves"):
@@ -873,11 +950,8 @@ class TestOpenPlacements:
             leaves,
             counts,
             (4, 4, 4),
-            named_interfaces((4, 4, 4)),
-            names(6),
-            tuple(f"Conn{index}" for index in range(1, 5)),
-            unconnected=(1, 1, 0, 0, 0, 0),
-            solution=solution,
+            ConnectorNaming(named_interfaces((4, 4, 4)), names(6), tuple(f"Conn{index}" for index in range(1, 5))),
+            ConnectorBuildOptions(unconnected=(1, 1, 0, 0, 0, 0), solution=solution),
         )
         assert [len(open_ports) for open_ports in plan.open_ports] == list(units)
         # The star centres: one provide port per star, R_c - A = 4.
@@ -906,11 +980,8 @@ class TestOpenPlacements:
                 leaves,
                 (2, 2, 2, 2, 2, 2),
                 (4, 4, 4),
-                named_interfaces((4, 4, 4)),
-                names(6),
-                tuple(f"Conn{index}" for index in range(1, 5)),
-                unconnected=unconnected,
-                solution=solution,
+                ConnectorNaming(named_interfaces((4, 4, 4)), names(6), tuple(f"Conn{index}" for index in range(1, 5))),
+                ConnectorBuildOptions(unconnected=unconnected, solution=solution),
             )
 
     def test_a_placement_the_stars_cannot_take_is_refused(self) -> None:
@@ -943,14 +1014,7 @@ def layout_solution(
     return star_solution(
         LAYOUT_COUNTS,
         LAYOUT_FAN_OUTS,
-        LAYOUT_OPEN,
-        providers,
-        extras,
-        pieces,
-        ordinary=0,
-        to_hubs=1,
-        from_hubs=2,
-        hub_to_hub=0,
+        StarPlan(open_units=LAYOUT_OPEN, providers=providers, extras=extras, pieces=pieces, blocks=(0, 1, 2, 0)),
     )
 
 
@@ -971,11 +1035,8 @@ class TestStarSolution:
             LAYOUT_SPEC,
             LAYOUT_COUNTS,
             LAYOUT_FAN_OUTS,
-            interfaces,
-            component_names,
-            ("Conn1", "Conn2", "Conn3"),
-            solution=layout_solution(),
-            unconnected=LAYOUT_UNCONNECTED,
+            ConnectorNaming(interfaces, component_names, ("Conn1", "Conn2", "Conn3")),
+            ConnectorBuildOptions(solution=layout_solution(), unconnected=LAYOUT_UNCONNECTED),
         )
         assert [len(open_ports) for open_ports in plan.open_ports] == list(LAYOUT_OPEN)
         assert [a for a, _ in plan.centres] == [0, 1]
@@ -1014,15 +1075,38 @@ class TestStarSolution:
             star_solution(
                 LAYOUT_COUNTS,
                 LAYOUT_FAN_OUTS,
-                LAYOUT_OPEN,
-                (1, 1, 0),
-                (1, 0, 0),
-                LAYOUT_PIECES,
-                ordinary=1,
-                to_hubs=0,
-                from_hubs=2,
-                hub_to_hub=0,
+                StarPlan(
+                    open_units=LAYOUT_OPEN,
+                    providers=(1, 1, 0),
+                    extras=(1, 0, 0),
+                    pieces=LAYOUT_PIECES,
+                    blocks=(1, 0, 2, 0),
+                ),
             )
+
+    def test_the_hub_blocks_in_swapped_order_are_a_generation_error(self) -> None:
+        # The layout's OH = 1 and HO = 2, given as OH = 2 and HO = 1.
+        with pytest.raises(GenerationError, match="blocks differ from its stars"):
+            star_solution(
+                LAYOUT_COUNTS,
+                LAYOUT_FAN_OUTS,
+                StarPlan(
+                    open_units=LAYOUT_OPEN,
+                    providers=(1, 1, 0),
+                    extras=(1, 0, 0),
+                    pieces=LAYOUT_PIECES,
+                    blocks=(0, 2, 1, 0),
+                ),
+            )
+
+    def test_a_star_plan_is_built_by_keyword_only(self) -> None:
+        # Three adjacent per-component sequences: a positional swap would read as another plan.
+        with pytest.raises(TypeError):
+            StarPlan(LAYOUT_OPEN, (1, 1, 0), (1, 0, 0), LAYOUT_PIECES, (0, 1, 2, 0))  # type: ignore[misc]
+
+    def test_the_providers_and_extras_swapped_are_a_generation_error(self) -> None:
+        with pytest.raises(GenerationError, match="differ from its providers and extras"):
+            layout_solution(providers=(1, 0, 0), extras=(1, 1, 0))
 
     def test_a_star_on_an_interface_stub_is_a_generation_error(self) -> None:
         # Only the first interface holds stars; the second one's star lies on a stub.
@@ -1031,12 +1115,8 @@ class TestStarSolution:
                 LAYOUT_SPEC,
                 LAYOUT_COUNTS,
                 LAYOUT_FAN_OUTS,
-                named_interfaces(LAYOUT_FAN_OUTS),
-                names(3),
-                ("Conn1", "Conn2", "Conn3"),
-                connectable=1,
-                solution=layout_solution(),
-                unconnected=LAYOUT_UNCONNECTED,
+                ConnectorNaming(named_interfaces(LAYOUT_FAN_OUTS), names(3), ("Conn1", "Conn2", "Conn3")),
+                ConnectorBuildOptions(connectable=1, solution=layout_solution(), unconnected=LAYOUT_UNCONNECTED),
             )
 
 

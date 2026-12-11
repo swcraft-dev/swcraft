@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import _dump, _layer_element_classes, _list_or_mapping_backed
 from differ_support import make_connector, make_snapshot
+from model_files import dump_element_yaml, layer_element_classes, list_or_mapping_backed
 from pydantic import BaseModel
 from swcraft_tools.differ import (
     ChangedItem,
@@ -410,7 +410,7 @@ def test_a_port_added_is_reported_as_one_added_item_not_as_the_whole_list():
     """The headline defect: adding a port must name the port."""
     change = _collection(_swcs([P_SPEED], [P_SPEED, P_TORQUE]), "A", "ports")
 
-    assert change.added == [_dump(P_TORQUE)]
+    assert change.added == [dump_element_yaml(P_TORQUE)]
     assert change.removed == []
     assert change.changed == []
     assert change.reordered is False
@@ -420,7 +420,7 @@ def test_a_port_removed_is_reported_as_one_removed_item():
     change = _collection(_swcs([P_SPEED, P_TORQUE], [P_SPEED]), "A", "ports")
 
     assert change.added == []
-    assert change.removed == [_dump(P_TORQUE)]
+    assert change.removed == [dump_element_yaml(P_TORQUE)]
     assert change.changed == []
 
 
@@ -449,8 +449,8 @@ def test_an_addition_a_removal_and_a_change_in_one_collection_are_reported_side_
         "ports",
     )
 
-    assert change.added == [_dump(P_TORQUE)]
-    assert change.removed == [_dump(P_ENGINE)]
+    assert change.added == [dump_element_yaml(P_TORQUE)]
+    assert change.removed == [dump_element_yaml(P_ENGINE)]
     assert [item.key for item in change.changed] == ["rSpeed"]
 
 
@@ -463,8 +463,8 @@ def test_the_whole_value_tuple_stays_in_changed_fields_beside_the_per_item_detai
     changed = _changed_item(_swcs([P_SPEED], [P_SPEED, P_TORQUE]), "A")
 
     assert [name for name, _, _ in changed.changed_fields] == ["ports"]
-    assert changed.changed_fields[0][1] == [_dump(P_SPEED)]
-    assert changed.changed_fields[0][2] == [_dump(P_SPEED), _dump(P_TORQUE)]
+    assert changed.changed_fields[0][1] == [dump_element_yaml(P_SPEED)]
+    assert changed.changed_fields[0][2] == [dump_element_yaml(P_SPEED), dump_element_yaml(P_TORQUE)]
 
 
 def test_an_unchanged_collection_produces_no_collection_change_entry_at_all():
@@ -488,7 +488,7 @@ def test_items_are_matched_by_identity_and_not_by_position():
     """Inserting at the front must not report every later port as changed."""
     change = _collection(_swcs([P_SPEED], [P_TORQUE, P_SPEED]), "A", "ports")
 
-    assert change.added == [_dump(P_TORQUE)]
+    assert change.added == [dump_element_yaml(P_TORQUE)]
     assert change.removed == []
     assert change.changed == []
     assert change.reordered is False
@@ -509,7 +509,7 @@ def test_a_reordered_collection_reports_a_reorder_and_nothing_else():
 def test_a_reorder_beside_an_addition_reports_both():
     change = _collection(_swcs([P_SPEED, P_ENGINE], [P_ENGINE, P_TORQUE, P_SPEED]), "A", "ports")
 
-    assert change.added == [_dump(P_TORQUE)]
+    assert change.added == [dump_element_yaml(P_TORQUE)]
     assert change.reordered is True
 
 
@@ -531,10 +531,10 @@ def test_a_field_absent_from_one_side_reports_its_items_rather_than_the_whole_fi
     layer_diff = diff_snapshots(old, new).interfaces
 
     removed_side = _collection(layer_diff, "ISame", "data_elements")
-    assert removed_side.removed == [_dump(DataElement(name="speed", implementation_type="float32"))]
+    assert removed_side.removed == [dump_element_yaml(DataElement(name="speed", implementation_type="float32"))]
     assert removed_side.added == []
     added_side = _collection(layer_diff, "ISame", "operations")
-    assert added_side.added == [_dump(CSOperation(name="Get"))]
+    assert added_side.added == [dump_element_yaml(CSOperation(name="Get"))]
 
 
 def test_a_second_collection_on_the_same_element_gets_its_own_entry():
@@ -557,7 +557,7 @@ def test_a_literals_collection_is_diffed_by_name_like_every_other_name_keyed_one
 
     change = _collection(diff_snapshots(old, new).implementation_types, "EMode", "literals")
 
-    assert change.added == [_dump(EnumLiteral(name="Run", value=1))]
+    assert change.added == [dump_element_yaml(EnumLiteral(name="Run", value=1))]
 
 
 # The two composite-keyed collections
@@ -583,7 +583,7 @@ def test_a_task_runnable_mapping_is_diffed_by_the_swc_runnable_pair():
 
     change = _collection(diff_snapshots(old, new).tasks, "Task_10ms", "runnables")
 
-    assert change.added == [_dump(REF_TORQUE)]
+    assert change.added == [dump_element_yaml(REF_TORQUE)]
     assert change.changed == []
 
 
@@ -595,8 +595,8 @@ def test_a_mapping_that_moved_to_another_swc_is_a_removal_plus_an_addition():
 
     change = _collection(diff_snapshots(old, new).tasks, "Task_10ms", "runnables")
 
-    assert change.added == [_dump(moved)]
-    assert change.removed == [_dump(REF_SPEED)]
+    assert change.added == [dump_element_yaml(moved)]
+    assert change.removed == [dump_element_yaml(REF_SPEED)]
     assert change.changed == []
 
 
@@ -779,11 +779,11 @@ def _interfaces_with_operations(old_operations, new_operations) -> LayerDiff:
 
 def _timing(period: float) -> dict:
     """A timing event as the differ dumps it, every field included (`name` is `None` while derived)."""
-    return {"type": "timing", "period": period, "disabled_modes": [], "name": None}
+    return {"type": "timing", "period": period, "disabled_modes": [], "name": None, "uuid": None}
 
 
 #: An init event as the differ dumps it, its `name` included.
-INIT = {"type": "init", "name": None}
+INIT = {"type": "init", "name": None, "uuid": None}
 
 ARG_SPEED = CSArgument(name="speed", direction="in", implementation_type="uint16")
 ARG_STATUS = CSArgument(name="status", direction="out", implementation_type="uint8")
@@ -876,7 +876,7 @@ def test_an_operation_that_gained_an_argument_reports_a_nested_collection_change
 
     nested = _nested(layer, "ICtrl", "operations", "Compute", "arguments")
 
-    assert nested.added == [_dump(ARG_STATUS)]
+    assert nested.added == [dump_element_yaml(ARG_STATUS)]
     assert (nested.removed, nested.changed, nested.reordered) == ([], [], False)
 
 
@@ -922,8 +922,8 @@ def test_two_operations_changed_at_once_each_carry_their_own_nested_detail():
         ],
     )
 
-    assert _nested(layer, "ICtrl", "operations", "Compute", "arguments").removed == [_dump(ARG_SPEED)]
-    assert _nested(layer, "ICtrl", "operations", "Reset", "arguments").added == [_dump(ARG_STATUS)]
+    assert _nested(layer, "ICtrl", "operations", "Compute", "arguments").removed == [dump_element_yaml(ARG_SPEED)]
+    assert _nested(layer, "ICtrl", "operations", "Reset", "arguments").added == [dump_element_yaml(ARG_STATUS)]
 
 
 # The completeness guard: the model bottoms out at two levels
@@ -943,7 +943,7 @@ def _collection_paths(
     paths: set[tuple[str, ...]] = set()
     for field_name, field_info in model.model_fields.items():
         members = _model_members(field_info.annotation)
-        if _list_or_mapping_backed(field_info.annotation):
+        if list_or_mapping_backed(field_info.annotation):
             path = (*prefix, field_name)
             paths.add(path)
         else:
@@ -955,7 +955,7 @@ def _collection_paths(
 
 def _schema_collection_paths() -> set[tuple[str, ...]]:
     """Every nested-collection chain reachable from the layers' element classes."""
-    roots = _layer_element_classes()
+    roots = layer_element_classes()
     assert len(roots) > 10, f"the walk found no layer element classes: {roots}"
     return {path for root in roots for path in _collection_paths(root)}
 
@@ -1323,7 +1323,10 @@ class TestTheCompositionsLayerIsDiffedLikeEveryOther:
         change = _collection(_compositions(_composition(), _composition(ports=[renamed])), "Root", "ports")
 
         assert change.rename_hints == [RenameHint(removed_key="pSpeed", added_key="pVehicleSpeed")]
-        assert (change.removed, change.added) == ([_dump(_composition().ports[0])], [_dump(renamed)])
+        assert (change.removed, change.added) == (
+            [dump_element_yaml(_composition().ports[0])],
+            [dump_element_yaml(renamed)],
+        )
         assert change.changed == []
 
     def test_a_second_delegation_is_one_added_item(self) -> None:
@@ -1335,7 +1338,7 @@ class TestTheCompositionsLayerIsDiffedLikeEveryOther:
             "delegations",
         )
 
-        assert change.added == [_dump(second)]
+        assert change.added == [dump_element_yaml(second)]
         assert (change.removed, change.changed) == ([], [])
 
     def test_the_text_renderer_names_the_layer_and_the_element(self) -> None:
@@ -1376,7 +1379,7 @@ def test_a_port_renamed_inside_one_swc_hints_the_rename_and_leaves_both_entries(
     change = _collection(_swcs([P_SPEED], [renamed]), "A", "ports")
 
     assert change.rename_hints == [RenameHint(removed_key="rSpeed", added_key="rVehicleSpeed")]
-    assert (change.removed, change.added) == ([_dump(P_SPEED)], [_dump(renamed)])
+    assert (change.removed, change.added) == ([dump_element_yaml(P_SPEED)], [dump_element_yaml(renamed)])
     assert change.changed == []
 
 
@@ -1467,7 +1470,7 @@ def test_an_event_has_no_identity_field_to_strip():
 
     assert _identity_residue(_timing(0.01), events.key) is None
     assert _identity_residue(INIT, events.key) is None
-    assert _identity_residue(_dump(P_SPEED), ports.key) == {
+    assert _identity_residue(dump_element_yaml(P_SPEED), ports.key) == {
         "direction": "require",
         "interface": "ISpeed",
         "observed_interface": None,
@@ -1546,8 +1549,8 @@ def test_a_runnable_carrying_no_events_is_not_hinted_as_a_rename():
 
     assert change.rename_hints == []
     assert (change.removed, change.added) == (
-        [_dump(Runnable(name="Init_Run"))],
-        [_dump(Runnable(name="Shutdown_Run"))],
+        [dump_element_yaml(Runnable(name="Init_Run"))],
+        [dump_element_yaml(Runnable(name="Shutdown_Run"))],
     )
 
 
@@ -1683,14 +1686,19 @@ def test_a_residue_keeps_what_an_item_says_and_drops_what_it_leaves_default():
     """The residue drops the identity and declared defaults; without the owner class nothing else is dropped."""
     ports = collection_rule(SWComponent, "ports")
 
-    assert _identity_residue(_dump(P_SPEED), ports.key, (Port,)) == {"direction": "require", "interface": "ISpeed"}
-    assert _identity_residue(_dump(_port("rSpeed", description="how fast")), ports.key, (Port,)) == {
+    assert _identity_residue(dump_element_yaml(P_SPEED), ports.key, (Port,)) == {
+        "direction": "require",
+        "interface": "ISpeed",
+    }
+    assert _identity_residue(dump_element_yaml(_port("rSpeed", description="how fast")), ports.key, (Port,)) == {
         "direction": "require",
         "interface": "ISpeed",
         "description": "how fast",
     }
     assert (
-        _identity_residue(_dump(Runnable(name="Init_Run")), collection_rule(SWComponent, "runnables").key, (Runnable,))
+        _identity_residue(
+            dump_element_yaml(Runnable(name="Init_Run")), collection_rule(SWComponent, "runnables").key, (Runnable,)
+        )
         is None
     )
 
@@ -1715,7 +1723,7 @@ def test_a_hint_never_moves_an_item_from_added_or_removed_into_changed():
 
     ports = _collection(layer, "A", "ports")
     assert ports.rename_hints == [RenameHint(removed_key="rSpeed", added_key="rVehicleSpeed")]
-    assert (ports.removed, ports.added) == ([_dump(P_SPEED)], [_dump(_port("rVehicleSpeed"))])
+    assert (ports.removed, ports.added) == ([dump_element_yaml(P_SPEED)], [dump_element_yaml(_port("rVehicleSpeed"))])
     assert ports.changed == []
 
 
@@ -2746,7 +2754,7 @@ def test_a_composite_member_is_addressed_by_the_declared_pair_as_an_object():
 
 
 def test_a_whole_value_member_is_addressed_by_its_own_value():
-    """An `events` step carries the dumped member itself.
+    """An `events` step carries the dumped member itself, without its `uuid`.
 
     The delta projection publishes it reduced (`editing.address.reduce_whole_value`).
     """
@@ -2754,8 +2762,11 @@ def test_a_whole_value_member_is_addressed_by_its_own_value():
         _deep_diff(), "swcs", ({"field": "runnables"}, {"member": "SpeedCtrl_Run"}, {"field": "events"})
     )
 
-    assert [events.rule.member_identity(item) for item in events.added] == [_timing(0.02)]
-    assert [events.rule.member_identity(item) for item in events.removed] == [_timing(0.01)]
+    def unidentified(period: float) -> dict:
+        return {name: value for name, value in _timing(period).items() if name != "uuid"}
+
+    assert [events.rule.member_identity(item) for item in events.added] == [unidentified(0.02)]
+    assert [events.rule.member_identity(item) for item in events.removed] == [unidentified(0.01)]
 
 
 def test_a_whole_value_string_member_is_addressed_by_the_string_itself():

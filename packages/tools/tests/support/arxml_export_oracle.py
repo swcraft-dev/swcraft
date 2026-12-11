@@ -1,6 +1,6 @@
 """An independent counter of duplicate declarations and dangling references in an AUTOSAR export.
 
-It parses the file with ``xml.etree.ElementTree`` alone and knows nothing of ``arxml_reader.py``, ``arxml_import/``
+It parses the file with ``xml.etree.ElementTree`` alone and knows nothing of ``arxml_reader/``, ``arxml_import/``
 or the model contract, so the importer's own counts have an oracle that cannot agree with them by construction.
 
 It answers every named element by its full path (:func:`read_export`); every reference leaf (``*-REF``,

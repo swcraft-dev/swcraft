@@ -22,12 +22,10 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
+from swcraft_tools.arxml_import.port_mapping import ComSpecMemberMiss, HeldStubComSpecs, LatePort
 from swcraft_tools.arxml_import.registry import PathRegistry, PortInitKey, PortInitOutcome
 from swcraft_tools.arxml_import.swc_mapping import (
-    ComSpecMemberMiss,
-    HeldStubComSpecs,
     ImportedSwc,
-    LatePort,
     UnansweredRecord,
     admit_held_records,
     bind_late_port,

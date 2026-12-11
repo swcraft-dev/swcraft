@@ -4,3 +4,4 @@ unit_ref: KilometerPerHour
 compu_method_ref: VehicleSpeed_Linear
 data_constr_ref: VehicleSpeed_Constr
 description: Vehicle speed in kilometres per hour, its unit, scaling and limits stated by reference.
+uuid: aa5a40e7-7c3c-4bf1-99cc-efd7b6e79fda

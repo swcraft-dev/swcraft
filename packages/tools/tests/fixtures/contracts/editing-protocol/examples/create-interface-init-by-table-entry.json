@@ -82,13 +82,15 @@
                 "asil": null,
                 "description": "",
                 "sw_impl_policy": null,
-                "sw_calibration_access": null
+                "sw_calibration_access": null,
+                "uuid": "00000000-0000-4000-8000-000000000002"
               }
             ],
             "description": "The probe gear, stored",
             "package": null,
             "is_service": false,
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "interfaces: + IProbeGearStored"
         }

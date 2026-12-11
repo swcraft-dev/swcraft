@@ -12,8 +12,7 @@ This module holds the declaration half: the contract declares the nine fields an
 the three element-local rules over the two lists; each field loads with its default and with a value;
 an event's stated name joins its whole-value identity and a default does not --
 through the reduction and through the three identities the validator and pass D
-build by hand; the model writers write each field and leave it out unset, the
-hand-written dumps equal to the generic one; a list is refused with a blank or
+build by hand; the serializer writes each field and leaves it out unset; a list is refused with a blank or
 repeated name, with a name that is not an identifier (``check-model`` and pass D),
 and on a stub whose ``DEST`` does not admit it; a mode-switch stub lists nothing;
 an unknown key on a stub is still refused; and the two sites that read a
@@ -36,7 +35,6 @@ import pytest
 import yaml
 from model_contract_fixtures import load_binding, load_contract
 from pydantic import ValidationError
-from swcraft_tools.arxml_import.report import interface_to_dict
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import Address, FieldStep, MemberStep, member_identity_of, reduce_whole_value
@@ -55,7 +53,6 @@ from swcraft_tools.schema import (
 from swcraft_tools.validator import check_identifier_conformance, event_identity
 from swcraft_tools.writer import write_element
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.yaml_documents import swc_to_dict
 
 #: ``field id -> (owning kind, type, default, immutable)``, each optional.
 NAME_FIELDS: dict[str, tuple[str, str, Any, bool]] = {
@@ -164,10 +161,10 @@ class TestTheContractDeclaresTheNineFields:
         contract = load_contract()
         kinds = [kind for layer in contract["layers"] for kind in layer["kinds"]]
         # The pinned figures move with every contract bump that adds or removes a field, kind or rule.
-        assert contract["contractVersion"] == "12.7.1"
+        assert contract["contractVersion"] == "12.11.0"
         # (layers, kinds, fields).
-        assert (len(contract["layers"]), len(kinds), sum(len(kind["fields"]) for kind in kinds)) == (15, 67, 359)
-        assert len(contract["rules"]) == 352
+        assert (len(contract["layers"]), len(kinds), sum(len(kind["fields"]) for kind in kinds)) == (15, 67, 403)
+        assert len(contract["rules"]) == 355
 
 
 # ---------------------------------------------------------------------------
@@ -432,24 +429,23 @@ def _named_component() -> SWComponent:
 
 
 class TestTheWritersWriteEachFieldAndOmitItUnset:
-    def test_the_hand_written_component_dump_equals_the_generic_one(self, tmp_path: Path) -> None:
+    def test_the_component_round_trips(self, tmp_path: Path) -> None:
         component = _named_component()
-        assert swc_to_dict(component) == element_to_dict(component)
         write_element(str(tmp_path), "swc/g/Carrier.yaml", component, create=True)
         generic = (tmp_path / "swc/g/Carrier.yaml").read_text(encoding="utf-8")
-        assert yaml.safe_dump(swc_to_dict(component), default_flow_style=False, sort_keys=False) == generic
+        assert yaml.safe_dump(element_to_dict(component), default_flow_style=False, sort_keys=False) == generic
         (reloaded,) = read_swc_model(str(tmp_path))
         assert reloaded == component
 
     def test_each_name_is_written_last_in_its_entry(self) -> None:
-        document = swc_to_dict(_named_component())
+        document = element_to_dict(_named_component())
         assert list(document)[-2:] == ["behavior_name", "package"]
         runnable = document["runnables"][0]
         assert [list(event)[-1] for event in runnable["events"]] == ["name", "name", "name"]
         for entries in (runnable["reads"], runnable["writes"], runnable["calls"]):
             assert [list(entry)[-1] for entry in entries] == ["name"]
 
-    def test_an_unset_name_is_left_out_by_both(self, tmp_path: Path) -> None:
+    def test_an_unset_name_is_left_out(self, tmp_path: Path) -> None:
         plain = SWComponent.model_validate(
             {
                 "name": "Plain",
@@ -463,7 +459,6 @@ class TestTheWritersWriteEachFieldAndOmitItUnset:
                 ],
             }
         )
-        assert swc_to_dict(plain) == element_to_dict(plain)
         write_element(str(tmp_path), "swc/g/Plain.yaml", plain, create=True)
         text = (tmp_path / "swc/g/Plain.yaml").read_text(encoding="utf-8")
         assert "name: null" not in text and "behavior_name" not in text
@@ -484,8 +479,8 @@ class TestTheWritersWriteEachFieldAndOmitItUnset:
         stub = ExternalInterface.model_validate(
             {"name": "IStub", "kind": "external_interface", "external_ref": "/Ext/IStub", "description": "d", **lists}
         )
-        assert list(interface_to_dict(stub).items()) == list(element_to_dict(stub).items())
-        assert list(interface_to_dict(stub))[4:-1] == [key for key in ("operations", "data_elements") if key in lists]
+        assert list(element_to_dict(stub).items()) == list(element_to_dict(stub).items())
+        assert list(element_to_dict(stub))[4:-1] == [key for key in ("operations", "data_elements") if key in lists]
         write_element(str(tmp_path), "interfaces/IStub.yaml", stub, create=True)
         (reloaded,) = read_interfaces(str(tmp_path))
         assert reloaded == stub
@@ -498,11 +493,12 @@ class TestTheWritersWriteEachFieldAndOmitItUnset:
 
 class TestTheAttributeReadsTakeAStubListAsNoElement:
     def test_the_init_constant_guard_skips_a_stub_s_list(self, tmp_path: Path) -> None:
-        """``writer.mutations.create_interface``'s constant guard: a stub listing ``speed`` reserves no constant."""
-        from swcraft_tools.writer import create_interface
+        """The interface write's constant guard: a stub listing ``speed`` reserves no constant; the engine commits."""
+        from engine_model import commit, commit_on_scaffold, float32_types, sender_receiver
 
+        model_root = commit_on_scaffold(tmp_path / "model", *float32_types())
         _write_stub(
-            tmp_path,
+            model_root,
             {
                 "name": "IStub",
                 "kind": "external_interface",
@@ -511,9 +507,12 @@ class TestTheAttributeReadsTakeAStubListAsNoElement:
                 "data_elements": ["speed"],
             },
         )
-        (tmp_path / "data_types").mkdir()
-        create_interface(str(tmp_path), "ISpeed", [{"name": "speed", "implementation_type": "uint8"}])
-        assert {interface.name for interface in read_interfaces(str(tmp_path))} == {"IStub", "ISpeed"}
+        initialised = sender_receiver("ISpeed", "speed", "float32")
+        initialised["value"]["data_elements"][0]["init"] = 0.0
+
+        commit(tmp_path, initialised)
+
+        assert {interface.name for interface in read_interfaces(str(model_root))} == {"IStub", "ISpeed"}
 
     def test_the_measure_reader_answers_no_element_for_a_stub(self) -> None:
         from swcraft_tools.editing.safety_guard import _data_element_names

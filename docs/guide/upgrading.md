@@ -650,9 +650,9 @@ carries their files, and all three are guarded.
 
 *History:* [its release note](release-notes/0.23.0.md).
 
-### From 0.23.0 — the `.env` file and the scripts { #upgrading-from-0-23-0 }
+### 0.24.0 — the `.env` file and the scripts { #upgrading-from-0-23-0 }
 
-<!-- purpose: Upgrading a project from 0.23.0: .env search scope and .gitignore, Kiro steering, scripts -->
+<!-- purpose: Upgrading from before 0.24.0: .env search scope and .gitignore, Kiro steering, scripts -->
 
 **Before:** `swcraft` read a `.env` from the folder it ran in and from every folder above it, then
 from SWCraft's installation folder and every folder above that, an installed SWCraft also looked
@@ -689,6 +689,77 @@ ignores `.env`.
    specimen generator, runs `swcraft-specimens`, the same command under its new name.
 
 *History:* [its release note](release-notes/0.24.0.md).
+
+### From 0.24.x — UUIDs, a bool in a number field and the scripts { #upgrading-from-0-24-x }
+
+<!-- purpose: Upgrading from 0.24.x: a bool in a number field, UUIDs, test tables 3.0.0, need ids, scripts -->
+
+**Before:** a number field of the model took `true` or `false` as `1` or `0`, and a row of the test
+tables and a need of `needs.json` were named by the element's names alone, so a rename orphaned the
+test team's annotations and broke the requirements team's links. **Now:** a bool in a number field
+is an error, and the test tables and `needs.json` carry the element's UUID — a row's `row_uuid`, a
+need's `uuid` field and its id — so a rename keeps them, for every element that holds a `uuid`.
+
+1. **Replace a `true` or `false` in a number field** with the number it was read as, `1` or `0`.
+   `swcraft check-model` names each one at its own place, `priority: Value error, true or false is
+   not a number` (a list item or map value as `<field>.<index or key>`), and `validate` refuses the
+   model until none is left; a quoted number (`"1536"`), a whole decimal (`1024.0`) and a bool in
+   `init` still load. Do it first: `swcraft uuid assign` reads the whole model and refuses one that
+   does not load. **Check:** `swcraft check-model` reports no *true or false is not a number*.
+2. **Give your elements their UUIDs, once**, if they have none: `swcraft uuid assign --project
+   swcraft.yaml`, or **Assign UUIDs** in the panel's *Model* section; `--dry-run` counts them first
+   ([An element's UUID](model.md#an-elements-uuid)). It only adds `uuid` lines. Commit the result.
+   Do it before the next hand-over to either team, so that the two one-time changes below happen
+   together. Until then `check-model` and `validate` warn about each element without its UUID, and
+   with `--warnings-as-errors` they refuse the model: a pipeline running its gate with that flag
+   needs this step first.
+3. **The test tables are two grouped tables now**, `schema_version` `3.0.0`: `components.csv`, a row
+   per component type followed by a row per runnable, and `scheduling.csv`, a row per task followed
+   by a row per entry of its list; `component-placement.csv` and `runnable-scheduling.csv` are gone,
+   and a run deletes them from `dist/test-tables/`. Every row carries `row_uuid`, the UUID of the
+   one element it stands for, and the test team's annotations join by it alone
+   ([Test tables](test-tables.md#a-rows-identity-and-what-a-rename-does)). Tasks and the entries of
+   their lists carry a `uuid` of their own now: step 2's `swcraft uuid assign` gives them theirs
+   too, and until every component type, runnable, composition member on an occurrence's path, task
+   and entry holds one, `swcraft generate test-tables` refuses, naming them. Before the next
+   generation with the team's folder, give their `components.csv` a `row_uuid` column holding each
+   annotated type's UUID (the new `components.csv` shows it), or it is refused; their annotations in
+   the two removed tables become orphaned annotations, never dropped, and the team annotates the new
+   rows and then deletes the two old files from its folder
+   ([Tables from an earlier release](test-tables.md#tables-from-an-earlier-release)). Every verdict
+   that joins a row of the new tables turns `stale` once, on the first generation: the team looks at
+   each such row again and clears its `accepted_facts_hash` cell. A script that reads the tables reads the two new files, by
+   column name. **Check:** the run prints a line for `components.csv` and one for `scheduling.csv`,
+   and no `Error:`.
+4. **Tell the requirements team to declare `uuid`.** Their `conf.py` adds the field `uuid` to
+   `needs_fields`, with `"parse_dynamic_functions": False`, and their mapping adds `uuid` to its
+   `ignore` list; without the first, their `-W` build fails on SWCraft's file, and without the
+   second, `swcraft import requirements` refuses their next delivery. Both blocks, as they stand
+   now, are on [the command-line page](cli.md#publishing-the-architecture-to-the-requirements-team).
+5. **The requirements team re-points its links once.** Every need of a component, interface,
+   composition, port or runnable holding a UUID now has a UUID-form id, `SWC-<uuid>`,
+   `PORT-<uuid>` and so on, so a link the team wrote to its old id stops resolving. The old id is the
+   kind's prefix and the need's title, its `.` replaced by `-`
+   ([Where each need id comes from](cli.md#where-each-need-id-comes-from)). Their own requirement
+   ids, and your links to them, do not move. Check it with their build of the next
+   `needs.json` you hand over: a link left on an old id names no need, and their build reports it
+   as a dead link.
+6. **Scripts:** one that matched the end of the duplicate-UUID error (`identity.duplicate-uuid`)
+   matches the new sentence, which names `swcraft uuid renew` first, then deleting the `uuid` line
+   by hand or clearing it with a change set. One that matched the import report's line for a
+   component skipped for its group matches a second line, *is not one directory name*, for a group
+   that is empty or blank, a bare `.`, holds a character that does not print, or is longer than a
+   folder name may be; a group holding `/`, `\` or `..` keeps the old *would escape the model root*
+   line. One that counted the findings `swcraft metrics` or `swcraft change-report` reports as
+   resolved and introduced no longer sees a reworded finding — a missing-UUID warning whose count
+   changed among them — as one of each. One that imports a removed `swcraft_tools` function —
+   `create_swc` and the other functions of `swcraft_tools.writer.mutations`, the
+   `find_<layer>_file` functions of `swcraft_tools.reader`, or the `<kind>_to_dict` functions of
+   `swcraft_tools.writer.yaml_documents` — changes the model through the editing protocol
+   (`swcraft_tools.editing`) instead, finds a file with `find_element_file(model_root, layer,
+   identity)` and writes an element's text with `swcraft_tools.writer.elements.element_to_dict`.
+
+*History:* [its release note](release-notes/0.25.0.md).
 
 ## The procedure { #the-procedure }
 

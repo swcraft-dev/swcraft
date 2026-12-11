@@ -15,8 +15,8 @@ lost two package names; only that path's bytes moved).
 its earlier digest, and ``test_application_types_byte_identity.py`` asserts the rows the two records share agree.
 
 What it does not reach: a model tree that is not committed (real tool exports among them), a run through the CLI rather
-than the function (``test_cli.py`` owns that surface), and the component exports of ``generate arxml --component``,
-which the component-exchange suites pin.
+than the function (``test_cli_generate.py`` owns that surface), and the component exports of
+``generate arxml --component``, which the component-exchange suites pin.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import hashlib
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, is_data_fixture_tree
+from repo_paths import REPO_ROOT, is_data_fixture_tree
 from swcraft_tools.writer import generate_arxml
 from termination_strip_support import strip_recorded
 
@@ -130,7 +130,7 @@ def test_every_committed_model_tree_is_recorded() -> None:
 
     A tree is recognised by a YAML file in its ``compositions/`` directory under ``examples/``, the ``init`` template
     and ``packages/tools/tests/fixtures/``. Not reached: the gitignored guide payload and a tree outside these three
-    places; the trees under ``conftest.DATA_FIXTURE_ROOTS`` are left out.
+    places; the trees under ``repo_paths.DATA_FIXTURE_ROOTS`` are left out.
     """
     bases = (
         REPO_ROOT / "examples",

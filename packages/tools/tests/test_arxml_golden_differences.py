@@ -23,7 +23,8 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
-from conftest import GOLDEN_DIR, REPO_ROOT
+from golden_models import GOLDEN_DIR
+from repo_paths import REPO_ROOT
 
 AR_NS = "{http://autosar.org/schema/r4.0}"
 

@@ -1,5 +1,6 @@
 name: SubsystemToController
 composition: Chassis
+uuid: 0bae7bef-79ea-4d04-9567-40e434b8c978
 from:
   composition: BrakeSubsystem
   port: pPermittedBrakeAction

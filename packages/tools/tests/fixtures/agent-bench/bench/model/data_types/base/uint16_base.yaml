@@ -5,3 +5,4 @@ encoding: unsigned
 native_declaration: uint16_t
 description: Unsigned 16-bit integer, the storage of the brake temperature and the vehicle speed.
 package: Integers
+uuid: 8ecb0702-a3a9-4cc8-a9bb-ce254b988062

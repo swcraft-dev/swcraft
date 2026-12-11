@@ -11,13 +11,23 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import ACCESS_POINTS_MODEL_ROOT
-from swcraft_tools.arxml_import import ImportedSwc, map_data_types, map_interfaces, map_swcs, run_import
+from fixed_uuids import uuid_lines_closing_their_blocks, without_uuid_lines
+from golden_models import ACCESS_POINTS_MODEL_ROOT
+from swcraft_tools.arxml_import import (
+    ExportDecisions,
+    ImportedSwc,
+    MappedInterfaces,
+    map_data_types,
+    map_interfaces,
+    map_swcs,
+    run_import,
+)
 from swcraft_tools.arxml_import.merge import _com_spec_value
 from swcraft_tools.arxml_reader import (
     ImplDataTypeInfo,
     ImportModel,
     SkipCategory,
+    SkipLog,
     SRDataElementInfo,
     SRInterfaceInfo,
     SwBaseTypeInfo,
@@ -31,7 +41,7 @@ from swcraft_tools.arxml_reader import (
 from swcraft_tools.cli import main
 from swcraft_tools.schema import DataElement, InitEvent, SRInterface, TimingEvent
 from swcraft_tools.writer import generate_arxml
-from swcraft_tools.writer.yaml_documents import swc_to_dict
+from swcraft_tools.writer.elements import element_to_dict
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "arxml"
 MINIMAL_SWC = FIXTURES_DIR / "minimal_swc.arxml"
@@ -62,8 +72,10 @@ def _map_full(model: ImportModel):
     """Map the types, the interfaces and the SWCs of one ImportModel."""
     forms: list = []
     data_types, registry, type_skip_log = map_data_types(model, elements=forms)
-    interfaces, iface_skip_log = map_interfaces(model, registry, data_types, elements=forms)
-    swcs, swc_skip_log = map_swcs(model, interfaces, iface_skip_log=iface_skip_log, port_inits={}, variable_types={})
+    interfaces, iface_skip_log = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces(interfaces, iface_skip_log), port_inits={}, variable_types={}
+    )
     return data_types, interfaces, swcs, swc_skip_log
 
 
@@ -194,7 +206,9 @@ def test_duplicate_swc_name_second_skipped_first_kept():
     model.swcs.append(_minimal_swc_info("/Pkg/Components/FirstDecl/DoorCtrlSwc", "DoorCtrlSwc"))
     model.swcs.append(_minimal_swc_info("/Pkg/Components/SecondDecl/DoorCtrlSwc", "DoorCtrlSwc"))
 
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     assert len(swcs) == 1
     assert swcs[0].swc.name == "DoorCtrlSwc"
@@ -208,7 +222,7 @@ def test_duplicate_swc_name_second_skipped_first_kept():
 
 
 # `group` comes from the raw parent AR-PACKAGE SHORT-NAME, and `run_import()` writes to
-# `root / "swc" / imported.group` without `check_path_segment`, so `map_swcs` must skip a ".." group.
+# `root / "swc" / imported.group` through the pure `compose_storage_path`, so `map_swcs` must skip a ".." group.
 
 
 def test_swc_with_path_traversal_group_is_skipped_not_written_outside_root():
@@ -217,7 +231,9 @@ def test_swc_with_path_traversal_group_is_skipped_not_written_outside_root():
     model.swcs.append(_minimal_swc_info("/Pkg/../EvilSwc", "EvilSwc"))
     model.swcs.append(_minimal_swc_info("/Pkg/Components/GoodSwc", "GoodSwc"))
 
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     assert [s.swc.name for s in swcs] == ["GoodSwc"]
     reason = _skip_reason(swc_skip_log, "/Pkg/../EvilSwc")
@@ -227,20 +243,53 @@ def test_swc_with_path_traversal_group_is_skipped_not_written_outside_root():
 
 
 @pytest.mark.parametrize(
-    "raw_path",
-    [
-        "/Pkg/../EvilSwc",  # parent package short-name is exactly ".."
-        "/Pkg/a..b/EvilSwc",  # parent contains ".." as a substring
-    ],
+    "group",
+    ["..", "a..b"],
+    ids=["bare-dot-dot", "dots-inside-a-name"],
 )
-def test_swc_with_various_traversal_shaped_groups_all_skipped(raw_path):
+def test_swc_with_various_traversal_shaped_groups_all_skipped(group):
+    """A `..` anywhere in the group gets the escape line, whole."""
     model = ImportModel(source_path="inline-test")
-    model.swcs.append(_minimal_swc_info(raw_path, "EvilSwc"))
+    model.swcs.append(_minimal_swc_info(f"/Pkg/{group}/EvilSwc", "EvilSwc"))
 
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     assert swcs == []
-    assert len(swc_skip_log) == 1
+    [entry] = list(swc_skip_log)
+    assert entry.effect == "abort"
+    assert entry.reason == (
+        f"group name {group!r} (from parent AR-PACKAGE SHORT-NAME) would escape the model root -- SWC skipped"
+    )
+
+
+@pytest.mark.parametrize(
+    ("group", "why"),
+    [
+        (".", "is not a legal path segment"),
+        ("Ctl\x07Pkg", "must not contain control characters"),
+        ("G" * 256, "256 bytes long; at most 255"),
+    ],
+    ids=["bare-dot", "control-character", "over-long"],
+)
+def test_a_group_the_kernel_refuses_as_a_directory_skips_the_component_like_a_traversal(group, why):
+    """The group passes the kernel's directory rule, so these skip the component as ``..`` does: same entry, abort."""
+    model = ImportModel(source_path="inline-test")
+    model.swcs.append(_minimal_swc_info(f"/Pkg/{group}/OddSwc", "OddSwc"))
+    model.swcs.append(_minimal_swc_info(f"/Pkg/{'G' * 255}/GoodSwc", "GoodSwc"))
+
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
+
+    assert [(s.swc.name, s.group) for s in swcs] == [("GoodSwc", "G" * 255)]
+    [entry] = list(swc_skip_log)
+    assert entry.path == f"/Pkg/{group}/OddSwc"
+    assert entry.effect == "abort"
+    assert entry.reason.startswith(f"group name {group!r} (from parent AR-PACKAGE SHORT-NAME) is not one directory")
+    assert why in entry.reason
+    assert entry.reason.endswith("-- SWC skipped")
 
 
 # Error scenario: a port with a blank SHORT-NAME (`Port.name` has no non-blank validator, so it would crash
@@ -289,7 +338,9 @@ def test_blank_port_name_is_skipped_with_reason_swc_kept():
     )
     model.swcs.append(swc_info)
 
-    swcs, swc_skip_log = map_swcs(model, interfaces, port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces(interfaces, SkipLog()), port_inits={}, variable_types={}
+    )
 
     swc = swcs[0].swc
     # The blank-named port is dropped; the well-formed sibling port survives.
@@ -346,7 +397,9 @@ def test_duplicate_port_name_within_one_swc_second_skipped_first_kept():
     )
     model.swcs.append(swc_info)
 
-    swcs, swc_skip_log = map_swcs(model, interfaces, port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces(interfaces, SkipLog()), port_inits={}, variable_types={}
+    )
 
     swc = swcs[0].swc
     assert len(swc.ports) == 1
@@ -427,7 +480,9 @@ def test_a_skipped_port_claims_its_name_so_a_later_same_named_port_is_the_duplic
     )
     model.swcs.append(swc_info)
 
-    swcs, swc_skip_log = map_swcs(model, interfaces, port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces(interfaces, SkipLog()), port_inits={}, variable_types={}
+    )
 
     swc = swcs[0].swc
     assert swc.ports == [], "the later same-named port is the duplicate: nothing lands under the name"
@@ -478,7 +533,9 @@ def test_event_referencing_missing_runnable_is_skipped_not_crashed():
     model = ImportModel(source_path="inline-test")
     model.swcs.append(swc_info)
 
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     swc = swcs[0].swc
     assert len(swc.runnables) == 1
@@ -521,7 +578,9 @@ def test_init_event_maps_to_init_event():
     model = ImportModel(source_path="inline-test")
     model.swcs.append(swc_info)
 
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     assert len(swc_skip_log) == 0
     runnable = swcs[0].swc.runnables[0]
@@ -565,11 +624,13 @@ def test_port_referencing_a_skipped_interface_chains_reason_swc_kept():
 
     forms: list = []
     data_types, registry, _type_skip_log = map_data_types(model, elements=forms)
-    interfaces, iface_skip_log = map_interfaces(model, registry, data_types, elements=forms)
+    interfaces, iface_skip_log = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
     assert interfaces == []  # IStatus was skipped wholesale (unresolved reference)
     assert _skip_reason(iface_skip_log, "/Pkg/Interfaces/IStatus") is not None
 
-    swcs, swc_skip_log = map_swcs(model, interfaces, iface_skip_log=iface_skip_log, port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces(interfaces, iface_skip_log), port_inits={}, variable_types={}
+    )
 
     swc = swcs[0].swc
     assert swc.ports == []  # SWC kept, but the port is gone
@@ -652,13 +713,15 @@ def test_port_resolves_to_the_actually_surviving_interface_declaration_not_first
 
     forms: list = []
     data_types, registry, _type_skip_log = map_data_types(model, elements=forms)
-    interfaces, iface_skip_log = map_interfaces(model, registry, data_types, elements=forms)
+    interfaces, iface_skip_log = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
     assert len(interfaces) == 1
     assert interfaces[0].name == "IStatus"
     assert _skip_reason(iface_skip_log, "/Pkg/InterfacesA/IStatus") is not None
     assert _skip_reason(iface_skip_log, "/Pkg/InterfacesB/IStatus") is None
 
-    swcs, swc_skip_log = map_swcs(model, interfaces, iface_skip_log=iface_skip_log, port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces(interfaces, iface_skip_log), port_inits={}, variable_types={}
+    )
     swc = swcs[0].swc
 
     kept_ports = {p.name for p in swc.ports}
@@ -706,7 +769,9 @@ def test_timing_event_non_positive_period_is_skipped_not_crashed(bad_period):
     model.swcs.append(swc_info)
 
     # Must not raise pydantic.ValidationError.
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     runnable = swcs[0].swc.runnables[0]
     assert runnable.events == []  # the bad timing event was dropped, not crashed on
@@ -741,7 +806,9 @@ def test_swc_with_blank_name_is_skipped_not_crashed():
         )
     )
 
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     assert [s.swc.name for s in swcs] == ["GoodSwc"]
     reason = _skip_reason(swc_skip_log, "/Pkg/Components/")
@@ -777,7 +844,9 @@ def test_duplicate_runnable_name_second_skipped_first_kept():
     model = ImportModel(source_path="inline-test")
     model.swcs.append(swc_info)
 
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     swc = swcs[0].swc
     assert len(swc.runnables) == 1
@@ -819,7 +888,9 @@ def test_negative_min_start_interval_is_skipped_not_crashed():
     model.swcs.append(swc_info)
 
     # Must not raise pydantic.ValidationError.
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     swc = swcs[0].swc
     assert swc.runnables == []  # the bad runnable was dropped, not crashed on
@@ -862,7 +933,9 @@ def test_nan_period_is_skipped_not_crashed():
     model.swcs.append(swc_info)
 
     # Must not raise pydantic.ValidationError.
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     runnable = swcs[0].swc.runnables[0]
     assert runnable.events == []  # the NaN timing event was dropped, not crashed on
@@ -892,7 +965,9 @@ def test_nan_min_start_interval_is_skipped_not_silently_written():
 
     # Must not raise pydantic.ValidationError, and must not silently write
     # `nan` into the emitted Runnable either.
-    swcs, swc_skip_log = map_swcs(model, interfaces=[], port_inits={}, variable_types={})
+    swcs, swc_skip_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces([], SkipLog()), port_inits={}, variable_types={}
+    )
 
     swc = swcs[0].swc
     assert swc.runnables == []  # the NaN runnable was dropped, not silently written
@@ -1091,8 +1166,8 @@ def _control_collapses(swcs: list[ImportedSwc]) -> list[str]:
 
 
 def _written_bytes(swcs: list[ImportedSwc]) -> str:
-    """Exactly what `run_import` writes for the SWC: `swc_to_dict` dumped as `report.write_yaml` dumps it."""
-    return yaml.safe_dump(swc_to_dict(_by_swc_name(swcs, "Control").swc), default_flow_style=False, sort_keys=False)
+    """Exactly what `run_import` writes for the SWC: `element_to_dict` dumped as `report.write_yaml` dumps it."""
+    return yaml.safe_dump(element_to_dict(_by_swc_name(swcs, "Control").swc), default_flow_style=False, sort_keys=False)
 
 
 _ACCESS_SKIP_TAGS = frozenset({"VARIABLE-ACCESS", "SYNCHRONOUS-SERVER-CALL-POINT"})
@@ -1195,7 +1270,9 @@ class TestAccessPointsLandInTheWrittenBytes:
         report = run_import(str(source), str(project / "swcraft.yaml"))
         assert report.imported_swcs == 1
         written = (project / "model" / "swc" / "Components" / "Control.yaml").read_text(encoding="utf-8")
-        assert written == _FOUR_CONTAINERS_WRITTEN
+        assert without_uuid_lines(written) == _FOUR_CONTAINERS_WRITTEN
+        # The component, its four ports, its runnable and its five access entries, each with its `uuid` last.
+        assert uuid_lines_closing_their_blocks(written) == 11
         assert "Collapsed duplicate access points" not in report.render()
 
     def test_an_access_free_runnable_beside_an_accessing_one_stays_free(self, tmp_path: Path) -> None:
@@ -1376,9 +1453,9 @@ class TestDuplicateAccessCollapses:
 
         forms: list = []
         data_types, registry, _type_skip_log = map_data_types(model, elements=forms)
-        interfaces, iface_skip_log = map_interfaces(model, registry, data_types, elements=forms)
+        interfaces, iface_skip_log = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
         swcs, swc_skip_log = map_swcs(
-            model, interfaces, iface_skip_log=iface_skip_log, port_inits={}, variable_types={}
+            ExportDecisions(model), MappedInterfaces(interfaces, iface_skip_log), port_inits={}, variable_types={}
         )
         assert [(r.port, r.element) for r in _control_runnable(swcs).reads] == [("rSpeed", "value")]
         assert _access_skips(swc_skip_log) == []
@@ -1661,7 +1738,7 @@ class TestAccessSkips:
 
 
 class TestTheReaderReadsTheFourContainers:
-    """`arxml_reader._read_swc_runnables` reads the four containers into `SwcRunnableInfo.accesses` raw.
+    """`component_readers._read_swc_runnables` reads the four containers into `SwcRunnableInfo.accesses` raw.
 
     It reads them in document order; deciding what maps is `map_swcs`'s job.
     """
@@ -1758,8 +1835,10 @@ def mapped_written_access_points(tmp_path_factory):
     model = read_arxml(str(output))
     forms: list = []
     data_types, registry, dt_skips = map_data_types(model, elements=forms)
-    interfaces, iface_skips = map_interfaces(model, registry, data_types, elements=forms)
-    swcs, swc_skips = map_swcs(model, interfaces, iface_skip_log=iface_skips, port_inits={}, variable_types={})
+    interfaces, iface_skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
+    swcs, swc_skips = map_swcs(
+        ExportDecisions(model), MappedInterfaces(interfaces, iface_skips), port_inits={}, variable_types={}
+    )
     return swcs, [*model.skip_log, *dt_skips, *iface_skips, *swc_skips]
 
 

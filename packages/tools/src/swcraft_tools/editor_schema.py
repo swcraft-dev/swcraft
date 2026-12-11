@@ -35,6 +35,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from swcraft_tools.element_identity import UUID_FIELD
 from swcraft_tools.guide_reference.model import kind_anchor, layer_section_page
 from swcraft_tools.model_registry import (
     FieldFacts,
@@ -567,7 +568,7 @@ def _layer_entry(layer: LayerFacts) -> dict[str, Any]:
     groups by — so a reader tests it against ``flat``. ``discriminator`` and every ``discriminatorValue`` are
     ``null`` on a layer with one top-level kind; on a multi-kind layer the value is read off the discriminator
     field's own ``enum``. ``guidePage`` and each ``guideAnchor`` come from the functions that write the guide
-    page.
+    page; ``carriesUuid`` says whether the kind declares ``uuid``.
     """
     top_level = layer.top_level_kinds
     multi = len(top_level) > 1
@@ -585,10 +586,17 @@ def _layer_entry(layer: LayerFacts) -> dict[str, Any]:
                 "kind": kind.kind,
                 "discriminatorValue": _discriminator_const(kind) if multi else None,
                 "guideAnchor": kind_anchor(kind),
+                "carriesUuid": kind.get_field(UUID_FIELD) is not None,
             }
             for kind in top_level
         ],
     }
+
+
+def _uuid_member_kinds(layer: LayerFacts, member_kinds: tuple[str, ...]) -> list[str]:
+    """Return the names of *member_kinds* that declare ``uuid``, in their declared order."""
+    by_kind = {kind.kind: kind for kind in layer.kinds}
+    return [name for name in member_kinds if by_kind[name].get_field(UUID_FIELD) is not None]
 
 
 def references_artifact(*, registry: ModelRegistry | None = None) -> str:
@@ -648,6 +656,7 @@ def references_artifact(*, registry: ModelRegistry | None = None) -> str:
             "identityFields": list(collection.identity_fields),
             "memberKinds": list(collection.member_kinds),
             "discriminatorField": collection.discriminator_field,
+            "uuidMemberKinds": _uuid_member_kinds(resolved.layer(collection.layer), collection.member_kinds),
             "paths": _paths_of(paths, collection.field_id, "collection"),
         }
         for collection in resolved.collections()

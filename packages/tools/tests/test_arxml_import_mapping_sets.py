@@ -7,7 +7,7 @@ the unresolved-reference rule are checked on this kind too.
 What this module does **not** reach:
 
 * the ``--packages`` walk over the ``DATA-TYPE-MAP`` edge: which member of a conflicting group a selection is narrowed
-  to is ``test_arxml_import_cli.py``'s;
+  to is ``test_arxml_import_selection.py``'s;
 * real tool exports: every figure here is synthetic;
 * the writer, except where a class claims that import, ``check-model`` and ``generate arxml`` agree;
 * ``import component``, which applies neither the merge verdict nor the unresolved-reference rule
@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 import yaml
 from arxml_import_shapes_support import shape_path
-from conftest import model_element_path, model_element_storage_name
+from model_files import model_element_path, model_element_storage_name
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.report import ImportReport
 from swcraft_tools.arxml_import.unresolved import CAUSE_ABSENT, CAUSE_CONFLICT
@@ -597,7 +597,7 @@ class TestAHalfMapIsASkipEntryNotASilentDrop:
     """A ``DATA-TYPE-MAP`` with one side absent is a skip entry under ``DATA-TYPE-MAP``, never a silent drop.
 
     The set is still written with its whole maps; ``import component`` refuses the same entry
-    (``test_component_import.py``).
+    (``test_component_import_data_types.py``).
     """
 
     FIXTURE = "half_data_type_maps.arxml"
@@ -684,7 +684,7 @@ class TestAnUncarriedCategoryIsANoteNotASkip:
     """An application primitive of ``CATEGORY`` ``BOOLEAN`` is written as ``application_type`` with a physics note.
 
     It is never a skip entry: on ``import component`` that would be the lossy-import refusal, making every component
-    export carrying a ``BOOLEAN`` primitive unimportable (``test_component_import.py``).
+    export carrying a ``BOOLEAN`` primitive unimportable (``test_component_import_data_types.py``).
     """
 
     FIXTURE = "application_primitive_of_an_uncarried_category.arxml"

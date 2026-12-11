@@ -5,7 +5,8 @@
 // here is what Python writes.
 //
 // What no test here reaches: the tab rendered in a real VS Code window (checked by hand), and the
-// adapter's calls into VS Code, pinned by source shape in commandCore.test.ts.
+// adapter's calls into VS Code: the settings members the annotations host is built over are
+// pinned by adapterBoundary.test.ts's sweeps.
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -17,10 +18,16 @@ import { after, test } from "node:test";
 import { REPORT_DIRECTORIES } from "./project";
 import { escapeHtml, reviewCsp } from "./reviewCore";
 import {
+  ANNOTATIONS_DIALOG_TITLE,
+  ANNOTATIONS_PICK_TEXT,
   type AnnotationsPickItem,
+  type AnnotationsSettings,
   acceptTestTablesMessage,
+  annotationsHostOver,
   annotationsPickItems,
   askTestTablesAnnotations,
+  cellLinesHtml,
+  childRowLabel,
   countsLine,
   describeAnnotations,
   EMPTY_LIST_TEXT,
@@ -37,6 +44,8 @@ import {
   readTestTables,
   rowClassOf,
   STATE_BADGES,
+  TAB_HIDDEN_COLUMNS,
+  TEST_TABLES_ANNOTATIONS_SETTING,
   TEST_TABLES_COLUMN_CAP,
   TEST_TABLES_DIRECTORY,
   TEST_TABLES_EMPTY_LINE,
@@ -54,14 +63,18 @@ import {
   testTablesUnreadablePage,
 } from "./testTablesTab";
 
+/** *text* as a regular expression matching it literally. */
+function regexOf(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 // tsc emits src/**/*.ts -> out/, so the committed fixtures are one level up, in src/.
 const FIXTURE = path.join(__dirname, "..", "src", "fixtures", "test-tables");
 const BUNDLE_FILES = [
-  "component-placement.csv",
   "components.csv",
   "manifest.json",
   "orphaned-annotations.csv",
-  "runnable-scheduling.csv",
+  "scheduling.csv",
 ];
 const NONCE = "bm9uY2Vub25jZW5vbmNl";
 /** A directory name no page may carry: the dist root and the annotations folder are under it. */
@@ -165,9 +178,8 @@ test("readTestTables: the committed bundle reads as the CLI wrote it", () => {
   assert.deepEqual(
     read.tables.map((table) => [table.file, table.label, table.rows.length]),
     [
-      ["components.csv", "Components", 2],
-      ["component-placement.csv", "Component placement", 2],
-      ["runnable-scheduling.csv", "Runnable scheduling", 2],
+      ["components.csv", "Components", 4],
+      ["scheduling.csv", "Scheduling", 3],
     ],
   );
   assert.equal(read.orphans.label, "Orphaned annotations");
@@ -175,8 +187,9 @@ test("readTestTables: the committed bundle reads as the CLI wrote it", () => {
     [
       "runnable-scheduling",
       "occurrence:RetiredSWC:RetiredRun",
+      "",
       "review",
-      "kept, though the runnable is gone",
+      "kept, though the table is retired",
       "",
       "",
     ],
@@ -190,7 +203,7 @@ test("readTestTables: the committed bundle reads as the CLI wrote it", () => {
     ),
     'a description holding , " \\r \\n and \\r\\n is read exactly',
   );
-  const scheduling = read.tables[2];
+  const scheduling = read.tables[1];
   const comment = scheduling.columns.findIndex((column) => column.name === "comment");
   assert.ok(
     scheduling.rows.some(
@@ -199,7 +212,7 @@ test("readTestTables: the committed bundle reads as the CLI wrote it", () => {
   );
   assert.equal(
     countsLine(scheduling),
-    "Runnable scheduling: 2 rows (0 accepted, 1 stale, 0 rejected, 1 not reviewed)",
+    "Scheduling: 3 rows (1 accepted, 0 stale, 0 rejected, 2 not reviewed)",
   );
   assert.equal(countsLine(read.orphans), "Orphaned annotations: 1 row");
 });
@@ -244,7 +257,7 @@ test("readTestTables: an edited, broken or partial bundle is unreadable, never a
     [
       "a CSV re-aligned with spaces",
       (dist) => {
-        const file = bundleFile(dist, "component-placement.csv");
+        const file = bundleFile(dist, "scheduling.csv");
         fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/","/g, '",  "'));
       },
     ],
@@ -633,16 +646,26 @@ test("the tables page: one sub-tab per file, the header pinned with its tooltips
   const html = testTablesPage(read, { nonce: NONCE, annotations: "review" });
   assert.deepEqual(
     [...html.matchAll(/<button type="button" role="tab"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]),
-    ["Components", "Component placement", "Runnable scheduling", "Orphaned annotations (1)"],
+    ["Components", "Scheduling", "Orphaned annotations (1)"],
   );
-  assert.equal((html.match(/<section class="panel"/g) ?? []).length, 4);
-  assert.equal((html.match(/<section class="panel"[^>]* hidden>/g) ?? []).length, 3);
+  assert.equal((html.match(/<section class="panel"/g) ?? []).length, 3);
+  assert.equal((html.match(/<section class="panel"[^>]* hidden>/g) ?? []).length, 2);
   assert.match(TEST_TABLES_STYLE, /th \{ position: sticky; top: 0;/);
-  assert.match(TEST_TABLES_STYLE, /\.panel \{ min-height: 0; overflow: auto;/);
+  assert.match(TEST_TABLES_STYLE, /\.panel \{ flex: 1 1 0; min-height: 0; overflow: auto;/);
+  // The page never scrolls: the panel is the scroll container, its scrollbars inside the window,
+  // and the last row ends above an overlay scrollbar.
+  assert.match(TEST_TABLES_STYLE, /html, body \{ height: 100%; overflow: hidden; \}/);
+  assert.match(
+    TEST_TABLES_STYLE,
+    /body \{ box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; \}/,
+  );
+  assert.match(TEST_TABLES_STYLE, /table \{[^}]*margin-bottom: 18px;/);
   assert.match(TEST_TABLES_STYLE, /th, td \{[^}]*white-space: nowrap;/);
-  // Every header cell carries its name, owner and meaning from the manifest.
-  const scheduling = read.tables[2];
-  for (const column of scheduling.columns) {
+  // Every header cell carries its name, owner and meaning from the manifest; a column the tab shows
+  // in a row's label instead has no header.
+  const scheduling = read.tables[1];
+  assert.ok(!html.includes('<div class="cell">position</div><span class="grip"'));
+  for (const column of scheduling.columns.filter((each) => !TAB_HIDDEN_COLUMNS.has(each.name))) {
     const owner = column.owner === "test" ? "the test team's column" : "SWCraft's column";
     assert.ok(
       html.includes(
@@ -663,7 +686,7 @@ test("the tables page: one sub-tab per file, the header pinned with its tooltips
   // The top line: the manifest's project and version, the counts, the folder and its Change….
   assert.ok(html.includes("Project <b>swcraft-basic-example</b>"));
   assert.ok(html.includes("Annotations <b>review</b>"));
-  assert.ok(html.includes("Components: 2 rows (1 accepted, 0 stale, 1 rejected, 0 not reviewed)"));
+  assert.ok(html.includes("Components: 4 rows (1 accepted, 1 stale, 1 rejected, 1 not reviewed)"));
   assert.ok(html.includes("Orphaned annotations: 1"));
   assert.match(html, /data-message="changeAnnotations">Change…<\/button>/);
   assert.match(html, /data-message="generate">Generate<\/button>/);
@@ -742,6 +765,18 @@ test("formatCell: drawn by column, the cell as read always its hover, [] muted a
     title: "e1eeadaa49177bc8",
     muted: false,
   });
+  assert.deepEqual(
+    formatCell(
+      "row_uuid",
+      "dec20890-f98f-4f77-b6f8-3d4e81a5c348:ed564e9d-3f2e-4ce7-9bff-9c1f4565a800",
+    ),
+    {
+      text: "dec20890-f98f-4f77-b6f8-3d4e81a5c348:ed564e9d-3f2e-4ce7-9bff-9c1f4565a800",
+      title: "dec20890-f98f-4f77-b6f8-3d4e81a5c348:ed564e9d-3f2e-4ce7-9bff-9c1f4565a800",
+      muted: false,
+    },
+  );
+  assert.deepEqual(formatCell("row_uuid", ""), { text: "", title: "", muted: false });
   assert.deepEqual(formatCell("accepted_facts_hash", "none"), {
     text: "none",
     title: "none",
@@ -777,7 +812,7 @@ test("the layout: no break inside a word, one line capped with an ellipsis, a fr
     TEST_TABLES_STYLE,
     /\.cell \{ max-width: 40ch; overflow: hidden; text-overflow: ellipsis;\s+white-space: nowrap; \}/,
   );
-  assert.match(TEST_TABLES_STYLE, /\.panel \{ min-height: 0; overflow: auto;/);
+  assert.match(TEST_TABLES_STYLE, /\.panel \{ flex: 1 1 0; min-height: 0; overflow: auto;/);
   // The first column is frozen; the corner cell sits above the pinned header and the frozen column.
   assert.match(TEST_TABLES_STYLE, /td:first-child \{ position: sticky; left: 0; z-index: 1; \}/);
   assert.match(TEST_TABLES_STYLE, /th \{ position: sticky; top: 0; z-index: 2;/);
@@ -787,20 +822,27 @@ test("the layout: no break inside a word, one line capped with an ellipsis, a fr
 test("a header is never cut: the CSV's column names as written, sized whole, never under the frozen column", () => {
   const read = readTables(distWithBundle());
   const html = testTablesPage(read, { nonce: NONCE, annotations: "review" });
-  // Each sub-tab's header cells are the CSV's own header line, name for name, unchanged.
+  // Each sub-tab's header cells are the CSV's own header line, name for name, unchanged, but for
+  // the columns the tab shows in a row's label instead.
   const panels = html.split('<section class="panel"').slice(1);
-  assert.equal(panels.length, 4);
+  assert.equal(panels.length, 3);
   [...read.tables, read.orphans].forEach((table, index) => {
     const header = parseCsv(fs.readFileSync(path.join(FIXTURE, table.file), "utf-8"))?.[0];
     const shown = [
       ...panels[index].matchAll(/<th scope="col"[^>]*><div class="cell">([^<]*)<\/div>/g),
     ].map((m) => m[1]);
-    assert.deepEqual(shown, header?.map(escapeHtml), table.file);
+    assert.deepEqual(
+      shown,
+      header?.filter((name) => !TAB_HIDDEN_COLUMNS.has(name)).map(escapeHtml),
+      table.file,
+    );
   });
   assert.ok(html.includes('<div class="cell">verification_method</div>'));
   // The cap and its ellipsis never apply to a header: it is as wide as its full name, and a
   // grip drag stops at that width.
   assert.match(TEST_TABLES_STYLE, /\nth > \.cell \{ max-width: none; overflow: visible; \}/);
+  // A row_uuid cell is never cut by the cap: a prefix is not unique.
+  assert.match(TEST_TABLES_STYLE, /\n\.cell\.whole \{ max-width: none; \}/);
   // The stop is the header text's own width (a Range over the label's contents), never the
   // label's scrollWidth: the label is as wide as its column, so that would be the current width
   // and a widened column could never be narrowed again.
@@ -836,22 +878,63 @@ test("the tables page: every non-empty cell carries the cell as read as its titl
     for (const row of table.rows) {
       row.forEach((cell, index) => {
         const view = formatCell(table.columns[index].name, cell);
-        if (cell === "") {
+        if (cell === "" || TAB_HIDDEN_COLUMNS.has(table.columns[index].name)) {
           return;
         }
-        assert.ok(
-          html.includes(
-            `title="${escapeHtml(cell)}"><div class="cell">${escapeHtml(view.text)}</div>`,
+        const cellClass = table.columns[index].name === "row_uuid" ? "cell whole" : "cell";
+        // A group row's first cell opens with its toggle; a child row's shows its short label; a
+        // multi-line cell is drawn line by line.
+        const toggle =
+          index === 0 ? '(<button type="button" class="toggle"[^>]*>\u25BE</button>)?' : "";
+        const label =
+          index === 0
+            ? childRowLabel(
+                table.columns.map((each) => each.name),
+                row,
+              )
+            : undefined;
+        assert.match(
+          html,
+          new RegExp(
+            regexOf(`title="${escapeHtml(cell)}"><div class="${cellClass}">`) +
+              toggle +
+              regexOf(`${cellLinesHtml(label ?? view.text)}</div>`),
           ),
           `${table.file} ${table.columns[index].name}`,
         );
       });
     }
   }
-  assert.ok(html.includes('title="3530bb7789909c6c"><div class="cell">3530bb77</div>'));
-  assert.ok(html.includes('<div class="cell">Task_10ms</div>'));
+  assert.ok(html.includes('title="d6cc82cc31afa0d4"><div class="cell">d6cc82cc</div>'));
+  assert.ok(html.includes('<div class="cell">ExampleConsumerSWC</div>'));
   assert.ok(html.includes('class="muted" title="[]"><div class="cell">(none)</div>'));
   assert.ok(html.includes('<div class="cell">timing 0.01 s</div>'));
+  // A row_uuid is drawn whole, as read, never cut by the column cap (a prefix is not unique), the
+  // whole value also its hover, as every cell's.
+  const scheduling = read.tables.find((table) => table.file === "scheduling.csv");
+  assert.ok(scheduling !== undefined);
+  const uuidColumn = scheduling.columns.findIndex((column) => column.name === "row_uuid");
+  assert.ok(uuidColumn > 0);
+  for (const row of scheduling.rows) {
+    const value = row[uuidColumn];
+    assert.match(value, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    assert.ok(
+      html.includes(
+        `<td title="${escapeHtml(value)}"><div class="cell whole">${escapeHtml(value)}</div></td>`,
+      ),
+      value,
+    );
+  }
+  // The orphan states no row_uuid: its cell is blank, with no hover.
+  const orphanUuid = read.orphans.columns.findIndex((column) => column.name === "row_uuid");
+  assert.equal(read.orphans.rows[0][orphanUuid], "");
+  assert.equal(read.orphans.columns[orphanUuid - 1].name, "row_id");
+  const orphanId = escapeHtml(read.orphans.rows[0][orphanUuid - 1]);
+  assert.ok(
+    html.includes(
+      `<td title="${orphanId}"><div class="cell">${orphanId}</div></td><td><div class="cell whole"></div></td>`,
+    ),
+  );
   // Each header cell carries a resize grip, and the script resizes in the page alone.
   const headers = (html.match(/<th scope="col"/g) ?? []).length;
   assert.equal(
@@ -872,7 +955,7 @@ test("the rows: tinted by review_state over theme variables, untinted rows strip
   const html = testTablesPage(read, { nonce: NONCE, annotations: "review" });
   for (const [state, { colour }] of Object.entries(ROW_TINTS)) {
     const rowClass = rowClassOf(state);
-    assert.match(html, new RegExp(`<tr class="tinted ${rowClass}">`), state);
+    assert.match(html, new RegExp(`<tr class="(group |child )?tinted ${rowClass}"`), state);
     for (const kind of ["dark", "light"] as const) {
       // The row's muted tint, its share per theme kind.
       assert.ok(
@@ -943,7 +1026,7 @@ test("the rows: tinted by review_state over theme variables, untinted rows strip
   );
   assert.match(
     TEST_TABLES_STYLE,
-    /tbody tr:nth-child\(even\):not\(\.tinted\) > td \{ background-color: color-mix\(in srgb,\s+var\(--vscode-foreground\) 4%, var\(--vscode-editor-background\)\); \}/,
+    /tbody tr:nth-child\(even of :not\(\.gap\):not\(\[hidden\]\)\):not\(\.tinted\) > td \{ background-color: color-mix\(in srgb,\s+var\(--vscode-foreground\) 4%, var\(--vscode-editor-background\)\); \}/,
   );
   assert.match(
     TEST_TABLES_STYLE,
@@ -1197,6 +1280,86 @@ test("the pick: Change… asks again, offering the stored folder as last used", 
   assert.deepEqual(
     annotationsPickItems("").map((item) => item.choice),
     ["choose", "none"],
+  );
+});
+
+// --- The annotations host over the settings --------------------------------------
+
+/** The settings an annotations host is built over, logging each call; the answers are scripted. */
+function recordingSettings(answers: {
+  stored?: unknown;
+  paths?: string[];
+  picked?: "first";
+}): AnnotationsSettings & { events: unknown[][] } {
+  const events: unknown[][] = [];
+  return {
+    events,
+    workspaceFolderValue: (root, setting) => {
+      events.push(["workspaceFolderValue", root, setting]);
+      return answers.stored;
+    },
+    rememberSetting: async (root, setting, value) => {
+      events.push(["rememberSetting", root, setting, value]);
+    },
+    openDialog: async (options) => {
+      events.push(["openDialog", options]);
+      return answers.paths;
+    },
+    pick: async (items, options) => {
+      events.push(["pick", items, options]);
+      return answers.picked === "first" ? items[0] : undefined;
+    },
+  };
+}
+
+test("annotationsHostOver reads its setting as the workspace folder's value, writes it through rememberSetting, asks for one folder at the project and runs nothing", async () => {
+  // What this does not reach: the adapter's members it is built over (the model exchange's host,
+  // each one expression). That the folder's own value is read, not the effective one, and that
+  // the one writer writes into the folder, are adapterBoundary.test.ts's sweeps.
+  const root = path.join(os.tmpdir(), "workspace");
+  const projectDir = path.join(root, "project");
+  const folder = path.join(projectDir, "review");
+  const settings = recordingSettings({ stored: "review", paths: [folder], picked: "first" });
+  const host = annotationsHostOver(settings, root, projectDir);
+  assert.equal(host.projectDir, projectDir);
+  assert.equal(host.rememberedAnnotations(), "review");
+  assert.equal(await host.pickAnnotationsFolder(), folder);
+  await host.rememberAnnotations("review");
+  const items = annotationsPickItems("review");
+  assert.equal(await host.pickAnnotations(items), items[0]);
+  assert.deepEqual(settings.events, [
+    ["workspaceFolderValue", root, TEST_TABLES_ANNOTATIONS_SETTING],
+    [
+      "openDialog",
+      {
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        defaultPath: projectDir,
+        openLabel: "Use this folder",
+        title: ANNOTATIONS_DIALOG_TITLE,
+      },
+    ],
+    ["rememberSetting", root, TEST_TABLES_ANNOTATIONS_SETTING, "review"],
+    ["pick", items, { ...ANNOTATIONS_PICK_TEXT, ignoreFocusOut: true }],
+  ]);
+});
+
+test("annotationsHostOver: a cancelled or empty folder dialog, and Esc at the pick, answer undefined", async () => {
+  const root = path.join(os.tmpdir(), "workspace");
+  for (const paths of [undefined, []]) {
+    const settings = recordingSettings({ paths });
+    assert.equal(
+      await annotationsHostOver(settings, root, root).pickAnnotationsFolder(),
+      undefined,
+    );
+  }
+  const settings = recordingSettings({});
+  assert.equal(
+    await annotationsHostOver(settings, root, root).pickAnnotations(
+      annotationsPickItems(undefined),
+    ),
+    undefined,
   );
 });
 

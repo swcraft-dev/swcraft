@@ -32,8 +32,8 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import pytest
 import swcraft_tools.editing.registry as reg
-from conftest import model_element_storage_name, write_model_element
 from external_stubs_support import COMPOSITIONS_MODEL_ROOT, change, put
+from model_files import model_element_storage_name, write_model_element
 from operation_event_support import SERVER_FILE, TIMING_EVENT, mixed_event_model
 from swcraft_tools import validator
 from swcraft_tools.data_description import read_data_description

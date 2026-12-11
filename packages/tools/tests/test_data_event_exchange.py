@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import write_model_element
 from data_event_support import (
     COMPONENT,
     COMPONENT_FILE,
@@ -49,7 +48,9 @@ from data_event_support import (
     stub_free_data_event_model,
 )
 from external_stubs_support import change, put
+from fixed_uuids import without_uuids
 from lxml import etree
+from model_files import write_model_element
 from project_support import init_project
 from swcraft_tools.arxml_reader import read_arxml
 from swcraft_tools.capability_markers import DATA_EVENTS, EXCLUSIVE_AREAS
@@ -99,7 +100,8 @@ def _export(model_root: Path, arxml: Path) -> Path:
 
 
 def _component(model_root: Path) -> SWComponent:
-    (swc,) = [swc for swc in read_swc_model(str(model_root)) if swc.name == COMPONENT]
+    # The UUIDs an import gives a new part are `test_component_exchange_uuid.py`'s subject, not this module's.
+    (swc,) = [without_uuids(swc) for swc in read_swc_model(str(model_root)) if swc.name == COMPONENT]
     return swc
 
 
@@ -187,7 +189,7 @@ def exchanged(tmp_path: Path) -> tuple[Path, Path, Path]:
 class TestTheClosureCheckJudgesTheEvents:
     def test_the_export_writes_every_event(self, tmp_path: Path) -> None:
         text = _export(_model(tmp_path / "source"), tmp_path / "c.arxml").read_text(encoding="utf-8")
-        assert text.count("<DATA-RECEIVED-EVENT>") == 2
+        assert text.count('<DATA-RECEIVED-EVENT UUID="') == 2
         for element in (FRONT_LEFT, FRONT_RIGHT):
             assert f"<SHORT-NAME>DRT_{WHEEL_PORT}_{element}</SHORT-NAME>" in text
 
@@ -862,8 +864,8 @@ def _events_change(old: list[Any], new: list[Any]) -> Any:
 
 
 #: As the differ dumps them: every field, ``disabled_modes`` and the stated ``name`` included.
-LEFT = {"type": "data", "port": WHEEL_PORT, "element": FRONT_LEFT, "disabled_modes": [], "name": None}
-RIGHT = {"type": "data", "port": WHEEL_PORT, "element": FRONT_RIGHT, "disabled_modes": [], "name": None}
+LEFT = {"type": "data", "port": WHEEL_PORT, "element": FRONT_LEFT, "disabled_modes": [], "name": None, "uuid": None}
+RIGHT = {"type": "data", "port": WHEEL_PORT, "element": FRONT_RIGHT, "disabled_modes": [], "name": None, "uuid": None}
 TICK = TimingEvent(type="timing", period=0.01)
 
 

@@ -29,7 +29,8 @@ from pathlib import Path
 import editing_vector_fixtures as fixtures
 import pytest
 import yaml
-from conftest import declared_outputs, model_element_path
+from model_files import model_element_path
+from standalone_project import declared_outputs
 from swcraft_tools.cli import main
 from swcraft_tools.data_description import read_data_description
 from swcraft_tools.editing.engine import handle_request

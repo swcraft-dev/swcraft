@@ -16,10 +16,8 @@ This module asks three questions, and only three:
 * **what loads** -- a port without an ``interface`` loads with ``None``, through
   the class and through the reader, and a port carrying ``observed_interface``
   loads with it;
-* **what is written** -- ``yaml_documents.swc_to_dict`` omits a ``None`` interface
-  and writes the hint, in the same key order the derived serializer
-  (``elements.element_to_dict``) produces, so the importer's write path and
-  every mutation keep the hint.
+* **what is written** -- ``elements.element_to_dict``, which the importer and the
+  editing protocol write through, omits a ``None`` interface and writes the hint.
 
 What this module does **not** reach: no rule is exercised here. Whether ``check-model``
 accepts a stub's port without an interface, refuses one with an interface or ``measures``, and
@@ -39,7 +37,6 @@ from swcraft_tools import reader
 from swcraft_tools.schema import Port, SWComponent
 from swcraft_tools.validator import CONSISTENCY_RULES
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.yaml_documents import swc_to_dict
 
 
 def _port_fields() -> dict[str, dict[str, Any]]:
@@ -75,7 +72,7 @@ class TestTheContractDeclaresTheStubPortFields:
     def test_the_contract_version_is_the_minor_that_admits_them(self) -> None:
         """``7.6.0`` admitted the fields as a minor: one added, one optional, one ``appliesTo`` widened."""
         # The shipped contract version; every later contract bump moves it.
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     def test_the_port_declares_its_fields_in_order(self) -> None:
         assert list(_port_fields()) == [
@@ -89,6 +86,8 @@ class TestTheContractDeclaresTheStubPortFields:
             "com_specs",
             # Contract 11.0.0: the trace link, appended after them.
             "satisfies",
+            # Contract 12.10.0: the AUTOSAR UUID, appended after it.
+            "uuid",
         ]
 
     def test_interface_is_optional_with_a_null_default_and_still_a_reference(self) -> None:
@@ -198,29 +197,21 @@ class TestTheSerializerKeepsTheHint:
     def test_a_none_interface_is_omitted_and_the_hint_written(self) -> None:
         swc = _stub(name="Did", direction="require", observed_interface="IDid")
 
-        assert swc_to_dict(swc)["ports"] == [{"name": "Did", "direction": "require", "observed_interface": "IDid"}]
+        assert element_to_dict(swc)["ports"] == [{"name": "Did", "direction": "require", "observed_interface": "IDid"}]
 
     def test_a_bare_port_writes_name_and_direction_only(self) -> None:
         swc = _stub(name="GetCurrentTime", direction="provide")
 
-        assert swc_to_dict(swc)["ports"] == [{"name": "GetCurrentTime", "direction": "provide"}]
+        assert element_to_dict(swc)["ports"] == [{"name": "GetCurrentTime", "direction": "provide"}]
 
     def test_a_declared_port_is_written_as_before(self) -> None:
         swc = _stub(name="pOut", direction="provide", interface="IExample", description="d")
 
-        assert swc_to_dict(swc)["ports"] == [
+        assert element_to_dict(swc)["ports"] == [
             {"name": "pOut", "direction": "provide", "interface": "IExample", "description": "d"}
         ]
-
-    def test_the_hand_written_and_the_derived_serializers_agree(self) -> None:
-        """Key order included, as ``schema.Port`` declares it: a mutation and ``write_element`` write one file."""
-        swc = _stub(name="Did", direction="require", interface="IDid", observed_interface="IDid")
-
-        assert yaml.safe_dump(swc_to_dict(swc), sort_keys=False) == yaml.safe_dump(
-            element_to_dict(swc), sort_keys=False
-        )
 
     def test_the_written_port_round_trips(self) -> None:
         swc = _stub(name="Did", direction="require", observed_interface="IDid")
 
-        assert SWComponent.model_validate(swc_to_dict(swc)) == swc
+        assert SWComponent.model_validate(element_to_dict(swc)) == swc

@@ -22,7 +22,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from engine_model import assign_uuids
 from external_stubs_support import change, put
+from fixed_uuids import without_uuids
 
 #: The committed tree. Never written to: every consumer works on a copy.
 MIXED_EVENT_MODEL_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "operation_events" / "model"
@@ -55,9 +57,10 @@ def load(model_root: Path, relative: str) -> dict[str, Any]:
 
 
 def mixed_event_model(destination: Path) -> Path:
-    """Copy the mixed-event fixture to *destination*, add its root composition and return *destination*."""
+    """Copy the mixed-event fixture to *destination*, add its root and assign its UUIDs; return *destination*."""
     shutil.copytree(MIXED_EVENT_MODEL_ROOT, destination)
     put(destination, "compositions/Root.yaml", ROOT_COMPOSITION)
+    assign_uuids(destination)
     return destination
 
 
@@ -104,11 +107,13 @@ def every_event_shape_model(destination: Path) -> Path:
         *destination*, the model root of the copy.
     """
     mixed_event_model(destination)
-    signature = load(destination, INTERFACE_FILE)["operations"][0]["arguments"]
+    # The two new operations' arguments are new elements: they take the signature, never its arguments' UUIDs.
+    signature = without_uuids(load(destination, INTERFACE_FILE)["operations"][0]["arguments"])
 
     def grow_interface(document: dict[str, Any]) -> None:
         for name in ("ReadOther", "ReadThird"):
-            document["operations"].append({"name": name, "arguments": signature})
+            # A copy each: one shared list would be written as a YAML alias, which no line edit can reach.
+            document["operations"].append({"name": name, "arguments": [dict(argument) for argument in signature]})
 
     change(destination, INTERFACE_FILE, grow_interface)
     _no_argument_interface(destination, "IPairA", COLLIDING_PAIRS[0][1])
@@ -144,4 +149,5 @@ def every_event_shape_model(destination: Path) -> Path:
         )
 
     change(destination, SERVER_FILE, grow_component)
+    assign_uuids(destination)
     return destination

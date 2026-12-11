@@ -9,7 +9,7 @@ fixture (``test_resource_report.py``) holds the rendered figures byte for byte.
 
 The three codes are asserted to be the module's **whole** vocabulary
 (:class:`TestTheRetiredStructuralChecks`), not merely the ones that happen to
-appear: ``validator._RESOURCE_FINDING_RULES`` is a one-to-one table over this
+appear: ``validator/hardware._RESOURCE_FINDING_RULES`` is a one-to-one table over this
 module's codes, so a retired code this module still emitted would raise
 ``KeyError`` inside ``check_resource_budgets`` — a crash in ``swcraft
 validate``, not a wrong answer.
@@ -24,8 +24,18 @@ import re
 from fractions import Fraction
 
 import pytest
-from conftest import REPO_ROOT, _codes, _core, _memory, _partition, _processor, _swc, _task, _write
-from swcraft_tools import resource_analysis, resource_report
+from model_builders import (
+    finding_codes,
+    write_core,
+    write_memory,
+    write_partition,
+    write_processor,
+    write_swc,
+    write_task,
+)
+from model_files import write_yaml_file
+from repo_paths import REPO_ROOT
+from swcraft_tools import model_view, resource_analysis, resource_report
 from swcraft_tools.diagnostics import Subject, SubjectStep
 from swcraft_tools.execution_budget import UNITS
 from swcraft_tools.reader import read_hardware, read_swc_model, read_tasks
@@ -52,6 +62,7 @@ from swcraft_tools.resource_analysis import (
 )
 from swcraft_tools.schema import Core, Memory, SWComponent, Task
 from swcraft_tools.writer import needs_export
+from view_reads import count_view_reads
 
 _SCHEMA_MODULE = "swcraft_tools.schema"
 
@@ -101,9 +112,9 @@ class TestNoBudgetedHardware:
     def test_hardware_with_only_a_processor_produces_a_clean_result(self, tmp_path):
         # A task on a core nobody declared and a budget against a memory nobody
         # declared: `check_hardware_topology` reports both, not this module.
-        _processor(tmp_path)
-        _task(tmp_path, "Task_10ms", partition="PARTITION3")
-        _swc(tmp_path, "Alpha", memory={"NoSuchMemory": 128})
+        write_processor(tmp_path)
+        write_task(tmp_path, "Task_10ms", partition="PARTITION3")
+        write_swc(tmp_path, "Alpha", memory={"NoSuchMemory": 128})
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -112,7 +123,7 @@ class TestNoBudgetedHardware:
         assert analysis.error_findings() == []
 
     def test_missing_hardware_dir_produces_a_clean_result(self, tmp_path):
-        _task(tmp_path, "Task_10ms", partition="PARTITION3")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION3")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -121,7 +132,7 @@ class TestNoBudgetedHardware:
 
     def test_empty_hardware_dir_produces_a_clean_result(self, tmp_path):
         (tmp_path / "hardware").mkdir()
-        _task(tmp_path, "Task_10ms", partition="PARTITION3")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION3")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -129,14 +140,11 @@ class TestNoBudgetedHardware:
         assert analysis.all_findings() == []
 
     def test_no_budget_means_the_task_and_swc_layers_are_never_read(self, tmp_path, monkeypatch):
-        def _boom(_model_root):
-            raise AssertionError("model layers must not be read when no budget is declared")
-
-        monkeypatch.setattr("swcraft_tools.resource_analysis.read_tasks", _boom)
-        monkeypatch.setattr("swcraft_tools.resource_analysis.read_swc_model", _boom)
-        _processor(tmp_path)
+        write_processor(tmp_path)
+        reads = count_view_reads(monkeypatch)
 
         assert analyze_resource_budgets(str(tmp_path)).resources == []
+        assert reads == {"read_hardware": 1}
 
 
 #: Every committed model that declares a ``hardware/`` layer: the example and the test tree's fixtures.
@@ -155,39 +163,54 @@ _COMMITTED_MODELS = sorted(
 
 def _budgeted_model(root: pathlib.Path) -> None:
     """A model holding both budgeted kinds, a consumer of each and a finding: two cores, a memory, three tasks."""
-    _processor(root)
-    _core(root, "CORE0")
-    _core(root, "CORE1", partition=False)
-    _partition(root, "PARTITION1", core="CORE1")
-    _memory(root, "RAM0", size=64, accessible=["CORE0"])
-    _task(root, "Task_10ms", partition="PARTITION0", wcet="1200us")
-    _task(root, "Task_5ms", period=0.005, priority=5, partition="PARTITION0")
-    _task(root, "Task_1ms", period=0.001, priority=20, partition="PARTITION1", wcet="900us")
-    _swc(root, "Alpha", memory={"RAM0": 60})
-    _swc(root, "Beta")
+    write_processor(root)
+    write_core(root, "CORE0")
+    write_core(root, "CORE1", partition=False)
+    write_partition(root, "PARTITION1", core="CORE1")
+    write_memory(root, "RAM0", size=64, accessible=["CORE0"])
+    write_task(root, "Task_10ms", partition="PARTITION0", wcet="1200us")
+    write_task(root, "Task_5ms", period=0.005, priority=5, partition="PARTITION0")
+    write_task(root, "Task_1ms", period=0.001, priority=20, partition="PARTITION1", wcet="900us")
+    write_swc(root, "Alpha", memory={"RAM0": 60})
+    write_swc(root, "Beta")
+
+
+def test_a_view_gives_the_root_s_answer_and_a_second_call_on_it_reads_nothing(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _budgeted_model(tmp_path)
+    view = model_view.ModelView(tmp_path)
+    reads = count_view_reads(monkeypatch)
+
+    assert analyze_resource_budgets(view) == analyze_resource_budgets(str(tmp_path))
+    assert reads == {"read_hardware": 2, "read_tasks": 2, "read_swc_model": 2}
+    analyze_resource_budgets(view)
+    assert reads == {"read_hardware": 2, "read_tasks": 2, "read_swc_model": 2}
 
 
 class TestThePureCore:
     """``has_resources`` and ``analyze_resources`` decide over loaded layers; the reading function composes them."""
 
     def test_has_resources_is_false_without_a_core_or_a_memory(self, tmp_path):
-        _processor(tmp_path)
-        _partition(tmp_path, "PARTITION0", core="CORE0")
+        write_processor(tmp_path)
+        write_partition(tmp_path, "PARTITION0", core="CORE0")
 
         assert has_resources(read_hardware(str(tmp_path))) is False
         assert has_resources([]) is False
 
     @pytest.mark.parametrize(
-        "declare", [lambda root: _core(root, "CORE0"), lambda root: _memory(root, "RAM0")], ids=["core", "memory"]
+        "declare",
+        [lambda root: write_core(root, "CORE0"), lambda root: write_memory(root, "RAM0")],
+        ids=["core", "memory"],
     )
     def test_has_resources_is_true_for_a_core_or_a_memory(self, tmp_path, declare):
-        _processor(tmp_path)
+        write_processor(tmp_path)
         declare(tmp_path)
 
         assert has_resources(read_hardware(str(tmp_path))) is True
 
     def test_with_no_resources_the_core_needs_no_task_or_component(self, tmp_path):
-        _processor(tmp_path)
+        write_processor(tmp_path)
 
         assert analyze_resources(read_hardware(str(tmp_path)), [], []) == analyze_resource_budgets(str(tmp_path))
 
@@ -241,31 +264,31 @@ class TestTheRetiredStructuralChecks:
 
     def test_a_duplicate_name_is_not_the_analysis_business(self, tmp_path):
         """Two files claiming one name. The reader keeps both; the analysis budgets both."""
-        _write(
+        write_yaml_file(
             tmp_path / "hardware" / "RAM.yaml",
             {"name": "RAM", "kind": "memory", "type": "RAM", "size": 1024, "accessible": ["CORE0"], "threshold": 0.8},
         )
-        _write(
+        write_yaml_file(
             tmp_path / "hardware" / "RAM_copy.yaml",
             {"name": "RAM", "kind": "memory", "type": "RAM", "size": 2048, "accessible": ["CORE0"], "threshold": 0.5},
         )
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
-        assert self.RETIRED.keys().isdisjoint(_codes(analysis.all_findings()))
+        assert self.RETIRED.keys().isdisjoint(finding_codes(analysis.all_findings()))
 
     def test_a_budget_against_an_undeclared_memory_is_not_the_analysis_business(self, tmp_path):
-        _memory(tmp_path, "RAM")
-        _swc(tmp_path, "Alpha", memory={"RAM": 128, "ROM": 512})
+        write_memory(tmp_path, "RAM")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 128, "ROM": 512})
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
-        assert _codes(analysis.all_findings()) == []
+        assert finding_codes(analysis.all_findings()) == []
 
     def test_a_task_on_an_undeclared_core_is_not_the_analysis_business(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_5ms", partition="PARTITION1", wcet="100us")
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_5ms", partition="PARTITION1", wcet="100us")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -279,9 +302,9 @@ class TestTheRetiredStructuralChecks:
         An unresolved reference is the topology rules' error whatever the budget
         enforcement says, because it is about the model, not a budget.
         """
-        _core(tmp_path, "CORE0", enforcement="advisory")
-        _task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_5ms", partition="PARTITION1", wcet="100us")
+        write_core(tmp_path, "CORE0", enforcement="advisory")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_5ms", partition="PARTITION1", wcet="100us")
 
         assert analyze_resource_budgets(str(tmp_path)).all_findings() == []
 
@@ -294,9 +317,9 @@ class TestTheRetiredStructuralChecks:
 class TestInertBudgets:
     def test_declared_wcet_is_inert_when_no_core_is_declared(self, tmp_path):
         """A ``wcet`` budget with no core declared produces no CPU usage and no finding."""
-        _memory(tmp_path, "RAM")
-        _task(tmp_path, "Task_5ms", period=0.005, partition="PARTITION7", wcet="4000us")
-        _swc(tmp_path, "Alpha", memory={"RAM": 16})
+        write_memory(tmp_path, "RAM")
+        write_task(tmp_path, "Task_5ms", period=0.005, partition="PARTITION7", wcet="4000us")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 16})
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -306,10 +329,10 @@ class TestInertBudgets:
         assert [c.name for c in analysis.resources[0].consumers] == ["Alpha"]
 
     def test_every_core_declared_produces_no_finding(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _core(tmp_path, "CORE1")
-        _task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_5ms", partition="PARTITION1", wcet="100us")
+        write_core(tmp_path, "CORE0")
+        write_core(tmp_path, "CORE1")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_5ms", partition="PARTITION1", wcet="100us")
 
         assert analyze_resource_budgets(str(tmp_path)).all_findings() == []
 
@@ -323,11 +346,11 @@ class TestInertBudgets:
         What this does **not** reach: whether the model is refused
         (``test_hardware_topology.py``, over this same shape).
         """
-        _core(tmp_path, "CORE0")
-        _core(tmp_path, "CORE1")
-        _memory(tmp_path, "RAM1", size=1024, accessible=["CORE1"])
-        _task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
-        _swc(tmp_path, "Alpha", memory={"RAM1": 16})
+        write_core(tmp_path, "CORE0")
+        write_core(tmp_path, "CORE1")
+        write_memory(tmp_path, "RAM1", size=1024, accessible=["CORE1"])
+        write_task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
+        write_swc(tmp_path, "Alpha", memory={"RAM1": 16})
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -347,8 +370,8 @@ class TestUnitBearingBudgets:
 
     @pytest.mark.parametrize("wcet", ["1500us", "1500000ns"])
     def test_one_duration_in_two_spellings_is_one_utilization(self, tmp_path, wcet):
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet=wcet)
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet=wcet)
 
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
@@ -358,15 +381,15 @@ class TestUnitBearingBudgets:
         ]
 
     def test_a_sub_microsecond_budget_is_exact(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_1ms", period=0.001, partition="PARTITION0", wcet="850ns")
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_1ms", period=0.001, partition="PARTITION0", wcet="850ns")
 
         assert analyze_resource_budgets(str(tmp_path)).resources[0].consumption == Fraction(17, 20000)
 
     def test_the_microsecond_detail_reads_as_before(self, tmp_path):
         """The line ``wcet 1200us / period 0.01s`` is unchanged for a budget written in ``us``."""
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet="1200us")
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet="1200us")
 
         (consumer,) = analyze_resource_budgets(str(tmp_path)).resources[0].consumers
         assert (consumer.amount, consumer.detail) == (Fraction(3, 25), "wcet 1200us / period 0.01s")
@@ -374,13 +397,13 @@ class TestUnitBearingBudgets:
 
 class TestMissingCpuBudget:
     def test_strict_core_reports_a_task_without_wcet(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_10ms", partition="PARTITION0")
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION0")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
         usage = analysis.resources[0]
-        assert _codes(usage.findings) == [FINDING_MISSING_BUDGET]
+        assert finding_codes(usage.findings) == [FINDING_MISSING_BUDGET]
         finding = usage.findings[0]
         assert finding.severity == SEVERITY_ERROR
         assert finding.subjects == (Subject("tasks", "Task_10ms", (SubjectStep("field", "wcet"),)),)
@@ -392,8 +415,8 @@ class TestMissingCpuBudget:
         Every unit is matched as a whole token, so ``s`` is never found inside
         ``ms``; the units are read from ``execution_budget.UNITS``, never copied.
         """
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_10ms", partition="PARTITION0")
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION0")
 
         (finding,) = analyze_resource_budgets(str(tmp_path)).resources[0].findings
 
@@ -410,8 +433,8 @@ class TestMissingCpuBudget:
         assert task.wcet == WCET_BUDGET_EXAMPLE
 
     def test_advisory_core_reports_the_same_gap_as_info_only(self, tmp_path):
-        _core(tmp_path, "CORE0", enforcement="advisory")
-        _task(tmp_path, "Task_10ms", partition="PARTITION0")
+        write_core(tmp_path, "CORE0", enforcement="advisory")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION0")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -420,8 +443,8 @@ class TestMissingCpuBudget:
         assert analysis.error_findings() == []
 
     def test_missing_budget_counts_as_zero_in_the_breakdown(self, tmp_path):
-        _core(tmp_path, "CORE0", enforcement="advisory")
-        _task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0")
+        write_core(tmp_path, "CORE0", enforcement="advisory")
+        write_task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0")
 
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
@@ -429,8 +452,8 @@ class TestMissingCpuBudget:
         assert usage.consumption == 0.0
 
     def test_declared_wcet_produces_no_finding(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet="1500us")
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet="1500us")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -440,10 +463,10 @@ class TestMissingCpuBudget:
         assert usage.consumers[0].amount == pytest.approx(0.15)
 
     def test_tasks_on_another_core_are_not_consumers(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _core(tmp_path, "CORE1")
-        _task(tmp_path, "Task_a", partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_b", partition="PARTITION1")
+        write_core(tmp_path, "CORE0")
+        write_core(tmp_path, "CORE1")
+        write_task(tmp_path, "Task_a", partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_b", partition="PARTITION1")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -451,10 +474,10 @@ class TestMissingCpuBudget:
         assert [c.name for c in core0.consumers] == ["Task_a"]
         assert [c.name for c in core1.consumers] == ["Task_b"]
         assert core0.findings == []
-        assert _codes(core1.findings) == [FINDING_MISSING_BUDGET]
+        assert finding_codes(core1.findings) == [FINDING_MISSING_BUDGET]
 
     def test_core_with_no_tasks_has_no_consumers_and_no_findings(self, tmp_path):
-        _core(tmp_path, "CORE0")
+        write_core(tmp_path, "CORE0")
 
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
@@ -465,22 +488,22 @@ class TestMissingCpuBudget:
 
 class TestMissingMemoryBudget:
     def test_strict_pool_reports_an_swc_that_declares_no_budget(self, tmp_path):
-        _memory(tmp_path, "RAM")
-        _swc(tmp_path, "Alpha", memory={"RAM": 128})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 128})
+        write_swc(tmp_path, "Beta")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
         usage = analysis.resources[0]
-        assert _codes(usage.findings) == [FINDING_MISSING_BUDGET]
+        assert finding_codes(usage.findings) == [FINDING_MISSING_BUDGET]
         assert usage.findings[0].severity == SEVERITY_ERROR
         assert "RAM" in usage.findings[0].message
         assert "Beta" in usage.findings[0].message
 
     def test_the_sentence_names_the_swc_the_memory_the_field_and_an_example(self, tmp_path):
         """The refusal says which map to add the memory to and offers a value for it."""
-        _memory(tmp_path, "RAM")
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM")
+        write_swc(tmp_path, "Beta")
 
         (finding,) = analyze_resource_budgets(str(tmp_path)).resources[0].findings
 
@@ -502,8 +525,8 @@ class TestMissingMemoryBudget:
         assert isinstance(MEMORY_BUDGET_EXAMPLE, int)
 
     def test_advisory_pool_reports_the_same_gap_as_info_only(self, tmp_path):
-        _memory(tmp_path, "RAM", enforcement="advisory")
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", enforcement="advisory")
+        write_swc(tmp_path, "Beta")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -511,9 +534,9 @@ class TestMissingMemoryBudget:
         assert analysis.error_findings() == []
 
     def test_every_swc_declared_produces_no_finding_and_sums_the_breakdown(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1024)
-        _swc(tmp_path, "Alpha", memory={"RAM": 128})
-        _swc(tmp_path, "Beta", memory={"RAM": 256})
+        write_memory(tmp_path, "RAM", size=1024)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 128})
+        write_swc(tmp_path, "Beta", memory={"RAM": 256})
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -523,7 +546,7 @@ class TestMissingMemoryBudget:
         assert usage.consumption == 384.0
 
     def test_pool_with_no_swcs_at_all_has_no_consumers(self, tmp_path):
-        _memory(tmp_path, "RAM")
+        write_memory(tmp_path, "RAM")
 
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
@@ -551,9 +574,9 @@ class TestExternalStubsAreNotConsumers:
         ``swcraft import model`` writes stubs and no ``memory``, so a strict memory would
         make the imported project fail its own gate.
         """
-        _memory(tmp_path, "RAM")
-        _swc(tmp_path, "Alpha", memory={"RAM": 128})
-        _swc(tmp_path, "Ghost", external=True, external_ref="/Foreign/ComponentTypes/Ghost")
+        write_memory(tmp_path, "RAM")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 128})
+        write_swc(tmp_path, "Ghost", external=True, external_ref="/Foreign/ComponentTypes/Ghost")
 
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
@@ -566,9 +589,9 @@ class TestExternalStubsAreNotConsumers:
         ``rule:swc.external-with-ports`` checks ``ports`` and ``runnables`` only, so a
         stub *can* declare a budget; it is not counted, not a consumer row, not a finding.
         """
-        _memory(tmp_path, "RAM", size=1024)
-        _swc(tmp_path, "Alpha", memory={"RAM": 128})
-        _swc(tmp_path, "Ghost", external=True, memory={"RAM": 512})
+        write_memory(tmp_path, "RAM", size=1024)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 128})
+        write_swc(tmp_path, "Ghost", external=True, memory={"RAM": 512})
 
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
@@ -578,13 +601,13 @@ class TestExternalStubsAreNotConsumers:
 
     def test_a_threshold_breach_names_no_stub_among_its_subjects(self, tmp_path):
         """The breach's subjects are the entries that add to the total, so never a stub."""
-        _memory(tmp_path, "RAM", size=100, threshold=0.5)
-        _swc(tmp_path, "Alpha", memory={"RAM": 90})
-        _swc(tmp_path, "Ghost", external=True, memory={"RAM": 8})
+        write_memory(tmp_path, "RAM", size=100, threshold=0.5)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 90})
+        write_swc(tmp_path, "Ghost", external=True, memory={"RAM": 8})
 
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
-        assert _codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
         assert [subject.element for subject in usage.findings[0].subjects] == ["RAM", "Alpha"]
 
 
@@ -603,11 +626,11 @@ class TestTheCpuArmNeverSeesAnSwc:
         assert parameters == ["resource", "tasks", "by_name"]
 
     def test_a_stub_changes_no_core_usage(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _memory(tmp_path, "RAM")
-        _task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
-        _swc(tmp_path, "Alpha", memory={"RAM": 16})
-        _swc(tmp_path, "Ghost", external=True)
+        write_core(tmp_path, "CORE0")
+        write_memory(tmp_path, "RAM")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION0", wcet="100us")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 16})
+        write_swc(tmp_path, "Ghost", external=True)
 
         core_usage = next(u for u in analyze_resource_budgets(str(tmp_path)).resources if u.name == "CORE0")
 
@@ -622,9 +645,9 @@ class TestTheCpuArmNeverSeesAnSwc:
 
 class TestAnalysisShape:
     def test_one_usage_per_declared_budget_in_reader_order(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _memory(tmp_path, "RAM")
-        _memory(tmp_path, "ROM", size=4096, memory_type="ROM")
+        write_core(tmp_path, "CORE0")
+        write_memory(tmp_path, "RAM")
+        write_memory(tmp_path, "ROM", size=4096, memory_type="ROM")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -634,8 +657,8 @@ class TestAnalysisShape:
 
     def test_the_processor_produces_no_usage_of_its_own(self, tmp_path):
         """The one hardware kind that yields no usage: ``Resource`` does not admit a ``Processor``."""
-        _processor(tmp_path)
-        _core(tmp_path, "CORE0")
+        write_processor(tmp_path)
+        write_core(tmp_path, "CORE0")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -648,14 +671,14 @@ class TestAnalysisShape:
         ``validator.check_resource_budgets``, the report's two counters and
         ``error_findings`` each do, and each is asserted where it lives.
         """
-        _core(tmp_path, "CORE0")
-        _memory(tmp_path, "RAM")
-        _task(tmp_path, "Task_a", partition="PARTITION0")  # per-element: missing wcet
-        _swc(tmp_path, "Alpha")  # per-element: missing memory budget
+        write_core(tmp_path, "CORE0")
+        write_memory(tmp_path, "RAM")
+        write_task(tmp_path, "Task_a", partition="PARTITION0")  # per-element: missing wcet
+        write_swc(tmp_path, "Alpha")  # per-element: missing memory budget
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
-        assert _codes(analysis.all_findings()) == [FINDING_MISSING_BUDGET, FINDING_MISSING_BUDGET]
+        assert finding_codes(analysis.all_findings()) == [FINDING_MISSING_BUDGET, FINDING_MISSING_BUDGET]
         assert analysis.all_findings() == [
             *analysis.resources[0].findings,
             *analysis.resources[1].findings,
@@ -667,9 +690,9 @@ class TestAnalysisShape:
 
         What this does not reach: the arithmetic, which the rest of this file asserts.
         """
-        _processor(tmp_path)
-        _core(tmp_path, "CORE0")
-        _memory(tmp_path, "RAM")
+        write_processor(tmp_path)
+        write_core(tmp_path, "CORE0")
+        write_memory(tmp_path, "RAM")
 
         declared = {element.name: element for element in read_hardware(str(tmp_path))}
         analysis = analyze_resource_budgets(str(tmp_path))
@@ -683,8 +706,8 @@ class TestAnalysisShape:
 
     def test_the_usage_reads_the_elements_own_fields(self, tmp_path):
         """``name``, ``size``, ``threshold`` and ``enforcement`` are read off the usage's element."""
-        _core(tmp_path, "CORE0", threshold=0.6, enforcement="advisory", hw_id=3)
-        _memory(tmp_path, "RAM", size=2048, threshold=0.9, memory_type="ROM")
+        write_core(tmp_path, "CORE0", threshold=0.6, enforcement="advisory", hw_id=3)
+        write_memory(tmp_path, "RAM", size=2048, threshold=0.9, memory_type="ROM")
 
         core, ram = (usage.resource for usage in analyze_resource_budgets(str(tmp_path)).resources)
 
@@ -707,8 +730,8 @@ class TestAnalysisShape:
         (``test_model_contract_coverage.py`` holds that figure). The scan reads every spelling
         of the import (:func:`_schema_imports`).
         """
-        _core(tmp_path, "CORE0")
-        _memory(tmp_path, "RAM")
+        write_core(tmp_path, "CORE0")
+        write_memory(tmp_path, "RAM")
 
         core, ram = (usage.resource for usage in analyze_resource_budgets(str(tmp_path)).resources)
 
@@ -739,10 +762,10 @@ class TestAnalysisShape:
         assert _schema_imports(ast.parse("from ..reader import read_hardware"), package="swcraft_tools.writer") == set()
 
     def test_limit_and_headroom_are_populated_for_both_kinds(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _memory(tmp_path, "RAM", size=1000, threshold=0.8)
-        _task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet="1500us")
-        _swc(tmp_path, "Alpha", memory={"RAM": 300})
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.8)
+        write_task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet="1500us")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 300})
 
         core, ram = analyze_resource_budgets(str(tmp_path)).resources
 
@@ -848,11 +871,11 @@ class TestFormatPercent:
 
 class TestFormatAmountAndStatus:
     def test_amount_follows_the_resource_kind_and_marks_an_undeclared_consumer(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _memory(tmp_path, "RAM", size=1024)
-        _task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet="1500us")
-        _swc(tmp_path, "Alpha", memory={"RAM": 128})
-        _swc(tmp_path, "Beta")
+        write_core(tmp_path, "CORE0")
+        write_memory(tmp_path, "RAM", size=1024)
+        write_task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0", wcet="1500us")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 128})
+        write_swc(tmp_path, "Beta")
 
         core, ram = analyze_resource_budgets(str(tmp_path)).resources
 
@@ -861,70 +884,70 @@ class TestFormatAmountAndStatus:
         assert format_amount(ram.resource, ram.consumers[1]) == NOT_DECLARED
 
     def test_status_reflects_the_threshold_verdict_only(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9)
+        write_core(tmp_path, "CORE0", threshold=0.9)
         # A rate-monotonic violation, but the core is well under its threshold.
-        _task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
 
         assert budget_status(analyze_resource_budgets(str(tmp_path)).resources[0]) == STATUS_OK
 
     def test_status_is_the_breach_word_when_the_threshold_is_exceeded(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.5)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
+        write_core(tmp_path, "CORE0", threshold=0.5)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
 
         assert budget_status(analyze_resource_budgets(str(tmp_path)).resources[0]) == STATUS_BREACH
 
     def test_a_strict_resource_nobody_budgeted_reads_unknown_not_within_budget(self, tmp_path):
         # Consumption is 0 only because nothing is known -- a "within budget"
         # headline would read as a pass for an entirely unmeasured resource.
-        _memory(tmp_path, "RAM", size=1024)
-        _swc(tmp_path, "Alpha")
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=1024)
+        write_swc(tmp_path, "Alpha")
+        write_swc(tmp_path, "Beta")
 
         assert budget_status(analyze_resource_budgets(str(tmp_path)).resources[0]) == STATUS_UNKNOWN
 
     def test_a_strict_core_nobody_budgeted_reads_unknown(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0")
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_10ms", period=0.01, partition="PARTITION0")
 
         assert budget_status(analyze_resource_budgets(str(tmp_path)).resources[0]) == STATUS_UNKNOWN
 
     def test_a_single_unbudgeted_consumer_is_enough_to_make_the_verdict_unknown(self, tmp_path):
         # Beta declares nothing, so 128 bytes is not the pool's consumption --
         # it is a lower bound.
-        _memory(tmp_path, "RAM", size=1024)
-        _swc(tmp_path, "Alpha", memory={"RAM": 128})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=1024)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 128})
+        write_swc(tmp_path, "Beta")
 
         assert budget_status(analyze_resource_budgets(str(tmp_path)).resources[0]) == STATUS_UNKNOWN
 
     def test_the_verdict_is_real_once_every_consumer_declared(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1024)
-        _swc(tmp_path, "Alpha", memory={"RAM": 128})
-        _swc(tmp_path, "Beta", memory={"RAM": 64})
+        write_memory(tmp_path, "RAM", size=1024)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 128})
+        write_swc(tmp_path, "Beta", memory={"RAM": 64})
 
         assert budget_status(analyze_resource_budgets(str(tmp_path)).resources[0]) == STATUS_OK
 
     def test_a_resource_with_no_consumers_at_all_is_within_budget(self, tmp_path):
         # Genuinely unused, not unknown: there is nothing left to declare.
-        _memory(tmp_path, "RAM", size=1024)
+        write_memory(tmp_path, "RAM", size=1024)
 
         assert budget_status(analyze_resource_budgets(str(tmp_path)).resources[0]) == STATUS_OK
 
     def test_an_advisory_resource_nobody_budgeted_stays_within_budget(self, tmp_path):
         # Under `advisory` a missing budget counts as zero by design, so the
         # headline is the intended answer rather than missing data.
-        _memory(tmp_path, "RAM", size=1024, enforcement="advisory")
-        _swc(tmp_path, "Alpha")
+        write_memory(tmp_path, "RAM", size=1024, enforcement="advisory")
+        write_swc(tmp_path, "Alpha")
 
         assert budget_status(analyze_resource_budgets(str(tmp_path)).resources[0]) == STATUS_OK
 
     def test_a_breach_still_wins_over_the_unknown_verdict(self, tmp_path):
         # Not reachable with zero declared consumers on a single resource, but
         # the precedence is asserted so a future reordering cannot hide a breach.
-        _core(tmp_path, "CORE0", threshold=0.5)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
-        _task(tmp_path, "Task_20ms", period=0.02, priority=20, partition="PARTITION0")
+        write_core(tmp_path, "CORE0", threshold=0.5)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
+        write_task(tmp_path, "Task_20ms", period=0.02, priority=20, partition="PARTITION0")
 
         assert budget_status(analyze_resource_budgets(str(tmp_path)).resources[0]) == STATUS_BREACH
 
@@ -940,26 +963,26 @@ def _subject(layer, element, *steps):
 
 
 def _missing_budget(root):
-    _core(root, "CORE0")
-    _memory(root, "RAM", size=1024)
-    _task(root, "T", partition="PARTITION0")
-    _swc(root, "Alpha")
+    write_core(root, "CORE0")
+    write_memory(root, "RAM", size=1024)
+    write_task(root, "T", partition="PARTITION0")
+    write_swc(root, "Alpha")
 
 
 def _memory_breach(root):
-    _memory(root, "RAM", size=16, threshold=0.5)
-    _swc(root, "Alpha", memory={"RAM": 4096})
+    write_memory(root, "RAM", size=16, threshold=0.5)
+    write_swc(root, "Alpha", memory={"RAM": 4096})
 
 
 def _cpu_breach(root):
-    _core(root, "CORE0", threshold=0.1)
-    _task(root, "T", period=0.01, partition="PARTITION0", wcet="9000us")
+    write_core(root, "CORE0", threshold=0.1)
+    write_task(root, "T", period=0.01, partition="PARTITION0", wcet="9000us")
 
 
 def _rate_monotonic(root):
-    _core(root, "CORE0", threshold=0.9)
-    _task(root, "Fast", period=0.005, priority=1, partition="PARTITION0", wcet="10us")
-    _task(root, "Slow", period=0.05, priority=9, partition="PARTITION0", wcet="10us")
+    write_core(root, "CORE0", threshold=0.9)
+    write_task(root, "Fast", period=0.005, priority=1, partition="PARTITION0", wcet="10us")
+    write_task(root, "Slow", period=0.05, priority=9, partition="PARTITION0", wcet="10us")
 
 
 #: One row per shape of finding this module produces: the model that produces it,
@@ -1066,17 +1089,17 @@ class TestFindingSubjects:
 class TestTheCoreIsReachedThroughThePartition:
     """A task's core load is its PARTITION's core's (contract ``9.0.0``), reached in two hops.
 
-    Every other case in this file writes one partition per core (``conftest._core``),
+    Every other case in this file writes one partition per core (``model_builders.write_core``),
     so a regression charging only one partition per core, or charging a task through
     a partition whose ``core`` resolves to no core, would pass them all. These cases
     give the second hop models of their own.
     """
 
     def test_two_partitions_on_one_core_are_both_charged_to_it(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _partition(tmp_path, "P_Second", core="CORE0")
-        _task(tmp_path, "T_First", period=0.01, partition="PARTITION0", wcet="1000us")
-        _task(tmp_path, "T_Second", period=0.01, partition="P_Second", wcet="2000us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_partition(tmp_path, "P_Second", core="CORE0")
+        write_task(tmp_path, "T_First", period=0.01, partition="PARTITION0", wcet="1000us")
+        write_task(tmp_path, "T_Second", period=0.01, partition="P_Second", wcet="2000us")
 
         (usage,) = analyze_resource_budgets(str(tmp_path)).resources
 
@@ -1085,14 +1108,14 @@ class TestTheCoreIsReachedThroughThePartition:
         assert usage.consumption == Fraction(3, 10)
 
     def test_a_rate_monotonic_violation_across_two_partitions_of_one_core_is_found(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _partition(tmp_path, "P_Second", core="CORE0")
-        _task(tmp_path, "Fast", period=0.005, priority=1, partition="PARTITION0", wcet="10us")
-        _task(tmp_path, "Slow", period=0.05, priority=9, partition="P_Second", wcet="10us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_partition(tmp_path, "P_Second", core="CORE0")
+        write_task(tmp_path, "Fast", period=0.005, priority=1, partition="PARTITION0", wcet="10us")
+        write_task(tmp_path, "Slow", period=0.05, priority=9, partition="P_Second", wcet="10us")
 
         (usage,) = analyze_resource_budgets(str(tmp_path)).resources
 
-        assert _codes(usage.findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
+        assert finding_codes(usage.findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
 
     @pytest.mark.parametrize("target", ["CORE9", "RAM0"], ids=["undeclared core", "a memory"])
     def test_a_partition_on_no_core_charges_its_task_nowhere(self, tmp_path, target):
@@ -1102,10 +1125,10 @@ class TestTheCoreIsReachedThroughThePartition:
         reports the partition (``hardware.partition-undeclared-core`` /
         ``hardware.partition-core-not-a-core``).
         """
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _memory(tmp_path, "RAM0")
-        _partition(tmp_path, "P_Lost", core=target)
-        _task(tmp_path, "T_Lost", period=0.01, partition="P_Lost", wcet="9000us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_memory(tmp_path, "RAM0")
+        write_partition(tmp_path, "P_Lost", core=target)
+        write_task(tmp_path, "T_Lost", period=0.01, partition="P_Lost", wcet="9000us")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -1117,11 +1140,11 @@ class TestTheCoreIsReachedThroughThePartition:
 
     def test_a_partition_name_declared_twice_resolves_to_the_first_file(self, tmp_path):
         """First file wins over every hardware element, as the topology pass resolves it."""
-        _core(tmp_path, "CORE0", threshold=0.9, partition=False)
-        _core(tmp_path, "CORE1", threshold=0.9, partition=False)
-        _write(tmp_path / "hardware" / "P_Dup.yaml", {"name": "P_Dup", "kind": "partition", "core": "CORE0"})
-        _write(tmp_path / "hardware" / "P_Dup~1.yaml", {"name": "P_Dup", "kind": "partition", "core": "CORE1"})
-        _task(tmp_path, "T", period=0.01, partition="P_Dup", wcet="1000us")
+        write_core(tmp_path, "CORE0", threshold=0.9, partition=False)
+        write_core(tmp_path, "CORE1", threshold=0.9, partition=False)
+        write_yaml_file(tmp_path / "hardware" / "P_Dup.yaml", {"name": "P_Dup", "kind": "partition", "core": "CORE0"})
+        write_yaml_file(tmp_path / "hardware" / "P_Dup~1.yaml", {"name": "P_Dup", "kind": "partition", "core": "CORE1"})
+        write_task(tmp_path, "T", period=0.01, partition="P_Dup", wcet="1000us")
         first = next(element for element in read_hardware(str(tmp_path)) if element.name == "P_Dup")
         other = "CORE1" if first.core == "CORE0" else "CORE0"
 
@@ -1145,8 +1168,8 @@ class TestFits:
 
     def test_the_threshold_decides_never_the_raw_free_space(self, tmp_path):
         # 32768 x 0.75 = 24576 of budget, 14336 used: 10240 of headroom, 18432 raw free.
-        _memory(tmp_path, "RAM", size=32768, threshold=0.75)
-        _swc(tmp_path, "Alpha", memory={"RAM": 14336})
+        write_memory(tmp_path, "RAM", size=32768, threshold=0.75)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 14336})
         usage = _usage_of(tmp_path, "RAM")
 
         assert resource_analysis.fits(usage, Fraction(12288)) is False
@@ -1154,25 +1177,25 @@ class TestFits:
 
     def test_the_boundary_is_inclusive_and_exact(self, tmp_path):
         """``size x threshold`` is 3276.8 here: 1740.8 more is exactly the limit and fits; a byte more does not."""
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 1536})
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 1536})
         usage = _usage_of(tmp_path, "RAM")
 
         assert resource_analysis.fits(usage, Fraction(17408, 10)) is True
         assert resource_analysis.fits(usage, Fraction(1741)) is False
 
     def test_a_core_fits_a_utilization_fraction(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="5500us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="5500us")
         usage = _usage_of(tmp_path, "CORE0")
 
         assert resource_analysis.fits(usage, Fraction("0.15")) is True
         assert resource_analysis.fits(usage, Fraction("0.16")) is False
 
     def test_an_unknown_status_answers_none_for_a_yes(self, tmp_path):
-        _memory(tmp_path, "RAM", size=32768, threshold=0.75, enforcement="strict")
-        _swc(tmp_path, "Alpha", memory={"RAM": 1024})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=32768, threshold=0.75, enforcement="strict")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 1024})
+        write_swc(tmp_path, "Beta")
         usage = _usage_of(tmp_path, "RAM")
 
         assert budget_status(usage) == STATUS_UNKNOWN
@@ -1181,9 +1204,9 @@ class TestFits:
 
     def test_an_unknown_status_still_gives_a_no(self, tmp_path):
         """The missing load only adds to the use, so a sum over the limit is a "no"."""
-        _memory(tmp_path, "RAM", size=32768, threshold=0.75, enforcement="strict")
-        _swc(tmp_path, "Alpha", memory={"RAM": 1024})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=32768, threshold=0.75, enforcement="strict")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 1024})
+        write_swc(tmp_path, "Beta")
         usage = _usage_of(tmp_path, "RAM")
 
         assert budget_status(usage) == STATUS_UNKNOWN
@@ -1193,9 +1216,9 @@ class TestFits:
         assert resource_analysis.fits_size(usage, Fraction(31745)) is False
 
     def test_a_core_with_an_undeclared_task_still_gives_a_no(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_A", period=0.01, priority=10, wcet="1500us")
-        _task(tmp_path, "Task_B", period=0.01, priority=11)
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_A", period=0.01, priority=10, wcet="1500us")
+        write_task(tmp_path, "Task_B", period=0.01, priority=11)
         usage = _usage_of(tmp_path, "CORE0")
 
         assert budget_status(usage) == STATUS_UNKNOWN
@@ -1205,17 +1228,17 @@ class TestFits:
 
     def test_an_advisory_budget_with_an_undeclared_consumer_still_answers(self, tmp_path):
         """Under ``advisory`` a missing budget counts as zero by design, so the status is known."""
-        _memory(tmp_path, "RAM", size=1000, threshold=0.5, enforcement="advisory")
-        _swc(tmp_path, "Alpha", memory={"RAM": 400})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.5, enforcement="advisory")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 400})
+        write_swc(tmp_path, "Beta")
         usage = _usage_of(tmp_path, "RAM")
 
         assert resource_analysis.fits(usage, Fraction(100)) is True
         assert resource_analysis.fits(usage, Fraction(101)) is False
 
     def test_a_resource_already_over_budget_fits_nothing(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1000, threshold=0.5)
-        _swc(tmp_path, "Alpha", memory={"RAM": 900})
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.5)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 900})
         usage = _usage_of(tmp_path, "RAM")
 
         assert budget_status(usage) == STATUS_BREACH
@@ -1224,11 +1247,11 @@ class TestFits:
 
 class TestReachableMemories:
     def test_the_memories_whose_accessible_names_the_core_in_reader_order(self, tmp_path):
-        _core(tmp_path, "CORE0")
-        _core(tmp_path, "CORE1")
-        _memory(tmp_path, "RAM0", accessible=["CORE0"])
-        _memory(tmp_path, "RAM1", accessible=["CORE1"])
-        _memory(tmp_path, "SHARED", accessible=["CORE0", "CORE1"])
+        write_core(tmp_path, "CORE0")
+        write_core(tmp_path, "CORE1")
+        write_memory(tmp_path, "RAM0", accessible=["CORE0"])
+        write_memory(tmp_path, "RAM1", accessible=["CORE1"])
+        write_memory(tmp_path, "SHARED", accessible=["CORE0", "CORE1"])
         analysis = analyze_resource_budgets(str(tmp_path))
 
         assert [usage.name for usage in resource_analysis.reachable_memories(analysis, "CORE0")] == ["RAM0", "SHARED"]
@@ -1243,14 +1266,14 @@ class TestReachableMemories:
 
 class TestPhysicalLimit:
     def test_a_memory_is_limited_by_its_size(self, tmp_path):
-        _memory(tmp_path, "RAM", size=32768, threshold=0.75)
-        _swc(tmp_path, "Alpha", memory={"RAM": 14336})
+        write_memory(tmp_path, "RAM", size=32768, threshold=0.75)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 14336})
 
         assert resource_analysis.physical_limit(_usage_of(tmp_path, "RAM")) == Fraction(32768)
 
     def test_a_core_is_limited_by_the_whole_core(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="5500us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="5500us")
 
         assert resource_analysis.physical_limit(_usage_of(tmp_path, "CORE0")) == Fraction(1)
 
@@ -1259,8 +1282,8 @@ class TestFitsSize:
     """``used + amount <= physical_limit``, exact; ``None`` only for a "yes" a missing load could falsify."""
 
     def test_a_memory_fits_up_to_its_size_inclusive(self, tmp_path):
-        _memory(tmp_path, "RAM", size=32768, threshold=0.75)
-        _swc(tmp_path, "Alpha", memory={"RAM": 14336})
+        write_memory(tmp_path, "RAM", size=32768, threshold=0.75)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 14336})
         usage = _usage_of(tmp_path, "RAM")
 
         assert resource_analysis.fits_size(usage, Fraction(18432)) is True
@@ -1268,17 +1291,17 @@ class TestFitsSize:
 
     def test_a_core_fits_up_to_one_hundred_percent_with_a_fraction_amount(self, tmp_path):
         # 5500us / 10ms = 55 %: 45 % more is exactly the whole core and fits, a hair more does not.
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="5500us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="5500us")
         usage = _usage_of(tmp_path, "CORE0")
 
         assert resource_analysis.fits_size(usage, Fraction(45, 100)) is True
         assert resource_analysis.fits_size(usage, Fraction(4501, 10000)) is False
 
     def test_a_strict_yes_over_an_undeclared_consumer_is_none(self, tmp_path):
-        _memory(tmp_path, "RAM", size=32768, threshold=0.75, enforcement="strict")
-        _swc(tmp_path, "Alpha", memory={"RAM": 1024})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=32768, threshold=0.75, enforcement="strict")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 1024})
+        write_swc(tmp_path, "Beta")
         usage = _usage_of(tmp_path, "RAM")
 
         assert budget_status(usage) == STATUS_UNKNOWN
@@ -1287,18 +1310,18 @@ class TestFitsSize:
 
     def test_a_strict_no_over_an_undeclared_consumer_is_still_given(self, tmp_path):
         """The missing load only adds to the use, so a "no" stays true."""
-        _memory(tmp_path, "RAM", size=32768, threshold=0.75, enforcement="strict")
-        _swc(tmp_path, "Alpha", memory={"RAM": 1024})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=32768, threshold=0.75, enforcement="strict")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 1024})
+        write_swc(tmp_path, "Beta")
         usage = _usage_of(tmp_path, "RAM")
 
         assert resource_analysis.fits_size(usage, Fraction(31745)) is False
 
     def test_the_rule_is_keyed_on_the_declarations_not_on_the_status(self, tmp_path):
         """Over its threshold, the status says *over budget* before *unknown*; the size's "yes" is still ``None``."""
-        _memory(tmp_path, "RAM", size=1000, threshold=0.5, enforcement="strict")
-        _swc(tmp_path, "Alpha", memory={"RAM": 900})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.5, enforcement="strict")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 900})
+        write_swc(tmp_path, "Beta")
         usage = _usage_of(tmp_path, "RAM")
 
         assert budget_status(usage) == STATUS_BREACH
@@ -1308,17 +1331,17 @@ class TestFitsSize:
 
     def test_an_advisory_resource_with_an_undeclared_consumer_answers_yes_and_no(self, tmp_path):
         """Under ``advisory`` a missing budget counts as zero by design."""
-        _memory(tmp_path, "RAM", size=1000, threshold=0.5, enforcement="advisory")
-        _swc(tmp_path, "Alpha", memory={"RAM": 400})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.5, enforcement="advisory")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 400})
+        write_swc(tmp_path, "Beta")
         usage = _usage_of(tmp_path, "RAM")
 
         assert resource_analysis.fits_size(usage, Fraction(600)) is True
         assert resource_analysis.fits_size(usage, Fraction(601)) is False
 
     def test_a_resource_over_its_threshold_still_fits_within_its_size(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1000, threshold=0.5)
-        _swc(tmp_path, "Alpha", memory={"RAM": 900})
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.5)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 900})
         usage = _usage_of(tmp_path, "RAM")
 
         assert budget_status(usage) == STATUS_BREACH

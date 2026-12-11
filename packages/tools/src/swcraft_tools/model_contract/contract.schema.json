@@ -672,7 +672,7 @@
           "$ref": "#/$defs/ruleId"
         },
         "family": {
-          "description": "`element-local` — a validator decorator on one bound class; `cross-element` — the adopted validator.CONSISTENCY_RULES vocabulary; `schema-config` — a `model_config` key with validation meaning, whose `appliesTo` is derived and gate-checked rather than hand-written.",
+          "description": "`element-local` — a validator decorator on one bound class; `cross-element` — the adopted validator.CONSISTENCY_RULES vocabulary; `schema-config` — a `model_config` key with validation meaning, or a validator defined on the base class every element inherits, whose `appliesTo` is derived and gate-checked rather than hand-written.",
           "type": "string",
           "enum": [
             "element-local",

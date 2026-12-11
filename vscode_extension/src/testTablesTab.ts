@@ -1,13 +1,14 @@
 // Pure logic of the *Test Tables* tab: the read-only view of the bundle `swcraft generate
 // test-tables` writes under `<dist_root>/test-tables/`, the annotations folder's pick, and the
-// press's argv. No `vscode` import: it runs under plain `node --test`; `commands.ts` hands in the
-// webview, the dialogs, the setting and the run.
+// press's argv. No `vscode` import: it runs under plain `node --test`; testTablesPress.ts's
+// `TestTablesPress` hands in the webview and the run, and `annotationsHostOver` builds the pick's
+// host over the settings and prompts commands.ts hands in.
 //
 // The tables are artifacts, like the diagrams: to change one, change the model and regenerate. So
 // the tab **reads** the CSV files and `manifest.json` and **writes nothing**: no file, no
 // workspace, global or webview state (the chosen sub-tab is forgotten when the tab closes). The
 // CSV files stay byte for byte what goes to the test team. A press writes the bundle (the CLI) and,
-// at the pick, the one setting (`commands.ts`' `rememberWorkspaceSetting()`), neither the tab's.
+// at the pick, the one setting (exchangeAdapter.ts' `rememberWorkspaceSetting()`), neither the tab's.
 //
 // The page is built by the review tab's `reviewTabPage()` (its CSP, a fresh nonce per render),
 // never a copy. Every colour is a VS Code theme variable. No text in the page names a file system
@@ -28,6 +29,7 @@ import {
   settingPathArgFor,
 } from "./commandCore";
 import { escapeHtml, reviewTabPage } from "./reviewCore";
+import type { OpenDialogOptions, PickItem, PickOptions } from "./viewRunHost";
 
 /** The webview's view type. */
 export const TEST_TABLES_VIEW_TYPE = "swcraft.testTables";
@@ -63,8 +65,7 @@ export const TEST_TABLES_CHANGE_BUTTON = "Change…";
 /** The sub-tab label of each table the bundle carries; a file not named here is labelled by its stem. */
 export const TEST_TABLES_LABELS: Readonly<Record<string, string>> = {
   "components.csv": "Components",
-  "component-placement.csv": "Component placement",
-  "runnable-scheduling.csv": "Runnable scheduling",
+  "scheduling.csv": "Scheduling",
   "orphaned-annotations.csv": "Orphaned annotations",
 };
 
@@ -150,6 +151,55 @@ export interface TestTablesAnnotationsHost {
   pickAnnotationsFolder(): Promise<string | undefined>;
   /** Write *value* into the workspace folder's setting; a failed write is the host's channel line, never a throw. */
   rememberAnnotations(value: string): Promise<void>;
+}
+
+/**
+ * The settings and prompts the annotations host is built over: the model exchange's host members
+ * of the same names, so the adapter keeps one settings reader and one settings writer.
+ */
+export interface AnnotationsSettings {
+  /** *setting*'s value in the workspace folder *root* alone, never the effective value. */
+  workspaceFolderValue(root: string, setting: string): unknown;
+  /** Write *value* into *setting* of the workspace folder *root*; a failed write is the host's channel line. */
+  rememberSetting(root: string, setting: string, value: string | undefined): Promise<void>;
+  /** An open dialog: the picked paths, or `undefined` when it is cancelled. */
+  openDialog(options: OpenDialogOptions): Promise<string[] | undefined>;
+  /** A quick pick of one of *items*: the item picked, or `undefined` for Esc. */
+  pick<T extends PickItem>(items: readonly T[], options: PickOptions): Promise<T | undefined>;
+}
+
+/**
+ * The annotations pick's host over *settings* for the workspace folder *workspaceRoot* and the
+ * project at *projectDir*: the setting read as the folder's own value, written through
+ * `rememberSetting`, and a dialog for one folder that opens at the project.
+ */
+export function annotationsHostOver(
+  settings: AnnotationsSettings,
+  workspaceRoot: string,
+  projectDir: string,
+): TestTablesAnnotationsHost {
+  return {
+    projectDir,
+    // Read afresh: a configuration object is a snapshot, and the tab's top line reads the value
+    // the pick has just written.
+    rememberedAnnotations: () =>
+      settings.workspaceFolderValue(workspaceRoot, TEST_TABLES_ANNOTATIONS_SETTING),
+    pickAnnotations: (items) =>
+      settings.pick(items, { ...ANNOTATIONS_PICK_TEXT, ignoreFocusOut: true }),
+    pickAnnotationsFolder: async () => {
+      const paths = await settings.openDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        defaultPath: projectDir,
+        openLabel: "Use this folder",
+        title: ANNOTATIONS_DIALOG_TITLE,
+      });
+      return paths === undefined || paths.length === 0 ? undefined : paths[0];
+    },
+    rememberAnnotations: (value) =>
+      settings.rememberSetting(workspaceRoot, TEST_TABLES_ANNOTATIONS_SETTING, value),
+  };
 }
 
 /**
@@ -453,6 +503,14 @@ export function readTestTables(distRoot: string): TestTablesRead {
     if (!isRecord(manifest)) {
       refuse("manifest.json is not an object");
     }
+    // The grouped tables are schema 3; a bundle of an earlier schema has other files and columns, so
+    // it is refused whole, never drawn as a partial table.
+    const schema = manifest.schema_version;
+    if (typeof schema !== "string" || schema.split(".")[0] !== TEST_TABLES_SCHEMA_MAJOR) {
+      refuse(
+        `the bundle's schema_version is not ${TEST_TABLES_SCHEMA_MAJOR}.x: generate the tables again`,
+      );
+    }
     const project = stringOf(manifest.project, "project");
     const swcraftVersion = stringOf(manifest.swcraft_version, "swcraft_version");
     if (!Array.isArray(manifest.tables) || manifest.tables.length === 0) {
@@ -647,6 +705,122 @@ export const HASH_COLUMNS: ReadonlySet<string> = new Set(["facts_hash", "accepte
 /** How many characters of a hash are drawn. */
 export const HASH_PREFIX = 8;
 
+/**
+ * The column of a row's UUID (Python's `row_uuid`): the UUID of the one model element the row
+ * states. It is drawn whole and as read, past {@link TEST_TABLES_COLUMN_CAP} (class `whole`), so a
+ * search in the model finds what the cell shows. A drag still narrows it.
+ */
+export const ROW_UUID_COLUMN = "row_uuid";
+
+/**
+ * The column of a row's id (Python's `row_id`): the names the row stands for, its kind first
+ * ({@link rowKindOf}). It carries a child row's short label and a group row's toggle.
+ */
+export const ROW_ID_COLUMN = "row_id";
+
+/**
+ * The column of an entry's place in its task's list. The tab draws it in front of the entry's label
+ * and shows no column of it ({@link TAB_HIDDEN_COLUMNS}); the CSV keeps it, the one place the order
+ * stands in the file.
+ */
+export const POSITION_COLUMN = "position";
+
+/** The columns the tab does not draw as columns: each is shown in a row's label instead. */
+export const TAB_HIDDEN_COLUMNS: ReadonlySet<string> = new Set([POSITION_COLUMN]);
+
+/** The bundle schema's major version the tab reads (Python's `SCHEMA_VERSION`). */
+export const TEST_TABLES_SCHEMA_MAJOR = "3";
+
+/**
+ * The kind a `row_id` names (Python's `row_kind_of`): the part before its first `:`, a group row's
+ * or a child row's. No column repeats it.
+ */
+export function rowKindOf(rowId: string): string {
+  const colon = rowId.indexOf(":");
+  return colon === -1 ? rowId : rowId.slice(0, colon);
+}
+
+/**
+ * The row kinds that open a group: a component type's row before its runnables, a task's before its
+ * entries. Every other kind is a child of the group row above it.
+ */
+export const GROUP_ROW_KINDS: ReadonlySet<string> = new Set(["component", "task"]);
+
+/** The child row kind of a component type's group: one of its runnables. */
+export const RUNNABLE_ROW_KIND = "runnable";
+
+/** The child row kind of a task's group: one of its entries. */
+export const ENTRY_ROW_KIND = "entry";
+
+/** The glyph of a group row's toggle while its children are shown. */
+export const EXPANDED_GLYPH = "\u25BE";
+
+/** The glyph of a group row's toggle while its children are hidden. */
+export const COLLAPSED_GLYPH = "\u25B8";
+
+/**
+ * The short label a child row's first cell shows in the tab, the full `row_id` on hover (the CSV
+ * keeps the full `row_id`), read from the `row_id` itself, the one place the names stand: a task
+ * entry (`entry:<Task>:<occurrence>:<Runnable>`) `<position>. <occurrence> : <runnable>`, its
+ * place in the list from the `position` column, a component's runnable
+ * (`runnable:<Type>:<Runnable>`) its name alone. The owner (`<Task>`, `<Type>`) is the one *groupRowId*
+ * (`task:<Task>`, `component:<Type>`) names when the `row_id` continues with it, so a task name
+ * holding `:` (a task is no ARXML-bound element) still splits; otherwise the owner is the part before
+ * the next `:`. An entry's runnable
+ * is the part after its last `:`: a runnable name is an AUTOSAR Identifier and holds none. A group row,
+ * a row of another kind or a `row_id` of another shape keeps its `row_id`.
+ */
+export function childRowLabel(
+  columns: readonly string[],
+  row: readonly string[],
+  groupRowId?: string,
+): string | undefined {
+  const idIndex = columns.indexOf(ROW_ID_COLUMN);
+  if (idIndex === -1) {
+    return undefined;
+  }
+  const rowId = row[idIndex];
+  const kind = rowKindOf(rowId);
+  const afterKind = rowId.slice(kind.length + 1);
+  const grouped =
+    groupRowId === undefined ? "" : groupRowId.slice(rowKindOf(groupRowId).length + 1);
+  const owner =
+    grouped !== "" && afterKind.startsWith(`${grouped}:`) ? grouped : rowKindOf(afterKind);
+  if (owner === "" || !afterKind.startsWith(`${owner}:`)) {
+    return undefined;
+  }
+  const rest = afterKind.slice(owner.length + 1);
+  if (kind === RUNNABLE_ROW_KIND) {
+    return rest === "" ? undefined : rest;
+  }
+  const colon = rest.lastIndexOf(":");
+  const occurrence = rest.slice(0, colon);
+  const runnable = rest.slice(colon + 1);
+  const position = columns.indexOf(POSITION_COLUMN);
+  if (
+    kind === ENTRY_ROW_KIND &&
+    colon !== -1 &&
+    occurrence !== "" &&
+    runnable !== "" &&
+    position !== -1 &&
+    row[position] !== ""
+  ) {
+    return `${row[position]}. ${occurrence} : ${runnable}`;
+  }
+  return undefined;
+}
+
+/** How many lines of a multi-line cell are drawn before the rest folds behind *N more*. */
+export const CELL_LINES_SHOWN = 5;
+
+/** The fold control's text while folded: how many lines it hides. */
+export function moreText(hidden: number): string {
+  return `${hidden} more`;
+}
+
+/** The fold control's text while unfolded: the lines it folds again. */
+export const LESS_TEXT = "less";
+
 /** The column of a runnable's events, a JSON list of objects: drawn compact. */
 export const EVENTS_COLUMN = "events";
 
@@ -754,11 +928,15 @@ export function formatCell(column: string, raw: string): CellView {
 
 /**
  * The tab's own rules, appended to the review tab's style by `reviewTabPage()`; theme variables
- * only. The page fills the tab; the visible sub-tab is the one scroll container (both axes), so
- * the header row stays pinned and wide rows scroll sideways.
+ * only. The page is the tab's height and never scrolls (a column of flex boxes at `100vh`); the
+ * visible sub-tab takes the rest and is the one scroll container (both axes), so its scrollbars
+ * stay inside the window, the header row stays pinned and wide rows scroll sideways. The table
+ * ends with room below its last row, because a macOS overlay scrollbar takes no room of its own
+ * and would otherwise cover that row.
  *
  * Layout: a cell is one line (`white-space: nowrap`), as wide as its column's content up to
- * {@link TEST_TABLES_COLUMN_CAP}, then cut with an ellipsis, its full value its `title`; the table
+ * {@link TEST_TABLES_COLUMN_CAP}, then cut with an ellipsis, its full value its `title` (a
+ * {@link ROW_UUID_COLUMN} cell alone is never cut: `.cell.whole`); the table
  * keeps its content's width (`table-layout: auto`); the first column is frozen (`position: sticky;
  * left: 0`) with the corner cell above both; a header cell's grip resizes its column while the
  * page lives. A header is never cut: it is as wide as its full name and a drag stops there. Since
@@ -779,8 +957,9 @@ export function formatCell(column: string, raw: string): CellView {
  * the badge with the foreground as text, and the hovered row outlined with
  * `--vscode-contrastActiveBorder`. `not-reviewed` stays uncoloured.
  */
-export const TEST_TABLES_STYLE = `html, body { height: 100%; }
-body { box-sizing: border-box; grid-template-rows: auto auto minmax(0, 1fr); }
+export const TEST_TABLES_STYLE = `html, body { height: 100%; overflow: hidden; }
+body { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; }
+body > * { flex: none; }
 p { margin: 0; }
 .top { display: grid; gap: 8px; }
 .actions .link { padding: 0; font-weight: 400; background: none; border: none;
@@ -793,16 +972,17 @@ p { margin: 0; }
   border-bottom: 2px solid transparent; }
 .tabs button[aria-selected="true"] { color: var(--vscode-foreground);
   border-bottom-color: var(--vscode-focusBorder); }
-.panel { min-height: 0; overflow: auto; border: 1px solid var(--vscode-panel-border);
+.panel { flex: 1 1 0; min-height: 0; overflow: auto; border: 1px solid var(--vscode-panel-border);
   scroll-snap-type: x mandatory; scroll-padding-left: var(--frozen-width, 0px); }
 .panel[hidden] { display: none; }
-table { table-layout: auto; border-collapse: separate; border-spacing: 0;
+table { table-layout: auto; border-collapse: separate; border-spacing: 0; margin-bottom: 18px;
   font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); }
 th, td { padding: 4px 10px; text-align: left; vertical-align: top; white-space: nowrap;
   border-right: 1px solid var(--vscode-panel-border);
   border-bottom: 1px solid var(--vscode-panel-border); }
 .cell { max-width: ${TEST_TABLES_COLUMN_CAP}; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
+.cell.whole { max-width: none; }
 th { position: sticky; top: 0; z-index: 2; font-weight: 600; cursor: help;
   color: var(--vscode-foreground); background: var(--vscode-editor-background); }
 th > .cell { max-width: none; overflow: visible; }
@@ -810,7 +990,7 @@ th:not(:first-child) { scroll-snap-align: start; }
 th:first-child { left: 0; z-index: 3; }
 td { background-color: var(--vscode-editor-background); }
 td:first-child { position: sticky; left: 0; z-index: 1; }
-tbody tr:nth-child(even):not(.tinted) > td { background-color: color-mix(in srgb,
+tbody tr:nth-child(even of :not(.gap):not([hidden])):not(.tinted) > td { background-color: color-mix(in srgb,
   var(--vscode-foreground) 4%, var(--vscode-editor-background)); }
 tbody tr.tinted > td.badge > .cell { display: inline-block; vertical-align: top;
   padding: 0 8px; border-radius: 9px; font-weight: 600; }
@@ -825,7 +1005,20 @@ body.vscode-high-contrast tbody tr:hover > td { background-image: none;
 .grip:hover, .grip.dragging { background: var(--vscode-focusBorder); }
 td.empty-table { color: var(--vscode-descriptionForeground); font-style: italic; }
 td.muted { color: var(--vscode-descriptionForeground); font-style: italic; }
-td.state-not-reviewed { color: var(--vscode-descriptionForeground); }`;
+td.state-not-reviewed { color: var(--vscode-descriptionForeground); }
+tbody tr.group > td { font-weight: 600; }
+tbody tr[hidden] { display: none; }
+tbody tr.child > td:first-child > .cell { padding-left: 40px; }
+tbody tr.gap > td { height: 10px; padding: 0; border-right: none;
+  border-bottom: 2px solid var(--vscode-panel-border); background: var(--vscode-editor-background); }
+tbody tr.gap:hover > td { background-image: none; outline: none; }
+.toggle, .more { padding: 0 4px 0 0; margin: 0; font: inherit; font-weight: inherit;
+  color: var(--vscode-foreground); background: none; border: none; cursor: pointer; }
+.toggle { display: inline-block; width: 18px; text-align: left; }
+.more { padding: 0; color: var(--vscode-textLink-foreground); text-decoration: underline;
+  font-weight: 400; }
+.line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line[hidden] { display: none; }`;
 
 /** The two messages the tab's script posts. */
 export type TestTablesMessage = "generate" | "changeAnnotations";
@@ -887,6 +1080,35 @@ export const TEST_TABLES_SCRIPT = `(() => {
       for (const each of actions) each.disabled = false;
     }
   });
+  // A group row's disclosure: its child rows hidden or shown, nothing kept. Every group opens
+  // expanded, whatever a restored page held.
+  for (const row of Array.from(document.querySelectorAll("tr[data-parent]"))) row.hidden = false;
+  for (const toggle of Array.from(document.querySelectorAll("button.toggle[data-group]"))) {
+    toggle.setAttribute("aria-expanded", "true");
+    toggle.textContent = "${EXPANDED_GLYPH}";
+    toggle.addEventListener("click", () => {
+      const open = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.textContent = open ? "${EXPANDED_GLYPH}" : "${COLLAPSED_GLYPH}";
+      const panel = toggle.closest(".panel");
+      for (const row of Array.from(panel.querySelectorAll('tr[data-parent="' + toggle.dataset.group + '"]'))) {
+        row.hidden = !open;
+      }
+      fit(panel);
+    });
+  }
+  // A long cell's fold: the lines past the first ${CELL_LINES_SHOWN} shown or hidden again.
+  for (const more of Array.from(document.querySelectorAll("button.more"))) {
+    more.addEventListener("click", () => {
+      const open = more.getAttribute("aria-expanded") !== "true";
+      more.setAttribute("aria-expanded", open ? "true" : "false");
+      more.textContent = open ? more.dataset.less : more.dataset.more;
+      for (const line of Array.from(more.parentElement.querySelectorAll(".line.folded"))) {
+        line.hidden = !open;
+      }
+      fit(more.closest(".panel"));
+    });
+  }
   for (const grip of Array.from(document.querySelectorAll("th > .grip"))) {
     grip.addEventListener("pointerdown", (event) => {
       event.preventDefault();
@@ -1010,10 +1232,77 @@ export function countsLine(table: TestTablesTable): string {
   return `${rows} (${states.accepted} accepted, ${states.stale} stale, ${states.rejected} rejected, ${states["not-reviewed"]} not reviewed)`;
 }
 
+/**
+ * The cell text as drawn: one line, or a multi-line cell line by line, the lines past
+ * {@link CELL_LINES_SHOWN} folded behind a {@link moreText} control. A line ends at `\r\n`, `\r` or
+ * `\n`, each of which a CSV field may hold.
+ */
+export function cellLinesHtml(text: string): string {
+  const lines = text.split(/\r\n|\r|\n/);
+  if (lines.length === 1) {
+    return escapeHtml(text);
+  }
+  const drawn = lines.map((line, index) => {
+    const folded = index >= CELL_LINES_SHOWN;
+    return `<div class="line${folded ? " folded" : ""}"${folded ? " hidden" : ""}>${escapeHtml(line)}</div>`;
+  });
+  const hidden = lines.length - CELL_LINES_SHOWN;
+  if (hidden > 0) {
+    drawn.push(
+      `<button type="button" class="more" aria-expanded="false" data-more="${escapeHtml(moreText(hidden))}" data-less="${escapeHtml(LESS_TEXT)}">${escapeHtml(moreText(hidden))}</button>`,
+    );
+  }
+  return drawn.join("");
+}
+
+/** A row's place in its table: a group row with its count of children, a child of a group row, or neither. */
+type RowRole =
+  | { kind: "group"; group: number; children: number }
+  | { kind: "child"; group: number }
+  | { kind: "plain" };
+
+/**
+ * Each row's role: a group row opens a group, a row after it is its child. A group row with no child
+ * (a task no entry names) gets no toggle, so nothing reads as folded.
+ */
+function rowRoles(table: TestTablesTable): RowRole[] {
+  // Only a table proper is grouped: the orphan file keeps a retired or vanished row's row_id, which
+  // may name a group kind and still opens no group.
+  const idColumn =
+    table.reviewStates === undefined
+      ? -1
+      : table.columns.findIndex((column) => column.name === ROW_ID_COLUMN);
+  const roles: RowRole[] = [];
+  let owner: Extract<RowRole, { kind: "group" }> | undefined;
+  table.rows.forEach((row, index) => {
+    if (idColumn !== -1 && GROUP_ROW_KINDS.has(rowKindOf(row[idColumn]))) {
+      owner = { kind: "group", group: index, children: 0 };
+      roles.push(owner);
+    } else if (owner === undefined) {
+      roles.push({ kind: "plain" });
+    } else {
+      owner.children += 1;
+      roles.push({ kind: "child", group: owner.group });
+    }
+  });
+  return roles;
+}
+
+/** The `<tr>` attributes of a row in *role*: a group row's number, or a child's group row's. */
+function roleAttrs(role: RowRole): string {
+  if (role.kind === "group") {
+    return ` data-group="${role.group}"`;
+  }
+  return role.kind === "child" ? ` data-parent="${role.group}"` : "";
+}
+
 function tableHtml(table: TestTablesTable): string[] {
   const stateColumn = table.columns.findIndex((column) => column.name === REVIEW_STATE_COLUMN);
   const lines = ["<table>", "<thead><tr>"];
-  for (const column of table.columns) {
+  const drawn = table.columns.flatMap((column, index) =>
+    TAB_HIDDEN_COLUMNS.has(column.name) ? [] : [index],
+  );
+  for (const column of drawn.map((index) => table.columns[index])) {
     const tooltip = `${column.name}: ${column.owner === "test" ? "the test team's column" : "SWCraft's column"} (owner: ${column.owner}). ${column.meaning}`;
     lines.push(
       `<th scope="col" title="${escapeHtml(tooltip)}"><div class="cell">${escapeHtml(column.name)}</div><span class="grip" aria-hidden="true"></span></th>`,
@@ -1021,13 +1310,28 @@ function tableHtml(table: TestTablesTable): string[] {
   }
   lines.push("</tr></thead>", "<tbody>");
   if (table.rows.length === 0) {
-    lines.push(`<tr><td class="empty-table" colspan="${table.columns.length}">No rows.</td></tr>`);
+    lines.push(`<tr><td class="empty-table" colspan="${drawn.length}">No rows.</td></tr>`);
   }
-  for (const row of table.rows) {
+  const roles = rowRoles(table);
+  const columnNames = table.columns.map((column) => column.name);
+  // The row_id column carries a child's short label and a group's toggle, wherever the manifest puts it.
+  const idIndex = columnNames.indexOf(ROW_ID_COLUMN);
+  table.rows.forEach((row, rowIndex) => {
+    const role = roles[rowIndex];
     const state = stateColumn === -1 ? undefined : row[stateColumn];
     const tinted = state !== undefined && ownValue(ROW_TINTS, state) !== undefined;
-    const cells = row.map((cell, index) => {
-      const view = formatCell(table.columns[index].name, cell);
+    const label =
+      role.kind === "child"
+        ? childRowLabel(columnNames, row, table.rows[role.group][idIndex])
+        : undefined;
+    const cells = drawn.map((index) => {
+      const cell = row[index];
+      const formatted = formatCell(table.columns[index].name, cell);
+      // A child row's row_id cell: its short label, the full row_id on hover.
+      const view =
+        index === idIndex && label !== undefined
+          ? { ...formatted, text: label, title: cell }
+          : formatted;
       const stateClass = index === stateColumn ? ownValue(REVIEW_STATE_CLASSES, cell) : undefined;
       const classes = [
         ...(stateClass === undefined ? [] : [stateClass, ...(tinted ? ["badge"] : [])]),
@@ -1035,11 +1339,27 @@ function tableHtml(table: TestTablesTable): string[] {
       ];
       const classAttr = classes.length === 0 ? "" : ` class="${classes.join(" ")}"`;
       const titleAttr = view.title === "" ? "" : ` title="${escapeHtml(view.title)}"`;
-      return `<td${classAttr}${titleAttr}><div class="cell">${escapeHtml(view.text)}</div></td>`;
+      const cellClass = table.columns[index].name === ROW_UUID_COLUMN ? "cell whole" : "cell";
+      const toggle =
+        index !== idIndex || role.kind !== "group"
+          ? ""
+          : role.children === 0
+            ? '<span class="toggle" aria-hidden="true"></span>'
+            : `<button type="button" class="toggle" aria-expanded="true" aria-label="Show or hide the rows of this group" data-group="${role.group}">${EXPANDED_GLYPH}</button>`;
+      return `<td${classAttr}${titleAttr}><div class="${cellClass}">${toggle}${cellLinesHtml(view.text)}</div></td>`;
     });
-    const rowClass = tinted ? ` class="tinted ${rowClassOf(state)}"` : "";
-    lines.push(`<tr${rowClass}>${cells.join("")}</tr>`);
-  }
+    const rowClasses = [
+      ...(role.kind === "plain" ? [] : [role.kind]),
+      ...(tinted ? ["tinted", rowClassOf(state)] : []),
+    ];
+    const rowClass = rowClasses.length === 0 ? "" : ` class="${rowClasses.join(" ")}"`;
+    // A gap and a divider before every group row but the first, so a group cannot read as a child
+    // of the one above.
+    if (role.kind === "group" && rowIndex > 0) {
+      lines.push(`<tr class="gap" aria-hidden="true"><td colspan="${drawn.length}"></td></tr>`);
+    }
+    lines.push(`<tr${rowClass}${roleAttrs(role)}>${cells.join("")}</tr>`);
+  });
   lines.push("</tbody>", "</table>");
   return lines;
 }

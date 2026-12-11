@@ -223,8 +223,21 @@ def _list_entries(
         for member in change.added
     )
     for item in change.changed:
-        entries.extend(_item_entries(item, layer, element, registry))
+        entries.extend(_item_entries(_named_as_addressed(item, change, layer, registry), layer, element, registry))
     return entries
+
+
+def _named_as_addressed(item: ChangedItem, change: CollectionChange, layer: str, registry: reg.Registry) -> ChangedItem:
+    """*item* with its own member step reduced as a ``whole_value`` member's step is, for a client to spell back.
+
+    A changed ``whole_value`` member is reported in place only where its ``uuid`` alone changed, the one interior
+    such a member shows.
+    """
+    if change.rule.strategy != "whole_value" or not item.path:
+        return item
+    identity = canonical_value(item.path[-1]["member"])
+    step = {"member": reduce_whole_value(identity, collection_at(layer, change.path, registry=registry))}
+    return replace(item, path=(*item.path[:-1], step))
 
 
 def _map_entries(change: CollectionChange, layer: str, element: str, old: Any, new: Any) -> list[DeltaEntry]:

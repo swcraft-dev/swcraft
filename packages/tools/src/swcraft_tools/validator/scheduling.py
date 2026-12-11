@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from swcraft_tools.diagnostics import Subject, SubjectStep, field_step, member_step
+from swcraft_tools.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.scheduling_identity import (
     EntryTriple,
     Identity,
@@ -37,7 +38,6 @@ from swcraft_tools.schema import (
     hardware_by_name,
     partition_of,
 )
-from swcraft_tools.validator.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 
 # ---------------------------------------------------------------------------

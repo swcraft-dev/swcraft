@@ -23,8 +23,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
 from node_support import requires_node
+from repo_paths import REPO_ROOT
 from swcraft_tools.writer import diagrams as diagrams_package
 from swcraft_tools.writer.diagrams import graph, page, report
 from swcraft_tools.writer.diagrams import sequence as sequence_module

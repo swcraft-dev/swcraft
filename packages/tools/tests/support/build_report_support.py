@@ -1,6 +1,6 @@
 """What the build report's two suites share: a passing ARXML check and the section reader.
 
-``test_build_report.py`` holds the module's facts and text and ``test_cli.py``
+``test_build_report.py`` holds the module's facts and text and ``test_cli_validate.py``
 holds ``swcraft validate --report`` end to end; both read a rendered report by
 its sections and both hand the run a passing check, so the two read one
 document the same way.

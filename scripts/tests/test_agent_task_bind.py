@@ -30,14 +30,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import (
-    AGENT_TASK_BENCH,
-    REPO_ROOT,
-    agent_task_bench_module,
-    agent_task_bind_module,
-    agent_task_check_module,
-    copy_specimen,
-)
+from fixed_uuids import without_uuids
+from repo_paths import REPO_ROOT
+from repo_scripts import AGENT_TASK_BENCH, agent_task_bench_module, agent_task_bind_module, agent_task_check_module
+from specimen_cache import copy_specimen
 from swcraft_tools import requirements_import
 from swcraft_tools.model_registry import current_registry
 from swcraft_tools.model_state import stored_element_files
@@ -46,6 +42,7 @@ from swcraft_tools.yaml_load import load_yaml_document
 
 BIND = agent_task_bind_module()
 CHECK = agent_task_check_module()
+RunEvidence = CHECK.RunEvidence
 SET_DIR = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "agent-bench"
 TEMPLATES_DIR = SET_DIR / "templates"
 
@@ -739,7 +736,7 @@ def _check_13(model: Any, reply: str) -> list[str]:
     task = BIND.render_task(
         _templates()["13-unconnected-ports"], BIND.bind(model, _templates()["13-unconnected-ports"])
     )
-    failures = CHECK.check_task_coded(model.project, task, answer=reply, baseline=model.project)
+    failures = CHECK.check_task_coded(model.project, task, evidence=RunEvidence(answer=reply), baseline=model.project)
     return [failure.code for failure in failures]
 
 
@@ -2063,9 +2060,12 @@ def test_07_takes_the_largest_component_that_has_a_require_port_ties_by_name(min
 
 
 def _renamed_copy(component: Any, name: str) -> Any:
-    """*component* under *name*, its ports linking no requirement and its runnables none."""
-    ports = [port.model_copy(update={"satisfies": []}) for port in component.ports]
-    return component.model_copy(update={"name": name, "ports": ports, "satisfies": [], "runnables": []})
+    """*component* under *name*, its ports linking no requirement and its runnables none.
+
+    The copy holds no ``uuid``: a value the original holds would be a duplicate, which ``check-model`` refuses.
+    """
+    ports = [port.model_copy(update={"satisfies": []}) for port in without_uuids(component).ports]
+    return without_uuids(component).model_copy(update={"name": name, "ports": ports, "satisfies": [], "runnables": []})
 
 
 @pytest.mark.parametrize("name", MODELS)
@@ -2314,7 +2314,8 @@ def test_36_passes_over_a_pair_its_component_calls_twice(showcase: Any, tmp_path
     project = BIND.scratch_project(showcase, tmp_path / "project")
     manager = showcase.by_name("swc")["DiagnosticManager"]
     (call,) = next(held for held in manager.runnables if held.name == "ProcessDiagnosticEvent").calls
-    second = call.model_copy(update={"name": None})
+    # A second call of the pair: a new element, so it takes none of the first one's UUID.
+    second = call.model_copy(update={"name": None, "uuid": None})
     BIND.write_element(
         project / "model",
         "swc",

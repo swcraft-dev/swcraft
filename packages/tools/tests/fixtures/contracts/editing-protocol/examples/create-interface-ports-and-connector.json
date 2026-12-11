@@ -192,7 +192,8 @@
             "description": "Consumes the vehicle speed",
             "measures": {},
             "com_specs": [],
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleConsumerSWC: + ports[rSpeed]"
         },
@@ -218,7 +219,8 @@
             "description": "Publishes the measured vehicle speed",
             "measures": {},
             "com_specs": [],
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "swc/SpeedSensorSWC: + ports[pSpeed]"
         },
@@ -240,7 +242,8 @@
                 "asil": null,
                 "description": "",
                 "sw_impl_policy": null,
-                "sw_calibration_access": null
+                "sw_calibration_access": null,
+                "uuid": "00000000-0000-4000-8000-000000000004"
               },
               {
                 "name": "speed_valid",
@@ -250,13 +253,15 @@
                 "asil": null,
                 "description": "",
                 "sw_impl_policy": null,
-                "sw_calibration_access": null
+                "sw_calibration_access": null,
+                "uuid": "00000000-0000-4000-8000-000000000005"
               }
             ],
             "description": "Vehicle speed with its validity flag",
             "package": null,
             "is_service": false,
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000003"
           },
           "summary": "interfaces: + IVehicleSpeed"
         },
@@ -279,7 +284,8 @@
               "port": "rSpeed"
             },
             "composition": null,
-            "description": "SpeedSensorSWC provides IVehicleSpeed data to ExampleConsumerSWC"
+            "description": "SpeedSensorSWC provides IVehicleSpeed data to ExampleConsumerSWC",
+            "uuid": "00000000-0000-4000-8000-000000000006"
           },
           "summary": "connectors: + SpeedSensor_to_Consumer"
         }

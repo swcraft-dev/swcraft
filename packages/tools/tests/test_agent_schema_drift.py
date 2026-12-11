@@ -10,7 +10,8 @@ What it does not reach: whether an agent reads the section the way it is meant t
 from __future__ import annotations
 
 import pytest
-from conftest import REPO_ROOT, dev_module
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_module
 from swcraft_tools import __version__
 from swcraft_tools.editing import agent_schema
 from swcraft_tools.editing import registry as reg
@@ -21,12 +22,12 @@ PROFILES = tuple(REPO_ROOT / profile for profile in dev_module().AGENT_PROFILES)
 REGENERATE = "regenerate with `python scripts/dev.py schemas` and commit the result"
 
 #: The generated section's size in UTF-8 bytes, markers included (contract
-#: ``12.7.0``: fifteen layers, 67 kinds, 359 field lines). A contract change that
+#: ``12.10.0``: fifteen layers, 67 kinds, 401 field lines). A contract change that
 #: adds kinds or fields moves it.
-RECORDED_SCHEMA_SECTION_BYTES = 12_647
-#: The headroom above the record: one median kind block (145 bytes over the 67 kinds), so the ceiling
-#: is ``int(12 647 × 1.0115)`` = 12 792 bytes. One more kind of median width fits; a second fires it.
-SCHEMA_SECTION_MARGIN = 0.0115
+RECORDED_SCHEMA_SECTION_BYTES = 13_445
+#: The headroom above the record: one median kind block (162 bytes over the 67 kinds), so the ceiling
+#: is ``int(13 445 × 1.0121)`` = 13 607 bytes. One more kind of median width fits; a second fires it.
+SCHEMA_SECTION_MARGIN = 0.0121
 
 
 @pytest.mark.parametrize("profile", PROFILES, ids=lambda path: path.relative_to(REPO_ROOT).parts[0])
@@ -54,7 +55,7 @@ def test_what_the_host_receives_of_the_contract_stays_under_its_ceiling() -> Non
     """
     size = len(agent_schema.render_section().encode("utf-8"))
     ceiling = int(RECORDED_SCHEMA_SECTION_BYTES * (1 + SCHEMA_SECTION_MARGIN))
-    assert ceiling == 12_792, "the arithmetic beside SCHEMA_SECTION_MARGIN quotes a ceiling of 12 792 bytes"
+    assert ceiling == 13_607, "the arithmetic beside SCHEMA_SECTION_MARGIN quotes a ceiling of 13 607 bytes"
     assert size <= ceiling, (
         f"the profile's generated schema section measures {size} bytes, above its {ceiling}-byte ceiling "
         f"({RECORDED_SCHEMA_SECTION_BYTES} recorded × (1 + {SCHEMA_SECTION_MARGIN})). The contract grew by about "

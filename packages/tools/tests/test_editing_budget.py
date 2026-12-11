@@ -5,7 +5,7 @@
   string — and :func:`~swcraft_tools.editing.read.measure_response` the whole
   response, so an admitted answer satisfies ``wire <= RESPONSE_BUDGET_WIRE_BYTES``
   with no factor between them. That the unit matches what a host receives is
-  proved at the wire, in ``packages/mcp/tests/test_response_budget.py``.
+  proved at the wire, in ``packages/mcp/mcp_tests/test_response_budget.py``.
 * **The refusal.** An over-budget response is refused with the eleventh error
   code, never cut, carrying ``measured`` and the chain of narrower requests the
   address admits.
@@ -29,9 +29,11 @@ import editing_vector_fixtures as fixtures
 import pytest
 import scale_model
 import yaml
-from conftest import REPO_ROOT, StateSnapshot, model_element_path
 from jsonschema import Draft202012Validator
+from model_builders import StateSnapshot
+from model_files import model_element_path
 from referencing import Registry, Resource
+from repo_paths import REPO_ROOT
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import Address, FieldStep, Resolved, resolve
 from swcraft_tools.editing.engine import _over_budget, handle_request
@@ -675,9 +677,8 @@ def test_the_summary_of_such_a_collection_really_is_the_full_answer() -> None:
 
     # Named rather than counted: a contract change that moves one of these
     # changes what a client is told to replay. A member kind with an optional
-    # field (`description`, a stated `name`) leaves the set.
+    # field (`description`, a stated `name`, a task entry's `uuid`) leaves the set.
     assert skipped == {
-        "task.runnables",
         # A `map` declares the application type it pairs and the implementation
         # type that stores it and nothing else.
         "mapping_set.maps",
@@ -812,7 +813,6 @@ def test_the_kinds_whose_summary_is_their_full_answer_are_named() -> None:
         # The port and the two alternative owners, all scalar references the
         # summary rules select.
         "connector_endpoint",
-        "task_runnable_ref",
         "disabled_mode",
         # Two fields, both its identity.
         "map",

@@ -8,9 +8,14 @@ description: >-
 members:
   - name: Sensor
     type: Sensor
+    uuid: 2cbc8b90-4acd-493a-b00b-8a055a6068d1
   - name: Display
     type: Display
+    uuid: 7101bb0f-8bf6-40c0-9146-64908a72266c
   - name: Actuator
     type: Actuator
+    uuid: 8b14ce70-1847-45f0-bb71-b7ad0f64dc36
   - name: Controller
     type: Controller
+    uuid: a3fc7a52-07e3-4feb-8ba9-4749850781a1
+uuid: aea77c39-25b0-4fef-bc36-95573c591367

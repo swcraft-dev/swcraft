@@ -13,7 +13,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import dev_module, make_venv_marker, public_snapshot_module
+from repo_scripts import dev_module, make_venv_marker, public_snapshot_module
 from scratch_git import quiet_maintenance
 
 _DEV = dev_module()
@@ -118,6 +118,17 @@ def test_check_finds_a_snapshot_without_the_marker(tmp_path: Path) -> None:
     assert _SNAPSHOT.check(out, repo=tmp_path / "source") == [f"missing: {_SNAPSHOT.OPEN_COPY_MARKER}"]
 
 
+def test_without_the_marker_assemble_writes_none_and_check_expects_none(tmp_path: Path) -> None:
+    out = tmp_path / "public"
+    source = _source(tmp_path)
+    _SNAPSHOT.assemble(out, repo=source, marker=False)
+
+    assert not (out / _SNAPSHOT.OPEN_COPY_MARKER).exists()
+    assert _SNAPSHOT.OPEN_COPY_MARKER not in _git(out, "ls-tree", "-r", "--name-only", "HEAD").split()
+    assert _SNAPSHOT.check(out, repo=source, marker=False) == []
+    assert f"missing: {_SNAPSHOT.OPEN_COPY_MARKER}" in _SNAPSHOT.check(out, repo=source)
+
+
 def test_check_finds_a_marker_with_other_text(tmp_path: Path) -> None:
     out = _open_copy(tmp_path)
     sha = _git(tmp_path / "source", "rev-parse", "HEAD").strip()
@@ -128,12 +139,29 @@ def test_check_finds_a_marker_with_other_text(tmp_path: Path) -> None:
     ]
 
 
-def test_an_allow_list_opening_a_file_of_the_markers_name_is_refused(tmp_path: Path) -> None:
-    marker = _SNAPSHOT.OPEN_COPY_MARKER
-    repo = _source(tmp_path, allow_list=_ALLOW + f"{marker}\n", extra={marker: "a source file\n"})
+@pytest.mark.parametrize("marker", [True, False], ids=["with the marker", "without the marker"])
+def test_an_allow_list_opening_a_file_of_the_markers_name_is_refused(tmp_path: Path, marker: bool) -> None:
+    """Without the marker too: a tracked file of its name would make a clone of that tree an open copy."""
+    name = _SNAPSHOT.OPEN_COPY_MARKER
+    repo = _source(tmp_path, allow_list=_ALLOW + f"{name}\n", extra={name: "a source file\n"})
 
-    with pytest.raises(_SNAPSHOT.SnapshotError, match=re.escape(f"opens {marker}")):
-        _SNAPSHOT.assemble(tmp_path / "public", repo=repo)
+    with pytest.raises(_SNAPSHOT.SnapshotError, match=re.escape(f"opens {name}")):
+        _SNAPSHOT.assemble(tmp_path / "public", repo=repo, marker=marker)
+
+
+@pytest.mark.parametrize("marker", [True, False], ids=["with the marker", "without the marker"])
+def test_check_refuses_an_allow_list_opening_a_file_of_the_markers_name(tmp_path: Path, marker: bool) -> None:
+    out = tmp_path / "public"
+    _SNAPSHOT.assemble(out, repo=_source(tmp_path), marker=marker)
+    name = _SNAPSHOT.OPEN_COPY_MARKER
+    source = tmp_path / "source"
+    (source / name).write_text("a source file\n", encoding="utf-8", newline="\n")
+    (source / "public-paths.txt").write_text(_ALLOW + f"{name}\n", encoding="utf-8", newline="\n")
+    _git(source, "add", "--all")
+    _git(source, "commit", "--quiet", "-m", "opens the marker's name")
+
+    with pytest.raises(_SNAPSHOT.SnapshotError, match=re.escape(f"opens {name}")):
+        _SNAPSHOT.check(out, repo=source, rev="HEAD", marker=marker)
 
 
 # ---------------------------------------------------------------------------

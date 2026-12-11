@@ -19,7 +19,8 @@ partition, core or memory declaring no level is compared against nothing, and on
 
 What this module does **not** reach: placement (no linker script, MPU region or OS-Application configuration is
 read), the processor (it declares no capability), and the guard on raising or clearing a capability
-(`test_authorization_safety.py`, `test_editing_authorization.py`).
+(`test_authorization_safety.py`, `test_editing_authorization.py`,
+`test_editing_authorization_capability_partition.py`).
 """
 
 from __future__ import annotations
@@ -32,9 +33,12 @@ from typing import Any
 import pytest
 import validator_package
 import yaml
-from conftest import REPO_ROOT, SAFETY_MODEL_ROOT, _safety_reading
-from model_contract_fixtures import load_binding
+from emission_scan import cross_element_layer_failures, emission_layers
+from golden_models import SAFETY_MODEL_ROOT
+from model_builders import model_safety_reading
+from model_contract_fixtures import load_binding, load_contract
 from pydantic import ValidationError
+from repo_paths import REPO_ROOT
 from swcraft_tools.diagnostics import Subject, field_step, key_step
 from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, RULE_CODES
 from swcraft_tools.reader import read_compositions, read_hardware, read_requirements, read_swc_model, read_tasks
@@ -50,11 +54,6 @@ from swcraft_tools.validator import (
 )
 from swcraft_tools.validator import hardware as validator_hardware
 from swcraft_tools.writer.elements import write_element
-from test_model_contract_conformance import (
-    cross_element_layer_failures,
-    emission_layers,
-    load_contract,
-)
 
 PARTITION = "safety.partition-on-unqualified-core"
 MEMORY = "safety.memory-below-component"
@@ -1000,7 +999,7 @@ class TestThePlacementRulesCompareByX:
         _task(model_root, "T", [_ref("Hi"), _ref("Lo")])
 
         records = _records(model_root, BELOW)
-        reading = _safety_reading(model_root)
+        reading = model_safety_reading(model_root)
 
         assert len(records) == fires
         assert (reading.mixed_partitions == frozenset({"P0"})) is fires
@@ -1306,7 +1305,7 @@ class TestTheReadingAndTheRuleAreTwoFunctions:
         """The records function over four layers already read is the check itself.
 
         It is what ``binding.json`` names and what the guard-versus-rule sweep in
-        ``test_editing_authorization.py`` reads over snapshots. Both trees mint
+        ``test_editing_authorization_capability_partition.py`` reads over snapshots. Both trees mint
         findings, so the equality is never ``() == ()``.
         """
         root = SAFETY_MODEL_ROOT if tree == "acceptance-fixture" else _basic_with_both_rules_minting(tmp_path / "model")
@@ -1735,7 +1734,7 @@ class TestAnInstanceEntryRaisesWhatTheSwcEntryRaises:
         members = {member.type: member.name for member in read_compositions(str(instance_root))[0].members}
         _as_instances(instance_root, members)
 
-        before, after = _safety_reading(SAFETY_MODEL_ROOT), _safety_reading(instance_root)
+        before, after = model_safety_reading(SAFETY_MODEL_ROOT), model_safety_reading(instance_root)
         assert after.mixed_tasks == before.mixed_tasks != frozenset()
         assert after.mixed_partitions == before.mixed_partitions != frozenset()
 
@@ -1743,16 +1742,23 @@ class TestAnInstanceEntryRaisesWhatTheSwcEntryRaises:
     def test_a_component_above_its_partition_and_an_unreachable_memory_are_raised_through_either(
         self, tmp_path: Path, selector: str
     ) -> None:
-        from conftest import _core, _memory, _partition, _root_composition, _swc, _task
+        from model_builders import (
+            write_core,
+            write_memory,
+            write_partition,
+            write_root_composition,
+            write_swc,
+            write_task,
+        )
 
-        _core(tmp_path, "CORE0", partition=False)
-        _core(tmp_path, "CORE1", partition=False)
-        _partition(tmp_path, "P_B", core="CORE0", asil="B")
-        _memory(tmp_path, "RAM1", accessible=["CORE1"])
-        _swc(tmp_path, "Hot", asil="D", runnables=[{"name": "Run"}], memory={"RAM1": 16})
-        _root_composition(tmp_path, [{"name": "hot", "type": "Hot"}])
+        write_core(tmp_path, "CORE0", partition=False)
+        write_core(tmp_path, "CORE1", partition=False)
+        write_partition(tmp_path, "P_B", core="CORE0", asil="B")
+        write_memory(tmp_path, "RAM1", accessible=["CORE1"])
+        write_swc(tmp_path, "Hot", asil="D", runnables=[{"name": "Run"}], memory={"RAM1": 16})
+        write_root_composition(tmp_path, [{"name": "hot", "type": "Hot"}])
         entry = {"swc": "Hot"} if selector == "swc" else {"instance": "hot"}
-        _task(tmp_path, "T", partition="P_B", runnables=[{**entry, "runnable": "Run"}])
+        write_task(tmp_path, "T", partition="P_B", runnables=[{**entry, "runnable": "Run"}])
 
         rules = {rule for rule, _places_ in _places(tmp_path)}
         assert {"safety.component-above-partition", "hardware.unreachable-memory"} <= rules

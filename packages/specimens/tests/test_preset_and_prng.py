@@ -22,6 +22,7 @@ from swcraft_specimens.deterministic import (
     uneven_partition,
     weighted_choice,
 )
+from swcraft_specimens.errors import PresetError
 from swcraft_specimens.names import component_name, validate_identifier, validate_unique_identifiers
 from swcraft_specimens.packaged import preset_path
 from swcraft_specimens.preset import ASIL, Preset, load_preset
@@ -140,6 +141,64 @@ def test_period_exactness_and_rate_exactness(tmp_path: Path) -> None:
         load_preset(preset_file(tmp_path, PRESET.replace("periods_ms: {1:", "periods_ms: {0.0001:")))
     with pytest.raises(Exception, match="exact integer byte rate"):
         load_preset(preset_file(tmp_path, PRESET.replace("periods_ms: {1:", "periods_ms: {3:")))
+
+
+_FIRST_EXECUTION = "  1: {min: 1, average: 5, max: 30}\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        pytest.param(
+            re.sub(r"(?ms)^cores:.*?^core_threshold:", "cores: []\ncore_threshold:", PRESET),
+            r"^cores: .*\bnon-empty\b",
+            id="no-core",
+        ),
+        pytest.param(
+            PRESET.replace("{name: CORE_A,", "{name: '',"),
+            r"^cores\[0\]\.name: ",
+            id="core-name",
+        ),
+        pytest.param(
+            PRESET.replace("shared: {size: 4194304, threshold: 0.8}", "shared: {size: 4194304, threshold: 1.5}"),
+            r"^memories\.shared\.threshold: ",
+            id="threshold",
+        ),
+        pytest.param(
+            re.sub(r"(?m)^periods_ms:.*$", "periods_ms: {}", PRESET),
+            r"^periods_ms: .*\bempty\b",
+            id="no-period",
+        ),
+        pytest.param(
+            PRESET.replace("periods_ms: {1: 3,", "periods_ms: {-1: 3,"),
+            r"^periods_ms\.-1: ",
+            id="negative-period",
+        ),
+        pytest.param(
+            re.sub(r"(?m)^periods_ms:.*$", "periods_ms: {1: 0}", PRESET),
+            r"^periods_ms: .*\bweights\b",
+            id="no-weight",
+        ),
+        pytest.param(
+            PRESET.replace(_FIRST_EXECUTION, _FIRST_EXECUTION + "  0.0001: {min: 1, average: 5, max: 30}\n"),
+            r"^wcet_us_by_period\.0\.0001: .*\bmicroseconds\b",
+            id="execution-period",
+        ),
+        pytest.param(
+            PRESET.replace(_FIRST_EXECUTION, _FIRST_EXECUTION + "  '1': {min: 1, average: 5, max: 30}\n"),
+            r"^wcet_us_by_period\.1: .*\bduplicate\b",
+            id="duplicate-execution-period",
+        ),
+        pytest.param(
+            PRESET.replace(_FIRST_EXECUTION, "  1: {min: 6, average: 5, max: 30}\n"),
+            r"^wcet_us_by_period\.1: .*\bmin <= average <= max\b",
+            id="execution-order",
+        ),
+    ],
+)
+def test_each_preset_value_is_refused_with_its_path_and_reason(tmp_path: Path, text: str, message: str) -> None:
+    with pytest.raises(PresetError, match=message):
+        load_preset(preset_file(tmp_path, text))
 
 
 def test_prng_golden_vectors_and_operations() -> None:

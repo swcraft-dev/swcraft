@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import ast
 
-from conftest import REPO_ROOT, dev_module
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_module
 
 #: The test trees ``dev.py test-slow`` runs, in the order the stage runs them.
 _TEST_ROOTS = (
     "packages/tools/tests",
-    "packages/mcp/tests",
-    "packages/agent/tests",
+    "packages/mcp/mcp_tests",
+    "packages/agent/agent_tests",
     "packages/specimens/tests",
     "scripts/tests",
 )
@@ -60,7 +61,7 @@ class TestEverySlowSuiteIsInTheOpenMarkerTable:
         project that owns the marker (``scripts``); a project left out here would hold slow suites no table names."""
         dev = dev_module()
         assert _TEST_ROOTS == tuple(
-            (dev.project_test_dir(REPO_ROOT, project) / "tests").relative_to(REPO_ROOT).as_posix()
+            (dev.project_test_dir(REPO_ROOT, project) / dev.TEST_DIRECTORIES[project]).relative_to(REPO_ROOT).as_posix()
             for project in dev.TEST_PROJECTS
             if project in dev.PYTHON_PROJECTS or project in dev.MARKER_STAGE_OWNERS["slow"]
         )

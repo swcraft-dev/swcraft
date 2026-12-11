@@ -7,3 +7,5 @@ description: 10 ms application task
 runnables:
 - swc: ExampleConsumerSWC
   runnable: ExampleConsumerRun
+  uuid: fab71dcd-c3d2-4a90-b516-a88f27d61b89
+uuid: 38b072f7-020b-42f8-9fda-9dc2f0a6daec

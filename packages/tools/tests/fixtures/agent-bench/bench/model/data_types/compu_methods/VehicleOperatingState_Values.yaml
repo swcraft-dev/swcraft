@@ -12,3 +12,4 @@ entries:
   description: The vehicle is being driven.
 description: The values of the vehicle operating state.
 package: Vehicle
+uuid: 941aaa64-b430-4651-94f8-03d650e645ab

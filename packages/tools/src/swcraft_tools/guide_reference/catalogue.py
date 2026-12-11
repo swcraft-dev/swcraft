@@ -52,7 +52,7 @@ MODEL_PAGE_PREFIX = f"{_REFERENCE_PREFIX}model/"
 
 #: The pages of this section another package generates, with their index rows. ``reference/tools.md``
 #: is rendered by ``swcraft_mcp.tool_reference``, which ``swcraft_tools`` may not import, so it is named
-#: here rather than discovered; ``packages/mcp/tests/test_tool_reference.py`` asserts the name.
+#: here rather than discovered; ``packages/mcp/mcp_tests/test_tool_reference.py`` asserts the name.
 FOREIGN_PAGES: dict[str, tuple[str, str]] = {
     "reference/tools.md": (
         "The assistant's tools",

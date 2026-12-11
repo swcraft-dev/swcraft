@@ -24,7 +24,6 @@ from typing import Any
 
 import pytest
 import validator_package
-from conftest import REPO_ROOT
 from guide_fixtures import vocabulary_hits
 from jsonschema import Draft202012Validator
 from model_contract_fixtures import (
@@ -46,6 +45,7 @@ from model_contract_fixtures import (
     validation_messages,
 )
 from pydantic import BaseModel
+from repo_paths import REPO_ROOT
 from swcraft_tools.differ import _layer_renders
 from swcraft_tools.model_registry import production_registry
 from swcraft_tools.validator import CONSISTENCY_RULES
@@ -900,7 +900,7 @@ def test_the_contract_declares_the_major_the_layer_retirement_arrives_in() -> No
     values of `[TPS_SAFEX_00201]`.
     """
     # The SHIPPED version: moves with every bump, not only with a major.
-    assert load_contract()["contractVersion"] == "12.7.1"
+    assert load_contract()["contractVersion"] == "12.11.0"
     assert SUPPORTED_CONTRACT_MAJORS == frozenset({12})
 
 
@@ -971,14 +971,13 @@ def test_contract_6_leaves_no_python_surface_for_the_removed_layer(tmp_path, cap
     looks at.
     """
     from pydantic import ValidationError
-    from swcraft_tools import reader, schema
+    from swcraft_tools import reader, schema, writer
     from swcraft_tools.cli import main
-    from swcraft_tools.writer import mutations
 
     assert not hasattr(schema, "SystemElement")
     assert not hasattr(schema, "_LIKEC4_IDENTIFIER_RE")
     assert not hasattr(reader, "read_systems")
-    assert not hasattr(mutations, "create_system")
+    assert not hasattr(writer, "create_system")
 
     assert "name_must_not_be_empty_and_must_be_identifier" in schema.Sequence.__pydantic_decorators__.field_validators
     with pytest.raises(ValidationError) as refused:
@@ -1232,9 +1231,9 @@ def test_no_rule_identifier_names_the_retired_resource_family() -> None:
     """No `rule:resource.*` survives in the contract or the binding; the `rule:hardware.*` ones are in both.
 
     **What this does not reach**, being a document sweep: the emitting code.
-    `validator.CONSISTENCY_RULES`, `validator._RESOURCE_FINDING_RULES` and
+    `validator.CONSISTENCY_RULES`, `validator/hardware._RESOURCE_FINDING_RULES` and
     `editing/diagnosis.RULE_CODES` hold the identifiers as Python keys and
-    values; `test_model_contract_conformance.py` holds them to the contract.
+    values; `test_contract_rule_conformance.py` holds them to the contract.
     """
     declared = [rule["id"] for rule in load_contract()["rules"]]
     assert [rule for rule in declared if rule.startswith("rule:resource.")] == []
@@ -1891,6 +1890,7 @@ REQUIRED_BINDING_SHAPES = (
     "callableBinding",
     "methodBinding",
     "configBinding",
+    "validatorBinding",
     "tableBinding",
     "deprecationDecl",
 )
@@ -1908,7 +1908,7 @@ REQUIRED_BINDING_IDENTIFIER_SHAPES = (
 )
 
 #: One fragment per binding form that the schema must ACCEPT, transcribed from
-#: real symbols; the four rule forms include the two that are not one function
+#: real symbols; the five rule forms include the three that are not one function
 #: per rule.
 VALID_BINDING_FRAGMENTS: dict[str, Any] = {
     "kindBinding": {"module": "swcraft_tools.schema", "class": "SWComponent"},
@@ -1916,6 +1916,11 @@ VALID_BINDING_FRAGMENTS: dict[str, Any] = {
     "callableBinding": {"module": "swcraft_tools.validator.connectors", "callable": "check_connector_compatibility"},
     "methodBinding": {"kind": "kind:tasks.task", "method": "_check_period"},
     "configBinding": {"module": "swcraft_tools.schema", "class": "ModelElement", "configKey": "allow_inf_nan"},
+    "validatorBinding": {
+        "module": "swcraft_tools.schema",
+        "class": "ModelElement",
+        "validator": "a_bool_is_not_a_number",
+    },
     "tableBinding": {
         "module": "swcraft_tools.validator.hardware",
         "table": "_RESOURCE_FINDING_RULES",
@@ -2005,6 +2010,19 @@ BINDING_PERTURBATIONS: tuple[tuple[str, str, Any, str], ...] = (
         "configKey",
     ),
     (
+        "validatorBinding",
+        "missing-validator",
+        _without(VALID_BINDING_FRAGMENTS["validatorBinding"], "validator"),
+        "validator",
+    ),
+    (
+        # A config key and a validator on one row would give the rule two owners.
+        "validatorBinding",
+        "validator-and-config-key-at-once",
+        _with(VALID_BINDING_FRAGMENTS["validatorBinding"], configKey="allow_inf_nan"),
+        "configKey",
+    ),
+    (
         "tableBinding",
         "missing-key",
         _without(VALID_BINDING_FRAGMENTS["tableBinding"], "key"),
@@ -2063,7 +2081,7 @@ def test_binding_schema_is_a_valid_json_schema() -> None:
 def test_binding_schema_declares_every_required_shape() -> None:
     """Every binding form and pattern is a named `$defs`.
 
-    Four rule forms: a table-minted rule (`validator._RESOURCE_FINDING_RULES`'s
+    Four rule forms: a table-minted rule (`validator/hardware._RESOURCE_FINDING_RULES`'s
     rows) bound to a callable would name one whose source does not contain it.
     """
     schema = load_binding_schema()
@@ -2165,11 +2183,11 @@ def test_no_rule_binding_can_satisfy_two_forms() -> None:
     """No instance can satisfy two `ruleBinding` forms: each branch is closed and requires a key no other admits.
 
     The guarantee comes from the branches, not the `oneOf` (a merged
-    instance fails all four on `additionalProperties: false`), so the branches
+    instance fails all five on `additionalProperties: false`), so the branches
     are what this checks.
     """
     definitions = load_binding_schema()["$defs"]
-    forms = ("callableBinding", "methodBinding", "configBinding", "tableBinding")
+    forms = ("callableBinding", "methodBinding", "configBinding", "validatorBinding", "tableBinding")
     for name in forms:
         assert definitions[name].get("additionalProperties") is False, f"{name} admits unknown keys"
     for left in forms:
@@ -2448,9 +2466,9 @@ _IMPORT_SCAN_ROOTS = (
     "packages/tools/src",
     "packages/tools/tests",
     "packages/mcp/src",
-    "packages/mcp/tests",
+    "packages/mcp/mcp_tests",
     "packages/agent/src",
-    "packages/agent/tests",
+    "packages/agent/agent_tests",
 )
 
 

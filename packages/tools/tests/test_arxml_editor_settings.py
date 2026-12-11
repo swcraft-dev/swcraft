@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import TEMPLATE_ROOT
+from repo_paths import TEMPLATE_ROOT
 from swcraft_tools import __version__
 from swcraft_tools.cli import main, toolchain_pin_problem
 from swcraft_tools.cli.init_command import _VSCODE_SETTINGS_TEMPLATE, _vscode_settings

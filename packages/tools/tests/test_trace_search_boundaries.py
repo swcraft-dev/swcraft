@@ -66,7 +66,7 @@ def test_no_dynamic_import_is_spelled(module: str) -> None:
 def test_the_check_fires_on_an_offender() -> None:
     offender = ast.parse(
         "from swcraft_tools import allocation\n"
-        "from .writer.mutations import swc_to_dict\n"
+        "from .writer.elements import element_to_dict\n"
         "import scipy.optimize\n"
         "from swcraft_tools.editing import engine\n"
         "import os\n"
@@ -76,8 +76,8 @@ def test_the_check_fires_on_an_offender() -> None:
         "swcraft_tools.allocation",
         "swcraft_tools.editing",
         "swcraft_tools.editing.engine",
-        "swcraft_tools.writer.mutations",
-        "swcraft_tools.writer.mutations.swc_to_dict",
+        "swcraft_tools.writer.elements",
+        "swcraft_tools.writer.elements.element_to_dict",
     ]
 
 
@@ -94,7 +94,7 @@ def test_the_arxml_path_never_loads_either_module(tmp_path: Path) -> None:
         "    main()\n"
         "except SystemExit as exc:\n"
         "    code = exc.code or 0\n"
-        "names = ('swcraft_tools.trace_search', 'swcraft_tools.experiment_frame')\n"
+        "names = ('swcraft_tools.trace_search', 'swcraft_tools.experiment_frame', 'swcraft_tools.allocation')\n"
         "print('EXIT-CODE ' + str(code))\n"
         "print('LOADED ' + json.dumps(sorted(name for name in names if name in sys.modules)))\n"
     )

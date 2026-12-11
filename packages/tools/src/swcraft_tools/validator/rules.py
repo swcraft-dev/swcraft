@@ -649,10 +649,23 @@ CONSISTENCY_RULES: dict[str, str] = {
     ),
     "text.xml-unrepresentable-character": (
         "A free text the model holds -- a `description`, a composition's `title`, a base type's "
-        "`native_declaration` or `encoding`, an application type's `unit`, a unit's `display_name` -- "
-        "containing a character XML 1.0 cannot carry (a NUL, a control character other than tab, line feed and "
-        "carriage return, a lone surrogate, U+FFFE or U+FFFF), which no written document can hold as the model "
-        "holds it."
+        "`native_declaration` or `encoding`, an application type's `unit`, a unit's `display_name`, an element's "
+        "or a member's `uuid` -- containing a character XML 1.0 cannot carry (a NUL, a control character other "
+        "than tab, line feed and carriage return, a lone surrogate, U+FFFE or U+FFFF), which no written document "
+        "can hold as the model holds it."
+    ),
+    # check_duplicate_uuids
+    "identity.duplicate-uuid": (
+        "One UUID held by two or more elements or members of the model, in any spelling the standard reads as one "
+        "(RFC 4122 text in either case, with or without a `DCE:` prefix; any other value compared exactly): a UUID "
+        "identifies one element, so two holders identify neither, and the writer refuses the model."
+    ),
+    # check_missing_uuids, a warning: the writer writes a model without UUIDs.
+    "identity.missing-uuid": (
+        "An element of a kind declaring `uuid` that, itself or a member of such a kind, holds none: a rename cannot "
+        "keep its identity, and `generate test-tables` refuses a model whose rows need the missing UUID. An external "
+        "component stub and its ports are judged like any other element; a kind declaring no `uuid` holds none to "
+        "miss."
     ),
     # The data description elements, from one predicate, `data_description_element_records`.
     "unit.duplicate-name": "The same unit name declared in more than one file.",

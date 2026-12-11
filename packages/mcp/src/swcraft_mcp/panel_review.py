@@ -50,6 +50,7 @@ import os
 import secrets
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -140,43 +141,55 @@ def new_wait_token() -> str:
     return secrets.token_hex(16)
 
 
+@dataclass(frozen=True, kw_only=True)
+class PanelQuestion:
+    """One question put to the human: its text, which question, the change set it is about and where it comes from.
+
+    `question` is the text shown; `kind` the question (`delta` or `safety`); `proposal` the change set;
+    `project_name` the served project's name; `client` the MCP client's ``clientInfo.name`` (``None`` when
+    unknown); `warning_lines` the warning's line range in `question`, when there is one.
+    """
+
+    question: str
+    kind: Literal["delta", "safety"]
+    proposal: ChangeSetProposal
+    project_name: str
+    client: str | None = None
+    warning_lines: tuple[int, int] | None = None
+
+
 def pending_record(
-    question: str,
+    asked: PanelQuestion,
     *,
-    kind: str,
     wait: str,
-    proposal: ChangeSetProposal,
-    project_name: str,
     manifest: str,
     now: float,
-    client: str | None = None,
-    warning_lines: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """The pending record of one question, in its key order. Reads no file.
 
     Args:
+        asked: the question; its ``client`` is written flattened and bounded (``null``
+            when unknown), shown for information only, nothing decides on it; its
+            ``warning_lines`` are written only when set.
         manifest: the resolved POSIX spelling of the served manifest; the panel shows
             a record only in the window whose workspace manifest it names.
         wait: this ask's wait token, which a decision must carry.
-        client: the MCP client's ``clientInfo.name``, flattened and bounded (``null``
-            when unknown); shown for information only, nothing decides on it.
-        warning_lines: the warning's line range in *question*, written only when set.
     """
     record: dict[str, Any] = {
         "format": FORMAT,
-        "change_set_id": proposal.change_set_id,
-        "question": kind,
+        "change_set_id": asked.proposal.change_set_id,
+        "question": asked.kind,
         "wait": wait,
-        "baseline": proposal.baseline,
-        "project": {"name": project_name, "manifest": manifest},
-        "client": flatten(client, CLIENT_LIMIT) if client else None,
-        "intent": flatten(proposal.intent, INTENT_LIMIT) if proposal.intent else None,
-        "text": question,
-        "digest": text_digest(question),
+        "baseline": asked.proposal.baseline,
+        "project": {"name": asked.project_name, "manifest": manifest},
+        "client": flatten(asked.client, CLIENT_LIMIT) if asked.client else None,
+        "intent": flatten(asked.proposal.intent, INTENT_LIMIT) if asked.proposal.intent else None,
+        "text": asked.question,
+        "digest": text_digest(asked.question),
         "created": _utc(now),
     }
-    if warning_lines is not None:
-        record["warning_lines"] = list(warning_lines)
+    if asked.warning_lines is not None:
+        record["warning_lines"] = list(asked.warning_lines)
     return record
 
 
@@ -541,23 +554,18 @@ def _heartbeat(
 
 
 def ask(
-    question: str,
+    asked: PanelQuestion,
     *,
-    kind: Literal["delta", "safety"],
-    proposal: ChangeSetProposal,
-    project_name: str,
     manifest: Path,
     notes: NoteSink,
     cancelled_exc: type[BaseException],
-    client: str | None = None,
-    warning_lines: tuple[int, int] | None = None,
     progress: Callable[[str], None] | None = None,
     session_closed: Callable[[], bool] | None = None,
     clock: Callable[[], float] | None = None,
     wall: Callable[[], float] | None = None,
     sleep: Callable[[float], None] | None = None,
 ) -> bool:
-    """Put one yes/no *question* to the human through the SWCraft panel and wait for the answer. Fails closed.
+    """Put one yes/no question, *asked*, to the human through the SWCraft panel and wait for the answer. Fails closed.
 
     Call it from the engine's **worker thread**: only there does ``check_cancelled()`` answer. Resolve
     *cancelled_exc* **on the event loop**: ``anyio.get_cancelled_exc_class()`` raises in a worker thread.
@@ -574,7 +582,7 @@ def ask(
 
     Returns:
         ``True`` only for an ``approve`` bound to the change-set id, the question, this ask's own wait token and
-        the digest of *question*; ``False`` for everything else, including a hand-off that failed.
+        the digest of its text; ``False`` for everything else, including a hand-off that failed.
     """
     clock = clock or _monotonic
     wall = wall or _wall
@@ -586,7 +594,7 @@ def ask(
     own: os.stat_result | None = None
     try:
         try:
-            if not CHANGE_SET_ID_PATTERN.match(proposal.change_set_id):
+            if not CHANGE_SET_ID_PATTERN.match(asked.proposal.change_set_id):
                 # The id becomes a file name; one the engine did not allocate is never composed into a path.
                 notes(handoff_note("invalid change-set id"))
                 return False
@@ -598,21 +606,11 @@ def ask(
                 return False
             directory = reviews_dir()
             sweep(directory, wall())
-            candidate_pending = directory / pending_name(proposal.change_set_id, kind)
-            candidate_decision = directory / decision_name(proposal.change_set_id, kind)
+            candidate_pending = directory / pending_name(asked.proposal.change_set_id, asked.kind)
+            candidate_decision = directory / decision_name(asked.proposal.change_set_id, asked.kind)
             manifest_posix = manifest_resolved.as_posix()
             asked_at = wall()
-            record = pending_record(
-                question,
-                kind=kind,
-                wait=new_wait_token(),
-                proposal=proposal,
-                project_name=project_name,
-                manifest=manifest_posix,
-                now=asked_at,
-                client=client,
-                warning_lines=warning_lines,
-            )
+            record = pending_record(asked, wait=new_wait_token(), manifest=manifest_posix, now=asked_at)
             linked = write_exclusively(candidate_pending, record)
             if linked is None:
                 # Another live wait holds the name; nothing here touches its files.
@@ -670,7 +668,7 @@ def ask(
                 last_progress = mono_now
                 minutes = max(0, int((wall_now - asked_at) // 60))
                 try:
-                    progress(progress_text(kind, minutes))
+                    progress(progress_text(asked.kind, minutes))
                 except cancellations:
                     notes(CANCELLED_NOTE)
                     return False

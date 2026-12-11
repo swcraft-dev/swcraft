@@ -8,7 +8,8 @@ its own cases are ``scripts/tests/test_history_markers.py``.
 
 from __future__ import annotations
 
-from conftest import REPO_ROOT, history_markers_module, public_snapshot_module
+from repo_paths import REPO_ROOT
+from repo_scripts import history_markers_module, public_snapshot_module
 
 _MARKERS = history_markers_module()
 

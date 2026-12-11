@@ -29,8 +29,8 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import write_model_element
 from lxml import etree
+from model_files import write_model_element
 from project_support import init_project as _init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.type_mapping import (

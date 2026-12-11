@@ -1,14 +1,19 @@
 name: CalibrationIf
 kind: client_server
 description: Reads the calibration block and its version.
+uuid: 397b750f-9b42-469d-bf23-491a37149615
 operations:
 - name: ReadBlock
   arguments:
   - name: block
     direction: out
     implementation_type: uint16
+    uuid: 72fca0f4-4c06-468a-8b3e-a3850c6c42ed
+  uuid: cb15ab67-bc12-415a-b1a0-5be893f34833
 - name: GetVersion
   arguments:
   - name: version
     direction: out
     implementation_type: uint16
+    uuid: 3b8c80ac-e465-4cfb-ad9e-b393cc141d30
+  uuid: 7edf578f-031f-4fcd-9878-f92515c5bbce

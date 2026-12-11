@@ -15,6 +15,7 @@ from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.identifier import check_c_identifier
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.rendering import render_model_scalar
 from swcraft_tools.schema import (
     ApplicationDataType,
@@ -45,7 +46,6 @@ from swcraft_tools.validator.description_elements import chain_text, duplicates,
 from swcraft_tools.validator.events import async_call_records
 from swcraft_tools.validator.generated_names import variable_access_entries
 from swcraft_tools.validator.init_values import first_elements, port_com_spec_records, quoted_list
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 from swcraft_tools.validator.scheduling import event_identity
 
@@ -930,6 +930,4 @@ def async_call_subject(record: ConsistencyIssue) -> tuple[str, str, str]:
     """``(runnable, port, operation)`` of the one call an :data:`ASYNC_WITHOUT_RESULT` *record* is about."""
     (subject,) = record.subjects
     _runnables, runnable, _calls, call = (step.value for step in subject.path)
-    # The call's identity is the `{port, operation}` member step `_call_path` builds, in that order.
-    port, operation = call.values()
-    return runnable, port, operation
+    return runnable, call["port"], call["operation"]

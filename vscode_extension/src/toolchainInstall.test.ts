@@ -3,21 +3,23 @@
 // Everything the commands decide is in `toolchainInstall.ts` and is driven here directly:
 // which program opens a picked zip, what argv starts the archive's own wrapper, which version
 // the archive holds, whether *Update* may proceed, whether a reload has to be offered, and what
-// a failed run says. The adapter half — the picker, the temporary directory, the spawn, the
-// notification — is `commands.ts`, witnessed only by the source guards at the end of this file
-// and by the seated gate: `commands.ts` imports `vscode` and cannot be loaded under plain
-// `node --test`.
+// a failed run says. The run itself — the picker, the temporary directory, the spawn, the
+// notifications — is `toolchainRun.ts`, driven through a fake host in toolchainRun.test.ts; the
+// streamed spawn is cliRun.test.ts's.
 
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
 import {
   assertNoProductionModuleNames,
   functionBody,
+  PROJECT_ROOT,
   productionModules,
   readManifest,
   readSource,
+  tableReach,
   withoutCommentLines,
 } from "./testSupport";
 
@@ -278,46 +280,48 @@ test("buildInstallerArgv: POSIX has no command interpreter in the way, so the sa
   assert.ok("argv" in answer, JSON.stringify(answer));
 });
 
-test("the characters refused are install.py's own CMD_REPARSED_CHARACTERS", () => {
-  // One list, in two languages, for one parser: the installer refuses the same
-  // characters in the `cmd.exe` lines it builds.
-  const installer = readSource("../scripts/workstation/install.py");
-  const match = /^CMD_REPARSED_CHARACTERS = '([^']+)'$/m.exec(installer);
-  assert.ok(match !== null, "install.py no longer declares CMD_REPARSED_CHARACTERS as one literal");
-  assert.deepEqual([...CMD_REPARSED_CHARACTERS].sort(), [...(match[1] as string)].sort());
+test("the wrappers the argv names exist beside the installer, and the argv passes an argument", () => {
+  // `--home` is what keeps a spawned `.cmd` from waiting for a key: its double-click
+  // pause fires only when no argument was passed. What the wrappers do with it is
+  // the Python suite's, which runs them.
+  for (const wrapper of [POSIX_WRAPPER_FILENAME, WINDOWS_WRAPPER_FILENAME]) {
+    assert.ok(
+      fs.existsSync(path.join(PROJECT_ROOT, "..", "scripts", "workstation", wrapper)),
+      `${wrapper} is not beside install.py`,
+    );
+  }
+  for (const platform of ["posix", "windows"] as const) {
+    const answer = buildInstallerArgv("/tmp/archive", "/h", platform, {});
+    assert.ok("argv" in answer, JSON.stringify(answer));
+    assert.ok(answer.argv.includes("--home"), JSON.stringify(answer.argv));
+  }
 });
 
-test("the wrappers the argv names exist, pass every argument through, and do not pause on --home", () => {
-  // `--home` is what keeps a spawned `.cmd` from waiting for a key: its double-click
-  // pause fires only when no argument was passed, and a `pause` on the pipe this
-  // spawn gives it would never be answered.
-  const sh = readSource(`../scripts/workstation/${POSIX_WRAPPER_FILENAME}`);
-  const cmd = readSource(`../scripts/workstation/${WINDOWS_WRAPPER_FILENAME}`);
-  assert.match(sh, /install\.py" "\$@"/);
-  assert.match(cmd, /install\.py" %\*/);
-  // What `if "%~1"==""` guards, not only that it is there: the flag that makes
-  // the wrapper pause is set on the one line that also requires NO first
-  // argument, and `pause` runs only behind that flag.
-  const code = cmd
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !/^rem\b/i.test(line));
-  const setsPause = code.filter((line) => /set "SWCRAFT_PAUSE=1"/.test(line));
-  assert.deepEqual(
-    setsPause,
-    ['if not errorlevel 1 if "%~1"=="" if not defined SWCRAFT_NO_PAUSE set "SWCRAFT_PAUSE=1"'],
-    "SWCRAFT_PAUSE is set only when no argument was passed",
-  );
-  assert.deepEqual(
-    code.filter((line) => /\bpause\b/i.test(line) && !/SWCRAFT_(NO_)?PAUSE/.test(line)),
-    [],
-    "no bare pause",
-  );
-  assert.deepEqual(
-    code.filter((line) => /\bpause$/i.test(line)),
-    ["if defined SWCRAFT_PAUSE pause"],
-    "the one pause runs behind the flag that --home leaves unset",
-  );
+test("the extension reads each installer sentence as what it says", () => {
+  // `src/fixtures/installer/sentences.json` is derived from install.py's own
+  // functions, and the Python suite holds it to them byte for byte.
+  const groups = JSON.parse(readSource("src/fixtures/installer/sentences.json")) as Record<
+    string,
+    Record<string, string>
+  >;
+  const withoutPathLine = pathAdviceAfterRun("posix", "");
+  const expected: Record<string, { notInstalled: boolean; pathLine: boolean }> = {
+    "extension-not-installed": { notInstalled: true, pathLine: false },
+    "path-line": { notInstalled: false, pathLine: true },
+    neither: { notInstalled: false, pathLine: false },
+  };
+  assert.deepEqual(Object.keys(groups).sort(), Object.keys(expected).sort());
+  for (const [group, sentences] of Object.entries(groups)) {
+    assert.ok(Object.keys(sentences).length > 0, `the fixture's ${group} group holds no sentence`);
+    for (const [name, sentence] of Object.entries(sentences)) {
+      assert.equal(extensionWasNotInstalled(sentence), expected[group].notInstalled, name);
+      assert.equal(
+        pathAdviceAfterRun("posix", sentence) !== withoutPathLine,
+        expected[group].pathLine,
+        name,
+      );
+    }
+  }
 });
 
 test("buildUnpackArgv: tar -xf <zip> -C <destination> for Windows' tar.exe", () => {
@@ -754,29 +758,6 @@ test("installerFailureMessage: a run that wrote nothing to stderr falls back to 
   );
 });
 
-test("the adapter keeps stderr apart for the failure message and still streams both pipes", () => {
-  const body = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "function spawnStreaming(",
-  );
-  assert.match(body, /child\.stdout\?\.on\("data", collect\)/);
-  assert.match(
-    body,
-    /child\.stderr\?\.on\("data", \(chunk: Buffer\) => \{\s*errors \+= collect\(chunk\);/,
-  );
-  assert.match(body, /resolve\(\{ exitCode: code, signal, spawnFailed: false, output, errors \}\)/);
-});
-
-test("the adapter passes the signal that ended the child on to the failure message", () => {
-  // Node's `close` gives `(null, "SIGTERM")` for a killed child; without the signal a killed
-  // installer reads as one that "could not be started".
-  const body = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "function spawnStreaming(",
-  );
-  assert.match(body, /child\.on\("close", \(code, signal\) =>/);
-});
-
 test("installerFailureMessage: a process ended by a signal is reported as terminated, not as never started", () => {
   const message = installerFailureMessage(
     "4/10 installing swcraft-agent ... \n",
@@ -884,21 +865,6 @@ test("archivePlatformToken: the three hosts an archive is built for, and nothing
   assert.equal(archivePlatformToken("freebsd", "x64"), undefined);
 });
 
-test("archivePlatformToken: every token is one build_artifacts.py's workstation_platform_token returns", () => {
-  const builder = readSource("../scripts/build_artifacts.py");
-  const start = builder.indexOf("def workstation_platform_token(");
-  assert.notEqual(start, -1, "build_artifacts.py must still define workstation_platform_token");
-  const body = builder.slice(start, builder.indexOf("\ndef ", start + 1));
-  const returned = [...body.matchAll(/return "([a-z0-9-]+)"/g)].map((match) => match[1]).sort();
-  assert.deepEqual(returned, ["linux-x64", "macos-arm64", "windows-x64"]);
-  const ours = [
-    archivePlatformToken("win32", "x64"),
-    archivePlatformToken("linux", "x64"),
-    archivePlatformToken("darwin", "arm64"),
-  ].sort();
-  assert.deepEqual(ours, returned);
-});
-
 test("archiveFileName: a placeholder for each part that cannot be known", () => {
   assert.equal(archiveFileName("0.11.0", "linux-x64"), "swcraft-0.11.0-linux-x64.zip");
   assert.equal(archiveFileName("", "macos-arm64"), "swcraft-<version>-macos-arm64.zip");
@@ -920,13 +886,13 @@ const SKIPPED_TRANSCRIPT =
   "`code` was not found on PATH, so the extension was not installed. Install " +
   "swcraft-vscode-0.7.0.vsix from the archive yourself.";
 
-// --- the manifest and the adapter --------------------------------------------
+// --- the manifest and the command table -------------------------------------
 //
-// Two kinds of case. Most read the manifest, or `commands.ts` as **text** (it imports
-// `vscode`), so they prove what the adapter *says*, never what it does; the seated gate
-// exercises that wiring for real. The rest (`pathAdviceAfterRun`, `pendingReloadNote`,
-// `quoteArgvForEcho`) call this module's pure helpers and assert the strings the adapter
-// renders, which is behaviour witnessed here.
+// Two kinds of case. Some read the manifest and the guide page against the command table, so
+// they prove what the contribution *says*, never what a run does; the seated gate exercises it
+// for real. That activation creates the MCP provider first and hands it to the commands is
+// activation.test.ts's. The rest (`pathAdviceAfterRun`, `pendingReloadNote`,
+// `quoteArgvForEcho`) call this module's pure helpers and assert the strings the run renders.
 
 test("package.json declares the two toolchain commands with their titles", () => {
   const byId = new Map(
@@ -943,51 +909,6 @@ test("both commands activate the extension on their own, with no project open", 
   const events = (readManifest() as { activationEvents?: string[] }).activationEvents ?? [];
   assert.ok(events.includes(`onCommand:${INSTALL_TOOLCHAIN_COMMAND_ID}`));
   assert.ok(events.includes(`onCommand:${UPDATE_TOOLCHAIN_COMMAND_ID}`));
-});
-
-test("the adapter fires the MCP provider's change event after a successful run", () => {
-  // After an install the executable that was absent is there, and VS Code has to be told to
-  // ask for the definitions again; nothing else in the window will.
-  const source = readSource("src/commands.ts");
-  assert.match(source, /mcpProvider\.refresh\(\)/);
-  const extension = readSource("src/extension.ts");
-  assert.match(extension, /registerMcpServerProvider\(context\)/);
-  assert.match(
-    extension,
-    /registerCommands\(context, mcpProvider\)/,
-    "the provider is created first and handed to the commands that fire it",
-  );
-});
-
-test("the adapter's post-run steps happen after the failure return, in their order", () => {
-  // An ordering, not presence: firing `refresh()` before checking the exit code would
-  // republish a definition set for an executable that is not there after a failed install, so
-  // this reads the one function's body and asserts positions.
-  const body = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "async function runToolchainCommand(",
-  );
-
-  const failed = body.indexOf(
-    "installerFailureMessage(run.output, run.exitCode, run.errors, run.signal)",
-  );
-  const refresh = body.indexOf("mcpProvider.refresh()");
-  const note = body.indexOf("pendingReloadNote(");
-  const reload = body.indexOf("offersReload(");
-  for (const [name, index] of [
-    ["installerFailureMessage", failed],
-    ["mcpProvider.refresh()", refresh],
-    ["pendingReloadNote(", note],
-    ["offersReload(", reload],
-  ] as const) {
-    assert.notEqual(index, -1, `runToolchainCommand's body does not mention ${name}`);
-  }
-  assert.ok(failed < refresh, "the exit-code failure must return before anything is refreshed");
-  assert.ok(refresh < note, "the provider is refreshed before the health line the run reports");
-  assert.ok(
-    note < reload,
-    "the pending-reload note is printed beside the health line, before the offer",
-  );
 });
 
 test("pathAdviceAfterRun: the printed line is named only when it was actually printed", () => {
@@ -1019,129 +940,6 @@ test("pathAdviceAfterRun: Windows says the same thing either way, because nothin
   }
 });
 
-test("the adapter emits the sideload note BEFORE the failure return", () => {
-  // The note answers three installer outcomes, two of them refusals, so a call placed after
-  // the exit-code check is never reached on the paths that need it most, and the `finally`
-  // then deletes the directory the quoted `.vsix` path names. The mirror of the ordering
-  // above: everything else is post-run, this one is not.
-  const body = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "async function runToolchainCommand(",
-  );
-
-  const sideload = body.indexOf("sideloadNote(run.output");
-  const failed = body.indexOf(
-    "installerFailureMessage(run.output, run.exitCode, run.errors, run.signal)",
-  );
-  assert.notEqual(sideload, -1, "runToolchainCommand's body does not call sideloadNote");
-  assert.notEqual(failed, -1, "runToolchainCommand's body does not call installerFailureMessage");
-  assert.ok(
-    sideload < failed,
-    "the sideload note must be emitted before the failure return, or the two branches that raise " +
-      "quote a .vsix path in a directory this command is about to delete and say nothing about it",
-  );
-});
-
-test("the adapter refuses a second toolchain run while one is in flight", () => {
-  // A run is minutes of pip output with no progress UI and no cancellation, so a second click
-  // is expected, and two runs against the same `--home` can have one delete the version
-  // directory the other has just linked `current` at. The assertions are on
-  // `toolchainCommand`'s own body and the refusal's shape: identifier matches are satisfied
-  // by the try/finally alone.
-  //
-  // What this does NOT reach: whether the refusal's message is the right one, and whether the
-  // flag is released on every path — the `finally` is asserted as text, not exercised.
-  const guarded = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "async function toolchainCommand(",
-  );
-  assert.match(
-    guarded,
-    /if \(toolchainRunInFlight\) \{[\s\S]{0,400}?return;\s*\}/,
-    "`toolchainCommand` reads the flag and returns without starting a second run",
-  );
-  const takenAt = guarded.indexOf("toolchainRunInFlight = true");
-  assert.notEqual(takenAt, -1, "the flag is taken");
-  assert.ok(
-    takenAt < guarded.indexOf("await "),
-    "the flag is taken BEFORE the first await, or a second click between the check and the await passes it",
-  );
-  assert.match(
-    guarded,
-    /finally \{\s*toolchainRunInFlight = false;/,
-    "and released in a `finally`",
-  );
-});
-
-test("the adapter refuses a toolchain run while a Build or a diagram generation is running", () => {
-  // A Build spawns its six steps through `<home>/current/bin/swcraft`, and an update switches
-  // `current` and removes the other version directories, so an install overlapping it could
-  // mix versions across the steps or remove the tree a step runs from. The check comes before
-  // the flag is taken (a refused click leaves the flag alone) and before the first await (so
-  // nothing queues between the check and the flag). The other direction is pinned in
-  // commandCore.test.ts. What this does NOT reach: the commands outside `viewsRootWrites`, two
-  // windows, and a terminal.
-  const guarded = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "async function toolchainCommand(",
-  );
-  // The refresh a green Build ends with runs outside that queue, from the same installation.
-  const busyGuard =
-    /if \(viewsRootWrites\.busy \|\| resourceRefreshRun !== undefined\) \{[\s\S]{0,400}?return;\s*\}/;
-  const at = guarded.search(busyGuard);
-  assert.notEqual(at, -1, "`toolchainCommand` reads the runner and returns without starting a run");
-  assert.match(guarded.match(busyGuard)?.[0] ?? "", /fail\(viewsRootWriteRunningRefusal\(\)\);/);
-  const takenAt = guarded.indexOf("toolchainRunInFlight = true");
-  assert.ok(at < takenAt, "checked before the flag is taken");
-  assert.ok(at < guarded.indexOf("await "), "and before the first await");
-});
-
-test("the adapter never lets the temp-directory cleanup throw out of the command", () => {
-  // `force: true` suppresses ENOENT only, not the EPERM/EBUSY a Windows handle produces; an
-  // escaping throw would show the success notification *and* a command-failure error.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  assert.match(source, /maxRetries/);
-  assert.match(source, /try \{\s*fs\.rmSync\(/);
-});
-
-test("the version probe is given a timeout", () => {
-  // `spawnCliCapture()` resolves only on close/error, so a wedged executable would hang *Check
-  // Editor Tooling* with no cancellation, and *Update Toolchain* after the unpack, so its
-  // `finally` never runs and the wheels stay in the temp directory.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  assert.match(source, /VERSION_PROBE_TIMEOUT_MS/);
-  assert.match(source, /probeToolchainVersion[\s\S]{0,400}VERSION_PROBE_TIMEOUT_MS/);
-});
-
-test("the MCP definition set is refreshed by every event that changes it", () => {
-  // Three inputs change while a window is open and each must fire `refresh()`: onboarding turns
-  // "no server" into "one server", and a multi-root window's label depends on the project
-  // count. Each handler's own body is read, since an identifier match survives an empty
-  // handler.
-  //
-  // What this does NOT reach: the fourth changer is the toolchain commands, whose
-  // `mcpProvider.refresh()` is asserted where those commands are; nor whether `refresh()`
-  // reaches VS Code — that is mcpProvider.test.ts's.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  assert.match(
-    source,
-    /onDidChangeWorkspaceFolders\(\(\) => provider\.refresh\(\)\)/,
-    "a folder added to or removed from the window changes the set and every label",
-  );
-  assert.match(
-    source,
-    /onDidChangeConfiguration\(\(event\) => \{[\s\S]{0,300}?affectsConfiguration\(EXECUTABLE_SETTING\)[\s\S]{0,120}?provider\.refresh\(\)/,
-    "`swcraft.executable` names the command every published definition spawns",
-  );
-  assert.match(
-    // `runOnboarding` is the part of the command that spawns; the command itself
-    // asks for the folder and hands it over inside the run indicator.
-    functionBody(source, "async function runOnboarding("),
-    /mcpProvider\.refresh\(\)/,
-    'onboarding a project turns "no server" into "one server" in the walkthrough\'s own flow',
-  );
-});
-
 test("the setting-shadowed note names the setting and the home it hides", () => {
   // `swcraft.executable` is an override with nothing else probed, while both toolchain
   // commands install into `toolchainHome(...)` regardless; the *Update* decision and the
@@ -1156,46 +954,34 @@ test("the setting-shadowed note names the setting and the home it hides", () => 
   assert.match(note, /\/Users\/dev\/\.swcraft/, "and the installation this run actually changed");
 });
 
-test("the panel's commands that need no project are the three items and two menu entries the guide names", () => {
+test("the panel's commands that need no project are the three items and two menu entries the guide names", async () => {
   // The three are Setup's tree items (Install Toolchain, Update Toolchain, Onboard Project);
   // the two are the entries of the view's `…` menu (Open Guide, Check Editor Tooling), which
   // need no project either. No command carries an `enablement` clause, so nothing greys them
   // out.
   //
-  // The set is derived from the handlers: a command that reaches `resolveManifestOrNotify()`
-  // or `showNoWorkspaceError()` needs a project, one that reaches neither does not. The page
-  // must name each of the rest and nothing else.
+  // The set is derived from the command table: a command whose one controller call needs a
+  // project by that controller's reach table (`tableReach()`, the tables held by each
+  // controller's own tests) needs one, any other does not. The page must name each of the rest
+  // and nothing else.
   //
   // What this does NOT reach: what a folder-less run then *does* — `onboardProject` opens a
   // picker, the toolchain commands install into the home, *Open Guide* serves from the
-  // installation — which the page says in prose this cannot check.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  const handlers = new Map<string, string>();
-  for (const match of source.matchAll(
-    /vscode\.commands\.registerCommand\("(swcraft\.[A-Za-z0-9]+)",\s*\((?:\w+(?:,\s*\w+)?)?\)\s*=>\s*([A-Za-z0-9]+)/g,
-  )) {
-    handlers.set(match[1] as string, match[2] as string);
-  }
-  // Every declared command, not a floor: the manifest count is what the regex has to reach, so
-  // a handler spelled in a shape it cannot read fails here instead of silently dropping out.
+  // installation — which the page says in prose this cannot check, and a reach table that
+  // misstates its method (that controller's test holds it).
+  const reach = await tableReach();
+  // Every declared command, not a floor: the table must reach the manifest's count.
   const declared = (
     JSON.parse(readSource("package.json")) as { contributes: { commands: unknown[] } }
   ).contributes.commands.length;
   assert.equal(
-    handlers.size,
+    reach.size,
     declared,
-    `only ${handlers.size} command handlers were read out of commands.ts, for ${declared} declared commands`,
+    `only ${reach.size} commands were read out of the command table, for ${declared} declared commands`,
   );
-
-  const needsNoProject: string[] = [];
-  for (const [id, handler] of handlers) {
-    const body = source.includes(`async function ${handler}(`)
-      ? functionBody(source, `async function ${handler}(`)
-      : (source.split(`function ${handler}(`)[1] ?? "");
-    if (!/resolveManifestOrNotify\(\)|showNoWorkspaceError\(\)/.test(body)) {
-      needsNoProject.push(id);
-    }
-  }
+  const needsNoProject = [...reach]
+    .filter(([, { reach: method }]) => !method.needsProject)
+    .map(([id]) => id);
 
   const page = readSource("../docs/guide/vscode.md");
   const claimed = needsNoProject.filter((id) => page.includes(id));
@@ -1267,64 +1053,6 @@ test("functionBody stops at the next top-level declaration, whatever its keyword
   );
 });
 
-test("the in-flight flag is released before the reload offer is awaited", () => {
-  // `await showInformationMessage(msg, "Reload Window")` resolves only when the user answers
-  // or dismisses, and a notification with a button does not auto-dismiss. Inside the body the
-  // in-flight flag guards, it would keep both toolchain commands refusing until the window was
-  // reloaded. So the run returns the offer and `toolchainCommand` makes it after the
-  // `finally`: the guarded body awaits no notification, and the offer is textually after the
-  // release.
-  //
-  // What this does NOT reach: whether VS Code really keeps that promise pending, documented
-  // behaviour no source guard can observe.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  const guarded = functionBody(source, "async function runToolchainCommand(");
-  assert.doesNotMatch(
-    guarded,
-    /await vscode\.window\.show(Information|Warning|Error)Message\(/,
-    "the guarded body awaits no notification — every one of them is `void`-ed or returned",
-  );
-  const outer = functionBody(source, "async function toolchainCommand(");
-  const released = outer.indexOf("toolchainRunInFlight = false");
-  const offered = outer.indexOf('"Reload Window"');
-  assert.notEqual(released, -1, "the flag is released in `toolchainCommand`");
-  assert.notEqual(offered, -1, "and the reload offer is made there");
-  assert.ok(released < offered, "the flag is released BEFORE the offer the user may never answer");
-});
-
-test("the toolchain commands read the installation and never the executable override", () => {
-  // A source guard, because the two readings are adapter functions that spawn a process:
-  // `runToolchainCommand` never reaches `executableSetting()`, directly or through a helper
-  // that defaults to it, so the decision and the report are about `toolchainHome(...)`, where
-  // the installer writes.
-  //
-  // What this does NOT reach: whether `checkEditorTooling`'s health report still honours the
-  // setting — the one caller that should; healthCheck.test.ts's `checkToolchain` cases assert
-  // the "setting" source.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  const body = functionBody(source, "async function runToolchainCommand(");
-  assert.doesNotMatch(
-    body,
-    /(installedToolchainVersion|readToolchainHealth)\([^)]*executableSetting\(\)/,
-    "neither reading resolves through the override",
-  );
-  assert.match(
-    body,
-    /installedToolchainVersion\(undefined\)/,
-    "the update decision reads the installation",
-  );
-  assert.match(
-    body,
-    /readToolchainHealth\(context, undefined\)/,
-    "and so does the post-run report",
-  );
-  assert.match(
-    body,
-    /settingShadowsInstallationNote\(executableSetting\(\), home\)/,
-    "and a set override is named once, beside the health line it contradicts",
-  );
-});
-
 test("a pending reload is explained beside the health line it contradicts", () => {
   // The health re-read compares against the still-in-memory extension version, so a
   // successful *update* prints a `[problem]`-class mismatch line right above the *Reload
@@ -1334,8 +1062,7 @@ test("a pending reload is explained beside the health line it contradicts", () =
   assert.ok(note !== undefined);
   assert.match(note, /0\.6\.0/);
   assert.match(note, /reload/i);
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  assert.match(source, /pendingReloadNote\(/);
+  // Where the run writes it: toolchainRun.test.ts's case of the same name.
 });
 
 test("the pending-reload note stops promising what the skipped .vsix cannot deliver", () => {
@@ -1353,14 +1080,8 @@ test("the pending-reload note stops promising what the skipped .vsix cannot deli
   assert.match(contradicted, /\.vsix/i, "…and the note says what would fix it instead");
   assert.match(contradicted, /0\.7\.0/);
 
-  // One reading of `run.output` answers the channel line, the sideload note and the
-  // notification, so the three cannot disagree.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  assert.match(
-    source,
-    /pendingReloadNote\(version\.version, extensionVersion\(context\), run\.output\)/,
-    "the note is answered from the same transcript as versionChangedNotice",
-  );
+  // One reading of the transcript answers the channel line, the sideload note and the
+  // notification: toolchainRun.test.ts's case of the same name.
 });
 
 test("no doc comment sits on another doc comment instead of the function it describes", () => {
@@ -1395,16 +1116,6 @@ test("the echoed installer command line is retypable when a path holds a space",
   assert.equal(quoteArgvForEcho(["swcraft", "--version"]), "swcraft --version");
 });
 
-test("the adapter offers a window reload rather than reloading by itself", () => {
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  assert.match(source, /workbench\.action\.reloadWindow/);
-  assert.match(
-    source,
-    /offersReload\(/,
-    "the decision is toolchainInstall.ts's; the adapter only asks",
-  );
-});
-
 test("no production module embeds the installer or the wheels", () => {
   // The extension *drives* the archive: it unpacks what the user points it at and runs the
   // `install.py` inside it. Installer steps of its own would be a second installer with
@@ -1431,72 +1142,9 @@ test("the toolchain commands look for no Python and name none", () => {
   ]) {
     assert.equal(module.includes(spelling), false, `toolchainInstall.ts names ${spelling}`);
   }
-  const body = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "async function runToolchainCommand(",
+  assert.doesNotMatch(
+    withoutCommentLines(readSource("src/toolchainRun.ts")),
+    /python/i,
+    "the toolchain run resolves no interpreter",
   );
-  assert.doesNotMatch(body, /python/i, "runToolchainCommand resolves no interpreter");
-});
-
-test("the adapter asks for a zip unpacker only for a zip, after the pick and before the unpack", () => {
-  // A picked folder needs no program to open it, so it must not be refused for the lack of
-  // one; and the lookup comes after the picker, or cancelling the picker would follow a
-  // refusal about a zip nobody chose. The picker is `toolchainCommand`'s (a dialog is the
-  // user's turn and carries no run indicator), so the two halves are read in the two
-  // functions and their order holds across them.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  const caller = functionBody(source, "async function toolchainCommand(");
-  const picked = caller.indexOf("pickArchiveSource(");
-  assert.notEqual(picked, -1, "toolchainCommand's body does not mention pickArchiveSource(");
-  assert.ok(
-    picked < caller.indexOf("runToolchainCommand("),
-    "the archive is chosen before the run it belongs to starts",
-  );
-  const body = functionBody(source, "async function runToolchainCommand(");
-  assert.equal(body.indexOf("pickArchiveSource("), -1, "the run does not ask again");
-  const zipBranch = body.indexOf('if (source.source === "zip")');
-  const lookup = body.indexOf("findZipUnpacker(");
-  const unpack = body.indexOf("buildUnpackArgv(");
-  for (const [name, index] of [
-    ['if (source.source === "zip")', zipBranch],
-    ["findZipUnpacker(", lookup],
-    ["buildUnpackArgv(", unpack],
-  ] as const) {
-    assert.notEqual(index, -1, `runToolchainCommand's body does not mention ${name}`);
-  }
-  assert.ok(zipBranch < lookup && lookup < unpack, body);
-});
-
-test("the adapter refuses before spawning when the installer argv is a refusal", () => {
-  const body = functionBody(
-    withoutCommentLines(readSource("src/commands.ts")),
-    "async function runToolchainCommand(",
-  );
-  assert.match(
-    body,
-    /const installer = buildInstallerArgv\(archiveRoot, home, platform, process\.env\);\s*if \("refusal" in installer\) \{\s*fail\(installer\.refusal\);\s*return;\s*\}\s*const run = await spawnStreaming\(\s*installer\.argv,/,
-  );
-});
-
-test("a toolchain run stops no diagram viewer: there is none, and the watch is left armed", () => {
-  // Nothing of the installation runs between two diagram generations, and a save during the
-  // run only marks the artifacts out of date; the run still refuses while a generation is
-  // queued or running (`viewsRootWrites.busy`, pinned above). What this does NOT reach: the
-  // MCP server's Python, which is not this extension's to stop.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  for (const name of ["async function runToolchainCommand(", "async function toolchainCommand("]) {
-    const body = functionBody(source, name);
-    assert.equal(
-      /stopDiagrams|diagramsSession|diagramsWatch|\.dispose\(\)/.test(body),
-      false,
-      name,
-    );
-  }
-  for (const mode of ["install", "update"]) {
-    assert.match(
-      source,
-      new RegExp(`toolchainCommand\\("${mode}", context, outputChannel, mcpProvider\\)`),
-      `${mode} is handed no diagram state`,
-    );
-  }
 });

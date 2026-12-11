@@ -42,7 +42,9 @@ from data_event_support import (
     data_event_model,
     tasks_of_runnables_started_by,
 )
+from engine_model import assign_uuids
 from external_stubs_support import change, put
+from fixed_uuids import minted
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing import diagnosis
 from swcraft_tools.editing import registry as reg
@@ -94,7 +96,8 @@ def _runnable(document: dict[str, Any], name: str) -> dict[str, Any]:
 
 def _add_runnable(model_root: Path, name: str, *events: dict[str, Any]) -> None:
     """A runnable *name* started by *events*, appended to the component."""
-    _component(model_root, lambda d: d["runnables"].append({"name": name, "events": list(events)}))
+    runnable = {"name": name, "events": [minted(event) for event in events]}
+    _component(model_root, lambda d: d["runnables"].append(minted(runnable)))
 
 
 #: The ``com_specs`` a require port on ``WheelSpeedIf`` states, so its queued element is not a finding.
@@ -105,7 +108,7 @@ def _add_port(model_root: Path, name: str, direction: str, interface: str) -> No
     port: dict[str, Any] = {"name": name, "direction": direction, "interface": interface}
     if direction == "require" and interface == "WheelSpeedIf":
         port["com_specs"] = QUEUE_SPEC
-    _component(model_root, lambda d: d["ports"].append(port))
+    _component(model_root, lambda d: d["ports"].append(minted(port)))
 
 
 def _all(model_root: Path) -> ConsistencyResult:
@@ -196,21 +199,27 @@ class TestTheResolutionFamily:
         put(
             model,
             "swc/chassis/Other.yaml",
-            {
-                "name": "Other",
-                "type": "application",
-                "ports": [
-                    {
-                        "name": "R_Elsewhere",
-                        "direction": "require",
-                        "interface": "WheelSpeedIf",
-                        "com_specs": QUEUE_SPEC,
-                    }
-                ],
-                "handle_termination_and_restart": "no_support",
-            },
+            minted(
+                {
+                    "name": "Other",
+                    "type": "application",
+                    "ports": [
+                        minted(
+                            {
+                                "name": "R_Elsewhere",
+                                "direction": "require",
+                                "interface": "WheelSpeedIf",
+                                "com_specs": QUEUE_SPEC,
+                            }
+                        )
+                    ],
+                    "handle_termination_and_restart": "no_support",
+                }
+            ),
         )
-        change(model, "compositions/Root.yaml", lambda d: d["members"].append({"name": "Other", "type": "Other"}))
+        change(
+            model, "compositions/Root.yaml", lambda d: d["members"].append(minted({"name": "Other", "type": "Other"}))
+        )
         _add_runnable(model, "Extra", data_event("R_Elsewhere", FRONT_LEFT))
 
         _only(model, UNKNOWN_PORT)
@@ -240,7 +249,7 @@ class TestTheResolutionFamily:
         put(
             model,
             "interfaces/SpeedServiceIf.yaml",
-            {"name": "SpeedServiceIf", "kind": "client_server", "operations": [{"name": "Get"}]},
+            minted({"name": "SpeedServiceIf", "kind": "client_server", "operations": [minted({"name": "Get"})]}),
         )
         _add_port(model, "R_SpeedService", "require", "SpeedServiceIf")
         _add_runnable(model, "Extra", data_event("R_SpeedService", FRONT_LEFT))
@@ -327,7 +336,7 @@ class TestTheKeptRulesTheKindReaches:
         _component(
             model,
             lambda d: d.update(
-                variables=[{"name": derived.lower(), "access": "explicit", "implementation_type": "uint16"}]
+                variables=[minted({"name": derived.lower(), "access": "explicit", "implementation_type": "uint16"})]
             ),
         )
 
@@ -337,7 +346,7 @@ class TestTheKeptRulesTheKindReaches:
 
     def test_an_area_named_like_a_derived_name(self, model: Path) -> None:
         derived = f"{GENERATED_DATA_EVENT_PREFIX}{REAR_PORT}_{REAR_LEFT}"
-        _component(model, lambda d: d.update(exclusive_areas=[{"name": derived.upper()}]))
+        _component(model, lambda d: d.update(exclusive_areas=[minted({"name": derived.upper()})]))
 
         finding = _only(model, "name.name-space-collision")
 
@@ -345,7 +354,7 @@ class TestTheKeptRulesTheKindReaches:
 
     def test_a_runnable_named_like_a_derived_name(self, model: Path) -> None:
         derived = f"{GENERATED_DATA_EVENT_PREFIX}{WHEEL_PORT}_{FRONT_LEFT}"
-        _component(model, lambda d: d["runnables"].append({"name": derived}))
+        _component(model, lambda d: d["runnables"].append(minted({"name": derived})))
 
         finding = _only(model, "name.runnable-event-collision")
 
@@ -403,7 +412,9 @@ class TestTheGeneratedPairBudget:
         _component(
             model,
             lambda d: d["ports"].append(
-                {"name": "R wheel", "direction": "require", "interface": "WheelSpeedIf", "com_specs": QUEUE_SPEC}
+                minted(
+                    {"name": "R wheel", "direction": "require", "interface": "WheelSpeedIf", "com_specs": QUEUE_SPEC}
+                )
             ),
         )
         _add_runnable(model, "Extra", data_event("R wheel", FRONT_LEFT))
@@ -421,10 +432,12 @@ class TestTheSilenceCases:
 
     def test_an_event_beside_an_init_event(self, model: Path) -> None:
         _component(model, lambda d: _runnable(d, FILTER)["events"].append({"type": "init"}))
+        assign_uuids(model)
         assert _findings(model) == []
 
     def test_one_event_repeated_on_one_runnable(self, model: Path) -> None:
         _component(model, lambda d: _runnable(d, FILTER)["events"].append(data_event(WHEEL_PORT, FRONT_LEFT)))
+        assign_uuids(model)
 
         assert _findings(model) == []
         (swc,) = read_swc_model(str(model))
@@ -445,6 +458,7 @@ class TestTheSilenceCases:
     def test_two_runnables_started_by_one_queued_element_in_two_tasks_are_not_judged(self, model: Path) -> None:
         """``[SWS_Rte_07403]``'s queued split is a stated limit, not a rule."""
         _component(model, lambda d: _runnable(d, FILTER)["events"].append(data_event(WHEEL_PORT, FRONT_RIGHT)))
+        assign_uuids(model)
         assert tasks_of_runnables_started_by(model, FRONT_RIGHT) == {FILTER: ["Task_10ms"], MONITOR: ["Task_100ms"]}
         assert _findings(model) == []
 

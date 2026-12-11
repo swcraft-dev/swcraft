@@ -18,8 +18,8 @@ This module asks five questions, and only these:
 
 **Not reached:** no cross-element rule is exercised (``check-model``'s tests); nothing here emits
 ARXML, maps an event at import, compares a component export or writes through
-``writer.yaml_documents._event_to_dict``; the merge's widened comparison is
-``test_arxml_import_merges.py``'s.
+``writer.elements.element_to_dict``; the merge's widened comparison is
+``test_arxml_import_merge_signatures.py``'s.
 """
 
 from __future__ import annotations
@@ -140,7 +140,7 @@ def _component() -> dict[str, Any]:
 class TestTheContractDeclaresTheDataEvent:
     def test_the_contract_version_is_the_minor_that_admits_it(self) -> None:
         """The contract version this module was checked against; any bump moves it."""
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     def test_the_kind_is_a_member_of_the_runnables_events(self) -> None:
         kind = _kinds()["kind:swc.data_event"]
@@ -151,7 +151,7 @@ class TestTheContractDeclaresTheDataEvent:
     def test_the_kind_declares_its_five_immutable_fields_in_order(self) -> None:
         fields = _fields("kind:swc.data_event")
 
-        assert list(fields) == ["type", "port", "element", "disabled_modes", "name"]
+        assert list(fields) == ["type", "port", "element", "disabled_modes", "name", "uuid"]
         for name, field in fields.items():
             assert field["id"] == f"field:swc.data_event.{name}"
             assert field["immutable"] is True, name
@@ -399,7 +399,7 @@ class TestTheWholeValueIsAddressed:
         assert addr.reduce_whole_value(stated, _events()) == stated
 
     def test_the_defaults_are_the_contracts(self) -> None:
-        assert dict(dict(_events().member_defaults)["data"]) == {"disabled_modes": [], "name": None}
+        assert dict(dict(_events().member_defaults)["data"]) == {"disabled_modes": [], "name": None, "uuid": None}
 
     def test_an_event_is_addressed_by_its_whole_value(self) -> None:
         component = SWComponent.model_validate(_component())

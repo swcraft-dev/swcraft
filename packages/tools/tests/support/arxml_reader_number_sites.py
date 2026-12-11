@@ -1,19 +1,19 @@
 """Every production call of the reader's five number helpers, with its field and the grammar it reads by.
 
 ``parse_int_literal``, ``exact_decimal``, ``parse_exact_number``, ``_read_constant_scalar`` and ``stripped_spelling``
-(``swcraft_tools.arxml_reader``) take a required ``grammar`` (``arxml_reader.NumberGrammar``), because the grammar
-is the field's: ``"pattern"`` for ``NUMERICAL-VALUE``, ``"integer"`` for a signed integer, ``"positive-integer"``
-for ``POSITIVE-INTEGER``, ``"formula"`` for a ``LIMIT`` or a ``*-VALUE-VARIATION-POINT``. Each row names the
-module, the enclosing function, the helper, the ``(parent tag, tag)`` fields and the grammar;
-``test_arxml_reader_number_sites.py`` holds the table against the AST of every module and against
-``io_oracle_xsd_map_data.NUMERIC_CONTEXTS``. The helpers' own chaining rows read no field and spell their grammar
-:data:`PASSED_ON`.
+(the ``swcraft_tools.arxml_reader`` package) take a required ``grammar``
+(``arxml_reader.number_grammar.NumberGrammar``), because the grammar is the field's: ``"pattern"`` for
+``NUMERICAL-VALUE``, ``"integer"`` for a signed integer, ``"positive-integer"`` for ``POSITIVE-INTEGER``,
+``"formula"`` for a ``LIMIT`` or a ``*-VALUE-VARIATION-POINT``. Each row names the module, the enclosing function,
+the helper, the ``(parent tag, tag)`` fields and the grammar; ``test_arxml_reader_number_sites.py`` holds the table
+against the AST of every module and against ``io_oracle_xsd_map_data.NUMERIC_CONTEXTS``. The helpers' own chaining
+rows read no field and spell their grammar :data:`PASSED_ON`.
 
 **What this does not reach:** whether *fields* is the right list for a site (the AST sees the call, not the
 element; ``TestEveryNumberFieldIsReadByItsOwnGrammar`` witnesses the sites it reaches). Not members:
-``parse_float_literal`` (``xsd:double``'s lexical space, ``arxml_reader._XSD_DOUBLE``), ``_integer_spelling`` and
-``_real_spelling`` (called only inside the helpers), and ``_read_cse_code`` (a ``CSE-CODE`` is an
-``xsd:unsignedInt``, read by that type's own lexical space) with the one ``_INTEGER_SPELLING`` read beside it.
+``parse_float_literal`` (``xsd:double``'s lexical space, ``arxml_reader.number_grammar._XSD_DOUBLE``),
+``_integer_spelling`` and ``_real_spelling`` (called only inside the helpers), and ``_read_cse_code`` (a ``CSE-CODE``
+is an ``xsd:unsignedInt``, read by that type's own lexical space) with the one ``INTEGER_SPELLING`` read beside it.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ HELPERS = frozenset(
     {"parse_int_literal", "exact_decimal", "parse_exact_number", "_read_constant_scalar", "stripped_spelling"}
 )
 
-#: A site's grammar: ``arxml_reader.NumberGrammar``'s four, or :data:`PASSED_ON`.
+#: A site's grammar: ``arxml_reader.number_grammar.NumberGrammar``'s four, or :data:`PASSED_ON`.
 SiteGrammar = Literal["pattern", "integer", "positive-integer", "formula", "grammar"]
 
 #: The grammar of a chaining call: the enclosing helper's own ``grammar`` parameter, passed on.
@@ -58,54 +58,66 @@ _SCALE_LIMITS = (("COMPU-SCALE", "LOWER-LIMIT"), ("COMPU-SCALE", "UPPER-LIMIT"))
 
 NUMBER_SITES: tuple[NumberSite, ...] = (
     # The helpers' own chaining.
-    NumberSite("arxml_reader.py", "exact_decimal", "parse_int_literal", (), PASSED_ON),
-    NumberSite("arxml_reader.py", "parse_exact_number", "parse_int_literal", (), PASSED_ON),
-    NumberSite("arxml_reader.py", "parse_int_literal", "stripped_spelling", (), PASSED_ON),
-    NumberSite("arxml_reader.py", "_real_spelling", "stripped_spelling", (), PASSED_ON),
-    NumberSite("arxml_reader.py", "_read_constant_scalar", "stripped_spelling", (), PASSED_ON),
+    NumberSite("arxml_reader/number_grammar.py", "exact_decimal", "parse_int_literal", (), PASSED_ON),
+    NumberSite("arxml_reader/number_grammar.py", "parse_exact_number", "parse_int_literal", (), PASSED_ON),
+    NumberSite("arxml_reader/number_grammar.py", "parse_int_literal", "stripped_spelling", (), PASSED_ON),
+    NumberSite("arxml_reader/number_grammar.py", "_real_spelling", "stripped_spelling", (), PASSED_ON),
+    NumberSite("arxml_reader/type_readers.py", "_read_constant_scalar", "stripped_spelling", (), PASSED_ON),
     # The reader.
     NumberSite(
-        "arxml_reader.py",
-        "_read_sw_base_type",
+        "arxml_reader/type_readers.py",
+        "read_sw_base_type",
         "parse_int_literal",
         (("SW-BASE-TYPE", "BASE-TYPE-SIZE"),),
         "positive-integer",
     ),
     NumberSite(
-        "arxml_reader.py",
+        "arxml_reader/type_readers.py",
         "_read_impl_sub_elements",
         "parse_int_literal",
         (("IMPLEMENTATION-DATA-TYPE-ELEMENT", "ARRAY-SIZE"),),
         "formula",
     ),
-    NumberSite("arxml_reader.py", "_read_data_constr", "parse_exact_number", _PHYS_LIMITS, "formula"),
+    NumberSite("arxml_reader/type_readers.py", "read_data_constr", "parse_exact_number", _PHYS_LIMITS, "formula"),
     NumberSite(
-        "arxml_reader.py", "_read_data_constr", "parse_int_literal", (("DATA-CONSTR-RULE", "CONSTR-LEVEL"),), "integer"
+        "arxml_reader/type_readers.py",
+        "read_data_constr",
+        "parse_int_literal",
+        (("DATA-CONSTR-RULE", "CONSTR-LEVEL"),),
+        "integer",
     ),
     NumberSite(
-        "arxml_reader.py",
-        "_read_app_array_data_type",
+        "arxml_reader/type_readers.py",
+        "read_app_array_data_type",
         "parse_int_literal",
         (("ELEMENT", "MAX-NUMBER-OF-ELEMENTS"),),
         "formula",
     ),
     NumberSite(
-        "arxml_reader.py", "_read_compu_method", "parse_int_literal", (("COMPU-SCALE", "LOWER-LIMIT"),), "formula"
+        "arxml_reader/type_readers.py",
+        "read_compu_method",
+        "parse_int_literal",
+        (("COMPU-SCALE", "LOWER-LIMIT"),),
+        "formula",
     ),
     NumberSite(
-        "arxml_reader.py", "_read_application_value", "_read_constant_scalar", (("SW-VALUES-PHYS", "V"),), "pattern"
+        "arxml_reader/type_readers.py",
+        "_read_application_value",
+        "_read_constant_scalar",
+        (("SW-VALUES-PHYS", "V"),),
+        "pattern",
     ),
     NumberSite(
-        "arxml_reader.py",
-        "_read_value_specification",
+        "arxml_reader/type_readers.py",
+        "read_value_specification",
         "_read_constant_scalar",
         (("NUMERICAL-VALUE-SPECIFICATION", "VALUE"),),
         "formula",
     ),
-    NumberSite("arxml_reader.py", "_value_type_bound", "parse_exact_number", _INTERNAL_LIMITS, "formula"),
+    NumberSite("arxml_reader/walk.py", "_value_type_bound", "parse_exact_number", _INTERNAL_LIMITS, "formula"),
     # A budget's factor is an `AR:INTEGER`.
     NumberSite(
-        "arxml_reader.py",
+        "arxml_reader/component_readers.py",
         "_read_multidimensional_time",
         "parse_int_literal",
         (("MAXIMUM", "CSE-CODE-FACTOR"), ("MINIMUM", "CSE-CODE-FACTOR")),
@@ -147,14 +159,14 @@ NUMBER_SITES: tuple[NumberSite, ...] = (
         "formula",
     ),
     NumberSite(
-        "arxml_import/swc_mapping.py",
+        "arxml_import/port_mapping.py",
         "server_queue_length_losses",
         "parse_int_literal",
         _QUEUE_LENGTHS,
         "positive-integer",
     ),
     NumberSite(
-        "arxml_import/swc_mapping.py",
+        "arxml_import/port_mapping.py",
         "_composition_queue_length_losses",
         "parse_int_literal",
         (("SERVER-COM-SPEC", "QUEUE-LENGTH"),),

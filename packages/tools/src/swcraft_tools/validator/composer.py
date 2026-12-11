@@ -12,6 +12,7 @@ from collections.abc import Set as AbstractSet
 
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.diagnostics import Subject
+from swcraft_tools.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.trace import (
     LinkSite,
     element_link_sites,
@@ -55,8 +56,8 @@ from swcraft_tools.validator.hardware import (
     check_resource_budgets,
     check_runnable_costs,
 )
+from swcraft_tools.validator.identities import check_duplicate_uuids, check_missing_uuids
 from swcraft_tools.validator.init_values import check_init_conformance
-from swcraft_tools.validator.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.validator.names import check_name_space_collisions, check_name_uniqueness
 from swcraft_tools.validator.representable_text import check_xml_representable_text
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result, deduplicated
@@ -219,6 +220,9 @@ def _composed_check_records(view: ModelView, arxml_version: ArxmlVersion | str |
         check_unknown_keys,
         check_implicit_reads,
         check_async_calls,
+        # The writer runs its twin last, after emission.
+        check_duplicate_uuids,
+        check_missing_uuids,
     ):
         # Both halves, so `consistency_result` is the one place the severity is applied.
         composed = check(view, arxml_version) if check is check_async_calls else check(view)

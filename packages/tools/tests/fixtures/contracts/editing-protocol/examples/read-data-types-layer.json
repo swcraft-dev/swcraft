@@ -60,7 +60,8 @@
           "value_max": 300.0,
           "compu_method_ref": null,
           "description": "Vehicle speed in kilometres per hour",
-          "package": null
+          "package": null,
+          "uuid": null
         },
         {
           "name": "float32",
@@ -71,7 +72,8 @@
           "value_max": null,
           "compu_method_ref": null,
           "description": "",
-          "package": null
+          "package": null,
+          "uuid": "3eaf2a17-43f3-41e7-8fed-36dcc34a4e35"
         }
       ]
     },

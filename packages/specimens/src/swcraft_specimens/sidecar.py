@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
@@ -19,7 +19,7 @@ from typing import Any
 import yaml
 
 from . import __version__
-from .architecture import Architecture
+from .architecture import Architecture, ArchitectureConnector
 from .errors import GenerationError
 from .metrics import AsilCount, GenerationMetrics, PlacementMetric, build_metrics, layer_counts
 from .model import Project
@@ -189,10 +189,7 @@ def _placement(value: PlacementMetric) -> dict[str, Any]:
 
 
 def build_generation_document(
-    architecture: Architecture,
-    result: PlacementResult,
-    project: Project,
-    preset: Preset,
+    generation: WatersGeneration,
     tree_digest: str,
     metrics: GenerationMetrics | None = None,
     *,
@@ -203,12 +200,12 @@ def build_generation_document(
     ``passport`` is ``passport.compute_passport`` of the rendered documents, which the caller has
     from the file-map gate.
     """
-    metrics = metrics or build_metrics(architecture, result, project, preset)
-    component_by_name = {c.name: c for c in architecture.components}
+    metrics = metrics or build_metrics(generation)
+    component_by_name = {c.name: c for c in generation.architecture.components}
     connector_records = []
-    planted = dict(result.planted.mapping)
-    emitted = dict(result.emitted.mapping)
-    for link in architecture.connectors:
+    planted = dict(generation.result.planted.mapping)
+    emitted = dict(generation.result.emitted.mapping)
+    for link in generation.architecture.connectors:
         provider = component_by_name[link.provider]
         consumer = component_by_name[link.consumer]
         same_domain = provider.domain == consumer.domain
@@ -245,7 +242,7 @@ def build_generation_document(
             }
         )
     timing_records = []
-    for component in architecture.components:
+    for component in generation.architecture.components:
         for runnable in component.runnables:
             timing_records.append(
                 {
@@ -257,7 +254,7 @@ def build_generation_document(
                     "calibration_factor": _fraction(runnable.calibration_factor),
                 }
             )
-    metadata = dict(architecture.metadata)
+    metadata = dict(generation.architecture.metadata)
     domains = [
         {
             "identifier": d.token,
@@ -267,7 +264,7 @@ def build_generation_document(
             "composition": d.name,
             "components": list(d.components),
         }
-        for d in architecture.domains
+        for d in generation.architecture.domains
     ]
     component_records = [
         {
@@ -278,7 +275,7 @@ def build_generation_document(
             "asil": c.asil.value,
             "runnables": len(c.runnables),
         }
-        for c in architecture.components
+        for c in generation.architecture.components
     ]
     hierarchy = [
         {
@@ -289,15 +286,15 @@ def build_generation_document(
             "members": [asdict(m) for m in c.members],
             "delegations": [asdict(d) for d in c.delegations],
         }
-        for c in project.compositions
+        for c in generation.project.compositions
     ]
     return {
         "schema_version": GENERATION_SCHEMA_VERSION,
         "generator": _generator(),
         "toolchain": _toolchain(),
-        "preset": _preset(preset),
+        "preset": _preset(generation.preset),
         "project": {
-            "name": project.name,
+            "name": generation.project.name,
             "project_tree_sha256": tree_digest,
             "layer_counts": asdict(metrics.layer_counts),
         },
@@ -343,14 +340,16 @@ def build_generation_document(
                 for x in metrics.memory
             ],
             "budgets": [
-                {"component": b.component, "memory": b.memory, "bytes": b.bytes} for b in result.memory_budgets
+                {"component": b.component, "memory": b.memory, "bytes": b.bytes}
+                for b in generation.result.memory_budgets
             ],
         },
         "placement": {
             "planted": _placement(metrics.planted),
             "emitted": _placement(metrics.emitted),
             "proof": {
-                "emitted_cost_greater_than_planted": result.emitted_cost.total > result.planted_cost.total,
+                "emitted_cost_greater_than_planted": generation.result.emitted_cost.total
+                > generation.result.planted_cost.total,
                 "both_placements_feasible": True,
                 "every_component_single_core": True,
             },
@@ -389,23 +388,46 @@ def _validate_passport_field(value: object, documents: RenderedDocuments) -> Non
         raise GenerationError("generation.json.passport does not match the rendered tree")
 
 
+@dataclass(frozen=True, kw_only=True)
+class WatersGeneration:
+    """One WATERS generation's model: the architecture, its placement, the project and the preset."""
+
+    architecture: Architecture
+    result: PlacementResult
+    project: Project
+    preset: Preset
+
+
 def validate_sidecar(
     sidecar_bytes: bytes,
-    architecture: Architecture,
-    result: PlacementResult,
-    project: Project,
-    preset: Preset,
+    generation: WatersGeneration,
     file_map: Mapping[str, bytes],
     *,
     documents: RenderedDocuments,
     expected_digest: str | None = None,
 ) -> None:
-    """Check the sidecar against the model.
+    """Check the sidecar against the ``generation`` that rendered ``file_map``.
 
     ``documents`` are the file-map gate's parsed documents, from which the ``passport`` is
     recomputed.
     """
     document = _load_sidecar(sidecar_bytes)
+    _check_sidecar_header(document, file_map, documents, expected_digest)
+    architecture, result = generation.architecture, generation.result
+    expected = build_metrics(generation)
+    _check_project_and_timing(document, architecture, generation.project, expected)
+    _check_budgets_and_placement_metrics(document, result, expected)
+    _check_communication(document, architecture)
+    _check_landmarks_and_mappings(document, architecture, result, expected)
+
+
+def _check_sidecar_header(
+    document: dict[str, Any],
+    file_map: Mapping[str, bytes],
+    documents: RenderedDocuments,
+    expected_digest: str | None,
+) -> None:
+    """Refuse a sidecar of another kind, version, generator, toolchain, passport or tree digest."""
     if sidecar_kind(document) != WATERS_KIND:
         raise GenerationError("generation.json.kind: a specimen sidecar, not a WATERS one")
     _assert_no_float_but_passport(document)
@@ -423,7 +445,12 @@ def validate_sidecar(
         raise GenerationError("generation.json.project.project_tree_sha256 mismatch")
     if document.get("project", {}).get("project_tree_sha256") != digest:
         raise GenerationError("generation.json.project.project_tree_sha256 does not match rendered tree")
-    expected = build_metrics(architecture, result, project, preset)
+
+
+def _check_project_and_timing(
+    document: dict[str, Any], architecture: Architecture, project: Project, expected: GenerationMetrics
+) -> None:
+    """Refuse the project's layer counts or name, or the runnables' timing, off the model."""
     actual_counts = document.get("project", {}).get("layer_counts")
     if actual_counts != asdict(expected.layer_counts):
         raise GenerationError("generation.json.project.layer_counts mismatch")
@@ -445,56 +472,79 @@ def validate_sidecar(
             )
     if timing != expected_timing:
         raise GenerationError("generation.json.timing.runnables mismatch")
+
+
+def _check_budgets_and_placement_metrics(
+    document: dict[str, Any], result: PlacementResult, expected: GenerationMetrics
+) -> None:
+    """Refuse the memory budgets, or the planted or emitted placement metrics, off the model."""
     expected_budgets = [{"component": b.component, "memory": b.memory, "bytes": b.bytes} for b in result.memory_budgets]
     if document.get("resources", {}).get("budgets") != expected_budgets:
         raise GenerationError("generation.json.resources.budgets mismatch")
-    for label, placement, metric in (
-        ("planted", result.planted, expected.planted),
-        ("emitted", result.emitted, expected.emitted),
+    for label, metric in (("planted", expected.planted), ("emitted", expected.emitted)):
+        _check_placement_metric(document, label, metric)
+
+
+def _check_placement_metric(document: dict[str, Any], label: str, metric: PlacementMetric) -> None:
+    """Refuse one placement's core metrics, exchange cost or component sets off ``metric``."""
+    value = document.get("placement", {}).get(label, {})
+    if value.get("core_metrics") != [
+        {
+            "core": x.core,
+            "task_count": x.task_count,
+            "non_empty_task_count": x.non_empty_task_count,
+            "load": _fraction(x.load),
+            "threshold": _fraction(x.threshold),
+            "remaining_capacity": _fraction(x.remaining_capacity),
+        }
+        for x in metric.core_metrics
+    ]:
+        raise GenerationError(f"generation.json.placement.{label}.core_metrics mismatch")
+    if (
+        value.get("sender_receiver_exchange_cost") != _fraction(metric.sender_receiver_cost)
+        or value.get("client_server_exchange_cost") != _fraction(metric.client_server_cost)
+        or value.get("total_exchange_cost") != _fraction(metric.total_cost)
     ):
-        value = document.get("placement", {}).get(label, {})
-        if value.get("core_metrics") != [
-            {
-                "core": x.core,
-                "task_count": x.task_count,
-                "non_empty_task_count": x.non_empty_task_count,
-                "load": _fraction(x.load),
-                "threshold": _fraction(x.threshold),
-                "remaining_capacity": _fraction(x.remaining_capacity),
-            }
-            for x in metric.core_metrics
-        ]:
-            raise GenerationError(f"generation.json.placement.{label}.core_metrics mismatch")
-        if (
-            value.get("sender_receiver_exchange_cost") != _fraction(metric.sender_receiver_cost)
-            or value.get("client_server_exchange_cost") != _fraction(metric.client_server_cost)
-            or value.get("total_exchange_cost") != _fraction(metric.total_cost)
-        ):
-            raise GenerationError(f"generation.json.placement.{label}.exchange_cost mismatch")
-        if value.get("displaced_components") != list(metric.displaced) or value.get("pinned_components") != list(
-            metric.pinned
-        ):
-            raise GenerationError(f"generation.json.placement.{label}.component sets mismatch")
+        raise GenerationError(f"generation.json.placement.{label}.exchange_cost mismatch")
+    if value.get("displaced_components") != list(metric.displaced) or value.get("pinned_components") != list(
+        metric.pinned
+    ):
+        raise GenerationError(f"generation.json.placement.{label}.component sets mismatch")
+
+
+def _check_communication(document: dict[str, Any], architecture: Architecture) -> None:
+    """Refuse the connector records' order, count or content off the architecture's links."""
     connectors = document.get("communication", {}).get("connectors", [])
     if [x.get("identity") for x in connectors] != [x.name for x in architecture.connectors]:
         raise GenerationError("generation.json.communication connector order mismatch")
     if len(connectors) != len(architecture.connectors):
         raise GenerationError("generation.json.communication connector count mismatch")
     for actual, link in zip(connectors, architecture.connectors):
-        expected_rate = (
-            Fraction(link.payload_bytes * 1_000_000, link.period_us)
-            if link.kind == "sender_receiver"
-            else Fraction((link.request_bytes + link.response_bytes) * 1_000_000, link.period_us)
-        )
-        if (
-            actual.get("kind") != link.kind
-            or actual.get("provider") != {"component": link.provider, "runnable": link.provider_runnable}
-            or actual.get("consumer") != {"component": link.consumer, "runnable": link.consumer_runnable}
-            or actual.get("period_us") != link.period_us
-            or actual.get("byte_rate") != _fraction(expected_rate)
-            or actual.get("motif") != link.motif
-        ):
-            raise GenerationError(f"generation.json.communication connector mismatch: {link.name}")
+        _check_connector_record(actual, link)
+
+
+def _check_connector_record(actual: dict[str, Any], link: ArchitectureConnector) -> None:
+    """Refuse one connector record off its link."""
+    expected_rate = (
+        Fraction(link.payload_bytes * 1_000_000, link.period_us)
+        if link.kind == "sender_receiver"
+        else Fraction((link.request_bytes + link.response_bytes) * 1_000_000, link.period_us)
+    )
+    if (
+        actual.get("kind") != link.kind
+        or actual.get("provider") != {"component": link.provider, "runnable": link.provider_runnable}
+        or actual.get("consumer") != {"component": link.consumer, "runnable": link.consumer_runnable}
+        or actual.get("period_us") != link.period_us
+        or actual.get("byte_rate") != _fraction(expected_rate)
+        or actual.get("motif") != link.motif
+    ):
+        raise GenerationError(f"generation.json.communication connector mismatch: {link.name}")
+
+
+def _check_landmarks_and_mappings(
+    document: dict[str, Any], architecture: Architecture, result: PlacementResult, expected: GenerationMetrics
+) -> None:
+    """Refuse the landmarks, the component records or the placement mappings off the model."""
     expected_landmarks = asdict(expected.landmarks)
     if document.get("landmarks") != expected_landmarks:
         raise GenerationError("generation.json.landmarks mismatch")

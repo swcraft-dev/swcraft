@@ -20,8 +20,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, make_empty_model_root, need, needs_document
 from filesystem_support import case_sensitive_under
+from model_builders import need, needs_document
+from model_files import make_empty_model_root
+from repo_paths import REPO_ROOT
 from swcraft_tools import requirements_import
 from swcraft_tools.model_state import ElementParseError, ModelRootNotFoundError, RetiredStorageError
 from swcraft_tools.requirements_import import (

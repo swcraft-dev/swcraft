@@ -30,7 +30,8 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, dev_module
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_module
 from swcraft_tools import schema
 from swcraft_tools.yaml_load import load_yaml_document
 
@@ -59,7 +60,7 @@ _PYTHON_PACKAGES = (
 _AUTOSAR_AUDIT_ROOTS = tuple(
     directory
     for _, package_dir, package_name in _PYTHON_PACKAGES
-    for directory in (package_dir / "src" / package_name, package_dir / "tests")
+    for directory in (package_dir / "src" / package_name, package_dir / dev_module().TEST_DIRECTORIES[package_dir.name])
 ) + (REPO_ROOT / "scripts",)
 
 # Top-level module name -> distribution name that provides it; static analysis cannot
@@ -531,7 +532,8 @@ class TestAutosarIsGone:
         covered = {root.resolve() for root in _AUTOSAR_AUDIT_ROOTS}
         for _, package_dir, package_name in _PYTHON_PACKAGES:
             assert (package_dir / "src" / package_name).resolve() in covered, package_dir.name
-            assert (package_dir / "tests").resolve() in covered, package_dir.name
+            test_directory = package_dir / dev_module().TEST_DIRECTORIES[package_dir.name]
+            assert test_directory.resolve() in covered, package_dir.name
 
     def test_autosar_is_absent_from_every_declared_dependency(self) -> None:
         offenders = {

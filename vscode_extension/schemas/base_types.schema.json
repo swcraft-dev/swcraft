@@ -41,6 +41,13 @@
         "string",
         "null"
       ]
+    },
+    "uuid": {
+      "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [

@@ -1,7 +1,7 @@
 # `fixtures/diagrams/model` — the diagram extractor's invented model
 
 A committed model tree used **in place**, on the precedent of `fixtures/compositions/model`:
-`conftest.GOLDEN_MODEL_ROOTS` does not name it, and the only committed files generated from it
+`golden_models.GOLDEN_MODEL_ROOTS` does not name it, and the only committed files generated from it
 are the renderer's recorded layouts and SVG goldens beside it (§ *The recorded layouts and the SVG
 goldens* below) and the generator's whole output under `fixtures/diagrams_golden/diagrams/`, whose SVG
 files `packages/tools/tests/test_diagram_generation.py` holds equal to the ones here. It exists so the diagram extractor (`writer/diagrams/graph.py`) has one small
@@ -35,8 +35,8 @@ The SVG renderer (`writer/diagrams/svg.py`) never calls the layout bridge, so it
 
 | Directory | What it holds | Written by |
 |---|---|---|
-| `laid-out/` | the four ELK graphs the extractor builds from `model/` (`ibd-Chassis`, `overview-Chassis`, `ibd-Vehicle`, `overview-Vehicle`), laid out through the real bridge and written as the bridge returned them — ELK's own bookkeeping key `$H` included | `python packages/tools/tests/test_diagram_svg.py --record-layouts` (needs Node) |
-| `svg/` | the renderer's SVG of each recorded layout, byte for byte; and the two views drawn from Python grids rather than ELK layouts — `nesting.svg` (`writer/diagrams/nesting.py`) and `sequence-speed_cycle.svg` (`writer/diagrams/sequence.py`) — rendered straight from the extractor's records, which need no recording — and `deployment.svg` (`writer/diagrams/deployment.py`), drawn the same way by the nesting renderer | `python packages/tools/tests/test_diagram_svg.py --freeze-svg` |
+| `laid-out/` | the four ELK graphs the extractor builds from `model/` (`ibd-Chassis`, `overview-Chassis`, `ibd-Vehicle`, `overview-Vehicle`), laid out through the real bridge and written as the bridge returned them — ELK's own bookkeeping key `$H` included | `.venv/bin/python scripts/diagram_goldens.py --record-layouts` (needs Node) |
+| `svg/` | the renderer's SVG of each recorded layout, byte for byte; and the two views drawn from Python grids rather than ELK layouts — `nesting.svg` (`writer/diagrams/nesting.py`) and `sequence-speed_cycle.svg` (`writer/diagrams/sequence.py`) — rendered straight from the extractor's records, which need no recording — and `deployment.svg` (`writer/diagrams/deployment.py`), drawn the same way by the nesting renderer | `.venv/bin/python scripts/diagram_goldens.py --freeze-svg` |
 
 Both are written by those two commands and never by hand, and both are **change detectors**, not
 correctness proofs: a diff in `svg/` is the renderer changing, and whether the new picture is right

@@ -23,8 +23,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path
+from engine_model import commit, commit_on_scaffold, create
+from engine_refusal import refused
 from lxml import etree
+from model_files import model_element_path
 from pydantic import ValidationError
 from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.contract import load_contract
@@ -44,7 +46,6 @@ from swcraft_tools.schema import (
 )
 from swcraft_tools.validator import CONSISTENCY_RULES, check_cross_layer_consistency
 from swcraft_tools.writer.arxml_generation import generate_arxml
-from swcraft_tools.writer.mutations import create_cs_interface, create_data_type, create_interface
 
 NS = f"{{{NAMESPACE}}}"
 TESTS = Path(__file__).resolve().parent
@@ -108,6 +109,30 @@ def _records(model_root: Path) -> list[Any]:
 
 def _rules(model_root: Path) -> list[str]:
     return [record.rule for record in _records(model_root)]
+
+
+def _engine_project(tmp_path: Path, *operations: dict[str, Any]) -> Path:
+    """A project built through the editing engine: ``uint8_base``, the value type ``uint8`` and the enum ``Gear_T``.
+
+    *operations* are committed in the same change set.
+    """
+    uint8_base = {
+        "name": "uint8_base",
+        "kind": "base_type",
+        "size": 8,
+        "encoding": "NONE",
+        "native_declaration": "uint8",
+    }
+    commit_on_scaffold(
+        tmp_path / "model",
+        create("base_types", "uint8_base", uint8_base),
+        create("implementation_types", "uint8", {"name": "uint8", "kind": "value_type", "base": "uint8_base"}),
+        create(
+            "application_types", "Gear_T", {"name": "Gear_T", "kind": "enum", "literals": [{"name": "OFF", "value": 0}]}
+        ),
+        *operations,
+    )
+    return tmp_path
 
 
 def _package_of(out: Path, tag: str, name: str) -> list[str]:
@@ -367,49 +392,49 @@ class TestTheTwoTypeFields:
         with pytest.raises(ValidationError, match="application_type must not be blank"):
             CSArgument(name="x", direction="in", application_type="  ")
 
-    def test_create_interface_writes_the_set_field_in_the_position_type_held(self, tmp_path: Path) -> None:
-        model_root = _model(tmp_path)
+    def test_an_engine_create_of_a_sender_receiver_interface_writes_the_set_field_in_the_position_type_held(
+        self, tmp_path: Path
+    ) -> None:
+        project = _engine_project(tmp_path)
+        elements = [{"name": "phys", "application_type": "Gear_T"}, {"name": "impl", "implementation_type": "uint8"}]
 
-        written = create_interface(
-            str(model_root),
-            "IProbeSide",
-            [{"name": "phys", "application_type": "Gear_T"}, {"name": "impl", "implementation_type": "uint8"}],
+        commit(
+            project,
+            create(
+                "interfaces", "IProbeSide", {"name": "IProbeSide", "kind": "sender_receiver", "data_elements": elements}
+            ),
         )
 
-        document = yaml.safe_load(Path(written).read_text(encoding="utf-8"))
+        path = project / "model" / "interfaces" / "IProbeSide.yaml"
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert [list(element) for element in document["data_elements"]] == [
-            ["name", "application_type"],
-            ["name", "implementation_type"],
+            ["name", "application_type", "uuid"],
+            ["name", "implementation_type", "uuid"],
         ]
         assert document["data_elements"][0]["application_type"] == "Gear_T"
         assert document["data_elements"][1]["implementation_type"] == "uint8"
-        assert _rules(model_root) == []
+        assert _rules(project / "model") == []
 
-    def test_create_cs_interface_writes_the_set_field_in_the_position_type_held(self, tmp_path: Path) -> None:
-        model_root = _model(tmp_path)
-
-        written = create_cs_interface(
-            str(model_root),
-            "IProbeCall",
-            [
-                {
-                    "name": "Op",
-                    "arguments": [
-                        {"name": "a", "direction": "in", "application_type": "Gear_T"},
-                        {"name": "b", "direction": "out", "implementation_type": "uint8"},
-                    ],
-                }
-            ],
-        )
-
-        document = yaml.safe_load(Path(written).read_text(encoding="utf-8"))
-        arguments = document["operations"][0]["arguments"]
-        assert [list(argument) for argument in arguments] == [
-            ["name", "direction", "application_type"],
-            ["name", "direction", "implementation_type"],
+    def test_an_engine_create_of_a_client_server_interface_writes_the_set_field_in_the_position_type_held(
+        self, tmp_path: Path
+    ) -> None:
+        project = _engine_project(tmp_path)
+        arguments = [
+            {"name": "a", "direction": "in", "application_type": "Gear_T"},
+            {"name": "b", "direction": "out", "implementation_type": "uint8"},
         ]
-        assert (arguments[0]["application_type"], arguments[1]["implementation_type"]) == ("Gear_T", "uint8")
-        assert _rules(model_root) == []
+        value = {"name": "IProbeCall", "kind": "client_server", "operations": [{"name": "Op", "arguments": arguments}]}
+
+        commit(project, create("interfaces", "IProbeCall", value))
+
+        path = project / "model" / "interfaces" / "IProbeCall.yaml"
+        written = yaml.safe_load(path.read_text(encoding="utf-8"))["operations"][0]["arguments"]
+        assert [list(argument) for argument in written] == [
+            ["name", "direction", "application_type", "uuid"],
+            ["name", "direction", "implementation_type", "uuid"],
+        ]
+        assert (written[0]["application_type"], written[1]["implementation_type"]) == ("Gear_T", "uint8")
+        assert _rules(project / "model") == []
 
 
 # One name in two layers
@@ -501,16 +526,20 @@ class TestOneNameInTwoLayers:
         with pytest.raises(ValueError, match=r"Duplicate data type names: 'ProbeTwice' \(application_types\)"):
             generate_arxml(str(model_root), str(tmp_path / "out.arxml"))
 
-    def test_create_data_type_stores_an_application_type_beside_a_value_type_of_its_name(self, tmp_path: Path) -> None:
+    def test_an_engine_create_stores_an_application_type_beside_a_value_type_of_its_name(self, tmp_path: Path) -> None:
         _application, value = _shared_pair()
-        model_root = _model(tmp_path, value)
+        project = _engine_project(tmp_path, create("implementation_types", SHARED, value))
+        enum = {"name": SHARED, "kind": "enum", "literals": [{"name": "OFF", "value": 0}]}
 
-        written = create_data_type(str(model_root), SHARED, "enum", literals=[{"name": "OFF", "value": 0}])
+        commit(project, create("application_types", SHARED, enum))
 
-        assert Path(written) == model_root / "data_types" / "application" / f"{SHARED}.yaml"
-        assert (model_root / "data_types" / "implementation" / f"{SHARED}.yaml").is_file()
-        with pytest.raises(ValueError, match="already exists"):
-            create_data_type(str(model_root), SHARED, "enum", literals=[{"name": "ON", "value": 1}])
+        assert (project / "model" / "data_types" / "application" / f"{SHARED}.yaml").is_file()
+        assert (project / "model" / "data_types" / "implementation" / f"{SHARED}.yaml").is_file()
+        again = refused(
+            project, create("application_types", SHARED, {**enum, "literals": [{"name": "ON", "value": 1}]})
+        )
+        assert again["error"] == "identity-conflict"
+        assert again["addresses"] == [{"layer": "application_types", "element": SHARED}]
 
 
 def _retype_port(model_root: Path, component: str, port: str, interface: str) -> None:

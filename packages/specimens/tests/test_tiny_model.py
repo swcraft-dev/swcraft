@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ from swcraft_specimens.packaged import preset_path
 from swcraft_specimens.placement import architecture_to_project, build_placement
 from swcraft_specimens.preset import load_preset
 from swcraft_specimens.toolchain import explicit_toolchain_version
+from swcraft_specimens.uuids import carrier_uuid
 from swcraft_specimens.validate import validate_file_map
 from tests.oracle.generator_start import generator_command
 from tests.oracle.swcraft_gate import assert_swcraft_clean
@@ -143,26 +145,38 @@ def test_data_types_sit_in_their_layer_directories(builder: str) -> None:
 
 
 @pytest.mark.parametrize("builder", ["tiny", "small"])
-def test_every_array_is_an_implementation_array_with_its_element_name_last(builder: str) -> None:
+def test_every_array_is_an_implementation_array_with_its_element_name_before_its_uuid(builder: str) -> None:
     files = build_file_map(tiny_project() if builder == "tiny" else small_project())
     implementation = [p for p in files if p.startswith("model/data_types/implementation/")]
     arrays = [_parsed(files, p) for p in implementation]
     arrays = [a for a in arrays if a["kind"] == "implementation_array"]
     assert arrays
     for array in arrays:
-        assert list(array) == ["name", "kind", "element_type", "length", "element_name"]
+        assert list(array) == ["name", "kind", "element_type", "length", "element_name", "uuid"]
         assert array["element_name"] == "Element"
 
 
 def test_the_tiny_record_is_an_implementation_record_with_elements() -> None:
-    files = build_file_map(tiny_project())
+    project = tiny_project()
+    files = build_file_map(project)
     record = _parsed(files, "model/data_types/implementation/payload_record.yaml")
+    own = ("implementation_types", "payload_record")
+    seed = project.uuid_seed
+    assert seed is not None
     assert record == {
         "name": "payload_record",
         "kind": "implementation_record",
-        "elements": [{"name": "value", "type": "u8"}, {"name": "payload", "type": "payload_array"}],
+        "elements": [
+            {"name": "value", "type": "u8", "uuid": carrier_uuid(seed, (*own, "elements", "value"))},
+            {
+                "name": "payload",
+                "type": "payload_array",
+                "uuid": carrier_uuid(seed, (*own, "elements", "payload")),
+            },
+        ],
+        "uuid": carrier_uuid(seed, own),
     }
-    assert list(record) == ["name", "kind", "elements"]
+    assert list(record) == ["name", "kind", "elements", "uuid"]
 
 
 def test_file_map_is_canonical_and_utf8(tmp_path: Path) -> None:
@@ -279,6 +293,10 @@ def test_external_swcraft_gate(tmp_path: Path) -> None:
     assert (output / "views/report.txt").exists()
 
 
+#: A carrier's ``uuid``: canonical RFC 4122 version 4 text.
+CANONICAL_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+
 def _yaml_docs(files: dict[str, bytes], prefix: str) -> dict[str, Any]:
     return {p: _parsed(files, p) for p in files if p.startswith(prefix) and p.endswith(".yaml")}
 
@@ -289,11 +307,13 @@ def test_interfaces_name_the_implementation_type_in_the_retired_slot(builder: st
     elements = arguments = 0
     for interface in _yaml_docs(files, "model/interfaces/").values():
         for element in interface.get("data_elements", []):
-            assert list(element) == ["name", "implementation_type"]
+            assert list(element) == ["name", "implementation_type", "uuid"]
+            assert CANONICAL_UUID.fullmatch(element["uuid"])
             elements += 1
         for operation in interface.get("operations", []):
             for argument in operation["arguments"]:
-                assert list(argument) == ["name", "direction", "implementation_type"]
+                assert list(argument) == ["name", "direction", "implementation_type", "uuid"]
+                assert CANONICAL_UUID.fullmatch(argument["uuid"])
                 arguments += 1
     assert elements and arguments
 
@@ -313,7 +333,9 @@ def test_components_satisfy_exactly_the_requirements_that_list_them(builder: str
         keys = list(doc)
         tail = ["asil", "handle_termination_and_restart"]
         tail += ["satisfies"] if "satisfies" in doc else []
+        tail += ["uuid"]
         assert keys[-len(tail) :] == tail, keys
+        assert CANONICAL_UUID.fullmatch(doc["uuid"])
     satisfied = {entry.split("@")[0] for _, entry in emitted}
     assert satisfied == {r.id for r in project.requirements}
 
@@ -359,13 +381,17 @@ def test_tasks_name_their_partition_and_a_budget_in_its_unit_in_the_retired_slot
     files = build_file_map(project)
     for task in project.tasks:
         doc = _parsed(files, f"model/tasks/{task.name}.yaml")
-        assert list(doc) == ["name", "period", "priority", "partition", "wcet", "runnables"]
+        assert list(doc) == ["name", "period", "priority", "partition", "wcet", "runnables", "uuid"]
+        assert CANONICAL_UUID.fullmatch(doc["uuid"])
+        for entry in doc["runnables"]:
+            assert list(entry) == ["swc", "runnable", "uuid"]
+            assert CANONICAL_UUID.fullmatch(entry["uuid"])
         assert doc["partition"] == partition_name(task.core)
         assert doc["wcet"] == f"{task.wcet_us}us"
         assert "core" not in doc and "wcet_us" not in doc
 
 
-def test_runnables_end_with_the_calibrated_budget_and_its_type_when_switched_on() -> None:
+def test_runnables_end_with_the_calibrated_budget_and_its_type_before_their_uuid_when_switched_on() -> None:
     project = small_project()
     assert project.emit_runnable_wcet
     preset = load_preset(preset_path("small"))
@@ -380,7 +406,8 @@ def test_runnables_end_with_the_calibrated_budget_and_its_type_when_switched_on(
         doc = _parsed(files, f"model/swc/{component.group}/{component.name}.yaml")
         assert [r["name"] for r in doc["runnables"]] == [r.name for r in component.runnables]
         for runnable, rendered in zip(component.runnables, doc["runnables"], strict=True):
-            assert list(rendered)[-2:] == ["wcet", "wcet_type"]
+            assert list(rendered)[-3:] == ["wcet", "wcet_type", "uuid"]
+            assert CANONICAL_UUID.fullmatch(rendered["uuid"])
             assert rendered["wcet"] == f"{runnable.wcet_us}us"
             assert rendered["wcet_type"] == "net"
             assert "wcet_us" not in rendered

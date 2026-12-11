@@ -36,7 +36,8 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import pytest
 import yaml
-from conftest import REPO_ROOT
+from engine_model import application_component, commit_on_scaffold, create
+from repo_paths import REPO_ROOT
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import (
     Address,
@@ -54,14 +55,18 @@ from swcraft_tools.editing.address import (
     resolve,
 )
 from swcraft_tools.editing.read import read_value
+from swcraft_tools.model_registry import current_registry, loaded_member_identity
+from swcraft_tools.reader import read_layer
 from swcraft_tools.schema import InitEvent, OperationEvent, TimingEvent
 from swcraft_tools.snapshot import load_snapshot
 
 PLAIN = {"type": "timing", "period": 0.01}
 EXPLICIT = {"type": "timing", "period": 0.01, "disabled_modes": []}
-#: The full value of the same event, every field at its default included (`name` too),
-#: which is what a read and a delta's halves carry.
-FULL = {**EXPLICIT, "name": None}
+#: The UUID `examples/basic` states for `ExampleSWC`'s timing event.
+EVENT_UUID = "783213aa-11d0-4643-a3e7-f16c8f983545"
+#: The full value of the same event, every field at its default included (`name` too) and its held
+#: `uuid`, which is what a read and a delta's halves carry.
+FULL = {**EXPLICIT, "name": None, "uuid": EVENT_UUID}
 MODE = {"port": "rMode", "mode_group_ref": "/Ifs/IMode/mode", "mode_ref": "/Modes/M/OFF"}
 
 VECTOR_ROOT = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "contracts" / "editing-protocol"
@@ -105,8 +110,8 @@ class TestTheReduction:
 
     def test_the_defaults_are_the_contract_s(self) -> None:
         timing = next(literal for literal, _ in _events().member_defaults if literal == "timing")
-        assert dict(dict(_events().member_defaults)[timing]) == {"disabled_modes": [], "name": None}
-        assert dict(dict(_events().member_defaults)["init"]) == {"name": None}
+        assert dict(dict(_events().member_defaults)[timing]) == {"disabled_modes": [], "name": None, "uuid": None}
+        assert dict(dict(_events().member_defaults)["init"]) == {"name": None, "uuid": None}
 
     def test_a_string_member_and_a_field_identity_are_untouched(self) -> None:
         # `satisfies` is a string-member collection.
@@ -121,6 +126,22 @@ class TestTheReduction:
         assert member_matches(event, _events(), EXPLICIT)
         assert not member_matches(event, _events(), {**PLAIN, "disabled_modes": [MODE]})
         assert member_identity_of(event, _events()) == PLAIN
+
+    def test_a_validator_subject_and_the_protocol_agree_on_a_member_holding_a_uuid(
+        self, tmp_path: Path, fixed_uuids: list[str]
+    ) -> None:
+        """The loaded member's identity a validator subject spells is the protocol's reduction: no ``uuid``."""
+        model_root = tmp_path / "model"
+        runnable = {"name": "Run", "events": [{"type": "timing", "period": 0.01}]}
+        commit_on_scaffold(model_root, create("swc", "Ctl", application_component("Ctl", runnables=[runnable])))
+        (component,) = read_layer(str(model_root), "swc")
+        (event,) = component.runnables[0].events
+        assert event.uuid is not None and event.uuid in fixed_uuids, "the engine minted the event a UUID"
+
+        collection = current_registry().kind("runnable").get_field("events").collection
+        assert collection is not None
+        loaded = loaded_member_identity(event, collection)
+        assert loaded == reduce_whole_value(event.model_dump(mode="json", by_alias=True), _events()) == PLAIN
 
 
 class TestAScopeAndAChangeCompareReducedIdentities:
@@ -250,12 +271,12 @@ def test_every_committed_vector_address_is_its_own_reduction() -> None:
 
 
 def test_the_agent_s_deepest_address_is_its_own_reduction() -> None:
-    """The address `packages/agent/tests/test_scope_proposal.py` spells for the deepest proposal it admits.
+    """The address `packages/agent/agent_tests/test_scope_proposal.py` spells for the deepest proposal it admits.
 
     Read out of that test's own source, never retyped here: the literal is the agent suite's, and
     a copy would go on passing after the original moved.
     """
-    source = (REPO_ROOT / "packages" / "agent" / "tests" / "test_scope_proposal.py").read_text(encoding="utf-8")
+    source = (REPO_ROOT / "packages" / "agent" / "agent_tests" / "test_scope_proposal.py").read_text(encoding="utf-8")
     (case,) = [
         node
         for node in ast.walk(ast.parse(source))
@@ -293,7 +314,7 @@ class TestValuesAndTheInterior:
     def test_a_read_answers_the_full_value(self, snapshot: Any) -> None:
         assert read_value(snapshot, _events_address(PLAIN)) == FULL
         stated = {"type": "timing", "period": 0.02, "disabled_modes": [MODE]}
-        assert read_value(snapshot, _events_address(stated)) == {**stated, "name": None}
+        assert read_value(snapshot, _events_address(stated)) == {**stated, "name": None, "uuid": None}
 
     def test_the_depth_is_still_five_with_disabled_modes_declared(self) -> None:
         timing = reg.REGISTRY.element_kind("timing_event")

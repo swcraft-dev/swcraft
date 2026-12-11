@@ -7,7 +7,7 @@ against the model contract's coverage declarations, both ways.
 
 The consumers, one numbered stage each in the test's stage comments: ``reader``, ``listing``, ``snapshot``,
 ``differ``, ``session``, ``impact`` (both directions, and ``swcraft query``'s slice), ``authorization``,
-``writer-mutations``, ``editing`` (``discover``, ``read``, ``change_set``, ``commit``), ``cli-scaffolding``,
+``editing`` (the allocation a create asks, ``discover``, ``read``, ``change_set``, ``commit``), ``cli-scaffolding``,
 ``editor-schemas``, ``guide-reference`` and ``undeclared-keys``.
 
 One ordered test proves the *same* element survives the whole path. Stage 9 commits a *removal*, so every stage
@@ -16,7 +16,7 @@ paging. The writer's class tables refuse a ``create`` of a sixteenth-layer eleme
 (:func:`test_a_create_reaches_the_writer_and_is_refused_by_its_class_table`), so stage 9 commits a ``remove``.
 
 **What it does not reach:** the partial consumers (``support/model_contract_fixtures.py::PARTIAL_CONSUMERS``), any
-ARXML build, a layer written to a fixture on disk, and the member slice (witnessed in ``test_query.py``).
+ARXML build, a layer written to a fixture on disk, and the member slice (witnessed in ``test_query_slice.py``).
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from model_contract_fixtures import merged_binding, merged_contract
+from repo_paths import REPO_ROOT
 from swcraft_tools import guide_reference, reader
 from swcraft_tools import session as session_mod
 from swcraft_tools.authorization import _layer_fields, _layer_identity_fields, _layer_models, _layer_names
@@ -43,12 +43,11 @@ from swcraft_tools.guide_reference import render
 from swcraft_tools.impact import Dependent, ElementRef, build_reference_graph, impact_of
 from swcraft_tools.listing import LayerListing, list_model
 from swcraft_tools.model_registry import ModelRegistry, build_model_registry, current_registry, use_registry
-from swcraft_tools.model_state import load_model_state
+from swcraft_tools.model_state import StorageAddress, free_storage_path, load_model_state
 from swcraft_tools.project import require_project
 from swcraft_tools.query import ABSENT, Clause, QueryError, dependencies, slice_layer
 from swcraft_tools.snapshot import ModelSnapshot
 from swcraft_tools.undeclared_keys import UndeclaredKey, undeclared_keys
-from swcraft_tools.writer import mutations
 from swcraft_tools.yaml_load import load_yaml_document
 from synthetic_support import SyntheticElement
 
@@ -197,7 +196,7 @@ def test_the_synthetic_layer_flows_through_every_total_consumer(
         # The impact consumer's second surface: `slice_layer` reads the layer's declared identity
         # field, each top-level kind's declared fields and the layer's placement table, off a layer
         # no production module names. Not reached: the member slice (the fixture layer declares no
-        # collection; `members` is witnessed in `packages/tools/tests/test_query.py`).
+        # collection; `members` is witnessed in `packages/tools/tests/test_query_slice.py`).
         assert dependencies(state, "S1") == {LAYER: [Dependent(ElementRef("composition", "S"))]}, (
             "the forward direction reaches the referenced element of an existing layer"
         )
@@ -243,13 +242,15 @@ def test_the_synthetic_layer_flows_through_every_total_consumer(
         assert _layer_fields()[LAYER] == frozenset({"title", "composition"})
         assert _layer_models()[LAYER] is SyntheticElement
 
-        # -- 8. writer/mutations: composition, pure and applied ----------------
+        # -- 8. editing: the allocation a create asks -------------------------
+        # `editing/staging.py::_locate` allocates a create's file through `free_storage_path`; nothing is written.
         assert current_registry().compose_path(LAYER, "S1") == f"{LAYER}/S1.yaml"
         # An identity nothing holds composes its plain file name; asking for the file of `S1`,
-        # which is on disk, is a refusal rather than the path of a file a create would overwrite.
-        assert mutations._target_path(str(model_root), LAYER, "S2") == model_root / LAYER / "S2.yaml"
-        with pytest.raises(ValueError, match="already exists"):
-            mutations._target_path(str(model_root), LAYER, "S1")
+        # which is on disk, answers the file that already declares it rather than a file to overwrite.
+        free = free_storage_path(StorageAddress(model_root, LAYER, "S2"), registry=current_registry())
+        assert (free.path, free.occupied_by_self) == (f"{LAYER}/S2.yaml", False)
+        held = free_storage_path(StorageAddress(model_root, LAYER, "S1"), registry=current_registry())
+        assert (held.path, held.occupied_by_self) == (f"{LAYER}/S1.yaml", True)
 
         # -- 9a. editing/discover: the protocol publishes a descriptor for it --
         manifest = str(project / "swcraft.yaml")

@@ -18,6 +18,7 @@ from swcraft_tools.arxml_version import DATA_DESCRIPTION_PACKAGE_NAMES, ROOT_PAC
 from swcraft_tools.data_description import APPLICATION_DATA_TYPE_CLASSES
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.identifier import short_name_key
+from swcraft_tools.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.schema import (
     BaseDataType,
     CallReturnedEvent,
@@ -69,7 +70,6 @@ from swcraft_tools.validator.generated_names import (
     variable_access_entries,
 )
 from swcraft_tools.validator.hardware import RESERVED_IMPLEMENTATION_SUFFIX
-from swcraft_tools.validator.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 from swcraft_tools.validator.scheduling import event_identity
 
@@ -642,6 +642,34 @@ def emitted_event_names(swc: SWComponent) -> list[str]:
     return stated_or_derived(derived_event_names(swc), stated)
 
 
+def written_member_paths(element: object) -> list[tuple[object, tuple[str, ...]]]:
+    """Return each member a component *element* writes inside its behaviour, with its path below the component.
+
+    The path is the ``SHORT-NAME`` of every ``Identifiable`` from the component down, the member's own last: an
+    event, a variable and an exclusive area sit in the behaviour, a runnable too, an access point and a variable
+    access in their runnable. A port is not in it (its path is its name alone). Anything but a non-external
+    component has none.
+    """
+    if not isinstance(element, SWComponent) or element.external:
+        return []
+    behaviour = emitted_behavior_name(element)
+    events = [event for runnable in element.runnables for event in runnable.events]
+    written: list[tuple[object, tuple[str, ...]]] = [
+        (event, (behaviour, name)) for event, name in zip(events, emitted_event_names(element), strict=True)
+    ]
+    written.extend((runnable, (behaviour, runnable.name)) for runnable in element.runnables)
+    written.extend((variable, (behaviour, variable.name)) for variable in element.variables)
+    written.extend((area, (behaviour, area.name)) for area in element.exclusive_areas)
+    for runnable in element.runnables:
+        points = [*runnable.reads, *runnable.writes, *runnable.calls]
+        names = emitted_access_point_names(runnable)
+        written.extend((point, (behaviour, runnable.name, name)) for point, name in zip(points, names, strict=True))
+        accesses = [*runnable.reads_variables, *runnable.writes_variables]
+        names = emitted_variable_access_names(runnable)
+        written.extend((access, (behaviour, runnable.name, name)) for access, name in zip(accesses, names, strict=True))
+    return written
+
+
 def emitted_behavior_name(swc: SWComponent) -> str:
     """The ``SHORT-NAME`` *swc*'s ``SWC-INTERNAL-BEHAVIOR`` is written with: stated, or ``{swc}_InternalBehavior``."""
     return swc.behavior_name if swc.behavior_name is not None else f"{swc.name}{GENERATED_INTERNAL_BEHAVIOR_SUFFIX}"
@@ -1174,14 +1202,32 @@ def _composition_name_spaces(
         )
 
 
-def _package_claims(
-    swcs: Sequence[SWComponent],
-    interfaces: Sequence[Interface],
-    data_types: Sequence[DataType],
-    compositions: Sequence[Composition],
-    mapping_sets: Sequence[MappingSet],
-    elements: Sequence[DataDescriptionElement],
-) -> dict[str, list[tuple[str | None, _NameClaim]]]:
+@dataclass(frozen=True)
+class NameSpaceMembers:
+    """The element lists ``rule:name.name-space-collision``'s predicate and its readers judge.
+
+    No field has a default, so no layer is left out by omission: a reader with none passes it empty.
+
+    Attributes:
+        swcs: the components, stubs among them.
+        interfaces: the interfaces, stubs among them.
+        data_types: the data types of both type layers and the base types.
+        compositions: the compositions.
+        connectors: the connectors.
+        mapping_sets: the mapping sets.
+        elements: the elements of the other data description layers.
+    """
+
+    swcs: Sequence[SWComponent]
+    interfaces: Sequence[Interface]
+    data_types: Sequence[DataType]
+    compositions: Sequence[Composition]
+    connectors: Sequence[Connector]
+    mapping_sets: Sequence[MappingSet]
+    elements: Sequence[DataDescriptionElement]
+
+
+def _package_claims(space: NameSpaceMembers) -> dict[str, list[tuple[str | None, _NameClaim]]]:
     """Every name each home package's elements emit, with the ``package`` it is placed in.
 
     Keyed by the home's path below the document root: each data description layer's package
@@ -1201,10 +1247,10 @@ def _package_claims(
     }
     resolving_types = {
         (isinstance(dt, APPLICATION_DATA_TYPE_CLASSES), dt.name)
-        for dt in data_types
+        for dt in space.data_types
         if not isinstance(dt, (ExternalDataType, BaseDataType))
     }
-    for dt in data_types:
+    for dt in space.data_types:
         if isinstance(dt, ExternalDataType):
             continue
         owner = Subject(
@@ -1228,16 +1274,16 @@ def _package_claims(
                 (dt.package, _claim(f"{dt.name}{suffix}", label, owner, generated=True))
                 for suffix in sorted(generated_data_type_forms(dt))
             )
-    for element in elements:
+    for element in space.elements:
         layer = data_type_layer(element)
         claims[data_description_package_path(element)].append(
             (element.package, _claim(element.name, layer, Subject(layer, element.name)))
         )
-    for mapping_set in mapping_sets:
+    for mapping_set in space.mapping_sets:
         claims[data_description_package_path(mapping_set)].append(
             (mapping_set.package, _claim(mapping_set.name, "mapping_sets", Subject("mapping_sets", mapping_set.name)))
         )
-    for iface in interfaces:
+    for iface in space.interfaces:
         if isinstance(iface, ExternalInterface):
             continue
         owner = Subject("interfaces", iface.name)
@@ -1256,7 +1302,7 @@ def _package_claims(
                 for element in iface.data_elements
                 if element.init is not None and prototype_type_ref(element)[::-1] in resolving_types
             )
-    for swc in swcs:
+    for swc in space.swcs:
         if swc.external:
             continue
         owner = Subject("swc", swc.name)
@@ -1281,7 +1327,7 @@ def _package_claims(
                     ),
                 )
             )
-    for composition in compositions:
+    for composition in space.compositions:
         claims[component_types_root].append(
             (
                 composition.package,
@@ -1322,19 +1368,11 @@ def _package_name_spaces(
             )
 
 
-def name_space_collisions(
-    swcs: Sequence[SWComponent],
-    interfaces: Sequence[Interface],
-    data_types: Sequence[DataType],
-    compositions: Sequence[Composition],
-    connectors: Sequence[Connector],
-    mapping_sets: Sequence[MappingSet],
-    elements: Sequence[DataDescriptionElement],
-) -> list[NameSpaceCollision]:
+def name_space_collisions(space: NameSpaceMembers) -> list[NameSpaceCollision]:
     """Every group of names equal ignoring case in one AUTOSAR name space of the generated ARXML.
 
-    The one predicate of ``rule:name.name-space-collision``, pure over its arguments (stubs
-    among them are skipped). ``[constr_2508]``: *"The content of shortName needs to be unique
+    The one predicate of ``rule:name.name-space-collision``, pure over *space* (stubs among its
+    lists are skipped). ``[constr_2508]``: *"The content of shortName needs to be unique
     (case insensitive) within a given Identifiable"* (GST R4.2.2 ``:2635``, R4.3.0 ``:2711``),
     the name space being the one *"established by the nearest ancestor (not only parent)
     element which is an Identifiable"* (``[TPS_GST_00018]``, R4.3.0 ``:2682``). So the XML
@@ -1358,20 +1396,20 @@ def name_space_collisions(
         sub-packages by name); groups of one name space in ``short_name_key`` order.
     """
     below: list[tuple[str, list[_NameClaim]]] = []
-    for swc in swcs:
+    for swc in space.swcs:
         if not swc.external:
             below.extend(_component_name_spaces(swc))
-    for iface in interfaces:
+    for iface in space.interfaces:
         below.extend(_interface_name_spaces(iface))
-    for dt in data_types:
+    for dt in space.data_types:
         below.extend(_record_name_spaces(dt))
-    below.extend(_composition_name_spaces(compositions, connectors))
+    below.extend(_composition_name_spaces(space.compositions, space.connectors))
     collisions = [
         _collision(label, NAME_SPACE_LEVEL_ELEMENT, group)
         for label, claims in below
         for group in _element_level_groups(claims)
     ]
-    placed = _package_claims(swcs, interfaces, data_types, compositions, mapping_sets, elements)
+    placed = _package_claims(space)
     collisions.extend(
         _collision(label, NAME_SPACE_LEVEL_PACKAGE, group)
         for label, claims in _package_name_spaces(placed)
@@ -1390,21 +1428,14 @@ class RootPackageMember:
     generated: tuple[str, ...]
 
 
-def root_package_members(
-    swcs: Sequence[SWComponent],
-    interfaces: Sequence[Interface],
-    data_types: Sequence[DataType],
-    compositions: Sequence[Composition],
-    mapping_sets: Sequence[MappingSet],
-    elements: Sequence[DataDescriptionElement],
-) -> dict[str, list[RootPackageMember]]:
+def root_package_members(space: NameSpaceMembers) -> dict[str, list[RootPackageMember]]:
     """Every declared element each home package receives, keyed by the home's path, in :func:`_package_claims`' order.
 
     Read off the same claims :func:`name_space_collisions` judges at package level, so the
     importers place by exactly the names the rule reads. External stubs are absent.
     """
     members: dict[str, list[RootPackageMember]] = {}
-    for root, claims in _package_claims(swcs, interfaces, data_types, compositions, mapping_sets, elements).items():
+    for root, claims in _package_claims(space).items():
         generated: dict[tuple[str, str | None], list[str]] = {}
         declared: list[tuple[str | None, _NameClaim]] = []
         for package, claim in claims:
@@ -1468,13 +1499,15 @@ def check_name_space_collisions(model_root: ModelInput) -> ConsistencyResult:
     view = as_view(model_root)
     description = view.data_description
     collisions = name_space_collisions(
-        view.swcs,
-        view.interfaces,
-        description.data_types,
-        view.compositions,
-        view.connectors,
-        view.mapping_sets,
-        description.elements,
+        NameSpaceMembers(
+            swcs=view.swcs,
+            interfaces=view.interfaces,
+            data_types=description.data_types,
+            compositions=view.compositions,
+            connectors=view.connectors,
+            mapping_sets=view.mapping_sets,
+            elements=description.elements,
+        )
     )
     return consistency_result(
         [

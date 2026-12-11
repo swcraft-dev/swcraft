@@ -5,14 +5,19 @@ ports:
 - name: pRecords
   direction: provide
   interface: IRecords
+  uuid: 6d8c5d74-1e1a-4b49-9b30-2a142b57d0f9
 runnables:
 - name: ServeAndTick
   events:
   - type: timing
     period: 0.01
+    uuid: bae470a0-21cc-4ec4-97cc-3eda4869827f
   - type: operation
     port: pRecords
     operation: ReadRecord
+    uuid: 3e7c21d5-e24d-4a58-8557-4ef520366a9a
+  uuid: ad788f19-dbec-4124-9ab4-5dccf5f6fca7
 handle_termination_and_restart: no_support
 satisfies:
 - REQ-OPE-001@1
+uuid: be6a9eb4-736c-44fb-8d40-7cd65f838c37

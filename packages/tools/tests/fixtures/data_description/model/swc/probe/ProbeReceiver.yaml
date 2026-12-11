@@ -4,6 +4,7 @@ ports:
 - name: rSignals
   direction: require
   interface: IProbeSignals
+  uuid: 730087eb-8c26-4af2-be92-1881062bbc4a
 data_type_mappings:
 - ProbeMaps
 runnables:
@@ -11,6 +12,9 @@ runnables:
   events:
   - type: timing
     period: 0.01
+    uuid: c1889270-2096-4831-9e69-0503d7f23ef4
+  uuid: 2595d73f-13fe-49b2-95b3-6d3287563be2
 handle_termination_and_restart: no_support
 satisfies:
 - REQ-PROBE-001@1
+uuid: 5e4e94f2-b9a3-493f-8070-a2fbdd77a999

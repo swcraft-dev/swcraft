@@ -7,6 +7,7 @@ ports:
     direction: require
     interface: IExample
     description: Example input port requiring data
+    uuid: 9defdd39-1471-4736-8c05-6a65ab226c6a
 
 runnables:
   - name: ExampleConsumerRun
@@ -14,6 +15,8 @@ runnables:
     events:
       - type: timing
         period: 0.01
+        uuid: 7d8e0335-1a4e-4302-939c-85eb5d793aa6
+    uuid: ed564e9d-3f2e-4ce7-9bff-9c1f4565a800
 
 memory:
   RAM0: 1536
@@ -21,3 +24,4 @@ memory:
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_EXAMPLE_001@1
+uuid: 892a771e-4bdb-4be4-8a8a-f38c4952e24d

@@ -23,7 +23,6 @@ import {
   MODEL_URI_PATH,
   modelLinkAction,
   NO_PROJECT_FOR_MODEL_LINK,
-  PIN_REFUSAL_PREFIX,
   parseHelpUri,
   parseModelUri,
   queryValues,
@@ -37,7 +36,7 @@ import {
   uriRoute,
 } from "./helpLinks";
 import { CONTROL_CHARACTERS, channelQuote, LINK_QUOTE_LIMIT } from "./storageName";
-import { readCliPackageSource, readSource } from "./testSupport";
+import { readSource } from "./testSupport";
 
 const EXTENSION_ID = "swcraft-local.swcraft-vscode";
 
@@ -388,25 +387,6 @@ test("helpTopicForRun: the pin's Warning line, another failure and a spawn failu
   assert.equal(helpTopicForRun(failed(PIN_LINE, true)), undefined);
   // A timed-out run was started: its stderr is read like any other.
   assert.equal(helpTopicForRun({ exitCode: null, stderr: PIN_LINE, spawnFailed: false }), "pin");
-});
-
-test("PIN_REFUSAL_PREFIX is the opening of check_toolchain_pin's refusal", () => {
-  // packages/tools/tests/test_cli.py asserts the CLI's refusal line starts with this
-  // text; this side reads the two halves of that line off the Python source —
-  // the `Error: ` cli/project_args.py's check_toolchain_pin prints the refusal with, and the
-  // sentence's fixed opening before the pin, which toolchain_pin.py's
-  // toolchain_pin_problem builds — and asserts the constant is exactly their join.
-  const cli = readCliPackageSource();
-  const leaf = readSource("../packages/tools/src/swcraft_tools/toolchain_pin.py");
-  assert.match(cli, /def check_toolchain_pin\(/);
-  assert.match(leaf, /def toolchain_pin_problem\(/);
-  const printed = cli.match(/print\(f"(Error: )\{problem\}", file=sys\.stderr\)/);
-  const opening = leaf.match(
-    /f"(this project's swcraft\.yaml pins toolchain_version) \{pin\} and this is/,
-  );
-  assert.ok(printed !== null, "the cli package's refusal prints the problem after `Error: `");
-  assert.ok(opening !== null, "toolchain_pin.py's sentence is read up to the pin");
-  assert.equal(PIN_REFUSAL_PREFIX, `${printed[1]}${opening[1]}`);
 });
 
 test("diagnosticRule reads the rule from a plain code and from a linked one", () => {

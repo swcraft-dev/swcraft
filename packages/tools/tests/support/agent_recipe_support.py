@@ -30,6 +30,7 @@ from typing import Any
 
 import editing_vector_fixtures as fixtures
 import yaml
+from editing_vector_seed_documents import EXAMPLE_LINK, PARTITIONED_EDITS, requirement_document
 
 #: The seed the recipe model is built on.
 BASE_SEED = "read-swc-writes-joined-to-readers"
@@ -80,7 +81,7 @@ LOCAL_CONSUMER_SWC: dict[str, Any] = {
     "memory": {"RAM0": 512},
     "handle_termination_and_restart": "no_support",
     # The requirement link lives in the component.
-    "satisfies": [fixtures.EXAMPLE_LINK],
+    "satisfies": [EXAMPLE_LINK],
 }
 
 UNPLACED_SWC: dict[str, Any] = {
@@ -102,11 +103,11 @@ UNPLACED_SWC: dict[str, Any] = {
     "memory": {"RAM0": 512},
     "handle_termination_and_restart": "no_support",
     # The requirement link lives in the component.
-    "satisfies": [fixtures.EXAMPLE_LINK],
+    "satisfies": [EXAMPLE_LINK],
 }
 
 #: The partitioned editing vectors' documents, by storage name.
-_PARTITIONED: dict[str, dict[str, Any]] = {edit.path: dict(edit.document) for edit in fixtures._PARTITIONED_EDITS}
+_PARTITIONED: dict[str, dict[str, Any]] = {edit.path: dict(edit.document) for edit in PARTITIONED_EDITS}
 
 #: Every document the recipe model adds to or replaces in its seed, by its
 #: model-root-relative storage name.
@@ -146,7 +147,7 @@ EDITS: dict[str, dict[str, Any]] = {
             {"name": "ConsumerGroup", "composition": "ConsumerGroup"},
         ],
     },
-    "requirements/REQ_EXAMPLE_001.yaml": fixtures._requirement("B"),
+    "requirements/REQ_EXAMPLE_001.yaml": requirement_document("B"),
     "requirements/REQ_EXAMPLE_002.yaml": {
         "id": "REQ_EXAMPLE_002",
         "title": "Local reading of the example value",

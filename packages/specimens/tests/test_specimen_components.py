@@ -59,6 +59,7 @@ from swcraft_specimens.specimen.leaves import LEAVES, stated_leaves
 from swcraft_specimens.specimen.preset import DEFAULT_NAME, SpecimenPreset
 from swcraft_specimens.specimen.shape import PLACEMENTS_TRIED, Shape, specimen_shape
 from swcraft_specimens.specimen.vocabulary import MET
+from swcraft_specimens.uuids import carrier_uuid
 from swcraft_specimens.validate import validate_file_map
 from tests.oracle.specimen_helpers import load_specimen, neutral_passport
 
@@ -376,6 +377,7 @@ def no_task_project(runnables: tuple[Runnable, ...] = ()) -> Project:
                 (CompositionMember(first, first), CompositionMember(second, second)),
             ),
         ),
+        uuid_seed=b"test no-task project",
     )
 
 
@@ -392,7 +394,11 @@ class TestNoTaskProject:
     def test_a_runnable_without_event_renders_an_empty_event_list(self) -> None:
         project = no_task_project((Runnable("R1", None),))
         document = yaml.safe_load(build_file_map(project)["model/swc/specimen/Swc0001.yaml"])
-        assert document["runnables"] == [{"name": "R1", "events": [], "reads": [], "writes": [], "calls": []}]
+        assert project.uuid_seed is not None
+        uuid = carrier_uuid(project.uuid_seed, ("swc", "Swc0001", "runnables", "R1"))
+        assert document["runnables"] == [
+            {"name": "R1", "events": [], "reads": [], "writes": [], "calls": [], "uuid": uuid}
+        ]
 
     def test_zero_runnable_components_validate(self) -> None:
         project = no_task_project()

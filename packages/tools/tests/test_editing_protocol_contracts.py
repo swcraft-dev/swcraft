@@ -14,7 +14,7 @@ the protocol's executable acceptance inputs, so they must not drift from the dec
   which status carries an ``audit_ref``.
 
 It imports nothing from MCP (``packages/tools/`` may never know about MCP); the half that needs the
-live FastMCP registration is ``packages/mcp/tests/test_editing_protocol_decision_table.py``.
+live FastMCP registration is ``packages/mcp/mcp_tests/test_editing_protocol_decision_table.py``.
 
 Not checked here but in the closed half: the error-code enum and class map against the decision
 record's error-code block, its counts against the decision table, the published immutable fields
@@ -31,11 +31,11 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
-from conftest import REPO_ROOT
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel
 from referencing import Registry, Resource
 from referencing.exceptions import Unresolvable
+from repo_paths import REPO_ROOT
 from swcraft_tools import schema as model_schema
 
 #: The vectors and the two schemas are test data beside the tests.

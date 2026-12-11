@@ -2,8 +2,8 @@
 
 The renderer never calls the bridge, so this module needs Node in one case only. Its inputs are the four graphs of
 ``fixtures/diagrams/model`` laid out once through the real bridge and recorded under ``fixtures/diagrams/laid-out/``;
-its goldens are the SVG files under ``fixtures/diagrams/svg/``. Both are written by this module run as a script
-(``python packages/tools/tests/test_diagram_svg.py --record-layouts`` needs Node; ``--freeze-svg`` does not), never by
+its goldens are the SVG files under ``fixtures/diagrams/svg/``. Both are written by
+``.venv/bin/python scripts/diagram_goldens.py`` (``--record-layouts`` needs Node; ``--freeze-svg`` does not), never by
 hand. Two checks keep the recordings honest: without Node, every key and value the extractor builds is still in the
 recorded graph (ELK only adds); with Node, laying the graphs out again answers the recorded bytes.
 
@@ -14,51 +14,30 @@ the correctness oracle is a reader's look at real tool exports.
 from __future__ import annotations
 
 import ast
-import functools
-import json
 import re
-import sys
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
 from node_support import requires_node
+from repo_paths import REPO_ROOT
+from repo_scripts import diagram_goldens_module
 from swcraft_tools.schema import CompositionMember
-from swcraft_tools.writer.diagrams import deployment, graph, layout, nesting, page, sequence, svg, text_metrics
+from swcraft_tools.writer.diagrams import graph, layout, page, sequence, svg, text_metrics
 
-FIXTURE_DIR = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "diagrams"
-FIXTURE_MODEL = FIXTURE_DIR / "model"
-LAID_OUT_DIR = FIXTURE_DIR / "laid-out"
-SVG_DIR = FIXTURE_DIR / "svg"
+_GOLDENS = diagram_goldens_module()
+
+FIXTURE_MODEL = _GOLDENS.FIXTURE_MODEL
+LAID_OUT_DIR = _GOLDENS.LAID_OUT_DIR
+SVG_DIR = _GOLDENS.SVG_DIR
 PACKAGE_DIR = REPO_ROOT / "packages" / "tools" / "src" / "swcraft_tools" / "writer" / "diagrams"
 
-#: The recorded views, in the extractor's view order.
-VIEWS = ("ibd-Chassis", "overview-Chassis", "ibd-Vehicle", "overview-Vehicle")
+VIEWS = _GOLDENS.VIEWS
 
-#: The views drawn from Python grids rather than ELK layouts: no recording, only a golden,
-#: tested by ``test_diagram_nesting.py``, ``test_diagram_deployment.py`` and ``test_diagram_sequence.py``.
-GRID_VIEWS = ("nesting", "deployment", "sequence-speed_cycle")
+#: Drawn from Python grids, each tested by ``test_diagram_nesting.py``, ``_deployment.py`` or ``_sequence.py``.
+GRID_VIEWS = _GOLDENS.GRID_VIEWS
 
 NS = "{http://www.w3.org/2000/svg}"
-
-
-def _laid_out(view: str) -> dict[str, Any]:
-    return json.loads((LAID_OUT_DIR / f"{view}.json").read_text(encoding="utf-8"))
-
-
-@functools.cache
-def _fixture_contents() -> Mapping[str, tuple[str, ...]]:
-    """The fixture model's interface member lines, as the generator hands them to the renderers."""
-    return graph.build_graphs(str(FIXTURE_MODEL)).interface_contents
-
-
-def _render(view: str, laid_out: dict[str, Any] | None = None) -> str:
-    graph_document = _laid_out(view) if laid_out is None else laid_out
-    if view.startswith("ibd-"):
-        return svg.render_ibd(graph_document, _fixture_contents())
-    return svg.render_overview(graph_document)
 
 
 def _root(text: str) -> ET.Element:
@@ -158,7 +137,7 @@ def test_the_recorded_layouts_hold_everything_the_extractor_builds_today() -> No
     built = graph.build_graphs(str(FIXTURE_MODEL)).elk_graphs()
     assert [path.stem for path in sorted(LAID_OUT_DIR.glob("*.json"), key=lambda p: p.as_posix())] == sorted(VIEWS)
     for view, graph_document in zip(VIEWS, built, strict=True):
-        _contains(_laid_out(view), graph_document, view)
+        _contains(_GOLDENS.laid_out(view), graph_document, view)
 
 
 @pytest.fixture
@@ -168,7 +147,7 @@ def node() -> str:
 
 def test_laying_the_extractors_graphs_out_again_answers_the_recorded_layouts(node: str) -> None:
     built = graph.build_graphs(str(FIXTURE_MODEL)).elk_graphs()
-    assert layout.layout(built, node=node) == [_laid_out(view) for view in VIEWS]
+    assert layout.layout(built, node=node) == [_GOLDENS.laid_out(view) for view in VIEWS]
 
 
 def test_the_goldens_are_exactly_the_recorded_views_and_the_grid_views() -> None:
@@ -182,16 +161,16 @@ def test_the_goldens_are_exactly_the_recorded_views_and_the_grid_views() -> None
 
 @pytest.mark.parametrize("view", VIEWS)
 def test_two_renders_are_byte_identical_and_equal_the_golden(view: str) -> None:
-    first = _render(view)
-    assert _render(view) == first
+    first = _GOLDENS.render(view)
+    assert _GOLDENS.render(view) == first
     assert first == (SVG_DIR / f"{view}.svg").read_text(encoding="utf-8")
     assert first.endswith("</svg>\n")
 
 
 @pytest.mark.parametrize("view", VIEWS)
 def test_the_svg_takes_the_size_of_the_laid_out_root(view: str) -> None:
-    laid_out = _laid_out(view)
-    root = _root(_render(view))
+    laid_out = _GOLDENS.laid_out(view)
+    root = _root(_GOLDENS.render(view))
     assert root.tag == f"{NS}svg"
     assert float(root.get("width", "")) == laid_out["width"]
     assert float(root.get("height", "")) == laid_out["height"]
@@ -203,7 +182,7 @@ def test_the_svg_takes_the_size_of_the_laid_out_root(view: str) -> None:
 
 @pytest.mark.parametrize("view", VIEWS)
 def test_every_number_in_the_output_has_at_most_two_decimals(view: str) -> None:
-    assert re.findall(r"\d+\.\d{3,}", _render(view)) == []
+    assert re.findall(r"\d+\.\d{3,}", _GOLDENS.render(view)) == []
 
 
 def test_a_sum_of_rounded_coordinates_is_rounded_again() -> None:
@@ -290,7 +269,7 @@ def test_the_border_offsets_and_anchors_are_the_ones_the_recorded_layouts_were_c
     assert graph._BORDER_OFFSET == "-6"
     assert graph._WEST_END == "(0,7)"
     assert not hasattr(graph, "_MEMBER_BORDER_OFFSET"), "one offset, not a member's and a frame's"
-    boundary = {port["id"]: port["layoutOptions"] for port in _frame(_laid_out("ibd-Chassis"))["ports"]}
+    boundary = {port["id"]: port["layoutOptions"] for port in _frame(_GOLDENS.laid_out("ibd-Chassis"))["ports"]}
     assert boundary["boundary.rDiag"]["elk.port.borderOffset"] == "-6"
     assert boundary["boundary.rDiag"]["elk.port.anchor"] == "(26,7)"
     assert boundary["boundary.pSpeedOut"]["elk.port.borderOffset"] == "-6"
@@ -311,18 +290,18 @@ def test_a_member_is_labelled_by_one_rule_in_the_extractor_and_the_renderer(name
 
 
 def test_the_ibd_is_drawn_frame_edges_members_ports_labels() -> None:
-    root = _root(_render("ibd-Chassis"))
+    root = _root(_GOLDENS.render("ibd-Chassis"))
     assert _layers(root) == ["frame", "edges", "members", "ports", "labels"]
 
 
 def test_the_overview_is_drawn_frame_edges_members_labels() -> None:
-    root = _root(_render("overview-Chassis"))
+    root = _root(_GOLDENS.render("overview-Chassis"))
     assert _layers(root) == ["frame", "edges", "members", "labels"]
 
 
 def test_each_port_draws_its_box_before_its_glyph() -> None:
     """The title, the square, the glyph, and last the hit box the whole port takes the pointer with."""
-    root = _root(_render("ibd-Chassis"))
+    root = _root(_GOLDENS.render("ibd-Chassis"))
     ports = list(_layer(root, "ports"))
     assert len(ports) == 2 + 2 + 6 + 1  # two boundary ports, Sensor's, Controller's, Logger's
     for port in ports:
@@ -340,8 +319,8 @@ def test_every_port_is_rested_on_whole_through_one_hit_box_equal_to_its_laid_out
     It is drawn at ``opacity`` 0 with the **default** fill: ``fill="none"`` would take no pointer inside it. Whether a
     browser hit-tests it so is not measured here; the markup is.
     """
-    laid_out = _laid_out(view)
-    root = _root(_render(view))
+    laid_out = _GOLDENS.laid_out(view)
+    root = _root(_GOLDENS.render(view))
     ports = [element for element in root.iter(f"{NS}g") if element.get("data-role") == "port"]
     assert ports
     for element in ports:
@@ -361,11 +340,11 @@ def test_every_port_is_rested_on_whole_through_one_hit_box_equal_to_its_laid_out
 
 def test_every_drawn_element_carries_a_title_first() -> None:
     for view in VIEWS:
-        laid_out = _laid_out(view)
+        laid_out = _GOLDENS.laid_out(view)
         frame = _frame(laid_out)
         expected = 1 + len(frame["children"]) + len(frame["edges"]) + len(frame.get("ports", []))
         expected += sum(len(member.get("ports", [])) for member in frame["children"])
-        drawn = [element for element in _root(_render(view)).iter(f"{NS}g") if element.get("data-role")]
+        drawn = [element for element in _root(_GOLDENS.render(view)).iter(f"{NS}g") if element.get("data-role")]
         assert len(drawn) == expected, view
         for element in drawn:
             first = element[0]
@@ -373,7 +352,7 @@ def test_every_drawn_element_carries_a_title_first() -> None:
 
 
 def test_the_titles_carry_the_models_names() -> None:
-    root = _root(_render("ibd-Chassis"))
+    root = _root(_GOLDENS.render("ibd-Chassis"))
     assert _drawn(root, "frame", "Chassis")[0].text == (
         "composition Chassis\nThree members, two boundary ports and a delegation in each direction."
     )
@@ -390,7 +369,7 @@ def test_the_titles_carry_the_models_names() -> None:
     assert _drawn(root, "delegation", "Chassis_rDiag")[0].text == (
         "delegation Chassis_rDiag: Chassis.rDiag -> Controller.rDiag"
     )
-    vehicle = _root(_render("ibd-Vehicle"))
+    vehicle = _root(_GOLDENS.render("ibd-Vehicle"))
     assert _drawn(vehicle, "member", "Diag")[0].text == "Diag : DiagServer (component)\nServes the diagnostic status."
     assert _drawn(vehicle, "member", "Chassis")[0].text == "Chassis (composition)\nThe nested composition."
     assert _drawn(vehicle, "member", "Chassis").get("data-kind") == "composition"
@@ -425,7 +404,7 @@ def test_a_ninth_line_counts_the_rest_and_names_the_click_on_a_port_alone() -> N
 
 def test_a_ports_title_is_its_head_then_its_interfaces_lines_then_its_description() -> None:
     contents = {"ISpeed": _members(9), "IDiag": ("ReadStatus(out status: uint8)", "Reset()")}
-    root = _root(svg.render_ibd(_laid_out("ibd-Chassis"), contents))
+    root = _root(svg.render_ibd(_GOLDENS.laid_out("ibd-Chassis"), contents))
     assert _drawn(root, "port", "pSpeed", owner="Sensor")[0].text.split("\n") == [
         "Sensor.pSpeed: provide ISpeed (sender-receiver)",
         *(f"· e{index}: uint8" for index in range(1, 9)),
@@ -441,8 +420,8 @@ def test_a_ports_title_is_its_head_then_its_interfaces_lines_then_its_descriptio
 @pytest.mark.parametrize("view", ["ibd-Chassis", "ibd-Vehicle"])
 def test_every_port_of_the_fixture_model_lists_its_interfaces_lines_under_its_head(view: str) -> None:
     """Each port's title, second line on, starts with its own interface's lines and with no other."""
-    contents = _fixture_contents()
-    root = _root(svg.render_ibd(_laid_out(view), contents))
+    contents = _GOLDENS.fixture_contents()
+    root = _root(svg.render_ibd(_GOLDENS.laid_out(view), contents))
     ports = [element for element in root.iter(f"{NS}g") if element.get("data-role") == "port"]
     assert ports
     for port in ports:
@@ -455,7 +434,7 @@ def test_every_port_of_the_fixture_model_lists_its_interfaces_lines_under_its_he
 def test_a_capped_port_carries_every_line_in_a_member_list_right_after_its_title() -> None:
     lines = (*_members(10), "odd & <name>: uint8")
     contents = {"ISpeed": lines, "IDiag": _members(8)}
-    text = svg.render_ibd(_laid_out("ibd-Chassis"), contents)
+    text = svg.render_ibd(_GOLDENS.laid_out("ibd-Chassis"), contents)
     root = _root(text)
     port = _drawn(root, "port", "pSpeedOut", owner="")
     assert [child.tag for child in port[:2]] == [f"{NS}title", f"{NS}desc"], "the title stays first"
@@ -471,12 +450,12 @@ def test_a_capped_port_carries_every_line_in_a_member_list_right_after_its_title
 
 def test_no_port_within_the_cap_carries_a_member_list() -> None:
     assert svg.member_list(_members(8)) == "" and svg.member_list(()) == ""
-    text = svg.render_ibd(_laid_out("ibd-Chassis"), {"ISpeed": _members(8), "IDiag": _members(1)})
+    text = svg.render_ibd(_GOLDENS.laid_out("ibd-Chassis"), {"ISpeed": _members(8), "IDiag": _members(1)})
     assert "<desc" not in text
 
 
 def test_a_port_with_no_or_an_unresolved_interface_lists_no_line() -> None:
-    laid_out = _laid_out("ibd-Chassis")
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     ports = _frame(laid_out)["children"][0]["ports"]
     ports[0][graph.METADATA_KEY]["interface"] = "INowhere"
     ports[0][graph.METADATA_KEY]["interfaceKind"] = None
@@ -493,7 +472,7 @@ def test_a_port_with_no_or_an_unresolved_interface_lists_no_line() -> None:
 def test_no_map_an_empty_map_and_a_map_naming_no_drawn_interface_draw_alike() -> None:
     """``None`` is no lines, so a caller passing nothing draws the titles without member lines."""
     for view in ("ibd-Chassis", "ibd-Vehicle"):
-        laid_out = _laid_out(view)
+        laid_out = _GOLDENS.laid_out(view)
         plain = svg.render_ibd(laid_out)
         assert svg.render_ibd(laid_out, {}) == plain
         assert svg.render_ibd(laid_out, {"INowhere": _members(12)}) == plain
@@ -501,14 +480,14 @@ def test_no_map_an_empty_map_and_a_map_naming_no_drawn_interface_draw_alike() ->
 
 
 def test_the_labels_are_the_laid_out_labels_drawn_last() -> None:
-    root = _root(_render("ibd-Vehicle"))
+    root = _root(_GOLDENS.render("ibd-Vehicle"))
     texts = [element.text for element in _layer(root, "labels") if element.tag == f"{NS}text"]
     assert texts == ["Vehicle", "Chassis", "rDiag", "pSpeedOut", "Diag : DiagServer", "pDiag"]
 
 
 def _port_labels(view: str) -> list[tuple[str, float, str]]:
     """Every port label drawn, as (text, x, text-anchor), in document order."""
-    root = _root(_render(view))
+    root = _root(_GOLDENS.render(view))
     return [
         (element.text or "", float(element.get("x", "")), element.get("text-anchor", ""))
         for element in _layer(root, "labels")
@@ -533,11 +512,11 @@ def test_a_members_port_label_is_marked_in_member_and_a_frames_is_not(view: str)
     The labels are drawn in a layer of their own, so the tab's stylesheet can colour one as its box's text only by a
     mark the renderer writes.
     """
-    laid_out = _laid_out(view)
+    laid_out = _GOLDENS.laid_out(view)
     frame = _frame(laid_out)
     in_member = sorted(port["labels"][0]["text"] for member in frame["children"] for port in member.get("ports", []))
     on_frame = sorted(port["labels"][0]["text"] for port in frame.get("ports", []))
-    root = _root(_render(view, laid_out))
+    root = _root(_GOLDENS.render(view, laid_out))
     classes = [
         (element.text or "", element.get("class"))
         for element in _layer(root, "labels").iter(f"{NS}text")
@@ -554,14 +533,14 @@ def test_a_members_port_label_carries_its_members_kind(view: str) -> None:
 
     ``ibd-Vehicle`` holds a composition member and a component member, so both kinds are read.
     """
-    laid_out = _laid_out(view)
+    laid_out = _GOLDENS.laid_out(view)
     frame = _frame(laid_out)
     expected = sorted(
         (port["labels"][0]["text"], str(member[svg.METADATA_KEY]["kind"]))
         for member in frame["children"]
         for port in member.get("ports", [])
     )
-    root = _root(_render(view, laid_out))
+    root = _root(_GOLDENS.render(view, laid_out))
     labels = [
         element
         for element in _layer(root, "labels").iter(f"{NS}text")
@@ -587,10 +566,10 @@ def test_a_member_without_a_kind_gives_its_labels_no_empty_kind() -> None:
 
     Neither on its own label nor on its ports' labels, which keep the in-member class.
     """
-    laid_out = _laid_out("ibd-Vehicle")
+    laid_out = _GOLDENS.laid_out("ibd-Vehicle")
     for member in _frame(laid_out)["children"]:
         member[svg.METADATA_KEY].pop("kind", None)
-    root = _root(_render("ibd-Vehicle", laid_out))
+    root = _root(_GOLDENS.render("ibd-Vehicle", laid_out))
     labels = list(_layer(root, "labels").iter(f"{NS}text"))
     in_member = [element for element in labels if svg.IN_MEMBER_CLASS in (element.get("class") or "").split()]
     members = [element for element in labels if element.get("class") == "member-label"]
@@ -605,10 +584,10 @@ def test_every_member_and_frame_label_carries_its_elements_kind(view: str) -> No
 
     Only the VS Code tab's stylesheet reads the mark; the file's own colours do not change.
     """
-    laid_out = _laid_out(view)
+    laid_out = _GOLDENS.laid_out(view)
     frame = _frame(laid_out)
     kinds = sorted(str(member[svg.METADATA_KEY]["kind"]) for member in frame["children"])
-    root = _root(_render(view, laid_out))
+    root = _root(_GOLDENS.render(view, laid_out))
     labels = list(_layer(root, "labels").iter(f"{NS}text"))
     members = [element for element in labels if element.get("class") == "member-label"]
     frames = [element for element in labels if element.get("class") == "frame-label"]
@@ -634,7 +613,7 @@ def test_a_port_label_is_anchored_at_its_ports_side_and_never_reaches_the_glyph(
 
     The label lies inside the owner, so an overrun runs **into** the box, never over the square and the glyph.
     """
-    laid_out = _laid_out(view)
+    laid_out = _GOLDENS.laid_out(view)
     drawn = sorted(_port_labels(view))
     expected: list[tuple[str, float, str]] = []
     for port, px in _every_port(laid_out):
@@ -701,7 +680,7 @@ def _shape_x_span(shape: ET.Element, outward: int) -> tuple[float, float, float]
 
 def _all_ports(view: str) -> list[tuple[str, str, str, str, str]]:
     """(port id, owner as drawn, name, direction, kind) for every port of a recorded IBD."""
-    frame = _frame(_laid_out(view))
+    frame = _frame(_GOLDENS.laid_out(view))
     ports = [(port, "") for port in frame.get("ports", [])]
     ports += [(port, member["id"].split(".", 1)[1]) for member in frame["children"] for port in member.get("ports", [])]
     rows = []
@@ -718,8 +697,8 @@ def test_every_glyph_is_seated_as_the_sketch_seats_it(view: str) -> None:
 
     The sender's arrow is never glued to the square with no stem.
     """
-    laid_out = _laid_out(view)
-    root = _root(_render(view))
+    laid_out = _GOLDENS.laid_out(view)
+    root = _root(_GOLDENS.render(view))
     rows = _all_ports(view)
     assert rows
     for port_id, owner, name, direction, kind in rows:
@@ -750,7 +729,7 @@ def test_a_ports_laid_out_box_is_the_square_and_the_glyph_it_carries(view: str) 
     The tip the edge ends on is the glyph's far end, with no part of the box left over: the agreement the per-glyph box
     widths rest on.
     """
-    laid_out = _laid_out(view)
+    laid_out = _GOLDENS.laid_out(view)
     rows = _all_ports(view)
     assert rows
     for port_id, _, _, direction, kind in rows:
@@ -762,7 +741,7 @@ def test_a_ports_laid_out_box_is_the_square_and_the_glyph_it_carries(view: str) 
 
 @pytest.mark.parametrize(("view", "owner", "name", "direction", "kind"), GLYPHS)
 def test_each_port_kind_draws_the_vfb_shape(view: str, owner: str, name: str, direction: str, kind: str) -> None:
-    laid_out = _laid_out(view)
+    laid_out = _GOLDENS.laid_out(view)
     port, mx, _, _, py = _absolute_port(laid_out, f"port.{owner}.{name}")
     member = next(child for child in _frame(laid_out)["children"] if child["id"] == f"member.{owner}")
     border = mx if direction == "require" else mx + member["width"]
@@ -772,7 +751,7 @@ def test_each_port_kind_draws_the_vfb_shape(view: str, owner: str, name: str, di
     reach = svg.SQUARE / 2 + sum(GLYPH_BOXES[(direction, kind)][:2])
     assert tip_x == round(border + outward * reach, 2)
 
-    element = _drawn(_root(_render(view)), "port", name, owner=owner)
+    element = _drawn(_root(_GOLDENS.render(view)), "port", name, owner=owner)
     assert element.get("class") == f"port {direction} {kind.replace('_', '-')}"
     box = element[1]
     assert (float(box.get("width", "")), float(box.get("height", ""))) == (12, 12)
@@ -819,14 +798,14 @@ def test_each_port_kind_draws_the_vfb_shape(view: str, owner: str, name: str, di
 
 
 def test_the_client_side_half_circle_carries_no_dot() -> None:
-    glyph = _drawn(_root(_render("ibd-Chassis")), "port", "rDiag", owner="Controller")[2]
+    glyph = _drawn(_root(_GOLDENS.render("ibd-Chassis")), "port", "rDiag", owner="Controller")[2]
     assert glyph.findall(f"{NS}circle") == []
     assert [child.tag for child in glyph] == [f"{NS}line", f"{NS}path"]  # the stem and the half circle
 
 
 @pytest.mark.parametrize("view", ["ibd-Chassis", "ibd-Vehicle"])
 def test_no_glyph_is_filled_to_tell_a_kind_apart(view: str) -> None:
-    root = _root(_render(view))
+    root = _root(_GOLDENS.render(view))
     fills = {
         shape.get("fill")
         for glyph in root.iter(f"{NS}g")
@@ -839,7 +818,7 @@ def test_no_glyph_is_filled_to_tell_a_kind_apart(view: str) -> None:
 
 
 def test_a_half_circle_bulges_towards_its_box() -> None:
-    root = _root(_render("ibd-Chassis"))
+    root = _root(_GOLDENS.render("ibd-Chassis"))
     west = _drawn(root, "port", "rDiag", owner="Controller")[2][-1].get("d", "")
     boundary = _drawn(root, "port", "rDiag", owner="")[2][-1].get("d", "")
     # A west half circle opens west, so the arc runs through its east side (sweep 1); the frame's own west port draws
@@ -850,8 +829,8 @@ def test_a_half_circle_bulges_towards_its_box() -> None:
 
 @pytest.mark.parametrize("view", ["ibd-Chassis", "ibd-Vehicle"])
 def test_every_edge_ends_on_the_anchors_of_its_two_ports(view: str) -> None:
-    laid_out = _laid_out(view)
-    root = _root(_render(view))
+    laid_out = _GOLDENS.laid_out(view)
+    root = _root(_GOLDENS.render(view))
     edges = _frame(laid_out)["edges"]
     assert edges
     for edge in edges:
@@ -866,9 +845,9 @@ def test_the_compositions_own_ports_point_out_of_the_frame() -> None:
 
     The square stays astride the border, the stem starts on its outer edge, and no glyph lies inside the frame.
     """
-    laid_out = _laid_out("ibd-Chassis")
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     frame = _frame(laid_out)
-    root = _root(_render("ibd-Chassis"))
+    root = _root(_GOLDENS.render("ibd-Chassis"))
     left, right = frame["x"], frame["x"] + frame["width"]
     for name, border, outward, key in (
         ("rDiag", left, -1, ("require", "client_server")),
@@ -900,9 +879,9 @@ def test_a_delegation_arrives_on_the_inner_face_of_its_boundary_square() -> None
 
     Both directions: from the boundary port on a require one, to it on a provide one.
     """
-    laid_out = _laid_out("ibd-Chassis")
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     frame = _frame(laid_out)
-    root = _root(_render("ibd-Chassis"))
+    root = _root(_GOLDENS.render("ibd-Chassis"))
     left, right = frame["x"], frame["x"] + frame["width"]
     delegations = [edge for edge in frame["edges"] if edge[graph.METADATA_KEY]["role"] == "delegation"]
     assert [edge["id"] for edge in delegations] == ["delegation.Chassis_rDiag", "delegation.Chassis_pSpeedOut"]
@@ -929,8 +908,8 @@ def test_no_glyph_of_the_outermost_frame_is_drawn_outside_the_canvas() -> None:
     What this does not reach: a **label**, drawn from an estimated width, which can still run past its box; and the
     three views drawn from Python grids, which have no ELK root.
     """
-    laid_out, view = _laid_out("ibd-Chassis"), "ibd-Chassis"
-    root = _root(_render(view, laid_out))
+    laid_out, view = _GOLDENS.laid_out("ibd-Chassis"), "ibd-Chassis"
+    root = _root(_GOLDENS.render(view, laid_out))
     width, height = float(root.get("width", "")), float(root.get("height", ""))
     assert root.get("viewBox") == f"0 0 {svg.number(width)} {svg.number(height)}"
     frame = _frame(laid_out)
@@ -958,12 +937,12 @@ def test_no_glyph_of_the_outermost_frame_is_drawn_outside_the_canvas() -> None:
 
 def test_a_port_of_an_undeclared_interface_is_the_bare_square_and_says_so() -> None:
     """A glyph only for a declared type: no kind, no glyph."""
-    laid_out = _laid_out("ibd-Chassis")
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     port = _frame(laid_out)["children"][0]["ports"][0]
     port[graph.METADATA_KEY]["interfaceKind"] = None
     port[graph.METADATA_KEY]["interfaceWord"] = None
     port[graph.METADATA_KEY]["interface"] = "INowhere"
-    element = _drawn(_root(_render("ibd-Chassis", laid_out)), "port", "pSpeed", owner="Sensor")
+    element = _drawn(_root(_GOLDENS.render("ibd-Chassis", laid_out)), "port", "pSpeed", owner="Sensor")
     assert element.get("class") == "port provide unknown-interface"
     assert element[0].text.startswith("Sensor.pSpeed: provide INowhere (undeclared interface)")
     assert [child for child in element if child.tag == f"{NS}g" and child.get("class") == "glyph"] == []
@@ -976,9 +955,9 @@ def test_a_port_of_an_undeclared_interface_is_the_bare_square_and_says_so() -> N
 
 
 def test_the_self_connector_is_drawn_as_elk_routed_it_and_marked_a_loop() -> None:
-    laid_out = _laid_out("ibd-Chassis")
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     edge = next(item for item in _frame(laid_out)["edges"] if item["id"] == "connector.control_loop")
-    element = _drawn(_root(_render("ibd-Chassis")), "connector", "control_loop")
+    element = _drawn(_root(_GOLDENS.render("ibd-Chassis")), "connector", "control_loop")
     assert element.get("class") == "edge connector loop"
     assert element[0].text == "connector control_loop: Controller.pLoop -> Controller.rLoop (self-connector)"
     section = edge["sections"][0]
@@ -990,7 +969,7 @@ def test_the_self_connector_is_drawn_as_elk_routed_it_and_marked_a_loop() -> Non
 
 
 def test_the_overview_labels_each_bundle_with_its_count_on_a_background() -> None:
-    root = _root(_render("overview-Chassis"))
+    root = _root(_GOLDENS.render("overview-Chassis"))
     bundle = _drawn(root, "bundle", "Sensor -> Controller")
     # The head line alone; the names sit in the square's <desc>.
     assert bundle[0].text == "2 connectors Sensor -> Controller"
@@ -1019,7 +998,7 @@ def test_a_bundles_count_square_is_a_group_carrying_its_edges_title(view: str) -
     The title is the head line, the names beside it. Chrome truncates a native tooltip of many names and can neither
     wrap nor scroll it, so the names sit in a ``<desc>`` the page lists in a panel, carried once in the document.
     """
-    root = _root(_render(view))
+    root = _root(_GOLDENS.render(view))
     bundles = [element for element in _layer(root, "edges") if element.get("data-role") == "bundle"]
     counts = [element for element in _layer(root, "labels") if element.get("class") == "edge-count"]
     assert bundles
@@ -1035,7 +1014,7 @@ def test_a_bundles_count_square_is_a_group_carrying_its_edges_title(view: str) -
         assert names and all(names), (view, count.get("data-name"))
         assert count[0].text.startswith(f"{len(names)} connector"), "the head counts what the list holds"
         assert count.get("data-role") is None, "a count square is not a drawn element of its own"
-    assert _render(view).count(svg.CONNECTOR_LIST_CLASS) == len(counts), "the list is carried once per bundle"
+    assert _GOLDENS.render(view).count(svg.CONNECTOR_LIST_CLASS) == len(counts), "the list is carried once per bundle"
 
 
 def _rows(root: ET.Element) -> list[str]:
@@ -1056,7 +1035,7 @@ def test_every_row_of_a_bundles_list_is_that_connectors_own_ibd_line_and_its_int
 
     Both texts go through the one :func:`svg.link_line`; this asserts them equal row by row, so they cannot drift.
     """
-    ibd = _root(_render(f"ibd-{stem}"))
+    ibd = _root(_GOLDENS.render(f"ibd-{stem}"))
     titles = {
         str(element.get("data-name")): (element[0].text or "")
         for element in _layer(ibd, "edges")
@@ -1066,7 +1045,7 @@ def test_every_row_of_a_bundles_list_is_that_connectors_own_ibd_line_and_its_int
         f"{port.get('data-owner')}.{port.get('data-name')}": str(port.get("data-interface") or "")
         for port in _layer(ibd, "ports")
     }
-    rows = _rows(_root(_render(f"overview-{stem}")))
+    rows = _rows(_root(_GOLDENS.render(f"overview-{stem}")))
     assert rows, stem
     for row in rows:
         line, tab, note = row.partition("\t")
@@ -1096,7 +1075,7 @@ def test_every_edge_path_has_an_id_and_its_hit_area_is_a_use_of_it(view: str) ->
     path carries none. The width is one rule of the document's own ``<style>``, never an attribute on each ``<use>``:
     per ``<use>`` it spent the size budget.
     """
-    text = _render(view)
+    text = _GOLDENS.render(view)
     root = _root(text)
     styles = root.findall(f"{NS}style")
     assert len(styles) == 1, view
@@ -1126,7 +1105,7 @@ def test_every_edge_path_has_an_id_and_its_hit_area_is_a_use_of_it(view: str) ->
 
 
 def _with_edge_meta(view: str, name: str, **meta: Any) -> dict[str, Any]:
-    laid_out = _laid_out(view)
+    laid_out = _GOLDENS.laid_out(view)
     edge = next(item for item in _frame(laid_out)["edges"] if item[graph.METADATA_KEY]["name"] == name)
     edge[graph.METADATA_KEY].update(meta)
     return laid_out
@@ -1140,7 +1119,7 @@ def test_an_unverified_line_is_dashed_on_its_group_and_says_why() -> None:
     """
     reason = "not judged: external component 'Ext' (port 'pExt')"
     laid_out = _with_edge_meta("ibd-Chassis", "raw_link", unverified=reason, description="The raw speed.")
-    root = _root(_render("ibd-Chassis", laid_out))
+    root = _root(_GOLDENS.render("ibd-Chassis", laid_out))
     edge = _drawn(root, "connector", "raw_link")
     assert edge.get("stroke-dasharray") == svg.DASH == "5 4"
     assert edge.get("stroke-width") == "1"
@@ -1154,13 +1133,13 @@ def test_an_unverified_line_is_dashed_on_its_group_and_says_why() -> None:
     ]
     assert others
     assert all(element.get("stroke-dasharray") is None for element in others)
-    assert 'stroke-dasharray="' not in _render("ibd-Chassis"), "a view with no unverified line draws no dash"
+    assert 'stroke-dasharray="' not in _GOLDENS.render("ibd-Chassis"), "a view with no unverified line draws no dash"
 
 
 def test_an_unverified_delegation_is_dashed_too() -> None:
     reason = "not judged: external interface 'IForeign'"
     laid_out = _with_edge_meta("ibd-Chassis", "Chassis_rDiag", unverified=reason)
-    edge = _drawn(_root(_render("ibd-Chassis", laid_out)), "delegation", "Chassis_rDiag")
+    edge = _drawn(_root(_GOLDENS.render("ibd-Chassis", laid_out)), "delegation", "Chassis_rDiag")
     assert edge.get("stroke-dasharray") == svg.DASH
     assert edge[0].text == f"delegation Chassis_rDiag: Chassis.rDiag -> Controller.rDiag\n{reason}"
 
@@ -1191,7 +1170,7 @@ def test_every_ibd_edge_names_the_ids_of_its_two_ports(view: str) -> None:
 
     The page lights them with the line.
     """
-    root = _root(_render(view))
+    root = _root(_GOLDENS.render(view))
     frame_name = _drawn(root, "frame", view.removeprefix("ibd-")).get("data-name")
     ports = {element.get("id"): element for element in _layer(root, "ports") if element.get("data-role") == "port"}
     assert ports and None not in ports, "every port carries an id"
@@ -1209,7 +1188,7 @@ def test_every_ibd_edge_names_the_ids_of_its_two_ports(view: str) -> None:
 @pytest.mark.parametrize("view", ["overview-Chassis", "overview-Vehicle"])
 def test_every_overview_bundle_names_the_ids_of_its_two_boxes(view: str) -> None:
     """On an overview a pair's line knows its two member boxes."""
-    root = _root(_render(view))
+    root = _root(_GOLDENS.render(view))
     members = {element.get("id"): element for element in _layer(root, "members") if element.get("data-role")}
     assert members and None not in members, "every member box carries an id"
     bundles = [element for element in _layer(root, "edges") if element.get("data-role") == "bundle"]
@@ -1228,7 +1207,7 @@ def test_the_ids_an_edge_names_are_short_ordinals_whatever_the_names_spell() -> 
     view, and the long spellings spent the size budget.
     """
     for view in VIEWS:
-        root = _root(_render(view))
+        root = _root(_GOLDENS.render(view))
         ids = [
             element.get("id")
             for element in root.iter()
@@ -1249,8 +1228,8 @@ def test_an_overview_line_is_orthogonal_and_enters_its_box_perpendicular(view: s
 
     ``orient="auto-start-reverse"`` is then square-on by construction; a spline's end met the box skewed.
     """
-    laid_out = _laid_out(view)
-    root = _root(_render(view))
+    laid_out = _GOLDENS.laid_out(view)
+    root = _root(_GOLDENS.render(view))
     bundles = [element for element in _layer(root, "edges") if element.get("data-role") == "bundle"]
     assert bundles
     targets = {
@@ -1282,7 +1261,7 @@ def test_an_overview_arrowhead_follows_its_line_and_does_not_grow_with_the_strok
     one and the blue one a lit line points with) declare ``userSpaceOnUse``.
     """
     for view in ("overview-Chassis", "overview-Vehicle"):
-        root = _root(_render(view))
+        root = _root(_GOLDENS.render(view))
         markers = list(root.find(f"{NS}defs"))
         assert [marker.get("id") for marker in markers] == [svg.ARROW_MARKER_ID, svg.LIT_ARROW_MARKER_ID]
         for marker in markers:
@@ -1334,7 +1313,7 @@ def test_an_overview_line_ends_inside_its_head_at_every_width_lit_or_not(view: s
     markers are anchored there. The tip on the border is
     ``test_an_overview_line_is_orthogonal_and_enters_its_box_perpendicular``'s.
     """
-    root = _root(_render(view))
+    root = _root(_GOLDENS.render(view))
     markers = list(root.find(f"{NS}defs"))
     anchors = {(marker.get("refX"), marker.get("viewBox"), marker.get("markerWidth")) for marker in markers}
     assert anchors == {(svg.number(svg.HEAD_LENGTH - svg.HEAD_RETREAT), "0 0 8 8", "8")}
@@ -1366,18 +1345,18 @@ def test_end_at_head_leaves_a_last_segment_no_longer_than_the_retreat_whole() ->
 
 def test_the_ibd_draws_no_arrowheads() -> None:
     for view in ("ibd-Chassis", "ibd-Vehicle"):
-        text = _render(view)
+        text = _GOLDENS.render(view)
         assert "marker" not in text
         assert _root(text).find(f"{NS}defs") is None
 
 
 def test_text_is_escaped_and_the_document_stays_well_formed() -> None:
-    laid_out = _laid_out("ibd-Chassis")
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     frame = _frame(laid_out)
     frame[graph.METADATA_KEY]["description"] = 'a <b> & "c"'
     frame["labels"][0]["text"] = "<Chassis & co>"
     frame[graph.METADATA_KEY]["parents"] = [["<P & co>", 'm "1"']]
-    text = _render("ibd-Chassis", laid_out)
+    text = _GOLDENS.render("ibd-Chassis", laid_out)
     root = _root(text)
     assert _drawn(root, "frame", "Chassis")[0].text == 'composition Chassis\na <b> & "c"'
     assert _frame_label(root).text == "\u2191 <Chassis & co>"
@@ -1386,9 +1365,9 @@ def test_text_is_escaped_and_the_document_stays_well_formed() -> None:
 
 
 def test_a_frame_whose_title_differs_from_its_name_shows_both() -> None:
-    laid_out = _laid_out("ibd-Chassis")
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     _frame(laid_out)[graph.METADATA_KEY]["title"] = "The chassis domain"
-    root = _root(_render("ibd-Chassis", laid_out))
+    root = _root(_GOLDENS.render("ibd-Chassis", laid_out))
     assert _drawn(root, "frame", "Chassis")[0].text.startswith("composition Chassis\nThe chassis domain\n")
     assert _frame_label(root).text == "\u2191 Chassis — The chassis domain"
 
@@ -1410,7 +1389,7 @@ def _up(root: ET.Element) -> ET.Element:
 
 @pytest.mark.parametrize("view", ["ibd-Chassis", "overview-Chassis"])
 def test_a_composition_placed_in_one_parent_names_it_and_its_frame_name_leads_up(view: str) -> None:
-    root = _root(_render(view))
+    root = _root(_GOLDENS.render(view))
     assert _drawn(root, "frame", "Chassis").get("data-parents") == "Vehicle#Chassis"
     up = _up(root)
     assert [child.tag for child in up] == [f"{NS}title", f"{NS}text"]
@@ -1421,7 +1400,7 @@ def test_a_composition_placed_in_one_parent_names_it_and_its_frame_name_leads_up
 
 @pytest.mark.parametrize("view", ["ibd-Vehicle", "overview-Vehicle"])
 def test_the_root_carries_no_parents_no_arrow_and_nothing_to_press(view: str) -> None:
-    text = _render(view)
+    text = _GOLDENS.render(view)
     root = _root(text)
     assert _drawn(root, "frame", "Vehicle").get("data-parents") is None
     assert _frame_label(root).text == "Vehicle"
@@ -1429,60 +1408,38 @@ def test_the_root_carries_no_parents_no_arrow_and_nothing_to_press(view: str) ->
 
 
 def test_a_composition_placed_nowhere_draws_as_the_root_does() -> None:
-    laid_out = _laid_out("ibd-Chassis")
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     _frame(laid_out)[graph.METADATA_KEY]["parents"] = []
-    text = _render("ibd-Chassis", laid_out)
+    text = _GOLDENS.render("ibd-Chassis", laid_out)
     assert "data-parents" not in text and svg.FRAME_UP_CLASS not in text
     assert _frame_label(_root(text)).text == "Chassis"
 
 
 def test_a_composition_placed_in_several_parents_lists_them_and_leads_to_none() -> None:
-    laid_out = _laid_out("ibd-Chassis")
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     _frame(laid_out)[graph.METADATA_KEY]["parents"] = [["Other", "Second"], ["Vehicle", "Chassis"]]
-    root = _root(_render("ibd-Chassis", laid_out))
+    root = _root(_GOLDENS.render("ibd-Chassis", laid_out))
     assert _drawn(root, "frame", "Chassis").get("data-parents") == "Other#Second Vehicle#Chassis"
     assert _up(root)[0].text == "placed in: Other, Vehicle"
 
 
 def test_the_way_up_moves_no_coordinate() -> None:
     """The frame label keeps its laid-out point; only its text and its wrapping group are new."""
-    placed = _frame_label(_root(_render("ibd-Chassis")))
-    laid_out = _laid_out("ibd-Chassis")
+    placed = _frame_label(_root(_GOLDENS.render("ibd-Chassis")))
+    laid_out = _GOLDENS.laid_out("ibd-Chassis")
     _frame(laid_out)[graph.METADATA_KEY]["parents"] = []
-    unplaced = _frame_label(_root(_render("ibd-Chassis", laid_out)))
+    unplaced = _frame_label(_root(_GOLDENS.render("ibd-Chassis", laid_out)))
     assert placed.attrib == unplaced.attrib
 
 
-# Recording and freezing -- run as a script, never by the gate
+def test_a_refused_regeneration_exits_1_naming_the_refusal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuses() -> None:
+        raise RuntimeError("the grid views differ")
 
-
-def _record_layouts() -> None:
-    built = graph.build_graphs(str(FIXTURE_MODEL)).elk_graphs()
-    LAID_OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for view, laid_out in zip(VIEWS, layout.layout(built), strict=True):
-        text = json.dumps(laid_out, indent=1, ensure_ascii=False) + "\n"
-        (LAID_OUT_DIR / f"{view}.json").write_text(text, encoding="utf-8", newline="\n")
-
-
-def _freeze_svg() -> None:
-    SVG_DIR.mkdir(parents=True, exist_ok=True)
-    for view in VIEWS:
-        (SVG_DIR / f"{view}.svg").write_text(_render(view), encoding="utf-8", newline="\n")
-    extracted = graph.build_graphs(str(FIXTURE_MODEL))
-    assert extracted.nesting is not None and extracted.deployment is not None
-    grids = {
-        "nesting": nesting.render_nesting(extracted.nesting),
-        "deployment": deployment.render_deployment(extracted.deployment),
-    }
-    contents = extracted.interface_contents
-    grids.update({f"sequence-{view.name}": sequence.render_sequence(view, contents) for view in extracted.sequences})
-    assert tuple(grids) == GRID_VIEWS
-    for view, text in grids.items():
-        (SVG_DIR / f"{view}.svg").write_text(text, encoding="utf-8", newline="\n")
-
-
-if __name__ == "__main__":
-    if "--record-layouts" in sys.argv:
-        _record_layouts()
-    if "--freeze-svg" in sys.argv:
-        _freeze_svg()
+    monkeypatch.setattr(_GOLDENS, "freeze_svg", refuses)
+    with pytest.raises(SystemExit) as raised:
+        _GOLDENS.main(["--freeze-svg"])
+    assert raised.value.code == 1
+    assert "the grid views differ" in capsys.readouterr().err

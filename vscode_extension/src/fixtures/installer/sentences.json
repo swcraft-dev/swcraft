@@ -1,0 +1,22 @@
+{
+  "extension-not-installed": {
+    "vsix-below-floor": "VS Code 1.108.0 is older than ^1.110.0, the version this extension pack needs, so the toolchain is installed and the extension is not: update VS Code and install /a/swcraft-vscode.vsix from the Extensions view yourself",
+    "vsix-code-failed": "`code` could not install the extension (exit code 1), so the toolchain is installed and the extension is not: install /a/swcraft-vscode.vsix from the Extensions view yourself",
+    "vsix-code-not-found": "VS Code's `code` command was not found, so the extension was not installed: install /a/swcraft-vscode.vsix from the Extensions view (Install from VSIX) yourself",
+    "vsix-code-not-started": "`code` could not be started (gone), so the toolchain is installed and the extension is not: install /a/swcraft-vscode.vsix from the Extensions view yourself"
+  },
+  "neither": {
+    "bootstrap-left": "/tmp/swcraft/.bootstrap could not be removed ([Errno 13] in use); it holds only the copy of Python this installer started from, which nothing uses any more: delete that directory yourself",
+    "companion-code-failed": "`example.ext` was not installed (`code` exited with code 1) -- install it by name from the Extensions view, or install /a/swcraft-vscode.vsix there with Install from VSIX",
+    "companion-code-not-found": "`example.ext` was not installed (VS Code's `code` command was not found) -- install it by name from the Extensions view, or install /a/swcraft-vscode.vsix there with Install from VSIX",
+    "companion-code-not-started": "`example.ext` was not installed (`code` could not be started: gone) -- install it by name from the Extensions view, or install /a/swcraft-vscode.vsix there with Install from VSIX",
+    "node-placed-nt": "Node.js for the diagram generator is copied into C:\\Users\\dev\\AppData\\Local\\SWCraft\\versions\\0.7.0\\Scripts, beside swcraft",
+    "node-placed-posix": "Node.js for the diagram generator is linked into /home/dev/.swcraft/versions/0.7.0/bin, beside swcraft",
+    "uninstall-code-failed": "`code` did not remove the extension (exit code 1), which is also what it answers when the extension was not installed: check the Extensions view if it is still there",
+    "uninstall-code-not-found": "VS Code's `code` command was not found, so the extension was not removed: remove SWCraft from the Extensions view yourself",
+    "uninstall-code-not-started": "`code` could not be started (gone), so the extension was not removed: remove SWCraft from the Extensions view yourself"
+  },
+  "path-line": {
+    "path-posix": "Add this to your shell profile and open a new terminal: export PATH=\"/home/dev/.swcraft/current/bin:$PATH\""
+  }
+}

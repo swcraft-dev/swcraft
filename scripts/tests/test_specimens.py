@@ -8,14 +8,15 @@ generator's source digest, and held to its digest every time it is taken. Held h
   passports share a cache key, each passport validates at the running contract's major;
 - **the contract major** -- the generator's packaged passport schema states the running contract's
   major, so a change of the major moves the generator and the passports in the same commit;
-- **the taken specimens** -- each meets its ``model_sha256`` and its passport on every stated leaf;
+- **the taken specimens** -- each meets its ``model_sha256`` (the generator's output, its UUIDs included, served as
+  it is) and its passport on every stated leaf (the UUIDs' completeness is ``test_shipped_models_hold_uuids.py``'s);
   paths are within :data:`PATH_BOUND`, distinct under case folding, and within the absolute budget;
 - **``take``'s protocol** on a stub generator (never the real cache): cold, warm, tampered, manifest
   rewritten, mismatch, a failed regeneration remembered, a changed source, another interpreter refused,
   the path budget, the rename race, a Windows ``PermissionError``, the sweep, the lock;
 - **``scripts/specimens.py pin``** on the stub over ``examples/basic``'s model: a clean run, a new
   passport and a stale pin, a leaf mismatch, a failing passport pass, rejections, a defect, a pin file
-  holding a migration, an unconfigured or uninstalled generator, another interpreter, ``--check``.
+  holding a migration or a retired pin key, an unconfigured or uninstalled generator, another interpreter, ``--check``.
 
 What this does not reach: the leaves a passport leaves unstated; a model property no passport leaf
 carries (data accesses among them, held by the scenarios that read them); a generator whose output
@@ -27,6 +28,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -36,25 +38,50 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-import tools_conftest_bridge
-from conftest import REPO_ROOT, pinned_specimen_names, specimen_generator_module, specimens_module, take_specimen
+import specimen_cache
 from jsonschema import Draft202012Validator
 from passport_support import first_schema_error, leaves_differing, schema_leaf_paths
+from repo_paths import REPO_ROOT
+from repo_scripts import specimen_generator_module, specimens_module
+from specimen_cache import pinned_specimen_names, take_specimen
 from stub_generator import stub_command, write_stub
 from swcraft_tools.model_registry import current_registry
 from swcraft_tools.passport import compute_passport, schema_text
 
 _GENERATOR = specimen_generator_module()
 _SPECIMENS = specimens_module()
-
-#: The ``tools`` conftest, which looks ``take_specimen`` up in its own globals: a patch on this root's
-#: re-export would reach nothing.
-_WARMING = tools_conftest_bridge.load_tools_conftest()
+PinSeams = _SPECIMENS.PinSeams
 
 SPECIMENS_DIR = REPO_ROOT / _GENERATOR.SPECIMENS_DIR
 PINS = json.loads((REPO_ROOT / _GENERATOR.PIN_FILE).read_text(encoding="utf-8"))
 PASSPORT_SUFFIX = _GENERATOR.PASSPORT_SUFFIX
 NAMES = pinned_specimen_names()
+
+#: Each specimen's ``model/`` digest before the generator wrote UUIDs: with every ``uuid`` line removed, the taken
+#: tree is still this one, so the UUIDs moved no other byte. An intended move of a specimen re-takes its entry.
+TREE_SHA256_WITHOUT_UUIDS = {
+    "basic-twin": "47111af6751af151b79dc082cc479f32be09694817a3df09e6dc8aac98a978f7",
+    "benchmark-default": "c4b3e28f5b71fec67ef7bae9513631d8d58fe48518fac9d9e0e2a9e9237ffd4c",
+    "example-configuration-only-controlled": "0943830ecf6b3a2ed0cced8a2791fa43a9e4a0a33bd156548f493b3b421b6d75",
+    "example-minimal": "68ae6baa3bb2b44b60256ba325863b56a29f5bd9020101c96188211558ed5278",
+    "harness-two-rows": "e97d0eb6a6d55c93f74ee1ce459175d4f546c7507db2aa7a4011a1f1c0e95104",
+    "large-bench": "890131cf2b3b1e5b057a9c5199330e8cbe7fd8a8d2224ff61581f81e054d5cd2",
+    "map-bound": "258fa11f4fd70f1723b6a1e6c7756c7f0116e3d306d6adc52fe1fcda0cbbc6eb",
+    "no-memory": "f0ad194803a46fc0194a3afab1201647254adab1e08a444e6dff099f40df695d",
+    "passport-small": "4712d514f6237e4b7f5744edd9b715f6ebc10bdaab9c7429aca3032fe821ae40",
+    "scenario-data-element-readers-paged": "d96ca6a741628eb367a78fd278a7ac33e0dc833a25a652b68a32180b285737a5",
+    "scenario-effective-level-paged": "dd0436eaae9cd547a47efe7cc22e58d354a59d5b3a78f448c901e47300f5dcb5",
+    "scenario-find-sixteen-names": "eeff5abf3ae0b72676087507be0bc7b339d8ab4349f8ed53441faee374df1160",
+    "scenario-fits-two-verdicts": "5601a9bedc31f1223dd917d9e739ccbaa255dc9c3feb161280e9d1ba9e128a14",
+    "scenario-impact-summary-bounded": "35a5f30348d0a9ca5ea7e904192a86077fd9a729f89afdfa4781a876d4359ebc",
+    "scenario-import-conflicts-reported": "5eb1ce9d6b1e5a2382f8b31527470213aa4778f6b09a08b3f8437577558a9fa2",
+    "scenario-level-list-paged": "efa96bf06501d2dba511dcc947960f954a25cb6edf795a4a6ba82c597dcf466a",
+    "scenario-sender-receiver-table-paged": "7a45ccab08232b39271a5aef7adc07242d07d2cd8d21c1123a0b43d9c0aad765",
+    "scenario-unconnected-one-component": "ef2055e73d78daa2b06e82176b67c53d811d2fc23b286dd66b3c6f780938085e",
+}
+
+#: A carrier's ``uuid`` line as the generator writes it: one canonical version 4 value, the last key of its mapping.
+UUID_LINE = re.compile(rb"^ *uuid: [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\n", re.MULTILINE)
 
 
 def _write_source(root: Path, text: str = "") -> None:
@@ -146,11 +173,31 @@ def test_the_generators_packaged_passport_schema_states_the_running_contract_maj
 class TestTheTakenSpecimens:
     @pytest.mark.parametrize("name", NAMES)
     def test_each_specimen_meets_its_pins_and_its_passport(self, name: str) -> None:
+        """The taken tree is the pinned generator output and meets its passport.
+
+        Whether every carrier holds a UUID is ``packages/tools/tests/test_shipped_models_hold_uuids.py``'s judgement.
+        """
         key = take_specimen(name)
         assert _GENERATOR.digest(key / "model") == PINS["specimens"][name]["model_sha256"]
         assert (key / "swcraft.yaml").read_text(encoding="utf-8") == _GENERATOR.manifest_text(name)
         stated = json.loads(_GENERATOR.passport_path(REPO_ROOT, name).read_text(encoding="utf-8"))
         assert leaves_differing(stated, compute_passport(key / "model").passport) == []
+
+    def test_every_specimen_has_its_tree_without_uuids(self) -> None:
+        assert sorted(TREE_SHA256_WITHOUT_UUIDS) == sorted(NAMES)
+
+    @pytest.mark.parametrize("name", NAMES)
+    def test_each_specimen_without_its_uuid_lines_is_its_tree_before_the_uuids(self, name: str, tmp_path: Path) -> None:
+        model = take_specimen(name) / "model"
+        removed = 0
+        for path in (path for path in model.rglob("*") if path.is_file()):
+            data, count = UUID_LINE.subn(b"", path.read_bytes())
+            removed += count
+            target = tmp_path / path.relative_to(model)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        assert removed > 0
+        assert _GENERATOR.digest(tmp_path) == TREE_SHA256_WITHOUT_UUIDS[name]
 
     @pytest.mark.parametrize("name", NAMES)
     def test_each_specimens_paths_are_within_the_bounds(self, name: str) -> None:
@@ -172,7 +219,7 @@ class TestTheTakenSpecimens:
 
 
 class TestTheWarming:
-    """``conftest.warm_specimens``, both trees' controller warming: any failure is left to the first test."""
+    """``specimen_cache.warm_specimens``, both trees' controller warming: any failure is left to the first test."""
 
     @staticmethod
     def _session(**config: object) -> object:
@@ -190,8 +237,8 @@ class TestTheWarming:
             taken.append(name)
             raise error
 
-        monkeypatch.setattr(_WARMING, "take_specimen", failing)
-        _WARMING.warm_specimens(self._session(), ["one", "two"])
+        monkeypatch.setattr(specimen_cache, "take_specimen", failing)
+        specimen_cache.warm_specimens(self._session(), ["one", "two"])
         assert taken == ["one", "two"]
 
     def test_no_generator_stops_the_warming_and_a_worker_warms_nothing(self, monkeypatch) -> None:
@@ -201,9 +248,9 @@ class TestTheWarming:
             taken.append(name)
             raise _GENERATOR.GeneratorNotConfigured("unset", "no generator")
 
-        monkeypatch.setattr(_WARMING, "take_specimen", unconfigured)
-        _WARMING.warm_specimens(self._session(), ["one", "two"])
-        _WARMING.warm_specimens(self._session(workerinput={}), ["three"])
+        monkeypatch.setattr(specimen_cache, "take_specimen", unconfigured)
+        specimen_cache.warm_specimens(self._session(), ["one", "two"])
+        specimen_cache.warm_specimens(self._session(workerinput={}), ["three"])
         assert taken == ["one"]
 
 
@@ -244,7 +291,10 @@ class _Repo:
         self.pins = {
             "generator": PINS["generator"],
             "specimens": {
-                "demo": {"passport_sha256": _GENERATOR.file_sha256(self.passport), "model_sha256": model_sha256}
+                "demo": {
+                    "passport_sha256": _GENERATOR.file_sha256(self.passport),
+                    "model_sha256": model_sha256,
+                }
             },
         }
         self.write()
@@ -476,6 +526,27 @@ class TestTake:
         assert _generations(record) == 0
         source_dir = short_cache / _source_key(repo)
         assert [entry.name for entry in source_dir.iterdir() if not entry.name.endswith(".lock")] == []
+
+    def test_a_generator_named_by_the_given_environ_alone_is_read_and_refused_on_another_interpreter(
+        self, repo, short_cache, record, tmp_path, monkeypatch
+    ) -> None:
+        """*environ* is where the take looks for the variable: the process environment, without it, is not read."""
+        venv = tmp_path / "other-venv"
+        generator = _GENERATOR.venv_python(venv).parent / "swcraft-specimens"
+        generator.parent.mkdir(parents=True)
+        generator.write_bytes(b"")
+        (venv / "pyvenv.cfg").write_text("version_info = 3.12.4\n", encoding="utf-8", newline="\n")
+        monkeypatch.delenv(_GENERATOR.VARIABLE, raising=False)
+        with pytest.raises(_GENERATOR.SpecimenUnavailable) as caught:
+            _GENERATOR.take(
+                "demo",
+                repo_root=repo.root,
+                cache_root=short_cache,
+                environ={_GENERATOR.VARIABLE: os.fspath(generator)},
+            )
+        assert caught.value.reason == "interpreter"
+        assert "runs on Python 3.12" in str(caught.value) and "demo" in str(caught.value)
+        assert _generations(record) == 0
 
     def test_an_unpinned_name_and_an_edited_passport_are_refused(self, repo, stub, source, short_cache) -> None:
         command = stub_command(stub, "copy", os.fspath(source))
@@ -963,6 +1034,28 @@ class TestTake:
         assert _GENERATOR._is_valid(tmp_path / "key", "demo", "0" * 64, repair=True) is False
 
 
+# -- the retired pin key ---------------------------------------------------------------------------
+
+
+class TestTheRetiredAssignedDigest:
+    def test_take_refuses_a_pin_holding_it_by_name_before_generating(
+        self, repo, stub, source, short_cache, record
+    ) -> None:
+        repo.pins["specimens"]["demo"]["assigned_sha256"] = "3" * 64
+        repo.write()
+        with pytest.raises(_GENERATOR.SpecimenUnavailable) as caught:
+            _take(repo, short_cache, stub_command(stub, "copy", os.fspath(source)))
+        assert caught.value.reason == "pin-file"
+        assert "the pin key `assigned_sha256` of the specimen demo is retired" in str(caught.value)
+        assert "run `scripts/specimens.py pin` with no names" in str(caught.value)
+        assert _generations(record) == 0
+
+    def test_every_committed_pin_carries_the_two_digests_alone(self) -> None:
+        for name, entry in PINS["specimens"].items():
+            assert {"model_sha256", "passport_sha256"} <= set(entry), name
+            assert "assigned_sha256" not in entry, name
+
+
 # -- the pin script on a stub -----------------------------------------------------------------------
 
 BASIC_MODEL = REPO_ROOT / "examples" / "basic" / "model"
@@ -1002,9 +1095,11 @@ def pin_repo(tmp_path: Path, basic_source: Path) -> Path:
 def _pin(repo_root: Path, command: list[str] | None, **options) -> tuple[int, str]:
     """The exit code and both streams' lines, interleaved as printed."""
     stream = io.StringIO()
-    code = _SPECIMENS.pin(
-        options.pop("names", None), command=command, repo_root=repo_root, stream=stream, err=stream, **options
+    names = options.pop("names", None)
+    seams = PinSeams(
+        command=command, environ=options.pop("environ", None), repo_root=repo_root, stream=stream, err=stream
     )
+    code = _SPECIMENS.pin(names, seams=seams, **options)
     return code, stream.getvalue()
 
 
@@ -1096,11 +1191,16 @@ class TestThePinScript:
         _add_passport(pin_repo, "twin2")
         out, err = io.StringIO(), io.StringIO()
         command = stub_command(stub, "copy-unless", "twin2", os.fspath(basic_source))
-        assert _SPECIMENS.pin(None, command=command, repo_root=pin_repo, stream=out, err=err) == 2
+        assert _SPECIMENS.pin(None, seams=PinSeams(command=command, repo_root=pin_repo, stream=out, err=err)) == 2
         assert out.getvalue().startswith("twin: built and met in ") and out.getvalue().count("\n") == 1
         assert "twin2: rejected by the generator" in err.getvalue()
         assert err.getvalue().endswith("pin: rejected by the generator: twin2 (the others are pinned)\n")
         assert "built and met" not in err.getvalue()
+
+    def test_the_seams_are_given_by_keyword_only(self) -> None:
+        # Two adjacent optional streams: a positional swap would send progress to stderr.
+        with pytest.raises(TypeError):
+            PinSeams(None, None, REPO_ROOT, io.StringIO(), io.StringIO())  # type: ignore[misc]
 
     def test_check_with_a_rejected_specimen_exits_2_and_writes_nothing(self, pin_repo, stub) -> None:
         before = _pin_text(pin_repo)
@@ -1183,3 +1283,75 @@ class TestThePinScript:
     def test_a_name_with_no_passport_is_refused(self, pin_repo, stub, basic_source) -> None:
         code, output = _pin(pin_repo, stub_command(stub, "copy", os.fspath(basic_source)), names=["absent"])
         assert code == 1 and "absent" in output
+
+    def test_pin_drops_the_retired_digest_from_every_entry_and_keeps_the_rest(
+        self, pin_repo, stub, basic_source
+    ) -> None:
+        pins = json.loads(_pin_text(pin_repo))
+        twin = {**pins["specimens"]["twin"], "because": {"layers.swc": "a reason"}, "assigned_sha256": "3" * 64}
+        pins["specimens"] = {"twin": twin}
+        (pin_repo / _GENERATOR.PIN_FILE).write_text(json.dumps(pins), encoding="utf-8", newline="\n")
+        code, output = _pin(pin_repo, stub_command(stub, "copy", os.fspath(basic_source)))
+        assert code == 0, output
+        assert json.loads(_pin_text(pin_repo))["specimens"] == {
+            "twin": {
+                "because": {"layers.swc": "a reason"},
+                "passport_sha256": _GENERATOR.file_sha256(_GENERATOR.passport_path(pin_repo, "twin")),
+                "model_sha256": _GENERATOR.digest(basic_source / "model"),
+            }
+        }
+
+    def test_a_named_pin_refuses_a_pin_file_holding_the_retired_digest_and_writes_nothing(
+        self, pin_repo, stub, basic_source
+    ) -> None:
+        """A subset re-pin would leave the other entries' digests UUID-less; only the full re-pin migrates."""
+        pins = json.loads(_pin_text(pin_repo))
+        pins["specimens"]["twin"]["assigned_sha256"] = "3" * 64
+        pins["specimens"]["other"] = {
+            "passport_sha256": "1" * 64,
+            "model_sha256": "2" * 64,
+            "assigned_sha256": "3" * 64,
+        }
+        (pin_repo / _GENERATOR.PIN_FILE).write_text(json.dumps(pins), encoding="utf-8", newline="\n")
+        before = _pin_text(pin_repo)
+        code, output = _pin(pin_repo, stub_command(stub, "copy", os.fspath(basic_source)), names=["twin"])
+        assert code == 1 and "the pin key `assigned_sha256` of the specimen other is retired" in output
+        assert "run `scripts/specimens.py pin` with no names" in output
+        assert "built" not in output
+        assert _pin_text(pin_repo) == before
+
+    def test_pin_finds_the_venvs_generator_through_a_pin_file_holding_the_retired_digest(self, pin_repo) -> None:
+        """The generator block is read past a retired key, so the migrating re-pin reaches its generator checks."""
+        pins = json.loads(_pin_text(pin_repo))
+        pins["specimens"]["twin"]["assigned_sha256"] = "3" * 64
+        (pin_repo / _GENERATOR.PIN_FILE).write_text(json.dumps(pins), encoding="utf-8", newline="\n")
+        installed = _GENERATOR.installed_executable(pin_repo)
+        installed.parent.mkdir(parents=True)
+        installed.write_bytes(b"")
+        (pin_repo / ".venv" / "pyvenv.cfg").write_text("version_info = 3.13.0\n", encoding="utf-8", newline="\n")
+        code, output = _pin(pin_repo, None, environ={})
+        assert code == 1 and "runs on Python 3.13" in output and "retired" not in output
+
+    def test_check_refuses_a_pin_file_holding_the_retired_digest_and_writes_nothing(
+        self, pin_repo, stub, basic_source
+    ) -> None:
+        pins = json.loads(_pin_text(pin_repo))
+        pins["specimens"]["twin"]["assigned_sha256"] = "3" * 64
+        (pin_repo / _GENERATOR.PIN_FILE).write_text(json.dumps(pins), encoding="utf-8", newline="\n")
+        before = _pin_text(pin_repo)
+        code, output = _pin(pin_repo, stub_command(stub, "copy", os.fspath(basic_source)), check=True)
+        assert code == 1 and "the pin key `assigned_sha256` of the specimen twin is retired" in output
+        assert "built" not in output
+        assert _pin_text(pin_repo) == before
+
+    def test_check_compares_the_passport_and_the_model_digest(self, pin_repo, stub, basic_source) -> None:
+        for field in ("passport_sha256", "model_sha256"):
+            pins = json.loads(_pin_text(pin_repo))
+            true_value = pins["specimens"]["twin"][field]
+            pins["specimens"]["twin"][field] = "0" * 64
+            (pin_repo / _GENERATOR.PIN_FILE).write_text(json.dumps(pins), encoding="utf-8", newline="\n")
+            code, output = _pin(pin_repo, stub_command(stub, "copy", os.fspath(basic_source)), check=True)
+            assert code == 1 and "twin differ from the pins" in output and "0" * 64 in output, field
+            assert "assigned" not in output
+            pins["specimens"]["twin"][field] = true_value
+            (pin_repo / _GENERATOR.PIN_FILE).write_text(json.dumps(pins), encoding="utf-8", newline="\n")

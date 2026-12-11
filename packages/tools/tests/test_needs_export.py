@@ -15,19 +15,32 @@ import json
 import pathlib
 
 import pytest
-from conftest import REPO_ROOT, _swc, _write, element_path
+from model_builders import write_swc
+from model_files import element_path, write_yaml_file
+from repo_paths import REPO_ROOT
 from swcraft_tools.model_registry import current_registry
 from swcraft_tools.model_state import stored_element_files
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.writer import generate_needs, needs_export
 from swcraft_tools.writer.needs_export import NeedsExportRefused, build_needs_json
+from view_reads import count_view_reads_by_root
 
 _ONE_DATA_ELEMENT = [{"name": "value", "implementation_type": "UInt8"}]
+#: The layers ``needs.json`` reads, by the reader the view calls for each.
+_NEEDS_READERS = (
+    "read_requirements",
+    "read_swc_model",
+    "read_interfaces",
+    "read_compositions",
+    "read_tasks",
+    "read_hardware",
+)
 _MODULE = REPO_ROOT / "packages" / "tools" / "src" / "swcraft_tools" / "writer" / "needs_export.py"
 
 
 def _req_file(model_root, file_stem: str, req_id: str, **extra) -> None:
     """One requirement under a file name of the test's choosing; an architecture `req` at version 1 by default."""
-    _write(
+    write_yaml_file(
         pathlib.Path(model_root) / "requirements" / f"{file_stem}.yaml",
         {
             "id": req_id,
@@ -50,7 +63,7 @@ def _incoming(model_root, req_id: str, version: int = 1, baseline: str | None = 
 
 
 def _hardware(model_root, name: str, kind: str, **extra) -> None:
-    _write(element_path(model_root, "hardware", name), {"name": name, "kind": kind, **extra})
+    write_yaml_file(element_path(model_root, "hardware", name), {"name": name, "kind": kind, **extra})
 
 
 def _build(model_root, project: str = "Demo") -> str:
@@ -89,7 +102,7 @@ class TestTheArchitectureRequirements:
         )
         _req_file(tmp_path, "AS_1", "AS-1", title="Brake frame", description="", req_type="spec", asil="QM")
         _req_file(tmp_path, "AR_2", "AR-2", title="Decomposed", description="Text.", asil="QM(B)")
-        _swc(tmp_path, "Brake", description="The brake controller.")
+        write_swc(tmp_path, "Brake", description="The brake controller.")
 
         assert _build(tmp_path) == (
             "{\n"
@@ -177,7 +190,7 @@ class TestTheArchitectureElements:
     def test_an_element_with_confirmed_and_unconfirmed_satisfies(self, tmp_path):
         _incoming(tmp_path, "SR-1", version=2)
         _incoming(tmp_path, "SR-2", version=3)
-        _write(
+        write_yaml_file(
             element_path(tmp_path, "tasks", "Task10ms"),
             {
                 "name": "Task10ms",
@@ -222,7 +235,7 @@ class TestTheArchitectureElements:
     def test_a_port_and_a_runnable_are_needs_of_their_own_and_the_component_is_not(self, tmp_path):
         """No nesting: the component carries no link and no `derived_from` names it, so it is not written."""
         _incoming(tmp_path, "SR-1")
-        _swc(
+        write_swc(
             tmp_path,
             "Brake",
             description="The brake controller.",
@@ -275,7 +288,7 @@ class TestTheArchitectureElements:
 
     def test_a_component_linking_itself_is_written_beside_its_linked_member(self, tmp_path):
         _incoming(tmp_path, "SR-1")
-        _swc(
+        write_swc(
             tmp_path,
             "Brake",
             satisfies=["SR-1@1"],
@@ -318,7 +331,7 @@ class TestTheArchitectureElements:
     )
     def test_each_kind_has_its_tag_and_its_layers_prefix(self, tmp_path, layer, element, tag, need_id):
         _incoming(tmp_path, "SR-1")
-        _write(element_path(tmp_path, layer, element["name"]), {**element, "satisfies": ["SR-1@1"]})
+        write_yaml_file(element_path(tmp_path, layer, element["name"]), {**element, "satisfies": ["SR-1@1"]})
 
         need = _needs(tmp_path)[need_id]
 
@@ -349,7 +362,7 @@ class TestTheArchitectureElements:
     def test_a_derived_from_naming_no_element_is_unconfirmed_and_publishes_no_need(self, tmp_path):
         """A confirmed link always resolves: an element reference is confirmed only when the element is in the model."""
         _req_file(tmp_path, "AR_1", "AR-1", derived_from=["swc:Ghost", "swc:Brake", "hardware:Ghost"])
-        _swc(tmp_path, "Brake")
+        write_swc(tmp_path, "Brake")
 
         needs = _needs(tmp_path)
 
@@ -360,12 +373,12 @@ class TestTheArchitectureElements:
     def test_an_incoming_requirements_element_form_derived_from_brings_no_element(self, tmp_path):
         """Only an architecture requirement's `derived_from` selects an element: an incoming one is not published."""
         _incoming(tmp_path, "SR-1", derived_from=["swc:Brake"])
-        _swc(tmp_path, "Brake")
+        write_swc(tmp_path, "Brake")
 
         assert _needs(tmp_path) == {}
 
     def test_an_unlinked_element_is_not_written(self, tmp_path):
-        _swc(tmp_path, "Brake")
+        write_swc(tmp_path, "Brake")
         _hardware(tmp_path, "Cpu", "processor")
 
         assert _needs(tmp_path) == {}
@@ -390,16 +403,24 @@ class TestTheArchitectureElements:
 
     def test_members_whose_names_join_alike_get_distinct_ids(self, tmp_path):
         _incoming(tmp_path, "SR-1")
-        _swc(tmp_path, "A_B", ports=[{"name": "C", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}])
-        _swc(tmp_path, "A", ports=[{"name": "B_C", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}])
+        write_swc(
+            tmp_path, "A_B", ports=[{"name": "C", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}]
+        )
+        write_swc(
+            tmp_path, "A", ports=[{"name": "B_C", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}]
+        )
 
         assert sorted(_needs(tmp_path)) == ["PORT-A-B_C", "PORT-A_B-C"]
 
     def test_members_whose_names_join_alike_with_a_hyphen_collide(self, tmp_path):
         """The id joins with ``-``, which a name may hold: ``A-B`` + ``C`` and ``A`` + ``B-C`` are one id, refused."""
         _incoming(tmp_path, "SR-1")
-        _swc(tmp_path, "A-B", ports=[{"name": "C", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}])
-        _swc(tmp_path, "A", ports=[{"name": "B-C", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}])
+        write_swc(
+            tmp_path, "A-B", ports=[{"name": "C", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}]
+        )
+        write_swc(
+            tmp_path, "A", ports=[{"name": "B-C", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}]
+        )
 
         assert _refusal(tmp_path) == (
             "the id PORT-A-B-C would be taken by more than one need: element PORT-A-B-C, element PORT-A-B-C"
@@ -411,7 +432,7 @@ class TestTheIncomingRequirements:
         _incoming(tmp_path, "SR-1")
         _incoming(tmp_path, "SR-9", baseline=None, stub=True)
         _req_file(tmp_path, "AR_1", "AR-1", derived_from=["SR-1@1", "SR-9@1"])
-        _swc(tmp_path, "Brake", satisfies=["SR-1@1", "SR-9@1"])
+        write_swc(tmp_path, "Brake", satisfies=["SR-1@1", "SR-9@1"])
 
         needs = _needs(tmp_path)
 
@@ -421,7 +442,7 @@ class TestTheIncomingRequirements:
 
     def test_a_link_to_a_stub_at_its_current_version_is_unconfirmed(self, tmp_path):
         _incoming(tmp_path, "SR-9", baseline=None, stub=True)
-        _swc(tmp_path, "Brake", satisfies=["SR-9@1"])
+        write_swc(tmp_path, "Brake", satisfies=["SR-9@1"])
 
         need = _needs(tmp_path)["SWC-Brake"]
 
@@ -432,7 +453,7 @@ class TestTheIncomingRequirements:
     def test_every_other_requirement_form_link_is_unconfirmed(self, tmp_path, member):
         """A bare id, a stale `@N`, a suffix that is not a version, an id no file declares."""
         _incoming(tmp_path, "SR-1", version=1)
-        _swc(tmp_path, "Brake", satisfies=[member])
+        write_swc(tmp_path, "Brake", satisfies=[member])
 
         assert _needs(tmp_path)["SWC-Brake"] == {
             "content": "",
@@ -447,7 +468,7 @@ class TestTheIncomingRequirements:
     def test_a_link_to_an_id_two_files_declare_is_unconfirmed(self, tmp_path):
         _incoming(tmp_path, "SR-1")
         _req_file(tmp_path, "SR_1_copy", "SR-1", source="external", baseline="2.3")
-        _swc(tmp_path, "Brake", satisfies=["SR-1@1"])
+        write_swc(tmp_path, "Brake", satisfies=["SR-1@1"])
 
         assert _needs(tmp_path)["SWC-Brake"]["satisfies_unconfirmed"] == ["SR-1"]
 
@@ -456,13 +477,13 @@ class TestTheLinkLists:
     def test_a_link_listed_twice_is_written_once_in_file_order(self, tmp_path):
         _incoming(tmp_path, "SR-1")
         _incoming(tmp_path, "SR-2")
-        _swc(tmp_path, "Brake", satisfies=["SR-2@1", "SR-1@1", "SR-2@1"])
+        write_swc(tmp_path, "Brake", satisfies=["SR-2@1", "SR-1@1", "SR-2@1"])
 
         assert _needs(tmp_path)["SWC-Brake"]["satisfies"] == ["SR-2", "SR-1"]
 
     def test_an_id_a_confirmed_member_names_is_not_repeated_among_the_unconfirmed(self, tmp_path):
         _incoming(tmp_path, "SR-1", version=2)
-        _swc(tmp_path, "Brake", satisfies=["SR-1@1", "SR-1@2"])
+        write_swc(tmp_path, "Brake", satisfies=["SR-1@1", "SR-1@2"])
 
         need = _needs(tmp_path)["SWC-Brake"]
 
@@ -471,7 +492,7 @@ class TestTheLinkLists:
 
     def test_a_member_naming_nothing_writes_nothing(self, tmp_path):
         _req_file(tmp_path, "AR_1", "AR-1", derived_from=["@3", "swc:", "foo:bar"])
-        _swc(tmp_path, "Brake", satisfies=["@3", "swc:Brake"])
+        write_swc(tmp_path, "Brake", satisfies=["@3", "swc:Brake"])
 
         needs = _needs(tmp_path)
 
@@ -546,8 +567,8 @@ class TestTheDelivery:
 class TestTheBytes:
     def test_keys_are_sorted_at_every_level(self, tmp_path):
         _incoming(tmp_path, "SR-1")
-        _swc(tmp_path, "Zeta", satisfies=["SR-1@1"])
-        _swc(tmp_path, "Alpha", satisfies=["SR-1"])
+        write_swc(tmp_path, "Zeta", satisfies=["SR-1@1"])
+        write_swc(tmp_path, "Alpha", satisfies=["SR-1"])
         text = _build(tmp_path)
 
         def _sorted_everywhere(value) -> bool:
@@ -578,6 +599,30 @@ class TestTheBytes:
         assert sorted(path.name for path in output.parent.iterdir()) == ["needs.json"]
 
 
+class TestAViewIn:
+    """Both entry points take a view and answer as they do for the root."""
+
+    def test_build_needs_json_on_a_view_answers_as_for_the_root_and_reads_nothing_twice(self, monkeypatch):
+        root = str(REPO_ROOT / "examples" / "basic" / "model")
+        view = ModelView(root)
+        reads = count_view_reads_by_root(monkeypatch)
+
+        first = build_needs_json(view, "Demo")
+        assert reads == {root: dict.fromkeys(_NEEDS_READERS, 1)}
+        second = build_needs_json(view, "Demo")
+
+        assert reads == {root: dict.fromkeys(_NEEDS_READERS, 1)}
+        assert first == second == build_needs_json(root, "Demo")
+
+    def test_generate_needs_on_a_view_writes_the_roots_bytes(self, tmp_path):
+        root = str(REPO_ROOT / "examples" / "basic" / "model")
+
+        from_root = pathlib.Path(generate_needs(root, str(tmp_path / "root.json"), "Demo")).read_bytes()
+        from_view = pathlib.Path(generate_needs(ModelView(root), str(tmp_path / "view.json"), "Demo")).read_bytes()
+
+        assert from_view == from_root
+
+
 class TestEachNeedNamesItsFile:
     """``swcraft_path``: the model-root-relative storage name of the file declaring the need."""
 
@@ -585,23 +630,23 @@ class TestEachNeedNamesItsFile:
         """A port's and a runnable's file is their component's; a requirement's is its own, whatever its id."""
         _incoming(tmp_path, "SR-1")
         _req_file(tmp_path, "AR_1", "AR-1", derived_from=["SR-1@1"])
-        _swc(
+        write_swc(
             tmp_path,
             "Brake",
             satisfies=["SR-1@1"],
             ports=[{"name": "pTemp", "direction": "require", "interface": "I", "satisfies": ["SR-1@1"]}],
             runnables=[{"name": "Run", "satisfies": ["SR-1@1"]}],
         )
-        _write(
+        write_yaml_file(
             element_path(tmp_path, "interfaces", "ISr"),
             {"name": "ISr", "kind": "sender_receiver", "data_elements": _ONE_DATA_ELEMENT, "satisfies": ["SR-1@1"]},
         )
         _hardware(tmp_path, "Cpu", "processor", satisfies=["SR-1@1"])
-        _write(
+        write_yaml_file(
             element_path(tmp_path, "tasks", "T"),
             {"name": "T", "period": 0.01, "priority": 1, "partition": "P0", "satisfies": ["SR-1@1"]},
         )
-        _write(
+        write_yaml_file(
             element_path(tmp_path, "compositions", "Vehicle"),
             {"name": "Vehicle", "title": "Vehicle", "satisfies": ["SR-1@1"]},
         )
@@ -622,8 +667,10 @@ class TestEachNeedNamesItsFile:
     def test_a_suffixed_file_is_named_as_it_is_stored(self, tmp_path):
         """A case-insensitive collision gives the second file a ``~N`` suffix; the need names that file."""
         _incoming(tmp_path, "SR-1")
-        _swc(tmp_path, "Brake", ports=[{"name": "p", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}])
-        _write(
+        write_swc(
+            tmp_path, "Brake", ports=[{"name": "p", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}]
+        )
+        write_yaml_file(
             tmp_path / "swc" / "group" / "brake~1.yaml",
             {
                 "name": "brake",
@@ -632,7 +679,7 @@ class TestEachNeedNamesItsFile:
                 "runnables": [{"name": "Run", "satisfies": ["SR-1"]}],
             },
         )
-        _write(
+        write_yaml_file(
             tmp_path / "interfaces" / "isr~1.yaml",
             {"name": "isr", "kind": "sender_receiver", "data_elements": _ONE_DATA_ELEMENT, "satisfies": ["SR-1"]},
         )
@@ -647,7 +694,7 @@ class TestEachNeedNamesItsFile:
 
     def test_a_derived_from_element_target_names_its_file(self, tmp_path):
         _req_file(tmp_path, "AR_1", "AR-1", derived_from=["swc:Brake"])
-        _swc(tmp_path, "Brake")
+        write_swc(tmp_path, "Brake")
 
         assert _needs(tmp_path)["SWC-Brake"]["swcraft_path"] == "swc/group/Brake.yaml"
 
@@ -656,7 +703,9 @@ class TestEachNeedNamesItsFile:
         model = tmp_path / "project" / "model"
         _incoming(model, "SR-1")
         _req_file(model, "AR_1", "AR-1", derived_from=["SR-1@1"])
-        _swc(model, "Brake", ports=[{"name": "p", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}])
+        write_swc(
+            model, "Brake", ports=[{"name": "p", "direction": "provide", "interface": "I", "satisfies": ["SR-1"]}]
+        )
         if relative:
             monkeypatch.chdir(tmp_path)
         root = "project/model" if relative else str(model)
@@ -675,6 +724,11 @@ class TestEachNeedNamesItsFile:
 
 class TestTheBoundary:
     def test_the_module_imports_trace_and_never_validator(self):
+        """No module that reads the model is imported but the view.
+
+        The inventory maps ``model_view`` to ``validator``, which the name check cannot see; what keeps "never
+        ``validator``" true is that the view reads whole layers and no schema field (``test_analysis_view_reads.py``).
+        """
         imported: list[str] = []
         for node in ast.walk(ast.parse(_MODULE.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
@@ -685,6 +739,10 @@ class TestTheBoundary:
         assert "swcraft_tools.trace" in imported
         assert not any("validator" in name for name in imported), imported
         assert "swcraft_tools.schema" not in imported
+        assert {"swcraft_tools.reader", "swcraft_tools.model_state", "swcraft_tools.model_registry"}.isdisjoint(
+            imported
+        ), imported
+        assert "swcraft_tools.model_view" in imported
 
 
 # ---------------------------------------------------------------------------
@@ -706,7 +764,7 @@ _SEPARATOR = (
 class TestTwoNeedsUnderOneId:
     def test_an_architecture_requirement_beside_a_component_of_that_id(self, tmp_path):
         _req_file(tmp_path, "A", "SWC-Brake")
-        _swc(tmp_path, "Brake", satisfies=["SWC-Brake"])
+        write_swc(tmp_path, "Brake", satisfies=["SWC-Brake"])
 
         assert _refusal(tmp_path) == (
             "the id SWC-Brake would be taken by more than one need: requirement SWC-Brake, element SWC-Brake"
@@ -714,7 +772,9 @@ class TestTwoNeedsUnderOneId:
 
     def test_a_member_beside_an_architecture_requirement(self, tmp_path):
         _req_file(tmp_path, "A", "PORT-Brake-p")
-        _swc(tmp_path, "Brake", ports=[{"name": "p", "direction": "provide", "interface": "I", "satisfies": ["X"]}])
+        write_swc(
+            tmp_path, "Brake", ports=[{"name": "p", "direction": "provide", "interface": "I", "satisfies": ["X"]}]
+        )
 
         assert _refusal(tmp_path) == (
             "the id PORT-Brake-p would be taken by more than one need: requirement PORT-Brake-p, element PORT-Brake-p"
@@ -732,7 +792,7 @@ class TestTwoNeedsUnderOneId:
     def test_several_collisions_are_one_refusal_in_id_order(self, tmp_path):
         _req_file(tmp_path, "A", "SWC-Brake")
         _req_file(tmp_path, "C", "HW-Core0")
-        _swc(tmp_path, "Brake", satisfies=["X"])
+        write_swc(tmp_path, "Brake", satisfies=["X"])
         _hardware(tmp_path, "Core0", "core", threshold=0.7, satisfies=["X"])
 
         assert _refusal(tmp_path) == (
@@ -742,7 +802,7 @@ class TestTwoNeedsUnderOneId:
 
     def test_an_unlinked_element_cannot_collide(self, tmp_path):
         _req_file(tmp_path, "A", "SWC-Brake")
-        _swc(tmp_path, "Brake")
+        write_swc(tmp_path, "Brake")
 
         assert sorted(_needs(tmp_path)) == ["SWC-Brake"]
 
@@ -750,7 +810,7 @@ class TestTwoNeedsUnderOneId:
 class TestANeedUnderAnIncomingId:
     def test_an_element_whose_id_is_a_held_incoming_requirements(self, tmp_path):
         _incoming(tmp_path, "SWC-Brake")
-        _swc(tmp_path, "Brake", satisfies=["SWC-Brake@1"])
+        write_swc(tmp_path, "Brake", satisfies=["SWC-Brake@1"])
 
         assert _refusal(tmp_path) == (
             "element SWC-Brake cannot be published: its id SWC-Brake is an incoming requirement's id, and the "
@@ -775,11 +835,11 @@ class TestADynamicFunctionIsNeverPublished:
         assert _refusal(tmp_path) == f"requirement AR-1 cannot be published: its {field} {_DYNAMIC}"
 
     def test_an_element_or_member_name_or_description_holding_one(self, tmp_path):
-        _write(
+        write_yaml_file(
             element_path(tmp_path, "hardware", "Core0"),
             {"name": "Core[[0]]", "kind": "core", "threshold": 0.7, "satisfies": ["X"]},
         )
-        _swc(
+        write_swc(
             tmp_path,
             "Brake",
             description="[[release]]",
@@ -819,7 +879,7 @@ class TestADynamicFunctionIsNeverPublished:
         assert _needs(tmp_path)["AR-1"]["content"] == description
 
     def test_an_unpublished_element_or_incoming_requirement_holding_one_is_not_refused(self, tmp_path):
-        _swc(tmp_path, "Brake", description="[[release]]")
+        write_swc(tmp_path, "Brake", description="[[release]]")
         _incoming(tmp_path, "SR-1", title="[[copy('id')]]")
 
         assert _needs(tmp_path) == {}
@@ -833,7 +893,7 @@ class TestALinkToAnIdHoldingADot:
 
     def test_a_satisfies_naming_a_dotted_id(self, tmp_path):
         _incoming(tmp_path, "SR.3.1")
-        _swc(
+        write_swc(
             tmp_path,
             "Brake",
             ports=[{"name": "pTemp", "direction": "require", "interface": "I", "satisfies": ["SR.3.1@1"]}],
@@ -853,7 +913,7 @@ class TestALinkToAnIdHoldingADot:
     def test_a_satisfies_naming_a_bracketed_id_and_one_whose_own_id_holds_one(self, tmp_path):
         _incoming(tmp_path, "SYS_REQ[12]")
         _req_file(tmp_path, "AR_1", "AR[1]")
-        _swc(tmp_path, "Brake", satisfies=["SYS_REQ[12]@1", "AR[1]@1", "SYS_REQ[[9]]"])
+        write_swc(tmp_path, "Brake", satisfies=["SYS_REQ[12]@1", "AR[1]@1", "SYS_REQ[[9]]"])
 
         needs = _needs(tmp_path)
         assert needs["SWC-Brake"]["satisfies"] == ["SYS_REQ[12]", "AR[1]"]
@@ -862,12 +922,12 @@ class TestALinkToAnIdHoldingADot:
 
     def test_an_id_holding_both_is_refused_for_its_dot(self, tmp_path):
         _incoming(tmp_path, "A.B[1]")
-        _swc(tmp_path, "Brake", satisfies=["A.B[1]@1"])
+        write_swc(tmp_path, "Brake", satisfies=["A.B[1]@1"])
 
         assert _refusal(tmp_path) == f"element SWC-Brake cannot be published: its satisfies names A.B[1], {_SEPARATOR}"
 
     def test_an_unconfirmed_link_to_an_undeclared_dotted_id_is_refused_too(self, tmp_path):
-        _swc(tmp_path, "Brake", satisfies=["GHOST.1"])
+        write_swc(tmp_path, "Brake", satisfies=["GHOST.1"])
 
         assert _refusal(tmp_path) == f"element SWC-Brake cannot be published: its satisfies names GHOST.1, {_SEPARATOR}"
 
@@ -879,11 +939,11 @@ class TestAnElementSeveralFilesDeclare:
     def test_a_component_two_groups_declare_one_of_them_linked(self, tmp_path):
         """``check-model`` reports the duplicate too; the writer cannot pick one of the two files."""
         _incoming(tmp_path, "SR-1")
-        _write(
+        write_yaml_file(
             element_path(tmp_path, "swc", "Brake", group="a"),
             {"name": "Brake", "type": "application", "handle_termination_and_restart": "no_support"},
         )
-        _write(
+        write_yaml_file(
             element_path(tmp_path, "swc", "Brake", group="b"),
             {
                 "name": "Brake",
@@ -901,7 +961,7 @@ class TestAnElementSeveralFilesDeclare:
 
     def test_a_hardware_element_two_files_declare(self, tmp_path):
         _hardware(tmp_path, "Cpu", "processor", satisfies=["X"])
-        _write(tmp_path / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7})
+        write_yaml_file(tmp_path / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7})
 
         assert _refusal(tmp_path) == (
             f"element HW-Cpu cannot be published: more than one file declares it, {_UNPLACED}"
@@ -910,7 +970,7 @@ class TestAnElementSeveralFilesDeclare:
     def test_both_copies_linked_is_the_collision_alone(self, tmp_path):
         """Two needs under one id already refuse it; the clause would repeat that refusal."""
         _hardware(tmp_path, "Cpu", "processor", satisfies=["X"])
-        _write(
+        write_yaml_file(
             tmp_path / "hardware" / "cpu_copy.yaml",
             {"name": "Cpu", "kind": "core", "threshold": 0.7, "satisfies": ["X"]},
         )
@@ -921,7 +981,7 @@ class TestAnElementSeveralFilesDeclare:
 
     def test_an_unpublished_element_two_files_declare_is_not_refused(self, tmp_path):
         _hardware(tmp_path, "Cpu", "processor")
-        _write(tmp_path / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7})
+        write_yaml_file(tmp_path / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7})
 
         assert _needs(tmp_path) == {}
 
@@ -953,7 +1013,7 @@ class TestOneRefusalForTheWholeModel:
         _incoming(tmp_path, "SR-2", baseline="2.2")
         _req_file(tmp_path, "AR_1", "AR-1", title="[[x]]", derived_from=["SR.1@1"])
         _req_file(tmp_path, "AR_2", "SWC-Brake")
-        _swc(tmp_path, "Brake", satisfies=["SR-2@1"])
+        write_swc(tmp_path, "Brake", satisfies=["SR-2@1"])
 
         assert _refusal(tmp_path) == (
             f"requirement AR-1 cannot be published: its title {_DYNAMIC}; "
@@ -967,9 +1027,9 @@ class TestOneRefusalForTheWholeModel:
         _incoming(tmp_path, "SR-1", baseline="2.3")
         _incoming(tmp_path, "SR-2", baseline="2.2")
         _req_file(tmp_path, "AR_1", "SWC-Brake")
-        _swc(tmp_path, "Brake", satisfies=["SR-1@1"])
+        write_swc(tmp_path, "Brake", satisfies=["SR-1@1"])
         _hardware(tmp_path, "Cpu", "processor", satisfies=["SR-1@1"])
-        _write(tmp_path / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7})
+        write_yaml_file(tmp_path / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7})
 
         assert _refusal(tmp_path) == (
             "the id SWC-Brake would be taken by more than one need: requirement SWC-Brake, element SWC-Brake; "
@@ -981,7 +1041,7 @@ class TestOneRefusalForTheWholeModel:
     def test_an_incoming_id_refusal_is_not_repeated_by_the_several_files_clause(self, tmp_path):
         _incoming(tmp_path, "HW-Cpu")
         _hardware(tmp_path, "Cpu", "processor", satisfies=["HW-Cpu@1"])
-        _write(tmp_path / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7})
+        write_yaml_file(tmp_path / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7})
 
         assert _refusal(tmp_path) == (
             "element HW-Cpu cannot be published: its id HW-Cpu is an incoming requirement's id, and the "
@@ -991,7 +1051,7 @@ class TestOneRefusalForTheWholeModel:
     def test_a_line_break_in_a_link_target_or_a_delivery_is_shown_escaped_so_the_refusal_is_one_line(self, tmp_path):
         _incoming(tmp_path, "SR-1", baseline="2.3\n")
         _incoming(tmp_path, "SR-2", baseline="2.2")
-        _swc(tmp_path, "Brake", satisfies=["SR.1\nX"])
+        write_swc(tmp_path, "Brake", satisfies=["SR.1\nX"])
 
         message = _refusal(tmp_path)
 
@@ -1004,7 +1064,7 @@ class TestOneRefusalForTheWholeModel:
 
     def test_the_refusal_names_no_path(self, tmp_path):
         _req_file(tmp_path, "A", "SWC-Brake")
-        _swc(tmp_path, "Brake", satisfies=["SWC-Brake"])
+        write_swc(tmp_path, "Brake", satisfies=["SWC-Brake"])
 
         message = _refusal(tmp_path)
 
@@ -1015,12 +1075,12 @@ class TestOneRefusalForTheWholeModel:
 
 def _two_needs_under_one_id(model) -> None:
     _req_file(model, "A", "SWC-Brake")
-    _swc(model, "Brake", satisfies=["SWC-Brake"])
+    write_swc(model, "Brake", satisfies=["SWC-Brake"])
 
 
 def _a_need_under_an_incoming_id(model) -> None:
     _incoming(model, "SWC-Brake")
-    _swc(model, "Brake", satisfies=["SWC-Brake@1"])
+    write_swc(model, "Brake", satisfies=["SWC-Brake@1"])
 
 
 def _a_dynamic_function(model) -> None:
@@ -1029,12 +1089,14 @@ def _a_dynamic_function(model) -> None:
 
 def _a_link_to_a_dotted_id(model) -> None:
     _incoming(model, "SR.1")
-    _swc(model, "Brake", satisfies=["SR.1@1"])
+    write_swc(model, "Brake", satisfies=["SR.1@1"])
 
 
 def _an_element_two_files_declare(model) -> None:
     _hardware(model, "Cpu", "processor", satisfies=["X"])
-    _write(pathlib.Path(model) / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7})
+    write_yaml_file(
+        pathlib.Path(model) / "hardware" / "cpu_copy.yaml", {"name": "Cpu", "kind": "core", "threshold": 0.7}
+    )
 
 
 def _two_deliveries(model) -> None:

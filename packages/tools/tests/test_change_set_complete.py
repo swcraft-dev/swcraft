@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 import swcraft_tools.editing.registry as reg
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools.auditor import AuditLog
 from swcraft_tools.editing.address import Address, FieldStep, MemberStep
 from swcraft_tools.editing.audit import AUDIT_FILENAME, CHANGE_SET_REJECTED, CHANGE_SET_STAGED

@@ -114,7 +114,8 @@
             "literals": null,
             "compu_method_ref": "ProbeGearTable",
             "description": "Probe gear, its values in a shared table",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "application_types: + ProbeGear"
         },
@@ -133,7 +134,8 @@
             "value_max": null,
             "compu_method_ref": "ProbeGearTable",
             "description": "Probe gear, stored, naming the same table",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "implementation_types: + ProbeGearRaw"
         },
@@ -159,7 +161,8 @@
               }
             ],
             "description": "Probe gear values",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000003"
           },
           "summary": "compu_methods: + ProbeGearTable"
         }

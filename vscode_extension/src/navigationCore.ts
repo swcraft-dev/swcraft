@@ -2,7 +2,8 @@
 // relation or member reference it names, the file and line it resolves to, the hover card,
 // the locations of an element's dependents read from `swcraft impact --format json` (the
 // CLI answers who refers; this only finds each answer's file and line), and the CodeLens
-// plan. No `vscode` import; the providers live in commands.ts.
+// plan. No `vscode` import; the providers live in navigationAdapter.ts
+// (`registerNavigationProviders()`), over navigationFlow.ts.
 //
 // ## What this reads, and why that is not a model read
 //
@@ -44,11 +45,15 @@ export interface LayerFacts {
   discriminator: string | null;
   /** The guide corpus's page id of the layer's reference page (`reference/model/interfaces`). */
   guidePage: string;
-  /** Each top-level kind, with the anchor of its section on the layer's guide page. */
+  /**
+   * Each top-level kind, with the anchor of its section on the layer's guide page and whether
+   * the kind declares a `uuid` field.
+   */
   topLevelKinds: ReadonlyArray<{
     kind: string;
     discriminatorValue: string | null;
     guideAnchor: string;
+    carriesUuid: boolean;
   }>;
 }
 
@@ -103,6 +108,8 @@ export interface CollectionFacts {
   identityFields: readonly string[];
   memberKinds: readonly string[];
   discriminatorField: string | null;
+  /** The member kinds that declare a `uuid` field, in `memberKinds`' order; empty for none. */
+  uuidMemberKinds: readonly string[];
   paths: readonly ReferencePath[];
 }
 
@@ -256,6 +263,14 @@ function requireStrings(owner: Record<string, unknown>, key: string, where: stri
   return value as string[];
 }
 
+function requireBoolean(owner: Record<string, unknown>, key: string, where: string): boolean {
+  const value = owner[key];
+  if (typeof value !== "boolean") {
+    throw new ReferencesArtifactError(`${where}.${key} must be true or false`);
+  }
+  return value;
+}
+
 function requireOneOf<T extends string>(
   owner: Record<string, unknown>,
   key: string,
@@ -340,6 +355,7 @@ function parseLayer(name: string, raw: unknown): LayerFacts {
       kind: requireString(entry, "kind", at),
       discriminatorValue,
       guideAnchor: requireString(entry, "guideAnchor", at),
+      carriesUuid: requireBoolean(entry, "carriesUuid", at),
     };
   });
   return {
@@ -424,6 +440,7 @@ function parseCollection(
     identityFields: requireStrings(raw, "identityFields", where),
     memberKinds: requireStrings(raw, "memberKinds", where),
     discriminatorField: requireStringOrNull(raw, "discriminatorField", where),
+    uuidMemberKinds: requireStrings(raw, "uuidMemberKinds", where),
     paths: parsePaths(raw, where),
   };
 }
@@ -747,7 +764,7 @@ function occursOnceInItsMapping(
 }
 
 /** A sequence item's key-path step: `editor_schema._MEMBER_STEP`, as `references.json` holds it. */
-const MEMBER_STEP = "*";
+export const MEMBER_STEP = "*";
 
 /**
  * The key path of the key on *line* (0-based), `["ports", "*", "interface"]` for an
@@ -1431,7 +1448,8 @@ const ELEMENT_FORM_RELATION = "field:requirements.requirement.derived_from";
 /**
  * The five linkable layers (`trace.LINKABLE_LAYERS`, by layer name) an element-form member
  * may name. Their **tokens** are read off `references.json`, never spelled here.
- * `packages/tools/tests/test_trace.py` holds the set equal to the Python one.
+ * `pythonParity.test.ts` holds the set equal to the parity vector's `linkableLayers`, which
+ * Python writes from `trace.LINKABLE_LAYERS`.
  */
 const LINKABLE_LAYERS: ReadonlySet<string> = new Set([
   "swc",

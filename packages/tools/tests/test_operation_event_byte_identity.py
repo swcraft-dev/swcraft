@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools.contract import load_contract
 from termination_strip_support import strip_recorded
 from test_external_stubs_byte_identity import WITHOUT_A_STUB, _diagram_digest, _generate

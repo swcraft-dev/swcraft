@@ -6,17 +6,23 @@ ports:
     direction: provide
     interface: ISpeed
     description: The filtered speed.
+    uuid: 85c950c9-1821-4754-885b-9196985aefe5
   - name: pRaw
     direction: provide
     interface: ISpeed
+    uuid: c8cc9e97-0e56-4322-9a3e-3e124324b844
 runnables:
   - name: SensorRun
     events:
       - type: timing
         period: 0.01
+        uuid: ab55187e-5393-4608-83f9-05811699bcd3
     writes:
       - port: pSpeed
         element: speed
+        uuid: 8fd36666-90a7-4a8e-b52e-c9bace959f0b
+    uuid: 22fc9ef0-9160-43c8-b838-91562fb2d422
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_DIAGRAMS_001@1
+uuid: bbb1d756-d0bd-458e-833a-3f6deeede5cd

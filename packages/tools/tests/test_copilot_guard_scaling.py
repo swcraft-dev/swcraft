@@ -12,15 +12,16 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import package_patch
 import pytest
 from growth import LINEAR_GROWTH, growth
 from swcraft_tools import copilot_guard
 
 #: The functions and bounds the counts below read, captured at import, so that a patched name cannot move its own
 #: bound.
-_BRACE_GROUP_COUNT = copilot_guard._brace_group_count
-_MAX_BRACE_GROUPS = copilot_guard._MAX_BRACE_GROUPS
-_BRACE_SCAN_UNIT = copilot_guard._BRACE_SCAN_UNIT
+_BRACE_GROUP_COUNT = copilot_guard.shared.brace_group_count
+_MAX_BRACE_GROUPS = copilot_guard.shared.MAX_BRACE_GROUPS
+_BRACE_SCAN_UNIT = copilot_guard.shared.BRACE_SCAN_UNIT
 
 
 @pytest.fixture
@@ -31,8 +32,8 @@ def judged_dir(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _judge(base: Path) -> copilot_guard._ShellJudge:
-    return copilot_guard._ShellJudge(base, str(base.resolve() / "model"), ())
+def _judge(base: Path) -> copilot_guard.shell._ShellJudge:
+    return copilot_guard.shell._ShellJudge(base, str(base.resolve() / "model"), ())
 
 
 class TestTheScansAreLinear:
@@ -46,8 +47,8 @@ class TestTheScansAreLinear:
             + "*** Update File: swcraft.yaml\n+x\n*** End Patch\n"
             for scale in (1, 4)
         }
-        assert copilot_guard._patch_paths(commands[1]) == ["notes/big.txt", "swcraft.yaml"]
-        ratio = growth(lambda scale: copilot_guard._patch_paths(commands[scale]))
+        assert copilot_guard.shell._patch_paths(commands[1]) == ["notes/big.txt", "swcraft.yaml"]
+        ratio = growth(lambda scale: copilot_guard.shell._patch_paths(commands[scale]))
         assert ratio < LINEAR_GROWTH, ratio
 
     @pytest.mark.parametrize(
@@ -64,8 +65,8 @@ class TestTheScansAreLinear:
         A set rebuilt inside the sweep would make it cubic, and a judgement past Codex's hook timeout lets the tool
         run."""
         patterns = {scale: ["**"] * size * scale + tail for scale in (1, 4)}
-        assert copilot_guard._could_reach(patterns[1], below) is reaches
-        ratio = growth(lambda scale: copilot_guard._could_reach(patterns[scale], below))
+        assert copilot_guard.shell._could_reach(patterns[1], below) is reaches
+        ratio = growth(lambda scale: copilot_guard.shell._could_reach(patterns[scale], below))
         assert ratio < LINEAR_GROWTH, ratio
 
     def test_a_command_of_globstar_words_is_judged_in_linear_time(self, judged_dir: Path) -> None:
@@ -77,7 +78,7 @@ class TestTheScansAreLinear:
         commands = {scale: "ls " + " ".join(["notes/../" + "**/" * 200 * scale + "x"] * 15) for scale in (1, 4)}
 
         def judged(scale: int) -> None:
-            assert _judge(judged_dir).command(commands[scale]) == copilot_guard._MODEL
+            assert _judge(judged_dir).command(commands[scale]) == copilot_guard.shell._MODEL
 
         ratio = growth(judged)
         assert ratio < LINEAR_GROWTH, ratio
@@ -94,7 +95,7 @@ class TestTheScansAreLinear:
     def test_an_adversarial_parameter_word_is_read_in_linear_time(self, word: Callable[[int], str]) -> None:
         """The parameter reading is one linear pass, not a backtracking match that grows with the unclosed word."""
         words = {scale: word(scale) for scale in (1, 4)}
-        ratio = growth(lambda scale: copilot_guard._parameter_words(words[scale]))
+        ratio = growth(lambda scale: copilot_guard.shell._parameter_words(words[scale]))
         assert ratio < LINEAR_GROWTH, ratio
 
     @pytest.mark.parametrize(
@@ -110,14 +111,14 @@ class TestTheScansAreLinear:
     )
     def test_a_long_sed_script_is_read_in_linear_time(self, script: Callable[[int], str], size: int) -> None:
         scripts = {scale: script(size * scale) for scale in (1, 4)}
-        ratio = growth(lambda scale: copilot_guard._sed_reading(["sed", scripts[scale]]))
+        ratio = growth(lambda scale: copilot_guard.shell._sed_reading(["sed", scripts[scale]]))
         assert ratio < LINEAR_GROWTH, ratio
 
     def test_unclosed_brackets_are_translated_in_linear_time(self) -> None:
         """Unclosed ``[`` and ``[:x:]`` groups: each stop is scanned from once, never rescanned from every later stop.
 
         The uncached function is timed."""
-        translate = copilot_guard._bash_brackets.__wrapped__
+        translate = copilot_guard.shell._bash_brackets.__wrapped__
         components = {scale: "[" * 4_000 * scale + "00" + "[:x:]" * 800 * scale for scale in (1, 4)}
         ratio = growth(lambda scale: translate(components[scale]))
         assert ratio < LINEAR_GROWTH, ratio
@@ -153,7 +154,7 @@ class TestTheWorkIsCharged:
         charge.
         """
         charged, spend = _counting_spend()
-        parts = copilot_guard._word_parts(word, spend)
+        parts = copilot_guard.shell._word_parts(word, spend)
         made = sum(len(part) for part in parts)
         assert made > len(word) ** 2 // 4  # the suffixes are made: the count is on the path
         assert made <= _BRACE_SCAN_UNIT * charged[0] + _UNCHARGED_PARTS * len(word), (made, charged)
@@ -163,18 +164,18 @@ class TestTheWorkIsCharged:
     ) -> None:
         """A part holding more than :data:`_MAX_BRACE_GROUPS` groups is refused before any expansion."""
         expanded: list[str] = []
-        expand = copilot_guard._brace_expansions
+        expand = copilot_guard.shared.brace_expansions
         bound = _MAX_BRACE_GROUPS
 
         def counted(glob: str, *args: Any, **kwargs: Any) -> Any:
             expanded.append(glob)
             return expand(glob, *args, **kwargs)
 
-        monkeypatch.setattr(copilot_guard, "_brace_expansions", counted)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "brace_expansions", counted)
         judge = _judge(judged_dir)
         assert judge.command("ls notes/" + "{a}" * bound) is None
         assert expanded, "a part at the bound is never expanded: the counter is off the path"
-        assert judge.command("touch " + " ".join(["{a}" * 1365] * 15) + " model/x") == copilot_guard._OVER_BUDGET
+        assert judge.command("touch " + " ".join(["{a}" * 1365] * 15) + " model/x") == copilot_guard.shell._OVER_BUDGET
         assert [glob for glob in expanded if _BRACE_GROUP_COUNT(glob) > bound] == []
 
     @pytest.mark.parametrize(
@@ -192,15 +193,15 @@ class TestTheWorkIsCharged:
         :data:`_BRACE_SCAN_UNIT` times the readings. Each scan is counted once, though :func:`_first_brace_group`
         reads its text in two passes."""
         scanned, spend = _counting_spend()
-        find = copilot_guard._first_brace_group
+        find = copilot_guard.shared._first_brace_group
 
         def counted(glob: str, *args: Any, **kwargs: Any) -> Any:
             spend(len(glob))
             return find(glob, *args, **kwargs)
 
-        monkeypatch.setattr(copilot_guard, "_first_brace_group", counted)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_first_brace_group", counted)
         judge = _judge(judged_dir)
         verdict = judge.command(command)
         assert scanned[0] > 0
         assert scanned[0] <= _BRACE_SCAN_UNIT * judge.readings + len(command), scanned
-        assert verdict == copilot_guard._OVER_BUDGET
+        assert verdict == copilot_guard.shell._OVER_BUDGET

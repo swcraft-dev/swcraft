@@ -38,12 +38,10 @@ import external_stubs_support as stubs
 import impl_composites_support as composites
 import pytest
 import yaml
-from conftest import (
-    BASE_VECTOR,
-    REPO_ROOT,
-    read_golden,
-)
+from golden_models import read_golden
+from model_builders import BASE_VECTOR
 from node_support import requires_node
+from repo_paths import REPO_ROOT
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import Address, FieldStep, PathStep
 from swcraft_tools.editing.diagnosis import UndiagnosedInconsistency
@@ -2134,7 +2132,9 @@ class TestTheExporterProducesTheSameBytesAsBeforeThisPhase:
 # 6. The existing suite's expectations were not weakened
 
 #: The legacy test modules of the areas the editing protocol could have disturbed (differ, session,
-#: authorization, reader, writer, CLI, MCP). An expectation may be added, never dropped or disabled.
+#: authorization, reader, writer, CLI, MCP), and the support module that holds helpers the CLI suites
+#: call, so a skip in a shared helper is caught as one in the suite. An expectation may be added, never
+#: dropped or disabled.
 LEGACY_SUITES: dict[str, tuple[str, ...]] = {
     "packages/tools/tests": (
         "test_differ.py",
@@ -2153,14 +2153,27 @@ LEGACY_SUITES: dict[str, tuple[str, ...]] = {
         "test_writer_generators.py",
         "test_identifier_coverage.py",
         "test_cli.py",
+        "test_cli_init.py",
+        "test_cli_generate.py",
+        "test_cli_validate.py",
+        "test_cli_clean_outputs.py",
+        "test_cli_component.py",
+        "test_cli_diff.py",
+        "test_cli_impact.py",
+        "test_cli_list.py",
+        "test_cli_resource_report.py",
+        "test_cli_metrics.py",
+        "test_cli_handover.py",
+        "test_cli_experiment.py",
         "test_cli_docs.py",
         "test_cli_query.py",
+        "support/cli_projects.py",
         "test_impact.py",
         "test_validator.py",
     ),
     # The address-keyed authorization gate is held by `test_editing_authorization.py`; resource recoverability,
     # identifier refusals and `resource_report` by the protocol suites below and `test_resource_report_tool.py`.
-    "packages/mcp/tests": (
+    "packages/mcp/mcp_tests": (
         "test_diff_impact_tools.py",
         "test_audit_completeness.py",
         "test_editing_protocol_decision_table.py",
@@ -2422,7 +2435,7 @@ class TestNoExperimentReportCarriesAStoragePath:
             scratch.append(made)
             return made
 
-        monkeypatch.setattr(allocation.tempfile, "mkdtemp", recording)
+        monkeypatch.setattr(allocation.search.tempfile, "mkdtemp", recording)
         monkeypatch.setattr(
             "sys.argv", ["swcraft", "experiment", "allocation", "--project", str(manifest), "--config", str(file)]
         )

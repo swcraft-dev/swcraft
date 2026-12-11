@@ -18,6 +18,8 @@ from io_oracle_xsd_map_data import NUMERIC_CONTEXTS
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "swcraft_tools"
 READER = "swcraft_tools.arxml_reader"
+#: The reader package's directory, as a module path relative to ``swcraft_tools`` spells it.
+READER_DIR = READER.rpartition(".")[2] + "/"
 
 
 # Modelled on scripts/quality_ratchet.py::_imported_module; here the path's last segment (``__init__`` included)
@@ -30,12 +32,18 @@ def _imported_module(module: str, node: ast.ImportFrom) -> str:
     return ".".join([*parts, *([node.module] if node.module else [])])
 
 
+def _is_the_readers(module: str) -> bool:
+    """Whether *module* is the reader's package or one of its modules."""
+    return module == READER or module.startswith(f"{READER}.")
+
+
 def _other_bindings(module: str, body: list[ast.stmt]) -> set[str]:
     """The helper names one scope's *body* binds to another function: a definition, or an import from elsewhere.
 
-    Nested function and class bodies are their own scopes and are not read; the reader's own module binds none.
+    Nested function and class bodies are their own scopes and are not read; the reader's own modules, every file of
+    its package, bind none, and an import from the package or from any of its modules is the reader's.
     """
-    if module == "arxml_reader.py":
+    if module.startswith(READER_DIR):
         return set()
     bound: set[str] = set()
     pending: list[ast.AST] = list(body)
@@ -44,7 +52,7 @@ def _other_bindings(module: str, body: list[ast.stmt]) -> set[str]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             bound.add(node.name)
             continue
-        if isinstance(node, ast.ImportFrom) and _imported_module(module, node) != READER:
+        if isinstance(node, ast.ImportFrom) and not _is_the_readers(_imported_module(module, node)):
             bound.update(alias.asname or alias.name for alias in node.names)
         pending.extend(child for child in ast.iter_child_nodes(node) if not isinstance(child, ast.Lambda))
     return bound & HELPERS
@@ -107,10 +115,12 @@ def test_the_scan_skips_another_function_of_a_helper_name_and_counts_the_readers
     probes = {
         "own.py": "def exact_decimal(v):\n    return v\n" + call,
         "other.py": "from swcraft_tools.trace_address import exact_decimal\n" + call,
+        "prefix.py": "from swcraft_tools.arxml_reader_extra import exact_decimal\n" + call,
         "absolute.py": "from swcraft_tools.arxml_reader import exact_decimal\n" + call,
         "sub/relative.py": "from ..arxml_reader import exact_decimal\n" + call,
         "attribute.py": "from swcraft_tools import arxml_reader as r\ny = r.exact_decimal(t, grammar='pattern')\n",
-        "arxml_reader.py": "def exact_decimal(t, *, grammar):\n    return t\n" + call,
+        "submodule.py": "from swcraft_tools.arxml_reader.number_grammar import exact_decimal\n" + call,
+        "arxml_reader/number_grammar.py": "def exact_decimal(t, *, grammar):\n    return t\n" + call,
         "local.py": (
             "from swcraft_tools.arxml_reader import exact_decimal\n"
             "def own():\n    from swcraft_tools.trace_address import exact_decimal\n    return exact_decimal(t)\n"
@@ -122,7 +132,8 @@ def test_the_scan_skips_another_function_of_a_helper_name_and_counts_the_readers
         "absolute.py",
         "sub/relative.py",
         "attribute.py",
-        "arxml_reader.py",
+        "submodule.py",
+        "arxml_reader/number_grammar.py",
         "local.py",
     }
     assert [key for key in found if key[0] == "local.py"] == [

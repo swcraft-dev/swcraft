@@ -5,7 +5,8 @@ A rename is a client's ``remove X`` and ``create Y`` in one change set;
 
 * X and Y are in the same **layer**, and their **published** values (placement
   ``group`` included, so a ``group`` change is not a rename) are equal once the
-  identity fields are removed (:func:`identity_stripped`). The comparison is a
+  identity fields are removed (:func:`identity_stripped`); the caller passes values without their
+  declared ``uuid`` (``editing.registry.element_uuid_stripped``). The comparison is a
   JSON rendering, so it is type-strict: ``false`` and ``0``, ``1`` and ``1.0``,
   ``0.0`` and ``-0.0`` differ.
 * The pairing is **unique** for that content within the change set
@@ -38,24 +39,33 @@ __all__ = [
 IDENTITY_FIELDS: frozenset[str] = frozenset({"name", "id"})
 
 _Shape = TypeVar("_Shape", bound=Hashable)
+_Name = TypeVar("_Name", bound=Hashable)
 
 
 def identity_stripped(value: Any) -> str | None:
-    """*value* rendered without its identity, or ``None`` where it cannot be one.
+    """*value* rendered without its identity fields, or ``None`` where it cannot be one.
 
     A stable string, so two published values compare by a dictionary lookup.
-    ``default=str`` lets an exotic value compare as its text rather than raise
-    while the guard renders an approval prompt.
+    The caller strips the declared ``uuid`` first (``editing.registry.declared_uuid_stripped``):
+    a rename keeps the identity it names, so the created half states none, or the
+    old value, where the removed half states one; a key ``uuid`` of a keyed map is
+    data and stays. ``default=str`` lets an exotic value compare as its text rather
+    than raise while the guard renders an approval prompt. A value holding an integer longer than the
+    interpreter converts to text has no rendering and is ``None``: it pairs with nothing, and the rule that
+    judges it answers the change set.
     """
     if not isinstance(value, Mapping):
         return None
     stripped = {key: held for key, held in value.items() if key not in IDENTITY_FIELDS}
-    return json.dumps(stripped, sort_keys=True, default=str)
+    try:
+        return json.dumps(stripped, sort_keys=True, default=str)
+    except ValueError:
+        return None
 
 
 def unique_pairing(
-    removed: Mapping[_Shape, Sequence[str]], created: Mapping[_Shape, Sequence[str]]
-) -> tuple[list[tuple[_Shape, str, str]], list[tuple[_Shape, tuple[str, ...], tuple[str, ...]]]]:
+    removed: Mapping[_Shape, Sequence[_Name]], created: Mapping[_Shape, Sequence[_Name]]
+) -> tuple[list[tuple[_Shape, _Name, _Name]], list[tuple[_Shape, tuple[_Name, ...], tuple[_Name, ...]]]]:
     """The pairs one content shape makes, and the shapes whose pairing is not unique.
 
     Args:
@@ -67,8 +77,8 @@ def unique_pairing(
         ``(shape, removals, creations)``, both in *created*'s order. A shape with
         no removal is neither.
     """
-    pairs: list[tuple[_Shape, str, str]] = []
-    ambiguities: list[tuple[_Shape, tuple[str, ...], tuple[str, ...]]] = []
+    pairs: list[tuple[_Shape, _Name, _Name]] = []
+    ambiguities: list[tuple[_Shape, tuple[_Name, ...], tuple[_Name, ...]]] = []
     for shape, creations in created.items():
         removals = removed.get(shape, ())
         if not removals:

@@ -4,5 +4,7 @@ description: The brake request, sent every 10 ms.
 data_elements:
 - name: request
   implementation_type: uint8
+  uuid: bc0cb596-0904-49a1-8ff5-b089efd4096d
 satisfies:
 - SYS_003
+uuid: rhapsody-[[IBrakeRequest]]

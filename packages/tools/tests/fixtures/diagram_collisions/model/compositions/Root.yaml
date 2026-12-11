@@ -5,5 +5,8 @@ description: Places two compositions, each holding a member named Sensor of a di
 members:
   - name: Left
     composition: LeftC
+    uuid: ce024ddd-22c5-4d63-8b41-7e738563c9b6
   - name: Right
     composition: RightC
+    uuid: 2c0f3c5a-c254-4f86-b264-8c25556aee94
+uuid: ac91c927-534d-4b72-864b-50c03286b341

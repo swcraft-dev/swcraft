@@ -46,6 +46,7 @@ _FAMILY_MARKS: tuple[tuple[str, str], ...] = (
     ("F21", "SW-IMPL-POLICY MEASUREMENT-POINT"),
     ("F22", "beside SW-IMPL-POLICY QUEUED"),
     ("F13", "not carried: SWCraft carries no "),
+    ("F13", "UUID not carried: the model holds no UUID for this element"),
     ("F3", "SW-DATA-DEF-PROPS"),
     ("F3", "is not a policy SWCraft carries"),
     ("F3", "is not a value SWCraft carries"),

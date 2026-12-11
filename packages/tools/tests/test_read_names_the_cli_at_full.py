@@ -4,7 +4,7 @@
 ``full`` form, so the over-budget refusal of either carries
 :data:`~swcraft_tools.editing.read.CLI_ANSWERS_SENTENCE`; a ``summary`` read does not, because the CLI
 refuses ``summary``. The ``index`` cases, the join-ceiling case and the refusals that never name the CLI
-are in ``test_editing_read.py``.
+are in ``test_editing_read_members_derived.py``.
 
 The bench is read in place: the budget is lowered by monkeypatching, and nothing is written to it.
 What this does not reach: the join-ceiling refusal at ``full`` (``join`` is refused beside ``full``
@@ -21,8 +21,8 @@ from typing import Any
 import pytest
 import swcraft_tools.editing.read as read_module
 from cli_runner import run_swcraft
-from conftest import AGENT_TASK_BENCH
-from conftest import AGENT_TASK_BENCH_MANIFEST as BENCH_MANIFEST
+from repo_scripts import AGENT_TASK_BENCH
+from repo_scripts import AGENT_TASK_BENCH_MANIFEST as BENCH_MANIFEST
 from swcraft_tools.editing import engine
 
 #: A layer read at ``full``, without and with a member slice and a member path.

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import commit_into_a_damaged_repository, commit_link_out_of_the_tree
 from scratch_git import git as _git
+from standalone_project import commit_into_a_damaged_repository, commit_link_out_of_the_tree
 from swcraft_tools.differ import diff_snapshots
 from swcraft_tools.impact import impact_of
 from swcraft_tools.model_state import ElementParseError
@@ -19,8 +19,8 @@ from swcraft_tools.snapshot import ModelSnapshot, SnapshotReadError, load_snapsh
 # ---------------------------------------------------------------------------
 # Helpers
 #
-# `_git` is `scratch_git.git`, and the `git_repo` fixture lives in conftest.py (shared
-# with test_cli.py); only the snapshot-specific YAML-writing helpers stay local.
+# `_git` is `scratch_git.git`, shared with other suites, and the `git_repo` fixture lives in
+# tools_plugin.py; only the snapshot-specific YAML-writing helpers stay local.
 # ---------------------------------------------------------------------------
 
 

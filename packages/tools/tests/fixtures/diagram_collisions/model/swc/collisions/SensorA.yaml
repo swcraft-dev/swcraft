@@ -6,10 +6,15 @@ runnables:
     events:
       - type: timing
         period: 0.01
+        uuid: bea0dc02-9d00-48ce-af4c-36044c3c0465
+    uuid: 8158062a-cbeb-40b3-ac2c-8d943cb093e5
   - name: Run
     events:
       - type: timing
         period: 0.02
+        uuid: 55c1567c-77e8-41fd-b443-f40989db5d9a
+    uuid: 0dc59b8c-6871-4c25-951c-1e1032b64a90
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_COLLISIONS_001@1
+uuid: bdf9b278-9b24-4f9d-afa1-3f778a4d03f6

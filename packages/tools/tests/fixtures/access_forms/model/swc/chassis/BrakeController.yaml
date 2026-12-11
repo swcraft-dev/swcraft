@@ -8,59 +8,79 @@ ports:
 - name: rWheelSpeed
   direction: require
   interface: WheelSpeedIf
+  uuid: eadb6a51-3806-43d9-8ba5-1346d277e287
 - name: rPedal
   direction: require
   interface: PedalIf
+  uuid: 02ee7c58-d5e7-4de6-b3f1-f28fd9d09730
 - name: pBrakeTorque
   direction: provide
   interface: BrakeTorqueIf
+  uuid: b5d4ce39-dce2-4548-8dcb-d32d970ef4a0
 - name: rNvStorage
   direction: require
   interface: NvStorageIf
+  uuid: d8767002-1c3a-4180-84f4-0af2cd8c2bae
 - name: rCalibration
   direction: require
   interface: CalibrationIf
+  uuid: ea0cbe32-ea22-4f6c-acb1-b5ca2366b5a9
 runnables:
 - name: ComputeBrakeTorque
   events:
   - type: timing
     period: 0.01
+    uuid: 7e518fca-9d71-478a-85f4-99debf83a8bc
   reads:
   - port: rWheelSpeed
     element: speed
     by: implicit
+    uuid: 8a014a0e-a9cc-4530-91fd-75038da2beba
   - port: rPedal
     element: position
+    uuid: 877ddc78-e5c1-406c-8d2f-edac9f6e96ae
   writes:
   - port: pBrakeTorque
     element: torque
     by: implicit
+    uuid: b4a7d032-ce84-461a-9bb1-89ff3a68eb2d
   calls:
   - port: rNvStorage
     operation: WriteBlock
     asynchronous: true
+    uuid: c3fa0a9d-b5c5-41b2-9501-10e9144a25f4
   - port: rCalibration
     operation: ReadBlock
     asynchronous: true
     poll: true
     timeout: 0.5
+    uuid: 39c4254e-7958-48bd-bc9c-a20ae090c72a
+  uuid: 6fd0ea6d-cf6e-4f67-b865-a30d4ccba060
 - name: OnBlockWritten
   events:
   - type: call_returned
     port: rNvStorage
     operation: WriteBlock
+    uuid: f3d39772-5671-4a4b-a1fb-3fdf9bbf1954
+  uuid: 577080f4-747c-4140-98e9-4e6ed1a72feb
 - name: Diagnose
   events:
   - type: timing
     period: 1.0
+    uuid: 6aede630-9a2f-4717-9d12-fc838820242e
   reads:
   - port: rWheelSpeed
     element: speed
     by: implicit
+    uuid: 25cec1f8-dd42-4891-94d1-0ef24da983d2
   - port: rPedal
     element: position
     by: value
+    uuid: f5634997-fe2d-43ce-acd6-748aa991c3b0
   calls:
   - port: rCalibration
     operation: GetVersion
+    uuid: 3ac16d6b-7096-4e52-8c57-50dd32b84597
+  uuid: 9c0d34e8-e073-4a25-b121-2b13b799be91
 handle_termination_and_restart: no_support
+uuid: 26753005-ed70-42b3-9bed-6319bdf70510

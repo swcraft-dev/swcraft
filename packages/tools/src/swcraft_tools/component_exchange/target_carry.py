@@ -6,7 +6,8 @@ holds, so a value the export cannot or does not state is not a difference: the t
 the runnables' budgets and the descriptions. Three run after it, only for an ``updated`` component
 and before its preview: the ports' measures, the trace links and the target's spelling of a silent
 com-spec value. :func:`untaken_description_lines` lists the incoming descriptions a reused shared
-definition does not take. Nothing here raises or reads the target project.
+definition does not take, and :func:`untaken_uuid_lines` the incoming UUIDs; :func:`carry_target_uuids` keeps an
+updated component's identity. Nothing here raises or reads the target project.
 """
 
 from __future__ import annotations
@@ -14,6 +15,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from pydantic import BaseModel
+
+from swcraft_tools.arxml_import.identities import paired_uuid_nodes
+from swcraft_tools.arxml_import.merge import LAYER_SWC
+from swcraft_tools.model_registry import current_registry
 from swcraft_tools.schema import (
     CSInterface,
     DataDescriptionElement,
@@ -313,3 +319,45 @@ def keep_target_com_spec_spelling(existing: SWComponent, imported: SWComponent) 
             kept.append(incoming.model_copy(update={name: spelling[name] for name in spelling if name in unstated}))
         ports.append(port.model_copy(update={"com_specs": [*kept, *arriving.values()]}))
     return imported.model_copy(update={"ports": ports})
+
+
+def _untaken_line(words: str, stated: str, kept: str | None) -> str:
+    """One report line: the file's *stated* UUID of the node *words* name, not taken over the target's *kept*."""
+    target = f"the target's {kept!r} is kept" if kept is not None else "the target states none and keeps none"
+    return f"UUID of {words} not taken: the file states {stated!r}, {target}"
+
+
+def _uuid_pairs(layer: str, existing: BaseModel, incoming: BaseModel) -> list[tuple[str, Any, Any]]:
+    """``(words, counterpart or None, node)`` for each node of *incoming* carrying ``uuid``; every such node has one."""
+    return paired_uuid_nodes(layer, existing, incoming, current_registry())
+
+
+def untaken_uuid_lines(layer: str, existing: BaseModel, incoming: BaseModel) -> list[str]:
+    """One line per UUID *incoming* states that its counterpart in the reused *existing* of *layer* does not hold.
+
+    A reused definition is never written, so the file's UUID of it, or of a member of it, is taken nowhere; a node
+    the target lacks is no line. Called only after the projections compared equal.
+    """
+    return [
+        _untaken_line(words, node.uuid, counterpart.uuid)
+        for words, counterpart, node in _uuid_pairs(layer, existing, incoming)
+        if counterpart is not None and node.uuid is not None and node.uuid != counterpart.uuid
+    ]
+
+
+def carry_target_uuids(existing: SWComponent, incoming: SWComponent) -> tuple[SWComponent, list[str]]:
+    """The target's UUID on each part of the updated component it holds one for (``--update``).
+
+    A part is paired with the target's by its member path (a port by name, an event by its value). The target's
+    value replaces the file's, one line where they differ; a part the target holds none for keeps the file's,
+    and a new part keeps the file's. Returns a deep copy of *incoming* with the carried values and the lines.
+    """
+    carried = incoming.model_copy(deep=True)
+    lines: list[str] = []
+    for words, counterpart, node in _uuid_pairs(LAYER_SWC, existing, carried):
+        if counterpart is None or counterpart.uuid is None:
+            continue
+        if node.uuid is not None and node.uuid != counterpart.uuid:
+            lines.append(_untaken_line(words, node.uuid, counterpart.uuid))
+        node.uuid = counterpart.uuid
+    return carried, lines

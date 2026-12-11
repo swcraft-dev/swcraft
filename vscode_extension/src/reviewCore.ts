@@ -10,7 +10,8 @@
 // record formats are that module's, key for key; `fixtures/review/` holds one record of each kind
 // and both halves' tests read them.
 //
-// No `vscode` import: it runs under plain `node --test`; `commands.ts` hosts the tab and the view.
+// No `vscode` import: it runs under plain `node --test`; reviewTabs.ts's `ReviewTabs` drives the
+// tabs and the view's rows, reviewAdapter.ts draws the tree, and commands.ts registers the view.
 // `writeDecision` is the one function that touches a file, and it takes `fs` as a parameter.
 //
 // What it does **not** reach: neither the digest nor the wait token is a secret, so the binding of

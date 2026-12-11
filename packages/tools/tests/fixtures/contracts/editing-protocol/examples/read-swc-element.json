@@ -52,7 +52,8 @@
             "description": "Example output port providing data",
             "measures": {},
             "com_specs": [],
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "27fbd23e-083e-4b83-8e7d-1d2f0cbb9c36"
           }
         ],
         "runnables": [
@@ -65,7 +66,8 @@
                 "type": "timing",
                 "period": 0.01,
                 "disabled_modes": [],
-                "name": null
+                "name": null,
+                "uuid": "783213aa-11d0-4643-a3e7-f16c8f983545"
               }
             ],
             "reads": [],
@@ -79,7 +81,8 @@
             "symbol": null,
             "wcet": null,
             "wcet_type": null,
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "13180ceb-16cf-4c83-a9a3-1e0961cb2f63"
           }
         ],
         "variables": [],
@@ -94,7 +97,8 @@
         "package": null,
         "satisfies": [
           "REQ_EXAMPLE_001@1"
-        ]
+        ],
+        "uuid": "9919fc1b-0a3b-4896-adc0-7c0bbe25bcd0"
       }
     },
     "notes": "`group` is answered as a declared field, not as a location: `swc/{group}/` is how the registry stores the element, and no directory, file name or path separator appears anywhere in the exchange."

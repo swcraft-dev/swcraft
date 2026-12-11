@@ -11,3 +11,4 @@ limits:
     interval: closed
 description: Scales the stored vehicle speed in hundredths of a km/h to km/h.
 package: Vehicle
+uuid: 42908f47-9262-4067-b98d-96af8812ea7f

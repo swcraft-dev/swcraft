@@ -6,7 +6,7 @@ read it, each comparing bytes:
 
 - `test_editing_invariants.py::TestTheExporterProducesTheSameBytesAsBeforeThisPhase::test_the_needs_json_is_byte_identical`
   generates it from `examples/basic/model`;
-- `test_cli.py::TestCliGenerate::test_cli_generate_needs_writes_the_file_and_exits_0` runs the CLI on
+- `test_cli_generate.py::TestCliGenerate::test_cli_generate_needs_writes_the_file_and_exits_0` runs the CLI on
   a copy of the project.
 
 The earlier captures — `model.c4`, `requirements.rst` and the four files of `needs/` — were deleted
@@ -218,7 +218,7 @@ is still `../arxml_golden/basic-4.2.2.arxml`.
 
 What replaced the `.c4` half is not a capture here: the diagram generator's whole output for
 `examples/basic` is the golden `../diagrams_golden/basic/`, frozen by
-`test_diagram_generation.py` run as a script, and `dev.py build`'s views are held to it by
+`.venv/bin/python scripts/diagram_goldens.py --freeze`, and `dev.py build`'s views are held to it by
 `test_dev_build.py`. That the ARXML at both versions and this RST did not move when the C4
 generator left is asserted for every committed model tree by
 `test_diagram_switch_byte_identity.py`, against digests the branch point's generators wrote.
@@ -287,8 +287,9 @@ the CLI), compared file by file and by name set by `test_editing_invariants.py`:
 export was never ARXML, and `examples/basic`'s ARXML digests at both versions in
 `test_diagram_switch_byte_identity.RECORDED` did not move. The RST column of that module's
 `RECORDED` (and of the byte-identity modules that record the same column) now digests one record
-of the four files (`conftest.needs_export_bytes`), re-measured for every committed tree in the same
-change with the previous generator and the new one run on the same trees.
+of the four files, re-measured for every committed tree in the same change with the previous generator
+and the new one run on the same trees. The helper that computed that record left with the RST generator;
+the column is kept as recorded, and no case reads it.
 
 ## 2026-10-18 — a docstring fix re-took `needs/swcraft_needs.py` (its docstring)
 
@@ -362,3 +363,17 @@ requirements team declares the three need types, the two fields and the four lin
 **What did not move.** The ARXML half is still `../arxml_golden/basic-4.2.2.arxml`, unchanged: the
 export was never ARXML. The byte-identity modules' RST column is no longer read (its generator is
 gone, so no branch point's digest can be re-checked); the ARXML columns they hold did not move.
+
+## 2026-12-07 — the UUIDs `examples/basic` was given re-took `needs.json`
+
+`examples/basic/model` was given its UUIDs by `swcraft uuid assign` (45 values, the plan that added the
+missing-UUID warning), and `needs.json` was re-taken with `swcraft generate needs --project
+examples/basic/swcraft.yaml` and copied here. Exactly 8 lines moved, each by the rule the UUID exports gave
+the export: the two linked components' needs are keyed and identified by their UUID (`SWC-ExampleSWC` →
+`SWC-9919fc1b-0a3b-4896-adc0-7c0bbe25bcd0`, `SWC-ExampleConsumerSWC` →
+`SWC-892a771e-4bdb-4be4-8a8a-f38c4952e24d`, the key and the `id` of each), and each gains its `uuid` field
+(the `type` line before it gains its comma). The requirement `REQ_EXAMPLE_001` names no UUID (a requirement
+declares none) and did not move; nothing else moved.
+
+**What did not move.** The ARXML half moved with it, by its own record: `../arxml_golden/basic-4.2.2.arxml`'s
+section *The UUID regeneration* (45 `UUID` attributes, checked exactly against the model).

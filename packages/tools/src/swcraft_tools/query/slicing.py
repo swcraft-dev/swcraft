@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 from pydantic import BaseModel
 
 from swcraft_tools.differ import collection_rule
+from swcraft_tools.element_identity import uuid_stripped
 from swcraft_tools.model_registry import (
     CollectionFacts,
     FieldFacts,
@@ -299,15 +300,17 @@ def _rows_below(
 
 
 def _whole_value_identity(identity: Any, member: Any, collection: CollectionFacts, registry: ModelRegistry) -> Any:
-    """A ``whole_value`` member's identity without the fields at their declared default.
+    """A ``whole_value`` member's identity without its ``uuid`` and the fields at their declared default.
 
-    ``editing.address.reduce_whole_value``'s rule: removes the optional fields
-    whose value equals the contract's declared ``default`` in the member's own
-    kind, so a field added with a default changes no identity a client spelled.
-    A non-model member (a ``satisfies`` string) is its identity unchanged.
+    ``editing.address.reduce_whole_value``'s rule: drops the ``uuid`` at every
+    depth and removes the optional fields whose value equals the contract's
+    declared ``default`` in the member's own kind, so a field added with a
+    default changes no identity a client spelled. A non-model member (a
+    ``satisfies`` string) is its identity unchanged.
     """
     if collection.member_identity != "whole_value" or not isinstance(identity, Mapping):
         return identity
+    identity = uuid_stripped(identity)
     own = registry.kind_of_model(type(member))
     if own is None:
         return identity

@@ -29,7 +29,7 @@ from benchmark_question_support import (
     requirement_requests,
     with_layer,
 )
-from conftest import AGENT_BENCH
+from repo_scripts import AGENT_BENCH
 from swcraft_tools.editing.engine import handle_request
 
 SET_DIR = AGENT_BENCH

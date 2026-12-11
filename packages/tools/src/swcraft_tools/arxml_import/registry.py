@@ -424,6 +424,18 @@ class PathRegistry:
         return [record.line for record in self.reduction_records]
 
     @property
+    def collapsed_paths(self) -> dict[str, str]:
+        """Each declaration path mapped in another's place -> the path it was mapped as.
+
+        A merged group's other member answers its primary, and a collapsed twin's application path the
+        implementation path it collapsed onto (that path's primary where it was merged).
+        """
+        collapsed = dict(self.merge_aliases)
+        for record in self.reduction_records:
+            collapsed[record.app_path] = self.merge_aliases.get(record.impl_path, record.impl_path)
+        return collapsed
+
+    @property
     def renames(self) -> list[str]:
         """The rename lines, in the order they were recorded -- every namespace's."""
         return [record.line for record in self.rename_records]

@@ -1,7 +1,7 @@
-"""No path into a root package is joined under ``writer/`` but by ``_placed_path``.
+"""No path into a root package is joined under ``writer/`` but by ``placed_path``.
 
 The writer reads package placement from one table, and every reference into ``/DataTypes``,
-``/PortInterfaces`` or ``/ComponentTypes`` is built by ``arxml_generation._placed_path``; a reference
+``/PortInterfaces`` or ``/ComponentTypes`` is built by ``arxml_generation.naming.placed_path``; a reference
 joined anywhere else by hand would point at the root while the element sits in its sub-package.
 
 **The gate refuses the names, not a join shape.** Over every module under
@@ -11,16 +11,16 @@ joined anywhere else by hand would point at the root while the element sits in i
 import) and any string literal containing ``/DataTypes``, ``/PortInterfaces`` or ``/ComponentTypes``.
 Refusing the name reaches an f-string, ``"/".join``, ``%`` and ``.format`` without enumerating them.
 
-**The allow-list is three scopes**: ``arxml_generation._placed_path``, ``arxml_xml.PackagePlacement``
+**The allow-list is three scopes**: ``arxml_generation/naming.py``'s ``placed_path``, ``arxml_xml.PackagePlacement``
 (whose ``Root`` enum names the three roots) and ``arxml_xml.ArxmlDocument.__init__``.
 
 **The exemptions, none of them a join:** docstrings (prose builds no path); the two imports of
-``ROOT_PACKAGE_NAMES`` in ``arxml_generation.py`` and ``arxml_xml.py``; ``ArxmlDocument.PACKAGE_NAMES``,
+``ROOT_PACKAGE_NAMES`` in ``arxml_generation/naming.py`` and ``arxml_xml.py``; ``ArxmlDocument.PACKAGE_NAMES``,
 the class attribute giving the roots' creation order, joined to nothing; and one error message in
-``_check_component_type_names`` that names the package to a reader. Every exemption must still match
+``check_component_type_names`` that names the package to a reader. Every exemption must still match
 something (:func:`test_every_exemption_is_still_needed`).
 
-Every routed site calls ``_placed_path``, counted per function in :data:`PLACED_PATH_CALLS`.
+Every routed site calls ``placed_path``, counted per function in :data:`PLACED_PATH_CALLS`.
 
 **What it does not reach:** a path rebuilt from ``ArxmlPackage.name`` (an attribute read the gate
 cannot tell from any other ``.name``); a path assembled from a variable that already holds a placed
@@ -36,7 +36,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 
 WRITER = REPO_ROOT / "packages" / "tools" / "src" / "swcraft_tools" / "writer"
 
@@ -57,10 +57,11 @@ REFUSED_NAMES = frozenset(
 #: The root paths no string literal outside the allow-list may contain.
 REFUSED_TEXT = ("/DataTypes", "/PortInterfaces", "/ComponentTypes")
 
-#: ``(module, qualified scope)`` — the scopes the refused names may be used in.
+#: ``(module, qualified scope)`` — the scopes the refused names may be used in; a module is named by its
+#: path relative to ``writer/``, so a file of the same name elsewhere under it is not exempted.
 ALLOWED_SCOPES = frozenset(
     {
-        ("arxml_generation.py", "_placed_path"),
+        ("arxml_generation/naming.py", "placed_path"),
         ("arxml_xml.py", "PackagePlacement"),
         ("arxml_xml.py", "ArxmlDocument.__init__"),
     }
@@ -71,39 +72,43 @@ ALLOWED_SCOPES = frozenset(
 #: identifies it.
 EXEMPTIONS = frozenset(
     {
-        ("arxml_generation.py", "", "import ROOT_PACKAGE_NAMES"),
+        ("arxml_generation/naming.py", "", "import ROOT_PACKAGE_NAMES"),
         ("arxml_xml.py", "", "import ROOT_PACKAGE_NAMES"),
         ("arxml_xml.py", "ArxmlDocument", "assign PACKAGE_NAMES"),
-        ("arxml_generation.py", "_check_component_type_names", "message Colliding /ComponentTypes SHORT-NAME(s)"),
+        (
+            "arxml_generation/model_checks.py",
+            "check_component_type_names",
+            "message Colliding /ComponentTypes SHORT-NAME(s)",
+        ),
     }
 )
 
-#: The ``_placed_path`` calls per function. A new reference into a root package adds its call here; a
-#: helper that takes over several references replaces their counts with its own.
+#: The ``placed_path`` calls per ``module.function`` of the package. A new reference into a root package adds
+#: its call here; a helper that takes over several references replaces their counts with its own.
 PLACED_PATH_CALLS: dict[str, int] = {
-    "resolve_type_ref": 1,
-    "_resolve_application_type_ref": 1,
-    "_emit_implementation_data_type": 3,
-    "_emit_implementation_type_reference": 1,
-    "_emit_enum_type": 2,
-    "_stated_form_path": 2,
-    "_emit_mapping_set": 2,
-    "_emit_init_value_reference": 1,
-    "_member_path": 1,
-    "_emit_port": 1,
-    "_emit_events": 1,
-    "_emit_disabled_modes": 1,
-    "_emit_variable_access": 1,
-    "_emit_server_call_point": 1,
-    "_emit_local_variable_accesses": 1,
-    "_emit_data_type_mapping_refs": 1,
-    "_emit_internal_behavior": 1,
-    "_emit_swc_implementation": 1,
-    "_emit_swc_timing": 1,
-    "_component_type_path": 2,
-    "_emit_assembly_connector": 1,
-    "_emit_delegation": 2,
-    "_emit_linear_element": 1,
+    "naming.resolve_type_ref": 1,
+    "naming.resolve_application_type_ref": 1,
+    "data_types._emit_implementation_data_type": 3,
+    "data_types._emit_implementation_type_reference": 1,
+    "data_types._emit_enum_type": 2,
+    "data_types.stated_form_path": 2,
+    "data_types._emit_mapping_set": 2,
+    "data_types._emit_linear_element": 1,
+    "init_values.emit_init_value_reference": 1,
+    "components._member_path": 1,
+    "components.emit_port": 1,
+    "components._emit_events": 1,
+    "components._emit_disabled_modes": 1,
+    "components._emit_variable_access": 1,
+    "components._emit_server_call_point": 1,
+    "components._emit_local_variable_accesses": 1,
+    "components._emit_data_type_mapping_refs": 1,
+    "components._emit_internal_behavior": 1,
+    "components._emit_swc_implementation": 1,
+    "components._emit_swc_timing": 1,
+    "compositions._component_type_path": 2,
+    "compositions._emit_assembly_connector": 1,
+    "compositions._emit_delegation": 2,
 }
 
 
@@ -213,11 +218,11 @@ def _writer_modules() -> list[Path]:
 def test_no_root_path_is_joined_outside_the_allow_list() -> None:
     offenders: list[Use] = []
     for path in _writer_modules():
-        found, _matched = scan(path.read_text(encoding="utf-8"), path.name)
+        found, _matched = scan(path.read_text(encoding="utf-8"), path.relative_to(WRITER).as_posix())
         offenders.extend(found)
     assert offenders == [], "\n".join(
         f"writer/{use.module}:{use.line} ({use.scope or 'module'}): {use.what} -- "
-        "build a path into a root package with _placed_path"
+        "build a path into a root package with placed_path"
         for use in offenders
     )
 
@@ -225,18 +230,27 @@ def test_no_root_path_is_joined_outside_the_allow_list() -> None:
 def test_every_exemption_is_still_needed() -> None:
     matched: set[tuple[str, str, str]] = set()
     for path in _writer_modules():
-        matched |= scan(path.read_text(encoding="utf-8"), path.name)[1]
+        matched |= scan(path.read_text(encoding="utf-8"), path.relative_to(WRITER).as_posix())[1]
     assert EXEMPTIONS - matched == set()
 
 
-def test_the_routed_sites_are_the_counted_calls() -> None:
-    tree = ast.parse((WRITER / "arxml_generation.py").read_text(encoding="utf-8"))
+def _placed_path_calls(path: Path) -> Counter[str]:
+    """The ``placed_path`` calls of *path*'s top-level functions, keyed ``module.function``."""
     calls: Counter[str] = Counter()
-    for function in tree.body:
-        if isinstance(function, ast.FunctionDef):
-            for node in ast.walk(function):
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_placed_path":
-                    calls[function.name] += 1
+    for function in ast.parse(path.read_text(encoding="utf-8")).body:
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        for node in ast.walk(function):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "placed_path":
+                calls[f"{path.stem}.{function.name}"] += 1
+    return calls
+
+
+def test_the_routed_sites_are_the_counted_calls() -> None:
+    calls: Counter[str] = Counter()
+    files = sorted((WRITER / "arxml_generation").glob("*.py"), key=lambda path: path.as_posix())
+    for path in files:
+        calls += _placed_path_calls(path)
     assert sum(PLACED_PATH_CALLS.values()) == 30
     assert dict(calls) == PLACED_PATH_CALLS
 
@@ -266,14 +280,14 @@ class TestTheGateSeesWhatItMustRefuse:
         assert self._offenders(source) == ["import ROOT_PACKAGE_NAMES", "attribute ROOT_PACKAGE_NAMES"]
 
     def test_the_allow_listed_function_may(self) -> None:
-        source = 'def _placed_path(root, n):\n    return f"/{ROOT_PACKAGE_NAMES[0]}/{n}"\n'
-        assert self._offenders(source, "arxml_generation.py") == []
+        source = 'def placed_path(root, n):\n    return f"/{ROOT_PACKAGE_NAMES[0]}/{n}"\n'
+        assert self._offenders(source, "arxml_generation/naming.py") == []
 
     def test_a_docstring_may_name_a_root(self) -> None:
         assert self._offenders('def f():\n    """Emits into ``/DataTypes``."""\n') == []
 
     def test_an_exemption_is_scoped_to_its_statement(self) -> None:
         source = 'def g():\n    raise ValueError("Colliding /ComponentTypes SHORT-NAME(s) here")\n'
-        assert self._offenders(source, "arxml_generation.py") == [
+        assert self._offenders(source, "arxml_generation/model_checks.py") == [
             "literal 'Colliding /ComponentTypes SHORT-NAME(s) here'"
         ]

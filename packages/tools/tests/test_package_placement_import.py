@@ -29,12 +29,14 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import (
-    _write_manifest,
+from component_import_support import physical_source_model, write_source_yaml
+from fixed_uuids import without_uuids
+from model_files import (
     make_empty_model_root,
     model_element_path,
     model_element_storage_name,
     write_model_element,
+    write_project_manifest,
 )
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import import orchestrator, run_import
@@ -70,9 +72,9 @@ from swcraft_tools.schema import (
     SWComponent,
     ValueDataType,
 )
-from swcraft_tools.validator import NAME_SPACE_LEVEL_PACKAGE, name_space_collisions
-from swcraft_tools.writer import generate_arxml, mutations
-from test_component_import import _dump, _physical_source
+from swcraft_tools.validator import NAME_SPACE_LEVEL_PACKAGE, NameSpaceMembers, name_space_collisions
+from swcraft_tools.writer import generate_arxml
+from swcraft_tools.writer.elements import element_to_dict
 
 _NS = "http://autosar.org/schema/r4.0"
 
@@ -219,7 +221,7 @@ def _import(tmp_path: Path, text: str, name: str = "project") -> tuple[Path, Any
     """``run_import`` of *text* into a fresh project; returns the model root and the report."""
     project = tmp_path / name
     make_empty_model_root(project)
-    manifest = _write_manifest(project)
+    manifest = write_project_manifest(project)
     source = tmp_path / f"{name}.arxml"
     source.write_text(text, encoding="utf-8", newline="\n")
     return project / "model", run_import(str(source), str(manifest))
@@ -248,13 +250,15 @@ def _package_collisions(model_root: Path) -> list[Any]:
     return [
         collision
         for collision in name_space_collisions(
-            read_swc_model(root),
-            read_interfaces(root),
-            _both_type_layers(root),
-            read_compositions(root),
-            [],
-            read_mapping_sets(root),
-            read_data_description(root).elements,
+            NameSpaceMembers(
+                swcs=read_swc_model(root),
+                interfaces=read_interfaces(root),
+                data_types=_both_type_layers(root),
+                compositions=read_compositions(root),
+                connectors=[],
+                mapping_sets=read_mapping_sets(root),
+                elements=read_data_description(root).elements,
+            )
         )
         if collision.level == NAME_SPACE_LEVEL_PACKAGE
     ]
@@ -497,8 +501,14 @@ class TestImportModelPlacesACaseOnlyPair:
         first, _ = _import(tmp_path, _export(forward), "forward")
         second, _ = _import(tmp_path, _export(backward), "backward")
 
-        dump = sorted((dt.model_dump() for dt in _both_type_layers(str(first))), key=lambda item: item["name"])
-        assert dump == sorted((dt.model_dump() for dt in _both_type_layers(str(second))), key=lambda item: item["name"])
+        # Each import mints its own UUIDs, in its own order; every other value is equal.
+        dump = sorted(
+            (without_uuids(dt).model_dump() for dt in _both_type_layers(str(first))), key=lambda item: item["name"]
+        )
+        assert dump == sorted(
+            (without_uuids(dt).model_dump() for dt in _both_type_layers(str(second))), key=lambda item: item["name"]
+        )
+        assert all(dt.uuid for root in (first, second) for dt in _both_type_layers(str(root)))
         assert _packages(first) == {"Speed": None, "Gear": None, "speed": "Shared", "gear": "Shared"}
 
     def test_a_root_element_named_like_the_segment_takes_it(self, tmp_path: Path) -> None:
@@ -692,7 +702,7 @@ class TestTheFailClosedCheckAfterPlacement:
         project = tmp_path / "project"
         model_root = make_empty_model_root(project)
         before = files_of(model_root)
-        manifest = _write_manifest(project)
+        manifest = write_project_manifest(project)
         source = tmp_path / "export.arxml"
         source.write_text(_export(_TWO_PACKAGES), encoding="utf-8", newline="\n")
 
@@ -718,7 +728,7 @@ class TestTheRoundTripInProcess:
         generate_arxml(str(first), str(output))
         project = tmp_path / "second"
         make_empty_model_root(project)
-        manifest = _write_manifest(project)
+        manifest = write_project_manifest(project)
         run_import(str(output), str(manifest))
         second = project / "model"
 
@@ -878,8 +888,10 @@ def _source(tmp_path: Path, tag: str, *, types: dict[str, dict[str, Any]] | None
         **(types or {}),
     }
     for name, document in documents.items():
-        _dump(model_element_path(model_root, name, kind=document["kind"]), {"native_declaration": "float", **document})
-    _dump(
+        write_source_yaml(
+            model_element_path(model_root, name, kind=document["kind"]), {"native_declaration": "float", **document}
+        )
+    write_source_yaml(
         model_root / "interfaces" / "ISpeed.yaml",
         {
             "name": "ISpeed",
@@ -887,7 +899,7 @@ def _source(tmp_path: Path, tag: str, *, types: dict[str, dict[str, Any]] | None
             "data_elements": [{"name": "speed", "implementation_type": "Speed_T"}],
         },
     )
-    _dump(
+    write_source_yaml(
         model_root / "swc" / "body" / "PlaceSwc.yaml",
         {
             "name": "PlaceSwc",
@@ -910,7 +922,7 @@ def _fix_native_declarations(model_root: Path) -> None:
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
         if document.get("kind") != "base_type":
             document.pop("native_declaration", None)
-            _dump(path, document)
+            write_source_yaml(path, document)
 
 
 def _move_to_package(arxml: Path, name: str, root: str, package: str) -> None:
@@ -1012,7 +1024,7 @@ class TestImportComponentCreate:
         write_model_element(source, {"name": "Speed_T", "kind": "value_type", "base": "f32_base", "package": "Legacy"})
         arxml = _exported(tmp_path, source, "reused")
         model_root = _target(tmp_path)
-        _dump(
+        write_source_yaml(
             model_element_path(model_root, "f32_base", kind="base_type"),
             _read(source, model_element_storage_name("f32_base", kind="base_type")),
         )
@@ -1055,7 +1067,7 @@ class TestImportComponentCreate:
         arxml = _exported(tmp_path, source, "component")
         _move_to_package(arxml, "PlaceSwc", "ComponentTypes", "Swcs")
         model_root = _target(tmp_path)
-        _dump(model_root / "compositions" / "placeswc.yaml", {"name": "placeswc", "title": "t"})
+        write_source_yaml(model_root / "compositions" / "placeswc.yaml", {"name": "placeswc", "title": "t"})
 
         import_component(str(arxml), str(model_root))
 
@@ -1074,7 +1086,7 @@ class TestImportComponentUpdate:
         document = _read(model_root, "swc/components/PlaceSwc.yaml")
         document["package"] = "Legacy"
         document["ports"] = []
-        _dump(stored, document)
+        write_source_yaml(stored, document)
 
         report = import_component(str(arxml), str(model_root), update=True)
 
@@ -1089,7 +1101,7 @@ class TestImportComponentUpdate:
         model_root = _target(tmp_path)
         import_component(str(arxml), str(model_root))
         target_file = model_element_path(model_root, "Speed_T", kind="value_type")
-        _dump(
+        write_source_yaml(
             target_file,
             {**_read(model_root, model_element_storage_name("Speed_T", kind="value_type")), "package": "Legacy"},
         )
@@ -1104,8 +1116,8 @@ class TestImportComponentUpdate:
     def test_a_carried_mapping_set_gaining_maps_keeps_the_targets_package(self, tmp_path: Path) -> None:
         """``compare_carried_set`` merges the maps into the target's set; the incoming path is not read."""
         arxml = tmp_path / "TargetSwc.arxml"
-        export_component(_physical_source(tmp_path), "TargetSwc", str(arxml))
-        target = Path(_physical_source(tmp_path / "target"))
+        export_component(physical_source_model(tmp_path), "TargetSwc", str(arxml))
+        target = Path(physical_source_model(tmp_path / "target"))
         write_model_element(target, {"name": "PhysMaps", "maps": [], "package": "Legacy"}, layer="mapping_sets")
 
         report = import_component(str(arxml), str(target), update=True)
@@ -1116,37 +1128,15 @@ class TestImportComponentUpdate:
 
 
 # ---------------------------------------------------------------------------
-# The dumps keep it through an edit that does not touch it
+# The data type dump keeps it through an edit that does not touch it
 # ---------------------------------------------------------------------------
 
 
 class TestTheDumpsKeepThePackage:
-    def test_a_component_keeps_it_through_add_port(self, tmp_path: Path) -> None:
-        source = _source(tmp_path, "dump", package="Legacy")
-        mutations.add_port(str(source), "PlaceSwc", "pOther", "provide", "ISpeed")
-        document = _read(source, "swc/body/PlaceSwc.yaml")
-        assert document["package"] == "Legacy" and list(document)[-1] == "package"
-
-    @pytest.mark.parametrize(
-        ("dump", "element"),
-        [
-            ("composition_to_dict", {"name": "Top", "title": "t", "package": "Legacy"}),
-            ("data_type_to_dict", {"name": "u8", "kind": "value_type", "base": "b", "package": "Legacy"}),
-            ("mapping_set_to_dict", {"name": "Maps", "package": "Legacy"}),
-        ],
-    )
-    def test_each_create_dump_writes_what_an_unrelated_edit_leaves(self, dump: str, element: dict[str, Any]) -> None:
-        from swcraft_tools.schema import Composition, MappingSet
-        from swcraft_tools.writer.yaml_documents import data_type_to_dict
-
-        loaders = {
-            "composition_to_dict": Composition.model_validate,
-            "data_type_to_dict": ValueDataType.model_validate,
-            "mapping_set_to_dict": MappingSet.model_validate,
-        }
-        model = loaders[dump](element)
+    def test_the_data_type_dump_keeps_the_package_through_an_unrelated_edit(self) -> None:
+        model = ValueDataType.model_validate({"name": "u8", "kind": "value_type", "base": "b", "package": "Legacy"})
         edited = model.model_copy(update={"description": "an edit that does not touch the package"})
-        written = getattr(mutations, dump)(edited) if dump != "data_type_to_dict" else data_type_to_dict(edited)
+        written = element_to_dict(edited)
         assert written["package"] == "Legacy" and list(written)[-1] == "package"
 
 

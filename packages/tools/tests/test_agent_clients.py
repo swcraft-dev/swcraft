@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools import agent_clients
 from swcraft_tools.agent_clients import ClientTableError, load_client_table, parse_client_table
 from swcraft_tools.cli import main

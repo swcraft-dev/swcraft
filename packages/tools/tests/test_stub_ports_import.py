@@ -36,6 +36,8 @@ from typing import Any
 
 import pytest
 import yaml
+from engine_model import assign_uuids
+from fixed_uuids import unheld_uuid_places
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.connectors import UNOWNED_TARGET_PORT
 from swcraft_tools.arxml_import.merge import CONFLICTING, MERGED
@@ -940,3 +942,49 @@ class TestAForeignStubPortName:
 
         records = check_identifier_conformance(imported.model_root).records
         assert [record.rule for record in records if FOREIGN in record.message] == ["identifier.declared"]
+
+
+# ---------------------------------------------------------------------------
+# The stubs' UUIDs
+# ---------------------------------------------------------------------------
+
+
+def _stub_uuids(imported: Imported) -> dict[str, str | None]:
+    """``place -> uuid`` of every written stub and each of its ports."""
+    held: dict[str, str | None] = {}
+    for swc in imported.swcs().values():
+        if swc.external:
+            held[swc.name] = swc.uuid
+            held.update({f"{swc.name}/{port.name}": port.uuid for port in swc.ports})
+    return held
+
+
+class TestTheStubsUuids:
+    def test_each_stub_and_each_of_its_ports_holds_a_minted_uuid(self, tmp_path: Path, fixed_uuids: list[str]) -> None:
+        both = assembly("Ext_to_Ext2", ("Ext", f"{EXT}/pOut"), ("Ext2", f"{EXT2}/rIn"))
+        imported = Imported(tmp_path, export_text(_pout_to_ext() + both))
+
+        held = _stub_uuids(imported)
+        assert set(held) == {"ExtSwc_ext0", "ExtSwc_ext0/rIn", "ExtSwc_ext0/pOut", "OtherSwc_ext0", "OtherSwc_ext0/rIn"}
+        assert all(value in fixed_uuids for value in held.values()), held
+        assert len(set(held.values())) == len(held)
+        assert unheld_uuid_places(Path(imported.model_root)) == []
+
+    def test_the_import_gives_no_missing_uuid_warning(self, tmp_path: Path) -> None:
+        imported = Imported(tmp_path, export_text(_pout_to_ext()))
+
+        warnings = check_cross_layer_consistency(model_root=imported.model_root).warnings
+        assert [record for record in warnings if record.rule == "identity.missing-uuid"] == []
+
+    def test_a_forced_re_import_keeps_each_stubs_uuids_by_name(self, tmp_path: Path, fixed_uuids: list[str]) -> None:
+        imported = Imported(tmp_path, export_text(_pout_to_ext()))
+        assign_uuids(Path(imported.model_root))
+        before = _stub_uuids(imported)
+        assert None not in before.values()
+        minted = len(fixed_uuids)
+
+        report = run_import(str(imported.source), str(imported.project / "swcraft.yaml"), force=True)
+
+        assert _stub_uuids(imported) == before
+        assert len(fixed_uuids) == minted
+        assert report.uuid_lines == []

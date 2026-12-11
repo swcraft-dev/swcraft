@@ -1,5 +1,6 @@
 name: ControllerToSubsystem
 composition: Chassis
+uuid: 21ea27e4-8f05-4bc1-9a53-b0a14e0c0bc3
 from:
   swc: BrakeController
   port: pBrakeRequest

@@ -1,0 +1,5 @@
+"row_id","row_uuid","period_s","priority","partition","core","wcet","position","component","description","source_ref","facts_hash","verification_method","comment","accepted","accepted_facts_hash","review_state"
+"task:Task_10ms","38b072f7-020b-42f8-9fda-9dc2f0a6daec","0.01","5","PARTITION0","CORE0","1200us","","","10 ms application task","tasks/Task_10ms.yaml","8bee644a358a6f6b","review","","yes","8bee644a358a6f6b","accepted"
+"entry:Task_10ms:ExampleConsumerSWC:ExampleConsumerRun","fab71dcd-c3d2-4a90-b516-a88f27d61b89","","","","","","1","ExampleConsumerSWC","","","e3084e9df6145d0d","","Check on target,
+with the bench's ""long"" run","","","not-reviewed"
+"entry:Task_10ms:ExampleSWC:ExampleRun","5d1c7a52-8e0b-4f3a-9c61-2b7e4d90a3f8","","","","","","2","ExampleSWC","","","1c0ea3b9613d7dab","","","","","not-reviewed"

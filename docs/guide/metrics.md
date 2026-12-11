@@ -414,10 +414,11 @@ revisions; an added or removed component is named in the sentence on components,
 them moved too the sentence says *among the components present at both revisions*.
 
 **The limit.** A renamed element reads as one removed and one added. Both revisions are read with
-the working tree's `swcraft.yaml`. A finding is the same at both revisions when its rule and its
-message are, counted per occurrence, so a finding whose message changed — it names a renamed
-element, or a count that moved — reads as one resolved and one introduced. The command does not date the revisions: the series is in
-the order you name them.
+the working tree's `swcraft.yaml`. A finding is the same at both revisions when its rule and the
+place it names are, counted per occurrence, so a reworded message, a count that moved among them, is
+the same finding; a finding about a renamed element reads as one resolved and one introduced, and so
+does a finding about no place whose message changed. The command does not date the revisions: the
+series is in the order you name them.
 
 ### What to look at { #what-to-look-at }
 

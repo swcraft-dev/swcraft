@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import DIGIT_LIMIT_FLOOR, int_max_str_digits
+from call_bounds import DIGIT_LIMIT_FLOOR, int_max_str_digits
 from swcraft_tools.project import require_project
 from swcraft_tools.trace_search import TraceExperimentError, run_trace
 from trace_models import TraceModel, write_project

@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 import swcraft_tools.yaml_text_edit as leaf
 import yaml
-from conftest import at_most_steps
+from call_bounds import at_most_steps
+from growth import LINEAR_GROWTH
 from swcraft_tools.yaml_load import compose_yaml_document, load_yaml_document
 from swcraft_tools.yaml_text_edit import (
     FormRefused,
@@ -25,6 +26,7 @@ from swcraft_tools.yaml_text_edit import (
     line_start,
     same_value,
 )
+from text_oracle_support import FLOW_OVER_LINES
 
 
 class _Counted(int):
@@ -1147,17 +1149,94 @@ class TestAFlowCollection:
         ("text", "old", "new", "result"),
         [
             ("a: [1, 2]  # kept\nb: 2\n", [1, 2], [1, 3], "a: [1, 3]  # kept\nb: 2\n"),
-            ("a: [\n    1,\n    2,  # gone\n  ]  # kept\nb: 2\n", [1, 2], [1, 3], "a: [1, 3]  # kept\nb: 2\n"),
             ("a: [[1], [2, [3]]]\nb: 2\n", [[1], [2, [3]]], [[1], [2, [4]]], "a: [[1], [2, [4]]]\nb: 2\n"),
             ("a: {z: 1, y: 2}\nb: 2\n", {"z": 1, "y": 2}, {"z": 1, "y": 3}, "a: {z: 1, y: 3}\nb: 2\n"),
             ("a: {k: [1], m: {n: 2}}\nb: 2\n", {"k": [1], "m": {"n": 2}}, {"k": [2]}, "a: {k: [2]}\nb: 2\n"),
             ("a: [1, 2]\nb: 2\n", [1, 2], {"k": 1}, "a: {k: 1}\nb: 2\n"),
             ("a: [1, 2]\nb: 2\n", [1, 2], [], "a: []\nb: 2\n"),
         ],
-        ids=["one-line", "multi-line", "nested", "mapping", "mapping-nested", "list-to-mapping", "emptied"],
+        ids=["one-line", "nested", "mapping", "mapping-nested", "list-to-mapping", "emptied"],
     )
     def test_a_flow_collection_stays_one(self, text: str, old: Any, new: Any, result: str) -> None:
         assert _edited(text, {"a": old, "b": 2}, {"a": new, "b": 2}) == result
+
+    def test_a_comment_after_a_one_line_flow_collection_is_kept_byte_for_byte(self) -> None:
+        # The line edit keeps it, so the file takes no whole write and needs no warning.
+        text = "name: Ctl\nports: [a, b]  # note\nb: 2\n"
+        edited = _edited(
+            text, {"name": "Ctl", "ports": ["a", "b"], "b": 2}, {"name": "Ctl", "ports": ["a", "c"], "b": 2}
+        )
+        assert edited == "name: Ctl\nports: [a, c]  # note\nb: 2\n"
+
+    @pytest.mark.parametrize(
+        ("text", "old", "new"),
+        [
+            ("a: [\n    1,\n    2,  # gone\n  ]  # kept\nb: 2\n", {"a": [1, 2], "b": 2}, {"a": [1, 3], "b": 2}),
+            ("a: {k: 1,\n  m: 2}\nb: 2\n", {"a": {"k": 1, "m": 2}, "b": 2}, {"a": {"k": 1, "m": 3}, "b": 2}),
+            ("x:\n- [1,  # c\n   2]\n- 3\n", {"x": [[1, 2], 3]}, {"x": [[1, 4], 3]}),
+            ("a: [\n    1, 2]\nb: 2\n", {"a": [1, 2], "b": 2}, {"a": [], "b": 2}),
+            ("a: [\n  # c\n]\nb: 2\n", {"a": [], "b": 2}, {"a": [1], "b": 2}),
+            ("m: {\n  # c\n}\nb: 2\n", {"m": {}, "b": 2}, {"m": {"k": 1}, "b": 2}),
+            ("a: [\n    1,  # c\n    2]\nb: 2\n", {"a": [1, 2], "b": 2}, {"a": 7, "b": 2}),
+        ],
+        ids=[
+            "a-list-holding-a-comment",
+            "a-mapping",
+            "an-item-of-a-block-list",
+            "emptied",
+            "an-empty-list-holding-a-comment",
+            "an-empty-mapping-holding-a-comment",
+            "going-to-a-scalar",
+        ],
+    )
+    def test_a_flow_collection_over_several_lines_is_refused(self, text: str, old: Any, new: Any) -> None:
+        with pytest.raises(FormRefused) as refused:
+            _edited(text, old, new)
+        assert str(refused.value) == FLOW_OVER_LINES
+
+    def test_the_events_a_user_wrote_as_a_commented_flow_list_are_refused(self) -> None:
+        timing = {"type": "timing", "period": 0.01}
+        text = (
+            "name: Ctl\nrunnables:\n- name: Run\n  events: [\n"
+            "    {type: timing, period: 0.01},  # c\n    {type: timing, period: 0.01}]\n"
+        )
+        old = {"name": "Ctl", "runnables": [{"name": "Run", "events": [timing, timing]}]}
+        new = {"name": "Ctl", "runnables": [{"name": "Run", "events": [timing, {**timing, "uuid": "u"}]}]}
+        with pytest.raises(FormRefused) as refused:
+            _edited(text, old, new)
+        assert str(refused.value) == FLOW_OVER_LINES
+
+    @pytest.mark.parametrize(
+        ("text", "old", "new"),
+        [
+            ("x:\n- [\n  # c\n  ]\n- 3\n", [[], 3], [[5], 3]),
+            ("x:\n- {\n  # c\n  }\n- 3\n", [{}, 3], [{"k": 1}, 3]),
+            ("x:\n- {a: 1,  # c\n   b: 2}\n- 3\n", [{"a": 1, "b": 2}, 3], [{"a": 1, "b": 3}, 3]),
+            ("x:\n- [1,  # c\n   2]\n- 3\n", [[1, 2], 3], [7, 3]),
+            ("x:\n- [1,  # c\n   2]\n- 3\n", [[1, 2], 3], [8, 9, 3]),
+            ("x:\n- name: a\n  init: [\n    1]  # c\n", [{"name": "a", "init": [1]}], [{"name": "a", "init": [2]}]),
+        ],
+        ids=[
+            "an-empty-list-item-filled",
+            "an-empty-mapping-item-filled",
+            "a-mapping-item-in-its-span",
+            "a-list-item-going-to-a-scalar",
+            "a-list-item-replaced-by-two",
+            "a-value-of-a-dash-line-item",
+        ],
+    )
+    def test_a_flow_list_item_over_several_lines_is_refused(self, text: str, old: Any, new: Any) -> None:
+        with pytest.raises(FormRefused) as refused:
+            _edited(text, {"x": old}, {"x": new})
+        assert str(refused.value) == FLOW_OVER_LINES
+
+    def test_a_flow_list_item_over_several_lines_removed_goes_with_its_lines(self) -> None:
+        # The change asks for the item to go, as a removed key's or a block item's lines go: no refusal.
+        assert _edited("x:\n- [1,  # c\n   2]\n- 3\n", {"x": [[1, 2], 3]}, {"x": [3]}) == "x:\n- 3\n"
+
+    def test_a_flow_collection_over_several_lines_off_the_change_path_is_left_alone(self) -> None:
+        text = "a: [\n    1,  # c\n    2]\nb: 2\n"
+        assert _edited(text, {"a": [1, 2], "b": 2}, {"a": [1, 2], "b": 3}) == "a: [\n    1,  # c\n    2]\nb: 3\n"
 
     def test_the_findings_own_init(self) -> None:
         text = "init: [20, 20, 20, 20]\n"
@@ -1596,3 +1675,146 @@ class TestRefusedForms:
 
     def test_a_uniform_crlf_file_is_no_refusal(self) -> None:
         assert _edited("a: x\r\nb: 1\r\n", {"a": "x", "b": 1}, {"a": "y", "b": 1}) == "a: y\r\nb: 1\r\n"
+
+
+def _in_turn(text: str, old: dict[str, Any], new: dict[str, Any], written: str) -> str:
+    """*text* edited change by change, each on the text the ones before it left, with no limit or budget."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(leaf, "_EDIT_LIMIT", 10**9)
+        patch.setattr(leaf, "_RECOMPOSE_BUDGET", 10**18)
+        crlf = "\r" in text
+        source = text.replace("\r\n", "\n")
+        changes = leaf._changes(source, composed_root(source), old, new, (), (), leaf._Walk())
+        written_root = composed_root(written)
+        edited = source
+        for change in reversed(changes):
+            edited = leaf._applied(edited, written, written_root, change)
+    return edited.replace("\n", "\r\n") if crlf else edited
+
+
+def _with_u(value: Any) -> Any:
+    """*value* with a key ``u`` added last to every mapping, at any depth."""
+    if isinstance(value, dict):
+        return {**{name: _with_u(item) for name, item in value.items()}, "u": f"v{len(value)}"}
+    if isinstance(value, list):
+        return [_with_u(item) for item in value]
+    return value
+
+
+def _with_leading_keys(value: Any) -> Any:
+    """*value* with two keys added before the first of every mapping, at any depth."""
+    if isinstance(value, dict):
+        return {"a0": 0, "a1": 1, **{name: _with_leading_keys(item) for name, item in value.items()}}
+    if isinstance(value, list):
+        return [_with_leading_keys(item) for item in value]
+    return value
+
+
+def _items(count: int) -> tuple[str, dict[str, Any], dict[str, Any]]:
+    """A file of a root key and ``count - 1`` one-key list items, and the change adding ``u`` to each mapping."""
+    old = {"a": 1, "l": [{"n": index} for index in range(count - 1)]}
+    return _dump(old), old, _with_u(old)
+
+
+class TestAdditionsAlone:
+    """A change list that only adds keys is placed by the original text's marks and joined once."""
+
+    @pytest.mark.parametrize(
+        ("text", "add"),
+        [
+            ("a: 1\nl:\n- n: x\n  m:\n    k: 1\n", _with_u),
+            ("a: 1\nd: |\n  line1\n  line2\n\nl:\n- n: x\n  t: |\n    z\n", _with_u),
+            ("a: 1  # c\nl:\n- n: x  # after\n  # own line\n- n: y\n# trailing\n", _with_u),
+            ("a: 1\nl:\n- n: x\n  b: 2", _with_u),
+            ("a: 1\r\nl:\r\n- n: x\r\n  b: 2\r\n", _with_u),
+            ("a: 1\nl:\n  -   n: x\n      b: 2\n  -   n: y\n", _with_u),
+            ("z: 1\nl:\n- z: x\n", _with_leading_keys),
+            ("l:\n- n: x\na: 1\n", _with_u),
+            ("a: 1\n\nl:\n- n: x\n\n\n- n: y\n\n\nb: 2\n", _with_u),
+        ],
+        ids=[
+            "nested-last-key-tie",
+            "block-scalar-last",
+            "comments-on-and-between-anchor-lines",
+            "no-final-newline",
+            "crlf",
+            "wide-dash-indent",
+            "keys-before-the-dash-line-key",
+            "key-order-differs",
+            "blank-lines-between-items",
+        ],
+    )
+    def test_each_shape_is_edited_as_change_by_change(self, text: str, add: Any) -> None:
+        old = load_yaml_document(text)
+        new = add(old)
+        written = _dump(new)
+
+        edited = edit_element_text(text, old, new, written)
+
+        assert edited == _in_turn(text, old, new, written)
+        assert same_value(yaml.safe_load(edited), new)
+
+    @pytest.mark.parametrize("count", [65, 300, 1000])
+    def test_past_the_limit_additions_alone_are_edited(self, count: int) -> None:
+        text, old, new = _items(count)
+        written = _dump(new)
+
+        edited = edit_element_text(text, old, new, written)
+
+        assert edited == _in_turn(text, old, new, written)
+        assert same_value(yaml.safe_load(edited), new)
+
+    def test_a_mixed_change_past_the_limit_is_still_refused(self) -> None:
+        text, old, new = _items(65)
+        with pytest.raises(FormRefused) as refused:
+            _edited(text, old, {**new, "a": 2})
+        assert str(refused.value) == "the change touches too many places in the file"
+
+    def test_a_mixed_change_at_the_limit_is_still_edited(self) -> None:
+        text, old, new = _items(leaf._EDIT_LIMIT - 1)
+        new = {**new, "a": 2}
+        assert same_value(yaml.safe_load(_edited(text, old, new)), new)
+
+    def test_additions_alone_compose_each_side_once_and_read_no_recompose_budget(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        text, old, new = _items(300)
+        written = _dump(new)
+        composed: list[str] = []
+        original = leaf.composed_root
+
+        def counted(source: str) -> yaml.Node:
+            composed.append(source)
+            return original(source)
+
+        monkeypatch.setattr(leaf, "composed_root", counted)
+        monkeypatch.setattr(leaf, "_RECOMPOSE_BUDGET", 1)
+
+        edited = edit_element_text(text, old, new, written)
+
+        assert composed == [text, written]
+        assert same_value(yaml.safe_load(edited), new)
+
+    def test_the_work_of_additions_alone_grows_linearly(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Counted, not timed: the characters composed and the insertions placed, at 250 and 1 000 additions."""
+        spent = [0]
+        compose, insertion = leaf.composed_root, leaf._key_insertion
+
+        def composed(source: str) -> yaml.Node:
+            spent[0] += len(source)
+            return compose(source)
+
+        def inserted(*args: Any) -> TextEdit:
+            spent[0] += 1
+            return insertion(*args)
+
+        monkeypatch.setattr(leaf, "composed_root", composed)
+        monkeypatch.setattr(leaf, "_key_insertion", inserted)
+
+        def work(count: int) -> int:
+            text, old, new = _items(count)
+            spent[0] = 0
+            edit_element_text(text, old, new, _dump(new))
+            return spent[0]
+
+        assert work(1000) < LINEAR_GROWTH * work(250)

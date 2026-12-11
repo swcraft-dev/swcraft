@@ -21,9 +21,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT_TASK_BENCH, REPO_ROOT, agent_task_check_module, copy_agent_task_bench
+from repo_paths import REPO_ROOT
+from repo_scripts import AGENT_TASK_BENCH, agent_task_check_module, copy_agent_task_bench
 
 CHECK = agent_task_check_module()
+RunEvidence = CHECK.RunEvidence
 SCRIPT = REPO_ROOT / "scripts" / "agent_task_check.py"
 SET_DIR = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "agent-bench"
 EXPECTED = SET_DIR / "expected"
@@ -323,7 +325,9 @@ def test_the_failures_of_a_broken_run_carry_their_codes(tmp_path: Path) -> None:
     codes = {failure.code for failure in CHECK.check_task_coded(bench, _rendered("06-rename-data-element"))}
     assert codes == {"assertion", "outside-the-task", "check-model"}
     question = _rendered("16-tasks-on-a-core")
-    failures = CHECK.check_task_coded(bench, question, answer="Task_50ms.", baseline=AGENT_TASK_BENCH)
+    failures = CHECK.check_task_coded(
+        bench, question, evidence=RunEvidence(answer="Task_50ms."), baseline=AGENT_TASK_BENCH
+    )
     assert [failure.code for failure in failures] == ["answer.mentions_all", "answer.mentions_none", "model-changed"]
 
 
@@ -396,7 +400,12 @@ def test_a_project_whose_model_root_is_not_model_is_read(tmp_path: Path) -> None
     baseline = _elsewhere(tmp_path, "baseline")
     assert CHECK.read_model(bench) == CHECK.read_model(AGENT_TASK_BENCH)
     question = _rendered("16-tasks-on-a-core")
-    assert CHECK.check_task(bench, question, answer="Task_100ms and Task_100ms_Low.", baseline=baseline) == []
+    assert (
+        CHECK.check_task(
+            bench, question, evidence=RunEvidence(answer="Task_100ms and Task_100ms_Low."), baseline=baseline
+        )
+        == []
+    )
     lay_over_root = bench / "architecture" / "swc" / "application"
     lay_over_root.joinpath("BrakeThermalProtection.yaml").write_text(
         (
@@ -405,9 +414,9 @@ def test_a_project_whose_model_root_is_not_model_is_read(tmp_path: Path) -> None
         encoding="utf-8",
         newline="\n",
     )
-    assert CHECK.check_task(bench, question, answer="Task_100ms and Task_100ms_Low.", baseline=baseline) == [
-        "the model changed: swc BrakeThermalProtection"
-    ]
+    assert CHECK.check_task(
+        bench, question, evidence=RunEvidence(answer="Task_100ms and Task_100ms_Low."), baseline=baseline
+    ) == ["the model changed: swc BrakeThermalProtection"]
 
 
 def test_a_committed_overlay_is_laid_over_a_baseline_whose_root_is_the_manifests(tmp_path: Path) -> None:

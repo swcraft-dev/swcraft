@@ -572,13 +572,11 @@ def test_an_interface_carrying_init_values_re_serializes_byte_identically():
     **What this is not.** It is deliberately NOT an oracle for any writer's
     own dump shape: the dump below goes through `model_dump(exclude_none=True)`,
     which no product module calls, and the fixture carries `description: ''` --
-    on the interface and on every data element -- which no writer emits (`create_interface` guards on truthiness and
-    `element_to_dict` drops the `""` default — pinned by
-    `test_create_interface_without_description_omits_key`). The writers' own
-    shapes have their own oracles: `test_writer_swc.py`'s
-    `test_create_interface_writes_the_init_value_it_was_given` and
-    `test_arxml_import_cli.py`'s `TestInitValuesReachTheWrittenYaml`, which
-    are compared against each other byte for byte.
+    on the interface and on every data element -- which no writer emits (`element_to_dict` drops the `""`
+    default — pinned by `test_without_init_or_description_the_file_holds_neither_key`). The writers' own
+    shapes have their own oracles: `test_interface_editing.py`'s
+    `test_an_init_value_of_every_shape_lands_in_the_file_and_reads_back` and
+    `test_arxml_import_init_values.py`'s `TestInitValuesReachTheWrittenYaml`.
 
     Two of the elements are the quoting rule: `ON` and `010` resolve to
     `True` and `8` under YAML 1.1 unless they are quoted, and `safe_dump`
@@ -739,11 +737,20 @@ class TestTheRequirementShapeOfContract11:
         with pytest.raises(ValidationError, match="version must be >= 1"):
             Requirement(id="REQ_1", **{**_REQ, "version": version})
 
-    @pytest.mark.parametrize("version", [True, "3", 2.0], ids=["bool", "numeric-string", "float"])
+    @pytest.mark.parametrize("version", ["3", 2.0], ids=["numeric-string", "float"])
     def test_a_version_that_is_not_an_integer_is_refused(self, version: object) -> None:
-        """Strict: YAML's ``true``, a quoted ``'3'`` and ``2.0`` are no revision, though lax mode coerces them."""
+        """Strict: a quoted ``'3'`` and ``2.0`` are no revision, though lax mode coerces them."""
         with pytest.raises(ValidationError, match="Input should be a valid integer"):
             Requirement(id="REQ_1", **{**_REQ, "version": version})
+
+    def test_a_bool_version_is_refused_as_no_number(self) -> None:
+        """YAML's ``true`` is no revision: the model's refusal of a bool in a number field answers first."""
+        with pytest.raises(ValidationError) as raised:
+            Requirement(id="REQ_1", **{**_REQ, "version": True})
+
+        assert [(error["loc"], error["msg"]) for error in raised.value.errors()] == [
+            (("version",), "Value error, true or false is not a number")
+        ]
 
     @pytest.mark.parametrize("missing", ["version", "source"])
     def test_version_and_source_are_required(self, missing: str) -> None:
@@ -810,7 +817,8 @@ class TestTheRequirementShapeOfContract11:
         ],
     )
     def test_the_twelve_linkable_kinds_carry_satisfies_last(self, kind: type[BaseModel]) -> None:
-        assert list(kind.model_fields)[-1] == "satisfies"
+        # The kinds written as an AUTOSAR Identifiable declare their `uuid` after it.
+        assert [name for name in kind.model_fields if name != "uuid"][-1] == "satisfies"
         assert kind.model_fields["satisfies"].default == []
 
 
@@ -991,27 +999,25 @@ class TestPrimitiveDataType:
         assert "BASE-TYPE-ENCODING" in message
         assert "NONE" in message
 
-    def test_create_data_type_and_the_validator_agree_about_what_is_writable(self, tmp_path):
-        """No blank encoding may enter a model through the documented tool surface.
+    def test_the_write_path_and_the_validator_agree_about_what_is_writable(self, tmp_path):
+        """No blank encoding may enter a model through the editing engine, the product's write path.
 
-        Guards ``add_data_type(kind="base_type", encoding="")`` writing a file the
-        validator refuses to read back.
+        Guards a ``base_type`` with ``encoding: ""`` written into a file the validator refuses to read back.
         """
-        from conftest import model_element_path
-        from swcraft_tools.auditor import AuditLog
-        from swcraft_tools.writer import create_data_type
+        from engine_model import commit_on_scaffold, create
+        from engine_refusal import refused
+        from model_files import model_element_path
 
-        auditor = AuditLog(str(tmp_path / "dist" / "audit.jsonl"), project_root=str(tmp_path))
-        with pytest.raises(ValueError, match="encoding must not be blank"):
-            create_data_type(
-                str(tmp_path),
-                "u8",
-                "base_type",
-                size=8,
-                encoding="",
-                auditor=auditor,
-            )
-        assert not model_element_path(tmp_path, "u8", kind="base_type").exists()
+        commit_on_scaffold(tmp_path / "model")
+
+        response = refused(
+            tmp_path, create("base_types", "u8", {"name": "u8", "kind": "base_type", "size": 8, "encoding": ""})
+        )
+
+        assert response["error"] == "schema-violation"
+        assert response["addresses"] == [{"layer": "base_types", "element": "u8"}]
+        assert "encoding must not be blank" in response["message"]
+        assert not model_element_path(tmp_path / "model", "u8", kind="base_type").exists()
 
 
 class TestAliasDataType:
@@ -1372,7 +1378,7 @@ def _write_data_type_file(model_root, text: str, stem: str = "T"):
 
     A ``base_type`` file goes to its own layer's directory, ``data_types/base/``.
     """
-    from conftest import model_element_path
+    from model_files import model_element_path
 
     kind = "base_type" if "\nkind: base_type\n" in text else "value_type"
     path = model_element_path(model_root, stem, kind=kind)
@@ -2040,6 +2046,7 @@ class TestRunnableDataAccess:
             "wcet",
             "wcet_type",
             "satisfies",
+            "uuid",
         }
         assert dumped["concurrent"] is False
         assert dumped["description"] == ""
@@ -2087,8 +2094,8 @@ runnables:
         # `model_dump` is order-preserving too — the in-memory half of the round trip.
         dumped = runnable.model_dump()["reads"]
         # Each entry's stated `name`, `None` while derived.
-        assert dumped[0] == {"port": "rSpeed", "element": "value", "by": None, "name": None}
-        assert dumped[1] == {"port": "rSpeed", "element": "valid", "by": "value", "name": None}
+        assert dumped[0] == {"port": "rSpeed", "element": "value", "by": None, "name": None, "uuid": None}
+        assert dumped[1] == {"port": "rSpeed", "element": "valid", "by": "value", "name": None, "uuid": None}
 
     # -- the element-local duplicate rule ---------------------------------
 

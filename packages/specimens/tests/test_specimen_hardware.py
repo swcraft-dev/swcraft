@@ -137,6 +137,7 @@ def specimen_project(plan: HardwarePlan) -> Project:
             ),
         ),
         partitions=plan.partitions,
+        uuid_seed=b"test hardware project",
     )
 
 

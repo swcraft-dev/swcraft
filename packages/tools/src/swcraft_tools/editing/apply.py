@@ -24,9 +24,10 @@ does not resolve at that point is an :class:`InapplicableOperation` for pass C.
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
 from collections.abc import Mapping, MutableMapping, Sequence
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -52,6 +53,7 @@ from swcraft_tools.editing.protocol import (
     Violation,
 )
 from swcraft_tools.editing.read import publish_element
+from swcraft_tools.element_identity import UUID_FIELD
 from swcraft_tools.snapshot import ModelSnapshot
 
 __all__ = [
@@ -442,7 +444,7 @@ def _element_payload(
             f"not {type(value).__name__}",
             address,
         )
-    kind = _kind_for_payload(layer.top_level_kinds, _layer_discriminator(layer), value, address, layer.name)
+    kind = _kind_for_payload(layer.top_level_kinds, layer.discriminator, value, address, layer.name)
     _bind_payload(kind, value, address, registry)
 
     declared = value.get(layer.identity_field)
@@ -476,10 +478,11 @@ def _apply_inside_element(
             _element_address(address),
         )
 
-    # Copied, mutated and validated before it is installed, so a refusal halfway
-    # leaves the staged tree as it was.
-    element = deepcopy(staged.elements[layer.name][position])
-    kind = _kind_for_payload(layer.top_level_kinds, _layer_discriminator(layer), element, address, layer.name)
+    # The element and each container the path descends through are copied, the rest shared: an operation changes
+    # only the container its last step is taken from, so a refusal halfway leaves the staged tree as it was, and
+    # the validated element installed is published afresh and shares nothing with it.
+    element = copy(staged.elements[layer.name][position])
+    kind = _kind_for_payload(layer.top_level_kinds, layer.discriminator, element, address, layer.name)
     cursor = _Cursor(value=element, kind=kind)
     for index, step in enumerate(address.path[:-1]):
         cursor = _descend(cursor, step, address, index, registry)
@@ -488,7 +491,7 @@ def _apply_inside_element(
     if isinstance(operation, UpdateOperation):
         _update_at(cursor, last, operation.value, address, registry)
     elif isinstance(operation, CreateOperation):
-        _create_at(cursor, last, operation.value, address, history, registry)
+        _create_at(cursor, last, operation.value, _ApplyRun(address=address, history=history, registry=registry))
     else:
         _remove_at(cursor, last, address, history)
 
@@ -505,7 +508,7 @@ def _descend(
     """One intermediate step of the path, or the reason it cannot be taken."""
     if isinstance(step, FieldStep):
         descriptor = _field_descriptor(cursor, step, address)
-        value = cursor.value.get(descriptor.name) if isinstance(cursor.value, Mapping) else None
+        value = _owned(cursor.value, descriptor.name) if isinstance(cursor.value, Mapping) else None
         return _Cursor(
             value=value,
             kind=_kind_after_field(descriptor, registry),
@@ -522,7 +525,7 @@ def _descend(
                 address,
                 _prefix_address(address, index),
             )
-        member = cursor.value[matches[0]]
+        member = _owned(cursor.value, matches[0])
         return _Cursor(value=member, kind=_member_kind(collection, member, address, registry), member_of=collection)
 
     _require_map_collection(cursor, address, index)
@@ -533,7 +536,21 @@ def _descend(
             address,
             _prefix_address(address, index),
         )
-    return _Cursor(value=cursor.value[step.key])
+    return _Cursor(value=_owned(cursor.value, step.key))
+
+
+def _owned(container: Any, key: Any) -> Any:
+    """Return the value *container* holds at *key*, a copy of it put in its place when it is a container itself.
+
+    *container* is a copy already; a held key absent from a mapping is ``None``, and nothing is added.
+    """
+    if isinstance(container, Mapping) and key not in container:
+        return None
+    value = container[key]
+    if isinstance(value, (MutableMapping, list)):
+        value = copy(value)
+        container[key] = value
+    return value
 
 
 # --- the last step, per verb ----------------------------------------------
@@ -544,11 +561,12 @@ def _update_at(cursor: _Cursor, step: PathStep, value: Any, address: Address, re
 
     An ``update``'s replacement is a client payload like a ``create``'s, so it is
     bound too; which check applies is the registry's answer at the addressed
-    position, never the verb.
+    position, never the verb. An update of the immutable ``uuid`` is applied and
+    judged by the identity pass, which alone sees whether a held value is shared.
     """
     if isinstance(step, FieldStep):
         descriptor = _field_descriptor(cursor, step, address)
-        if descriptor.immutable:
+        if descriptor.immutable and descriptor.name != UUID_FIELD:
             if cursor.member_of is not None and descriptor.name in _identity_fields(cursor.member_of):
                 raise Refusal(
                     IMMUTABLE_FIELD,
@@ -652,14 +670,17 @@ def _path_text(address: Address, last: str) -> str:
     return "[" + ", ".join([*steps, last]) + "]"
 
 
-def _create_at(
-    cursor: _Cursor,
-    step: PathStep,
-    value: Any,
-    address: Address,
-    history: _IdentityHistory,
-    registry: reg.Registry,
-) -> None:
+@dataclass(frozen=True)
+class _ApplyRun:
+    """What a create inside one element reads: its address, the change set's identity history, the registry."""
+
+    address: Address
+    history: _IdentityHistory
+    registry: reg.Registry
+
+
+def _create_at(cursor: _Cursor, step: PathStep, value: Any, run: _ApplyRun) -> None:
+    address, history, registry = run.address, run.history, run.registry
     if isinstance(step, FieldStep):
         raise Refusal(
             SCHEMA_VIOLATION,
@@ -828,13 +849,6 @@ def _require_map_collection(cursor: _Cursor, address: Address, index: int) -> No
         )
 
 
-def _layer_discriminator(layer: reg.LayerDescriptor) -> str | None:
-    for kind in layer.top_level_kinds:
-        if kind.discriminator_field:
-            return kind.discriminator_field
-    return None
-
-
 def element_kind_of(
     layer: reg.LayerDescriptor,
     element: Mapping[str, Any],
@@ -850,7 +864,7 @@ def element_kind_of(
     registry = reg.or_current(registry)
     return _kind_for_payload(
         layer.top_level_kinds,
-        _layer_discriminator(layer),
+        layer.discriminator,
         element,
         Address(layer=layer.name),
         layer.name,
@@ -877,7 +891,7 @@ def _kind_for_payload(
         raise Refusal(SCHEMA_VIOLATION, f"{what} declares no element kind", address)
     if discriminator is None:  # pragma: no cover - a multi-kind union always has one
         raise Refusal(SCHEMA_VIOLATION, f"{what} has several kinds and no discriminator", address)
-    admitted = {kind.kind: _discriminator_values(kind, discriminator) for kind in kinds}
+    admitted = {kind.kind: reg.discriminator_values(kind, discriminator) for kind in kinds}
     if not isinstance(payload, Mapping) or discriminator not in payload:
         raise Refusal(
             SCHEMA_VIOLATION,
@@ -885,22 +899,15 @@ def _kind_for_payload(
             f"{sorted(value for values in admitted.values() for value in values)}",
             address,
         )
-    declared = payload[discriminator]
-    for kind in kinds:
-        if declared in admitted[kind.kind]:
-            return kind
+    kind = reg.kind_among(tuple(kinds), discriminator, payload)
+    if kind is not None:
+        return kind
     raise Refusal(
         SCHEMA_VIOLATION,
-        f"'{declared}' is not one of {what}'s declared {discriminator} values "
+        f"'{payload[discriminator]}' is not one of {what}'s declared {discriminator} values "
         f"{sorted(value for values in admitted.values() for value in values)}",
         address,
     )
-
-
-def _discriminator_values(kind: reg.ElementKindDescriptor, discriminator: str) -> tuple[Any, ...]:
-    """The ``Literal`` members the registry derived for one kind's discriminator."""
-    descriptor = kind.get_field(discriminator)
-    return descriptor.enum if descriptor is not None and descriptor.enum else (kind.kind,)
 
 
 def _refuse_unknown_keys(
@@ -1181,6 +1188,7 @@ def _validated_element(
     stripped; the **validated** value is re-published (``"1536"`` becomes ``1536``).
     """
     _check_path_values(kind, element, address, registry)
+    _check_integer_lengths(element, address)
     names = _placement_names(kind)
     payload = {name: value for name, value in element.items() if name not in names}
     try:
@@ -1232,6 +1240,37 @@ def _check_path_values(
         refusal = reg.segment_refusal(element[descriptor.name], f"{address.layer} {descriptor.name}", directory=True)
         if refusal is not None:
             raise Refusal(SCHEMA_VIOLATION, refusal, at)
+
+
+def _check_integer_lengths(element: Mapping[str, Any], address: Address) -> None:
+    """Refuse a field holding, at any depth, an integer longer than the interpreter converts to text.
+
+    The model's YAML and every protocol response spell an integer in decimal, so such a value could be neither
+    written nor answered; it is refused at the field that holds it. No bound when the limit is switched off. An
+    ``init`` value is left to ``rule:interface.init-unwritable-integer``, which pass D answers in the rule's code.
+    """
+    digits = sys.get_int_max_str_digits()
+    if digits == 0:
+        return
+    bound = 10**digits
+    for name, value in element.items():
+        if _holds_integer_from(value, bound):
+            raise Refusal(
+                SCHEMA_VIOLATION,
+                f"'{name}' holds an integer of more than {digits} digits, which the model's YAML and the "
+                "protocol's answers cannot carry as text",
+                Address(layer=address.layer, element=address.element, path=(FieldStep(name),)),
+            )
+
+
+def _holds_integer_from(value: Any, bound: int) -> bool:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return abs(value) >= bound
+    if isinstance(value, Mapping):
+        return any(_holds_integer_from(item, bound) for key, item in value.items() if key != "init")
+    if isinstance(value, (list, tuple)):
+        return any(_holds_integer_from(item, bound) for item in value)
+    return False
 
 
 def _placement_names(kind: reg.ElementKindDescriptor) -> frozenset[str]:

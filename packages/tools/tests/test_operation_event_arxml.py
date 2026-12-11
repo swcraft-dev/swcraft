@@ -26,8 +26,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import write_model_element
 from lxml import etree
+from model_files import write_model_element
 from operation_event_support import (
     BOUNDARY_OPERATION,
     BOUNDARY_PORT,

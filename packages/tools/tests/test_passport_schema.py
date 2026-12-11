@@ -24,15 +24,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
 from jsonschema import Draft202012Validator, ValidationError
 from passport_support import PASSPORT_VECTORS_DIR
+from repo_paths import REPO_ROOT
 from swcraft_tools.model_registry import current_registry
 from swcraft_tools.passport import PASSPORT_VERSION, schema_text
 
 #: The functional scenarios' schema: a scenario names its ``specimen``, whose committed passport the
 #: specimen gate holds to this schema, and no longer carries a passport configuration of its own.
-SCENARIO_SCHEMA = REPO_ROOT / "packages" / "mcp" / "tests" / "functional" / "scenario.schema.json"
+SCENARIO_SCHEMA = REPO_ROOT / "packages" / "mcp" / "mcp_tests" / "functional" / "scenario.schema.json"
 EXAMPLES = sorted((PASSPORT_VECTORS_DIR / "examples").glob("*.json"), key=lambda p: p.as_posix())
 NEGATIVES = sorted((PASSPORT_VECTORS_DIR / "negative").glob("*.json"), key=lambda p: p.as_posix())
 

@@ -27,9 +27,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, write_model_element
+from model_files import write_model_element
 from pydantic import TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
+from repo_paths import REPO_ROOT
 from swcraft_tools import model_state as ms
 from swcraft_tools import reader, schema, snapshot
 from swcraft_tools.editing import registry as editing_registry
@@ -802,7 +803,7 @@ def extended_swcomponent() -> Any:
 
     **The guard against an adapter cache in ``model_state.py``**: a cached ``TypeAdapter`` built
     before the field existed would drop it silently. The leading read is the priming such a cache
-    needs. The fast-gate copy of ``packages/mcp/tests/test_greenfield_acceptance.py``'s
+    needs. The fast-gate copy of ``packages/mcp/mcp_tests/test_greenfield_acceptance.py``'s
     ``slow`` ``extended_schema`` precondition.
     """
     load_model_state(BASIC_MODEL)

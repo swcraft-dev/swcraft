@@ -33,8 +33,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, layer_for_path, model_element_path, model_element_storage_name
 from jsonschema import Draft7Validator
+from model_files import layer_for_path, model_element_path, model_element_storage_name
+from repo_paths import REPO_ROOT
 from swcraft_tools.editor_schema import layer_schema, manifest_schema
 from swcraft_tools.model_registry import current_registry
 
@@ -389,18 +390,8 @@ def test_an_unknown_key_in_a_base_type_is_reported_by_the_schema_and_refused_by_
     assert "bool_base.yaml: descripton: Extra inputs are not permitted\n" in result.stderr, result.stderr
 
 
-@pytest.mark.parametrize(
-    ("field", "value", "schema_error"),
-    [
-        ("priority", "5", "'5' is not of type 'integer'"),
-        ("priority", False, "False is not of type 'integer'"),
-    ],
-    ids=["priority-as-string", "priority-as-yaml-bool"],
-)
-def test_a_lax_coerced_scalar_is_reported_by_the_schema_and_accepted_by_check_model(
-    field: str, value: object, schema_error: str, tmp_path: Path
-) -> None:
-    """Pydantic's lax mode coerces the wrong scalar type the schema reports, so ``check-model`` exits 0.
+def test_a_lax_coerced_scalar_is_reported_by_the_schema_and_accepted_by_check_model(tmp_path: Path) -> None:
+    """Pydantic's lax mode coerces a numeric string the schema reports, so ``check-model`` exits 0.
 
     Left open on purpose: the schema is right about the file, and ``strict=True`` on
     ``ModelElement`` would change product behaviour.
@@ -408,15 +399,30 @@ def test_a_lax_coerced_scalar_is_reported_by_the_schema_and_accepted_by_check_mo
     project = _project_copy(tmp_path)
     task_file = project / "model" / "tasks" / "Task_10ms.yaml"
     document = _load(task_file)
-    document[field] = value
+    document["priority"] = "5"
 
-    assert _schema_errors("tasks/Task_10ms.yaml", document) == [schema_error]
+    assert _schema_errors("tasks/Task_10ms.yaml", document) == ["'5' is not of type 'integer'"]
 
-    task_file.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
-    text = task_file.read_text(encoding="utf-8")
-    assert f"{field}: '5'" in text or f"{field}: false" in text, "the YAML really carries the wrong scalar type"
+    task_file.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8", newline="\n")
+    assert "priority: '5'" in task_file.read_text(encoding="utf-8"), "the YAML really carries the wrong scalar type"
     result = _check_model(project)
     assert result.returncode == 0, result.stderr
+
+
+def test_a_yaml_bool_in_a_number_field_is_reported_by_the_schema_and_refused_by_check_model(tmp_path: Path) -> None:
+    """A YAML boolean is no number: the schema reports it, and ``check-model`` refuses the file."""
+    project = _project_copy(tmp_path)
+    task_file = project / "model" / "tasks" / "Task_10ms.yaml"
+    document = _load(task_file)
+    document["priority"] = False
+
+    assert _schema_errors("tasks/Task_10ms.yaml", document) == ["False is not of type 'integer'"]
+
+    task_file.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8", newline="\n")
+    assert "priority: false" in task_file.read_text(encoding="utf-8"), "the YAML really carries a boolean"
+    result = _check_model(project)
+    assert result.returncode == 1, result.stdout
+    assert "priority" in result.stderr
 
 
 def test_a_filename_that_differs_from_the_element_name_is_rejected_by_neither(tmp_path: Path) -> None:

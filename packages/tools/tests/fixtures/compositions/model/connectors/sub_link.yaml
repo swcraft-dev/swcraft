@@ -11,3 +11,4 @@ description: >-
   `Beta`; the member of that type inside `Sub` is `Alpha`, so the emitted
   CONTEXT-COMPONENT-REF ends at `.../Sub/Alpha` and the TARGET-P-PORT-REF at
   `.../Beta/pInner`.
+uuid: 98a070b9-1262-402b-a484-453d28415dc8

@@ -20,7 +20,9 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from conftest import REPO_ROOT, dev_context, dev_module, parser_subcommand_options
+from parser_support import parser_subcommand_options
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_context, dev_module
 from swcraft_tools.cli.dispatch import build_parser
 
 _DEV = dev_module()

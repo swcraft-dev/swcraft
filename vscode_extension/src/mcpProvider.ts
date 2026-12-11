@@ -2,8 +2,8 @@
 // `vscode.lm.registerMcpServerDefinitionProvider`: `swcraft mcp-serve` of the one installed
 // executable, with no generated `.vscode/mcp.json` for the user to keep and repair.
 //
-// No `vscode` import: this module runs under plain `node --test`. `commands.ts` is the
-// adapter that turns each descriptor into a `vscode.McpStdioServerDefinition` and backs
+// No `vscode` import: this module runs under plain `node --test`. mcpPublication.ts turns
+// each descriptor into a `vscode.McpStdioServerDefinition`, and mcpAdapter.ts backs
 // `refresh()` with a `vscode.EventEmitter`.
 //
 // **What this does not reach.** VS Code merges the definition's `env` over the extension
@@ -145,8 +145,8 @@ export interface McpChangeSignal {
  *
  * The inputs are read at each call, not captured, because each changes while a window is
  * open. `refresh()` is the *only* thing that fires the signal; answering a request does not.
- * `commands.ts` calls it after a successful toolchain run or onboarding, and on a
- * workspace-folder or `swcraft.executable` change.
+ * toolchainRun.ts and onboardProject.ts call it after a successful run, and mcpAdapter.ts on
+ * a workspace-folder or `swcraft.executable` change.
  *
  * Not reached: a `swcraft.yaml` created or deleted outside the onboard command (a terminal,
  * git). No file watcher is registered, since it would run in every window; the server then

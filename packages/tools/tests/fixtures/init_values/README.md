@@ -18,7 +18,7 @@ the writer can emit:
 | the 4.3.0 token substitution | `packages/tools/tests/test_arxml_4_3_0.py` |
 | the reader and mapper reading the **writer's own** output | `packages/tools/tests/test_arxml_reader.py`, `packages/tools/tests/test_arxml_import_interfaces.py` |
 
-The constant that names this root lives in `packages/tools/tests/conftest.py` beside
+The constant that names this root lives in `packages/tools/tests/support/golden_models.py` beside
 `GOLDEN_MODEL_ROOTS` — `INIT_VALUES_MODEL_ROOT` — because many modules read it: `grep -rl INIT_VALUES_MODEL_ROOT packages/tools/tests`
 lists them, and more name the root by its path.
 

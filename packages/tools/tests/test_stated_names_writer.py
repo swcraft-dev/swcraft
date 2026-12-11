@@ -34,13 +34,13 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from lxml import etree
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.schema import SWComponent
 from swcraft_tools.validator import check_cross_layer_consistency
 from swcraft_tools.writer import generate_arxml
-from swcraft_tools.writer.arxml_generation import _emit_access_points, _emit_events
+from swcraft_tools.writer.arxml_generation.components import _emit_access_points, _emit_events, _RunnableNode
 from swcraft_tools.writer.arxml_xml import ShortNameScope
 
 NS = f"{{{NAMESPACE}}}"
@@ -317,7 +317,7 @@ class TestWhatAStatedNameDoesNotMove:
 
 
 class TestShortNameScopeRefusesWhatTheRulesMissed:
-    """Called past ``_check_component_names``: the two scopes alone refuse a written duplicate."""
+    """Called past ``check_component_names``: the two scopes alone refuse a written duplicate."""
 
     def test_two_events_written_with_one_name(self) -> None:
         swc = SWComponent.model_validate(
@@ -357,5 +357,12 @@ class TestShortNameScopeRefusesWhatTheRulesMissed:
 
         with pytest.raises(ValueError, match="'Shared'"):
             _emit_access_points(
-                entity, swc, swc.runnables[0], port_interfaces, ShortNameScope(entity, "the runnable"), []
+                _RunnableNode(
+                    node=entity,
+                    swc=swc,
+                    runnable=swc.runnables[0],
+                    scope=ShortNameScope(entity, "the runnable"),
+                ),
+                port_interfaces,
+                [],
             )

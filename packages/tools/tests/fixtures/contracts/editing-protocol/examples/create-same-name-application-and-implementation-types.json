@@ -147,7 +147,8 @@
                 "asil": null,
                 "description": "",
                 "sw_impl_policy": null,
-                "sw_calibration_access": null
+                "sw_calibration_access": null,
+                "uuid": "00000000-0000-4000-8000-000000000002"
               },
               {
                 "name": "stored",
@@ -157,13 +158,15 @@
                 "asil": null,
                 "description": "",
                 "sw_impl_policy": null,
-                "sw_calibration_access": null
+                "sw_calibration_access": null,
+                "uuid": "00000000-0000-4000-8000-000000000003"
               }
             ],
             "description": "Both views of the synthetic torque",
             "package": null,
             "is_service": false,
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "interfaces: + ISyntheticTorque"
         },
@@ -186,7 +189,8 @@
             "compu_method_ref": null,
             "data_constr_ref": null,
             "description": "Synthetic torque, physical view",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000004"
           },
           "summary": "application_types: + SyntheticTorque"
         },
@@ -205,7 +209,8 @@
             "value_max": 500.0,
             "compu_method_ref": null,
             "description": "Synthetic torque, stored",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000005"
           },
           "summary": "implementation_types: + SyntheticTorque"
         },
@@ -224,7 +229,8 @@
               }
             ],
             "description": "Pairs the two views of the synthetic torque, which share one name",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000006"
           },
           "summary": "mapping_sets: + SyntheticTorqueMapping"
         }

@@ -99,88 +99,125 @@ def check_external_stubs(
             ``rule:interface.external-incomplete-reference`` and ``rule:data-type.external-incomplete-reference``.
     """
 
-    offenders: list[str] = []
-    for swc in swcs:
-        if not swc.external:
-            stray = [
-                name
-                for name, value in (("external_ref", swc.external_ref), ("external_dest", swc.external_dest))
-                if value.strip()
-            ]
-            if stray:
-                offenders.append(
-                    f"component '{swc.name}' declares {' and '.join(stray)} without 'external: true', "
-                    "and the reference pair is only emitted for an external stub"
-                )
-            continue
-        # A stub's port by name and direction is what a connector resolves by; an
-        # `interface`, `measures` or `com_specs` on it declares content nothing emits.
-        # The condition restates the validator's own.
-        offending_ports = [port for port in swc.ports if port.interface is not None or port.measures or port.com_specs]
-        declared = [
-            name
-            for name, members in (
-                ("ports", offending_ports),
-                ("runnables", swc.runnables),
-                ("variables", swc.variables),
-                ("exclusive_areas", swc.exclusive_areas),
-                ("memory", swc.memory),
-                ("data_type_mappings", swc.data_type_mappings),
-                ("handle_termination_and_restart", swc.handle_termination_and_restart),
-                ("package", swc.package),
-                ("behavior_name", swc.behavior_name),
-            )
-            if members
-        ]
-        if declared:
-            port_detail = "; ".join(
-                f"port '{port.name}' declares "
-                + " and ".join(
-                    what
-                    for what, present in (
-                        ("an interface", port.interface is not None),
-                        ("measures", port.measures),
-                        ("com_specs", port.com_specs),
-                    )
-                    if present
-                )
-                for port in offending_ports
-            )
-            offenders.append(
-                f"external stub '{swc.name}' declares {' and '.join(declared)}, and an external stub "
-                "emits no component type, so nothing it declares would be emitted"
-                + (
-                    f" (a stub's port is a name and a direction, and its type is outside the project: {port_detail})"
-                    if offending_ports
-                    else ""
-                )
-            )
-        missing = [
-            name
-            for name, value in (("external_ref", swc.external_ref), ("external_dest", swc.external_dest))
-            if not value.strip()
-        ]
-        if missing:
-            offenders.append(
-                f"external stub '{swc.name}' leaves {' and '.join(missing)} blank, and a stub is emitted "
-                "as its source's TYPE-TREF and DEST verbatim"
-            )
-            continue
-        if not REF_PATH.fullmatch(swc.external_ref):
-            offenders.append(
-                f"external stub '{swc.name}' declares external_ref '{swc.external_ref}', which is not an "
-                "AUTOSAR reference path"
-            )
-        elif (inside := own_package_problem(swc.external_ref)) is not None:
-            offenders.append(f"external stub '{swc.name}' {inside}")
-        if not DEST_TOKEN.fullmatch(swc.external_dest):
-            offenders.append(
-                f"external stub '{swc.name}' declares external_dest '{swc.external_dest}', which is not an "
-                "AUTOSAR reference DEST"
-            )
+    offenders = _component_stub_offenders(swcs)
     sentences: list[str] = []
     if offenders:
         sentences.append("Invalid external stub declaration(s) in swc/: " + "; ".join(offenders) + ".")
+    sentences.extend(_layer_stub_sentences(interfaces, data_types))
+    if sentences:
+        raise ValueError(" ".join(sentences))
+
+
+def _component_stub_offenders(swcs: list[SWComponent]) -> list[str]:
+    """Return one offence per component stub shape the writer refuses, in the components' order."""
+    offenders: list[str] = []
+    for swc in swcs:
+        if not swc.external:
+            stray_offence = _non_stub_offence(swc)
+            if stray_offence is not None:
+                offenders.append(stray_offence)
+            continue
+        content_offence = _stub_content_offence(swc)
+        if content_offence is not None:
+            offenders.append(content_offence)
+        offenders.extend(_stub_pair_offences(swc))
+    return offenders
+
+
+def _non_stub_offence(swc: SWComponent) -> str | None:
+    """Return the offence of a component that is no stub but carries half of the reference pair, or ``None``."""
+    stray = [
+        name
+        for name, value in (("external_ref", swc.external_ref), ("external_dest", swc.external_dest))
+        if value.strip()
+    ]
+    if stray:
+        return (
+            f"component '{swc.name}' declares {' and '.join(stray)} without 'external: true', "
+            "and the reference pair is only emitted for an external stub"
+        )
+    return None
+
+
+def _stub_content_offence(swc: SWComponent) -> str | None:
+    """Return the offence of a component stub declaring content nothing emits, or ``None``."""
+    # A stub's port by name and direction is what a connector resolves by; an
+    # `interface`, `measures` or `com_specs` on it declares content nothing emits.
+    # The condition restates the validator's own.
+    offending_ports = [port for port in swc.ports if port.interface is not None or port.measures or port.com_specs]
+    declared = [
+        name
+        for name, members in (
+            ("ports", offending_ports),
+            ("runnables", swc.runnables),
+            ("variables", swc.variables),
+            ("exclusive_areas", swc.exclusive_areas),
+            ("memory", swc.memory),
+            ("data_type_mappings", swc.data_type_mappings),
+            ("handle_termination_and_restart", swc.handle_termination_and_restart),
+            ("package", swc.package),
+            ("behavior_name", swc.behavior_name),
+        )
+        if members
+    ]
+    if declared:
+        port_detail = "; ".join(
+            f"port '{port.name}' declares "
+            + " and ".join(
+                what
+                for what, present in (
+                    ("an interface", port.interface is not None),
+                    ("measures", port.measures),
+                    ("com_specs", port.com_specs),
+                )
+                if present
+            )
+            for port in offending_ports
+        )
+        return (
+            f"external stub '{swc.name}' declares {' and '.join(declared)}, and an external stub "
+            "emits no component type, so nothing it declares would be emitted"
+            + (
+                f" (a stub's port is a name and a direction, and its type is outside the project: {port_detail})"
+                if offending_ports
+                else ""
+            )
+        )
+    return None
+
+
+def _stub_pair_offences(swc: SWComponent) -> list[str]:
+    """Return the offences of a component stub's ``external_ref``/``external_dest`` pair, in that order."""
+    offences: list[str] = []
+    missing = [
+        name
+        for name, value in (("external_ref", swc.external_ref), ("external_dest", swc.external_dest))
+        if not value.strip()
+    ]
+    if missing:
+        offences.append(
+            f"external stub '{swc.name}' leaves {' and '.join(missing)} blank, and a stub is emitted "
+            "as its source's TYPE-TREF and DEST verbatim"
+        )
+        return offences
+    if not REF_PATH.fullmatch(swc.external_ref):
+        offences.append(
+            f"external stub '{swc.name}' declares external_ref '{swc.external_ref}', which is not an "
+            "AUTOSAR reference path"
+        )
+    elif (inside := own_package_problem(swc.external_ref)) is not None:
+        offences.append(f"external stub '{swc.name}' {inside}")
+    if not DEST_TOKEN.fullmatch(swc.external_dest):
+        offences.append(
+            f"external stub '{swc.name}' declares external_dest '{swc.external_dest}', which is not an "
+            "AUTOSAR reference DEST"
+        )
+    return offences
+
+
+def _layer_stub_sentences(interfaces: list[Interface], data_types: list[DataType]) -> list[str]:
+    """Return one sentence per layer whose interface or data type stubs hold a malformed pair."""
+    sentences: list[str] = []
     layer_stubs = (
         (
             "interfaces/",
@@ -205,8 +242,7 @@ def check_external_stubs(
         ]
         if problems:
             sentences.append(f"Invalid external stub declaration(s) in {layer}: " + "; ".join(problems) + ".")
-    if sentences:
-        raise ValueError(" ".join(sentences))
+    return sentences
 
 
 def root_composition(compositions: list[Composition]) -> Composition:

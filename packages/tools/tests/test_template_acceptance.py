@@ -32,29 +32,20 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import (
-    CONFTEST_PATH,
-    REPO_ROOT,
-    break_model,
-    build_artifacts_module,
+from engine_model import commit, sender_receiver
+from process_support import output_text, run_captured
+from repo_paths import REPO_ROOT
+from repo_scripts import artifact_base_module, build_artifacts_module, dev_context, dev_module, make_venv_marker
+from skip_scan import acceptance_scan_modules, no_skip_offenders
+from standalone_project import break_model, declared_outputs, moon_build, scaffold, seed_valid_model
+from swcraft_tools.writer.arxml_xml import previous_arxml_path
+from toolchain_install import (
     build_environment,
-    declared_outputs,
-    dev_context,
-    dev_module,
-    make_venv_marker,
-    moon_build,
-    no_skip_offenders,
-    output_text,
     pin_build_platform,
     require_workstation_archive,
-    run_captured,
-    scaffold,
-    seed_valid_model,
     toolchain_home,
     toolchain_python,
 )
-from swcraft_tools import writer
-from swcraft_tools.writer.arxml_xml import previous_arxml_path
 
 #: The validator message the deliberate inconsistency must produce: the message,
 #: not merely a non-zero exit, proves the build failed at model validation. The
@@ -174,8 +165,8 @@ class TestMoonIsMandatory:
         assert stages[-1] == "test-model-integration"
 
     def test_this_module_never_skips(self):
-        """No skip in this module or in `conftest.py`, where this acceptance's preconditions live."""
-        for module in (Path(__file__), CONFTEST_PATH):
+        """No skip in this module or in the files that hold its fixtures, hooks and preconditions."""
+        for module in acceptance_scan_modules(Path(__file__)):
             offenders = no_skip_offenders(module)
             assert not offenders, f"this acceptance may never be skipped ({module.name}): {offenders}"
 
@@ -188,8 +179,8 @@ class TestMoonIsMandatory:
 class TestTheWorkstationArchiveIsMandatory:
     """A missing or foreign archive fails this stage; it never skips.
 
-    Hermetic: ``conftest.WORKSTATION_DIR`` is redirected at a ``tmp_path`` and
-    ``sysconfig.get_platform()`` at :data:`conftest.MAPPED_BUILD_TAG`, so the cases
+    Hermetic: ``toolchain_install.WORKSTATION_DIR`` is redirected at a ``tmp_path`` and
+    ``sysconfig.get_platform()`` at :data:`toolchain_install.MAPPED_BUILD_TAG`, so the cases
     run in the fast gate and read neither ``dist/`` nor the host. The platform pin
     is load-bearing: ``workstation_platform_token()`` refuses a tag outside the three
     the archive is built for, so an unpinned host could error here.
@@ -201,12 +192,12 @@ class TestTheWorkstationArchiveIsMandatory:
 
     def _pin_the_host(self, tmp_path, monkeypatch) -> None:
         pin_build_platform(monkeypatch)
-        monkeypatch.setattr("conftest.WORKSTATION_DIR", tmp_path)
+        monkeypatch.setattr("toolchain_install.WORKSTATION_DIR", tmp_path)
 
     def _expected_name(self) -> str:
         """The archive name these hermetic cases demand, written out rather than derived.
 
-        Not :func:`conftest.require_workstation_archive`'s own expression: an oracle
+        Not :func:`toolchain_install.require_workstation_archive`'s own expression: an oracle
         that recomputes the value the way the code does cannot detect a wrong
         derivation. The host is pinned to ``macosx-11.0-arm64``, so the platform half
         is the literal ``macos-arm64``; only the version is read.
@@ -229,7 +220,7 @@ class TestTheWorkstationArchiveIsMandatory:
         self._pin_the_host(tmp_path, monkeypatch)
         artifacts = build_artifacts_module()
         version = artifacts.read_version(REPO_ROOT)
-        token = artifacts.workstation_platform_token()
+        token = artifact_base_module().workstation_platform_token()
         foreign = [
             artifacts.workstation_archive_filename("9999.0.0", token),
             artifacts.workstation_archive_filename(version, "windows-x64" if token != "windows-x64" else "linux-x64"),
@@ -412,9 +403,7 @@ class TestStandaloneArchitectureBuild:
         assert first.returncode == 0, output_text(first)
         first_bytes = arxml.read_bytes()
 
-        writer.create_interface(
-            str(architecture_project / "model"), "IOdometer", [{"name": "distance", "implementation_type": "float32"}]
-        )
+        commit(architecture_project, sender_receiver("IOdometer", "distance", "float32"))
         second = moon_build(architecture_project)
         assert second.returncode == 0, output_text(second)
         second_bytes = arxml.read_bytes()
@@ -454,7 +443,7 @@ class TestStandaloneArchitectureBuild:
 
         Does not reach `validate-arxml`'s own declaration: moon's dependency-chain
         hashing re-runs it anyway. The declaration is pinned by
-        `test_template_contents.py::test_every_cacheable_task_invalidates_on_a_toolchain_upgrade`.
+        `test_template_contents.py::TestMoonBuildGraph.test_every_cacheable_task_invalidates_on_a_toolchain_upgrade`.
         """
         seed_valid_model(architecture_project)
         assert moon_build(architecture_project).returncode == 0

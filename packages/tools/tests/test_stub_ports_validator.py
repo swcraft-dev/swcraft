@@ -13,7 +13,7 @@ one way per test:
   ``swc.external-with-ports``, and every judging reader of ``Port.interface`` abstains on ``None``;
 * the pre-flight answers *not judged* for a stub's port, after the direction;
 * connections resolve a stub's port by name, direction still judges, the hint is never compared;
-* the five identifier guards (``check_identifier_conformance``, ``_check_component_names``,
+* the five identifier guards (``check_identifier_conformance``, ``check_component_names``,
   ``identifier_violations``, ``emitted_identifier_violations``, ``_check_swc_names``) each hold a
   stub's port name, the last segment of every end on it, to the Identifier rule;
 * pass D -- each restated finding reaches the protocol under its code.
@@ -32,8 +32,8 @@ from pathlib import Path
 import external_stubs_support as stubs
 import pytest
 import swcraft_tools.editing.registry as reg
-from conftest import model_element_path
-from swcraft_tools import validator
+from model_files import model_element_path
+from swcraft_tools import model_view, validator
 from swcraft_tools.arxml_import.reconcile import ReconciledModel, identifier_violations
 from swcraft_tools.arxml_import.swc_mapping import ImportedSwc
 from swcraft_tools.diagnostics import Subject, field_step, member_step
@@ -50,9 +50,8 @@ from swcraft_tools.validator import (
     check_cross_layer_consistency,
     check_identifier_conformance,
     check_port_compatibility,
-    model_view,
 )
-from swcraft_tools.writer.arxml_generation import _check_component_names
+from swcraft_tools.writer.arxml_generation.naming import check_component_names
 from swcraft_tools.writer.elements import write_element
 
 STUB = "swc/external/ExternalStub.yaml"
@@ -372,7 +371,7 @@ class TestAStubsPortNameIsAReferencePathSegment:
     @pytest.mark.parametrize("bad", BAD_STUB_PORT_NAMES)
     def test_the_exporters_component_guard(self, external: bool, bad: str) -> None:
         with pytest.raises(ValueError, match="port name") as caught:
-            _check_component_names([_component(external, bad)])
+            check_component_names([_component(external, bad)])
         assert ("reference path segment" in str(caught.value)) is external
 
     @pytest.mark.parametrize("external", [True, False])
@@ -400,7 +399,7 @@ class TestAStubsPortNameIsAReferencePathSegment:
 
     def test_a_conforming_stub_port_name_passes_every_guard(self, tmp_path: Path) -> None:
         component = _component(True, "pConforming")
-        _check_component_names([component])
+        check_component_names([component])
         assert emitted_identifier_violations(_staged(component)) == ()
         (tmp_path / "swc").mkdir()
         write_element(str(tmp_path), "swc/external/Foreign.yaml", component, create=True)

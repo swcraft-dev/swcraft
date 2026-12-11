@@ -16,17 +16,16 @@ any other error of the generator's and an argparse usage error) or :class:`Gener
 (anything else; its cause, never the child's text).
 
 **The specimen cache** (:func:`take`): a specimen is generated on demand into
-``<repo>/.cache/specimens/<source digest[:16]>/<passport_sha256[:16]>/``, the source digest covering
-the generator's source files on disk, and held to the pin's ``model_sha256`` the first time each
-process takes it. A missing or stale key is regenerated under a per-key lock, after the absolute-path
-budget is checked; a configured generator whose interpreter is not CPython :data:`GENERATOR_PYTHON`
-is refused. A digest that misses after a fresh generation is :class:`SpecimenDigestMismatch`; it, a
-rejection and a defect are remembered for the rest of the process. A volume without hard links
-raises the take's ``OSError``.
+``<repo>/.cache/specimens/<source digest[:16]>/<passport_sha256[:16]>/`` (the source digest covers the
+generator's source files on disk) under a per-key lock, after the absolute-path budget is checked; a
+configured generator not on CPython :data:`GENERATOR_PYTHON` is refused. The fresh tree, UUIDs included (the
+generator writes them), is held to ``model_sha256``, the pin a cached tree is held to once per process, and served as
+it is. A miss is :class:`SpecimenDigestMismatch`; it, a rejection and a defect are remembered for the process. A
+volume without hard links raises the take's ``OSError``.
 
 Not reached: why a generator refused a passport (exit 2 is counted, not read); a generator
-configured by the variable whose source is not this checkout's; and the numpy and scipy versions,
-which are no part of the cache key.
+configured by the variable whose source is not this checkout's; the numpy and scipy versions, no part of the
+cache key.
 """
 
 from __future__ import annotations
@@ -40,7 +39,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -84,6 +83,11 @@ REMOVED_GENERATOR_KEYS = (
 #: Retired top-level keys, refused by name: a contract major moves the generator and the passports in
 #: one commit.
 REMOVED_PIN_KEYS = ("migration",)
+
+#: Retired keys of a specimen entry, refused by name: the generator writes the specimens' UUIDs, so no assigned tree
+#: has a digest of its own. ``scripts/specimens.py pin`` with no names alone writes the file without them
+#: (``load_pins(migrate=True)``; :func:`installed_executable` reads the generator block alone).
+RETIRED_SPECIMEN_KEYS = ("assigned_sha256",)
 
 #: What ``generator.bin_variable`` must spell: an upper-case environment variable name.
 _ENVIRONMENT_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
@@ -147,13 +151,23 @@ Outcome = Built | Rejected | GeneratorDefect
 # -- the pin file and the installed generator -------------------------------------------------------
 
 
-def load_pins(repo_root: Path) -> dict[str, Any]:
+def load_pins(repo_root: Path, *, migrate: bool = False) -> dict[str, Any]:
     """The pin file as it holds it, its ``generator`` block checked.
 
+    A specimen entry holding a key of :data:`RETIRED_SPECIMEN_KEYS` is refused, or with *migrate* (the pin script's
+    full re-pin alone, which rewrites every entry) has it dropped.
+
     Raises:
-        ValueError: not UTF-8 JSON, or a malformed or retired block (one sentence naming the pin file).
+        ValueError: not UTF-8 JSON, or a malformed or retired block or key (one sentence naming the pin file).
         OSError: the pin file cannot be opened.
     """
+    document = _read_pin_file(repo_root)
+    _retire_specimen_keys(document, migrate=migrate)
+    return document
+
+
+def _read_pin_file(repo_root: Path) -> dict[str, Any]:
+    """The pin file with its top level and ``generator`` block checked; its specimen entries are not read."""
     try:
         document = json.loads((repo_root / PIN_FILE).read_bytes().decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -190,6 +204,24 @@ def load_pins(repo_root: Path) -> dict[str, Any]:
     return document
 
 
+def _retire_specimen_keys(document: dict[str, Any], *, migrate: bool) -> None:
+    """Drop (*migrate*) or refuse the first retired key of a specimen entry, by name."""
+    specimens = document.get("specimens")
+    for name, entry in sorted(specimens.items() if isinstance(specimens, dict) else ()):
+        if not isinstance(entry, dict):
+            continue
+        for key in RETIRED_SPECIMEN_KEYS:
+            if key not in entry:
+                continue
+            if migrate:
+                del entry[key]
+                continue
+            raise ValueError(
+                f"{PIN_FILE.as_posix()}: the pin key `{key}` of the specimen {name} is retired: the generator writes "
+                f"the specimens' UUIDs; run `scripts/specimens.py pin` with no names"
+            )
+
+
 def venv_python(venv: Path, os_name: str = os.name) -> Path:
     """The interpreter of *venv*: ``bin/python`` on POSIX, ``Scripts\\python.exe`` on Windows."""
     return venv / "Scripts" / "python.exe" if os_name == "nt" else venv / "bin" / "python"
@@ -197,7 +229,8 @@ def venv_python(venv: Path, os_name: str = os.name) -> Path:
 
 def installed_executable(repo_root: Path, *, os_name: str = os.name) -> Path:
     """``.venv``'s generator: the pin file's ``executable`` beside the repository environment's interpreter."""
-    name = load_pins(repo_root)["generator"]["executable"]
+    # The specimen entries are not read: a retired key must not hide the generator from the re-pin that drops it.
+    name = _read_pin_file(repo_root)["generator"]["executable"]
     scripts = venv_python(repo_root / VENV_DIR, os_name).parent
     return scripts / (f"{name}.exe" if os_name == "nt" else name)
 
@@ -232,10 +265,10 @@ def configured(environ: Mapping[str, str], repo_root: Path) -> Path:
     )
 
 
-def generator_command(command: list[str] | None, environ: Mapping[str, str] | None, repo_root: Path) -> list[str]:
+def generator_command(command: Sequence[str] | None, environ: Mapping[str, str] | None, repo_root: Path) -> list[str]:
     """*command* when given, else :func:`configured`'s generator in *environ* (``None``: ``os.environ``)."""
     if command is not None:
-        return command
+        return list(command)
     return [os.fspath(configured(os.environ if environ is None else environ, repo_root))]
 
 
@@ -402,9 +435,13 @@ ABSOLUTE_BUDGET = 259
 SOURCE_KEY_LENGTH = 16
 KEY_LENGTH = 16
 
-#: A lock older than this is a dead process's: the generation's ceiling plus five minutes, so a live
-#: holder is never counted dead. A waiter gives up a minute later, so it outlasts a dead holder's lock.
-LOCK_STALE_SECONDS = TIMEOUT_SECONDS + 300.0
+#: The digest check and the renames a fill runs under the lock beside its one timed phase, the generation.
+LOCK_MARGIN_SECONDS = 300.0
+
+#: A lock older than this is a dead process's: a fill holds it, never refreshing it, through the generation, so the
+#: stale age is its ceiling plus the margin and a live holder is never counted dead. A waiter gives up a minute
+#: later, so it outlasts a dead holder's lock.
+LOCK_STALE_SECONDS = TIMEOUT_SECONDS + LOCK_MARGIN_SECONDS
 LOCK_WAIT_SECONDS = LOCK_STALE_SECONDS + 60.0
 LOCK_POLL_SECONDS = 0.2
 
@@ -455,7 +492,7 @@ class SpecimenDigestMismatch(Exception):
     """
 
     def __init__(self, name: str, *, expected: str, actual: str, source_key: str, source: str) -> None:
-        finding = f"its model digest is {actual}, and the pin file pins {expected}"
+        finding = f"its model digest is {actual}, and the pin file's model_sha256 is {expected}"
         if source == INSTALLED_SOURCE:
             opening = (
                 f"The specimen generator ({source}, source {source_key}) generated the specimen {name}, and "
@@ -518,14 +555,14 @@ def source_key(repo_root: Path) -> str:
     return _SOURCE_KEYS[memo]
 
 
-def _generator_source(command: list[str] | None, environ: Mapping[str, str]) -> str:
+def _generator_source(command: Sequence[str] | None, environ: Mapping[str, str]) -> str:
     if command is not None:
         return "the command given"
     return f"the variable {VARIABLE}" if environ.get(VARIABLE) else INSTALLED_SOURCE
 
 
 def _is_valid(key: Path, name: str, model_sha256: str, *, repair: bool = False) -> bool:
-    """*key* holds the pinned ``model/`` and SWCraft's manifest (compared as bytes).
+    """*key* holds the pinned ``model/`` (its *model_sha256*) and SWCraft's manifest.
 
     With *repair* (the caller holds the key's lock) a wrong manifest is rewritten through a sibling and
     a replace, so a reader never meets a half-written one. A tree that changes under the reading is an
@@ -817,7 +854,9 @@ def take(
         with _KeyLock(source_dir / f"{key.name}.lock"):
             if not _is_valid(key, name, entry["model_sha256"], repair=True):
                 try:
-                    _regenerate(name, key, passport, entry["model_sha256"], repo_root, command, environ)
+                    _regenerate(
+                        name, key, passport, entry, _Generator(repo_root=repo_root, command=command, environ=environ)
+                    )
                 except SpecimenDigestMismatch as refused:
                     _REFUSED[memo] = refused
                     raise
@@ -829,26 +868,34 @@ def take(
     return key
 
 
+@dataclass(frozen=True, kw_only=True)
+class _Generator:
+    """Which generator a regeneration runs (*command*, ``None`` for the configured one) and where it looks for it."""
+
+    repo_root: Path
+    command: Sequence[str] | None
+    environ: Mapping[str, str] | None
+
+
 def _regenerate(
     name: str,
     key: Path,
     passport: Path,
-    model_sha256: str,
-    repo_root: Path,
-    command: list[str] | None,
-    environ: Mapping[str, str] | None,
+    pinned: Mapping[str, str],
+    generator: _Generator,
 ) -> None:
-    """Generate *name* into a fresh sibling, hold it to its digest, publish it as *key* (under the lock).
+    """Generate *name* into a fresh sibling, hold it to *pinned*'s ``model_sha256``, publish it as *key*, locked.
 
-    The configured generator (no *command*) is refused first on another interpreter than :data:`GENERATOR_PYTHON`.
+    The configured generator (``generator.command`` is ``None``) is refused first on another interpreter than
+    :data:`GENERATOR_PYTHON`.
     """
     source_dir = key.parent
     source_key_name = source_dir.name
     _sweep(source_dir)
-    environ = os.environ if environ is None else environ
-    source = _generator_source(command, environ)
-    argv = generator_command(command, environ, repo_root)
-    if command is None:
+    environ = os.environ if generator.environ is None else generator.environ
+    source = _generator_source(generator.command, environ)
+    argv = generator_command(generator.command, environ, generator.repo_root)
+    if generator.command is None:
         refusal = interpreter_finding(Path(argv[0]))
         if refusal is not None:
             raise SpecimenUnavailable("interpreter", f"{refusal}, so the specimen {name} is not regenerated")
@@ -867,12 +914,7 @@ def _regenerate(
             f"the specimen generator (source {source_key_name}, {source}) failed on the specimen {name}: "
             f"{outcome.cause}",
         )
-    actual = digest(fresh / "model")
-    if actual != model_sha256:
-        shutil.rmtree(fresh, ignore_errors=True)
-        raise SpecimenDigestMismatch(
-            name, expected=model_sha256, actual=actual, source_key=source_key_name, source=source
-        )
+    _hold(name, fresh, pinned, source_key_name, source)
     retired = None
     if key.exists():
         retired = source_dir / f".r{secrets.token_hex(4)}"
@@ -885,7 +927,7 @@ def _regenerate(
     except OSError as error:
         shutil.rmtree(fresh, ignore_errors=True)
         # Another process published first (a lock broken as stale): its tree is the one taken.
-        if not isinstance(error, PermissionError) and _is_valid(key, name, model_sha256, repair=True):
+        if not isinstance(error, PermissionError) and _is_valid(key, name, pinned["model_sha256"], repair=True):
             if retired is not None:
                 shutil.rmtree(retired, ignore_errors=True)
             return
@@ -898,3 +940,13 @@ def _regenerate(
         raise
     if retired is not None:
         shutil.rmtree(retired, ignore_errors=True)
+
+
+def _hold(name: str, fresh: Path, pinned: Mapping[str, str], source_key_name: str, source: str) -> None:
+    """Hold *fresh* to ``model_sha256``; removed on a miss."""
+    actual = digest(fresh / "model")
+    if actual != pinned["model_sha256"]:
+        shutil.rmtree(fresh, ignore_errors=True)
+        raise SpecimenDigestMismatch(
+            name, expected=pinned["model_sha256"], actual=actual, source_key=source_key_name, source=source
+        )

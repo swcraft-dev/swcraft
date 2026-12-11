@@ -2,9 +2,9 @@
 
 A root-level element that declares ``package`` is emitted in that sub-package of its root
 (``/DataTypes/{package}/{name}``), its generated forms beside it, and every reference to it carries that path. The
-writer reads placement and never computes it: ``arxml_generation._build_document`` builds one
+writer reads placement and never computes it: ``arxml_generation.document._build_document`` builds one
 ``arxml_xml.PackagePlacement`` table before the first element is created; declarations ask it through
-``ArxmlPackage.create_element`` and references through ``arxml_generation._placed_path``. This module holds:
+``ArxmlPackage.create_element`` and references through ``arxml_generation.naming.placed_path``. This module holds:
 
 * **the placed model** (one element of each root-level kind in a sub-package, two base types sharing one, the first
   created element a placed one) at both versions: each element and form at its placed path, no reference by the root
@@ -28,22 +28,23 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, make_empty_model_root, model_element_storage_name, write_model_element
 from external_stubs_support import put
 from lxml import etree
+from model_files import make_empty_model_root, model_element_storage_name, write_model_element
 from reference_oracle import path_index, reference_problems, references
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.component_exchange import export_component
 from swcraft_tools.data_description import read_data_description
 from swcraft_tools.reader import read_interfaces, read_swc_model
+from swcraft_tools.validator import NameSpaceMembers
 from swcraft_tools.writer import generate_arxml
-from swcraft_tools.writer.arxml_generation import (
-    _HOME,
+from swcraft_tools.writer.arxml_generation.document import (
     _build_document,
     _check_package_containment,
     _package_placement,
-    _placed_path,
 )
+from swcraft_tools.writer.arxml_generation.naming import HOME_PACKAGE, placed_path
 from swcraft_tools.writer.arxml_xml import ArxmlDocument, PackagePlacement, ar_qname
 
 VERSIONS = [str(version) for version in ArxmlVersion]
@@ -634,12 +635,12 @@ class TestADocumentWithoutATable:
 
     def test_an_emitter_called_alone_names_the_home(self) -> None:
         """Outside ``_build_document`` the placement in force is the empty table."""
-        assert _placed_path(_HOME.IMPLEMENTATION_TYPES, "uint8") == "/DataTypes/Implementation/uint8"
-        assert _placed_path(_HOME.COMPONENT_TYPES, "Swc") == "/ComponentTypes/Swc"
+        assert placed_path(HOME_PACKAGE.IMPLEMENTATION_TYPES, "uint8") == "/DataTypes/Implementation/uint8"
+        assert placed_path(HOME_PACKAGE.COMPONENT_TYPES, "Swc") == "/ComponentTypes/Swc"
 
     def test_placed_path_takes_a_home_not_a_string(self) -> None:
         with pytest.raises(TypeError, match="Home"):
-            _placed_path("DataTypes", "uint8")  # type: ignore[arg-type]
+            placed_path("DataTypes", "uint8")  # type: ignore[arg-type]
 
 
 class TestThePlacementDoesNotOutliveTheBuild:
@@ -656,12 +657,26 @@ class TestThePlacementDoesNotOutliveTheBuild:
         )
         with pytest.raises(ValueError):
             _build_document(str(model_root))
-        assert _placed_path(_HOME.BASE_TYPES, "uint8_base") == "/DataTypes/Base/uint8_base"
+        assert placed_path(HOME_PACKAGE.BASE_TYPES, "uint8_base") == "/DataTypes/Base/uint8_base"
 
 
 # ---------------------------------------------------------------------------
 # The containment checks
 # ---------------------------------------------------------------------------
+
+
+def _space(**given: Any) -> NameSpaceMembers:
+    """The name space of *given* layers; every other layer is empty."""
+    layers: dict[str, Any] = {
+        "swcs": [],
+        "interfaces": [],
+        "data_types": [],
+        "compositions": [],
+        "connectors": [],
+        "mapping_sets": [],
+        "elements": (),
+    }
+    return NameSpaceMembers(**{**layers, **given})
 
 
 def _table(
@@ -711,7 +726,12 @@ class TestTheContainmentChecks:
         for declared_first in (True, False):
             unit = ValueDataType(name="A_Unit", kind="value_type", base="b", package="P")
             types = [unit, app] if declared_first else [app, unit]
-            table = _package_placement([], [], types, [], [MappingSet(name="A_Range", package="Q")], ())
+            table = _package_placement(
+                _space(
+                    data_types=types,
+                    mapping_sets=[MappingSet(name="A_Range", package="Q")],
+                )
+            )
             assert table.package_of(IMPLEMENTATION, "A_Unit") == "P"
             assert table.package_of(MAPPING_SETS, "A_Range") == "Q"
             assert table.package_of(APPLICATION, "A_Compu") is None
@@ -724,15 +744,12 @@ class TestTheContainmentChecks:
 
         with pytest.raises(ValueError, match="'X' is placed twice in DataTypes/Implementation, in 'P' and in 'Q'"):
             _package_placement(
-                [],
-                [],
-                [
-                    ValueDataType(name="X", kind="value_type", base="b", package="P"),
-                    ReferenceDataType(name="X", kind="reference_type", base="b", package="Q"),
-                ],
-                [],
-                [],
-                (),
+                _space(
+                    data_types=[
+                        ValueDataType(name="X", kind="value_type", base="b", package="P"),
+                        ReferenceDataType(name="X", kind="reference_type", base="b", package="Q"),
+                    ],
+                )
             )
 
     def test_one_name_in_two_homes_is_two_entries(self) -> None:
@@ -740,7 +757,10 @@ class TestTheContainmentChecks:
         from swcraft_tools.schema import MappingSet, ValueDataType
 
         table = _package_placement(
-            [], [], [ValueDataType(name="X", kind="value_type", base="b", package="P")], [], [MappingSet(name="X")], ()
+            _space(
+                data_types=[ValueDataType(name="X", kind="value_type", base="b", package="P")],
+                mapping_sets=[MappingSet(name="X")],
+            )
         )
         assert table.package_of(IMPLEMENTATION, "X") == "P"
         assert table.knows(MAPPING_SETS, "X")
@@ -807,13 +827,14 @@ class TestTheContainmentChecks:
 
         model_root = str(placed_model_root(tmp_path))
         table = _package_placement(
-            read_swc_model(model_root),
-            read_interfaces(model_root),
-            # The writer's own list: both data description layers (`_build_document`).
-            list(read_data_description(model_root).data_types),
-            read_compositions(model_root),
-            read_mapping_sets(model_root),
-            (),
+            _space(
+                swcs=read_swc_model(model_root),
+                interfaces=read_interfaces(model_root),
+                # The writer's own list: both data description layers (`_build_document`).
+                data_types=list(read_data_description(model_root).data_types),
+                compositions=read_compositions(model_root),
+                mapping_sets=read_mapping_sets(model_root),
+            )
         )
         assert {key: table.package_of(*key) for key in {**PLACED, **GENERATED}} == {**PLACED, **GENERATED}
         assert table.sub_packages["DataTypes"] == frozenset()

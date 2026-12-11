@@ -16,7 +16,7 @@ Each check is derived from the parser, never transcribed:
 **What this module does not reach.** The comparison with the committed file (the drift gate's);
 whether any command does what its ``help`` says (no command is run); whether the narrative pages'
 fenced invocations parse (the command gate's); and whether the declared behaviour tuples are true
-of the command bodies (``test_cli.py``) -- here only that each name is a declared command.
+of the command bodies (the ``test_cli*.py`` suites) -- here only that each name is a declared command.
 """
 
 from __future__ import annotations
@@ -265,6 +265,29 @@ def test_the_change_report_tuple_is_declared_disjoint_and_on_the_page() -> None:
     assert "always succeeds" not in section
 
 
+def test_the_uuid_tuple_is_declared_disjoint_and_on_the_page() -> None:
+    """The command that writes ``uuid`` values: declared, in no other tuple, its own sentence on its section."""
+    declared = set(_subcommands(_parser()))
+    tuple_ = set(cli.WRITES_UUIDS)
+    assert tuple_ == {"uuid"}
+    assert tuple_ <= declared
+    for other in (
+        cli.WRITES_NOTHING,
+        cli.WRITES_ONLY_WITH_REPORT,
+        cli.ALWAYS_EXITS_ZERO,
+        cli.REFUSES_AN_UNANSWERABLE_REQUEST,
+        cli.REFUSES_A_MODEL_CHECK_MODEL_REFUSES,
+        cli.ANSWERS_A_HOOK_ON_STDOUT,
+        cli.WRITES_A_CHANGE_REPORT,
+        cli.WRITES_A_PASSPORT,
+    ):
+        assert tuple_ & set(other) == set()
+    sentence = cli._behaviour_sentence("uuid")
+    section = _page().split("## `swcraft uuid`")[1].split("\n## ")[0]
+    assert sentence and sentence in section
+    assert cli._behaviour_sentence("passport") not in section
+
+
 def test_the_hook_sentence_states_its_exit_rule_per_host() -> None:
     """``swcraft guard``'s exit rule is per host: exit 2 and one stderr line for a Kiro denial, 0 elsewhere.
 
@@ -511,7 +534,8 @@ def test_the_two_exit_rule_tuples_are_what_the_page_was_generated_from() -> None
     an unreadable project nor an unanswerable request, and neither sentence may grow a clause about it, since
     widening one shared sentence past the behaviour would propagate it into a generated page.
 
-    What this does not reach: whether the sentences are true of the command bodies (``test_cli.py``).
+    What this does not reach: whether the sentences are true of the command bodies (the
+    ``test_cli*.py`` suites).
     """
     assert cli.ALWAYS_EXITS_ZERO == ("diff", "impact", "list", "metrics", "resource-report")
     assert cli.REFUSES_AN_UNANSWERABLE_REQUEST == ("query",)

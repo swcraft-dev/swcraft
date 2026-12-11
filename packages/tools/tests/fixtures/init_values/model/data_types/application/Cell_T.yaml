@@ -3,3 +3,5 @@ kind: record
 fields:
 - name: row
   type: Row_T
+  uuid: 1e00174e-3cdd-42a6-ba18-ec47a1b5fff4
+uuid: 93d5f4a9-a53a-4805-b00f-bc92ef80bf3c

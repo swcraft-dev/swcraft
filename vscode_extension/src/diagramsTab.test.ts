@@ -12,7 +12,8 @@
 //
 // What this file does NOT reach: the webview itself (whether VS Code honours the policy, the
 // nonces and the theme variables as written; measured in VS Code 1.145.2 on macOS, the look
-// checked by hand), the panel and the editor beside it (commands.ts), and the page script's
+// checked by hand), the panel and the editor beside it (diagramsTabPanel.ts and
+// diagramsAdapter.ts), and the page script's
 // behaviour (`packages/tools/tests/test_diagram_page_script.py`). The bridge runs here under a DOM
 // stub, never a browser.
 //

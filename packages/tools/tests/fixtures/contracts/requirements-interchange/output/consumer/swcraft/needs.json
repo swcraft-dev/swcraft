@@ -9,7 +9,7 @@
           "content": "BrakeCtrl shall forward a brake request to the actuator within 10 ms.",
           "derived_from": [
             "SYS_001",
-            "SWC-BrakeCtrl"
+            "SWC-2eb833c9-26d0-4118-9c85-429e7af60c9c"
           ],
           "derived_from_unconfirmed": [
             "SYS_002",
@@ -59,11 +59,12 @@
             "interface"
           ],
           "title": "IBrakeRequest",
-          "type": "arch_element"
+          "type": "arch_element",
+          "uuid": "rhapsody-[[IBrakeRequest]]"
         },
-        "PORT-BrakeCtrl-pBrakeReq": {
+        "PORT-29611c91-d25b-4a22-a58b-381659692185": {
           "content": "The brake request to the actuator.",
-          "id": "PORT-BrakeCtrl-pBrakeReq",
+          "id": "PORT-29611c91-d25b-4a22-a58b-381659692185",
           "satisfies": [
             "SYS_001",
             "AR_001"
@@ -73,11 +74,12 @@
             "port"
           ],
           "title": "BrakeCtrl.pBrakeReq",
-          "type": "arch_element"
+          "type": "arch_element",
+          "uuid": "29611c91-d25b-4a22-a58b-381659692185"
         },
-        "RUN-BrakeCtrl-BrakeRun": {
+        "RUN-32fe32b0-c3ac-41c2-9a28-bff32935ce14": {
           "content": "",
-          "id": "RUN-BrakeCtrl-BrakeRun",
+          "id": "RUN-32fe32b0-c3ac-41c2-9a28-bff32935ce14",
           "satisfies": [
             "SYS_REQ[13]"
           ],
@@ -89,17 +91,19 @@
             "runnable"
           ],
           "title": "BrakeCtrl.BrakeRun",
-          "type": "arch_element"
+          "type": "arch_element",
+          "uuid": "32fe32b0-c3ac-41c2-9a28-bff32935ce14"
         },
-        "SWC-BrakeCtrl": {
+        "SWC-2eb833c9-26d0-4118-9c85-429e7af60c9c": {
           "content": "The brake controller.",
-          "id": "SWC-BrakeCtrl",
+          "id": "SWC-2eb833c9-26d0-4118-9c85-429e7af60c9c",
           "swcraft_path": "swc/brake#[[1]]/BrakeCtrl.yaml",
           "tags": [
             "swc"
           ],
           "title": "BrakeCtrl",
-          "type": "arch_element"
+          "type": "arch_element",
+          "uuid": "2eb833c9-26d0-4118-9c85-429e7af60c9c"
         }
       },
       "needs_amount": 7

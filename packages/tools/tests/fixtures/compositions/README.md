@@ -3,7 +3,7 @@
 A committed model tree used **in place**, on the precedent of
 `fixtures/init_values/model` and `fixtures/access_points/model`:
 no committed `.arxml` is generated from it and
-`conftest.GOLDEN_MODEL_ROOTS` does not name it. It exists so the composition
+`golden_models.GOLDEN_MODEL_ROOTS` does not name it. It exists so the composition
 emitters have an oracle the two populated goldens cannot be — both of those are
 flat single-level projects with one connector each.
 

@@ -13,7 +13,7 @@ license = "Apache-2.0"
 # NumPy and SciPy are ranges; the exact versions are the lock's (`constraints/dev.txt`): the specimens
 # are byte-pinned, and a different HiGHS can construct a different canonical layout.
 dependencies = [
-    "PyYAML>=6.0,<7",
+    "PyYAML>=6.0,<6.0.4",
     "numpy>=2.4.6,<3",
     "scipy>=1.17.1,<2",
 ]

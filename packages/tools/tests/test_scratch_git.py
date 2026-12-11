@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 import scratch_git
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from scratch_git import NO_AUTO_MAINTENANCE, git, quiet_maintenance
 
 
@@ -77,5 +77,5 @@ def _code(path: Path) -> str:
 
 
 def test_the_agent_tree_s_copy_is_this_module_s_code() -> None:
-    agent_copy = REPO_ROOT / "packages" / "agent" / "tests" / "support" / "scratch_git.py"
+    agent_copy = REPO_ROOT / "packages" / "agent" / "agent_tests" / "support" / "scratch_git.py"
     assert _code(agent_copy) == _code(Path(scratch_git.__file__))

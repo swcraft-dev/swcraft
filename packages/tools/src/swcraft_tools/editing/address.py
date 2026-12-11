@@ -20,8 +20,9 @@ an identity conflict); **a ``whole_value`` MAP is not** (an entry is reached by 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel
@@ -33,6 +34,7 @@ from swcraft_tools.editing.registry import (
     Registry,
     or_current,
 )
+from swcraft_tools.element_identity import uuid_stripped
 from swcraft_tools.model_registry import complete_composite_identity as _complete_identity
 
 __all__ = [
@@ -55,6 +57,7 @@ __all__ = [
     "collection_at",
     "covers",
     "covers_any",
+    "declared_field_at",
     "identity_key",
     "is_address_prefix",
     "member_identity_of",
@@ -163,17 +166,18 @@ def values_equal(left: Any, right: Any) -> bool:
 
 
 def reduce_whole_value(value: Any, collection: CollectionDescriptor | None) -> Any:
-    """A whole-value member's **identity**: its dumped value without the fields at their default.
+    """A whole-value member's **identity**: its dumped value without its ``uuid`` and the fields at their default.
 
-    Removes every key equal to the **contract's** declared default for the member
-    kind the discriminator selects (never Pydantic's ``exclude_defaults``); a
-    required field is never removed. **Identities only**: a value keeps the full
-    form. A non-mapping member, or one whose kind cannot be told, is returned
-    unchanged. One level deep only.
+    The ``uuid`` is dropped at every depth, so a client names a member with or
+    without it. Removes every key equal to the **contract's** declared default for
+    the member kind the discriminator selects (never Pydantic's
+    ``exclude_defaults``); a required field is never removed. **Identities only**:
+    a value keeps the full form. A non-mapping member, or one whose kind cannot be
+    told, is returned without its ``uuid``. The defaults are removed one level deep only.
     """
     if collection is None or collection.member_identity != "whole_value":
         return value
-    value = canonical_value(value)
+    value = uuid_stripped(canonical_value(value))
     if not isinstance(value, Mapping):
         return value
     defaults = collection.defaults_for(value)
@@ -495,23 +499,59 @@ def member_matches(member: Any, descriptor: CollectionDescriptor, identity: Any)
     every field equals. ``whole_value`` — the whole value is compared
     canonically, both sides reduced by :func:`reduce_whole_value`.
     """
+    return _member_matcher(descriptor, identity)(member)
+
+
+def _never(_member: Any) -> bool:
+    return False
+
+
+def _keyed_once(compute: Callable[[], Any]) -> Callable[[], Any]:
+    """Return *compute* computed on the first call and remembered: asked only when a member needs it, as before."""
+    held: list[Any] = []
+
+    def key() -> Any:
+        if not held:
+            held.append(compute())
+        return held[0]
+
+    return key
+
+
+def _member_matcher(descriptor: CollectionDescriptor, identity: Any) -> Callable[[Any], bool]:
+    """Return :func:`member_matches` for *identity* as a test of one member, the identity's side keyed once."""
     if descriptor.member_identity == "field":
-        if not descriptor.identity_field:
-            return False
-        value = _published_field_value(member, descriptor.identity_field)
-        return value is not _MISSING and values_equal(value, identity)
+        name = descriptor.identity_field
+        if not name:
+            return _never
+        wanted = _keyed_once(lambda: identity_key(identity))
+
+        def by_field(member: Any) -> bool:
+            value = _published_field_value(member, name)
+            return value is not _MISSING and identity_key(value) == wanted()
+
+        return by_field
     if descriptor.member_identity == "composite":
         if not isinstance(identity, Mapping):
-            return False
-        identity = complete_composite_identity(identity, descriptor)
-        if set(identity) != set(descriptor.identity_fields):
-            return False
-        for name in descriptor.identity_fields:
-            value = _published_field_value(member, name, descriptor.optional_identity_fields)
-            if value is _MISSING or not values_equal(value, identity[name]):
-                return False
-        return True
-    return values_equal(reduce_whole_value(member, descriptor), reduce_whole_value(identity, descriptor))
+            return _never
+        completed = complete_composite_identity(identity, descriptor)
+        if set(completed) != set(descriptor.identity_fields):
+            return _never
+        wanted_fields = [
+            (name, _keyed_once(partial(identity_key, completed[name]))) for name in descriptor.identity_fields
+        ]
+        optional = descriptor.optional_identity_fields
+
+        def by_fields(member: Any) -> bool:
+            for name, wanted_key in wanted_fields:
+                value = _published_field_value(member, name, optional)
+                if value is _MISSING or identity_key(value) != wanted_key():
+                    return False
+            return True
+
+        return by_fields
+    wanted_whole = _keyed_once(lambda: identity_key(reduce_whole_value(identity, descriptor)))
+    return lambda member: identity_key(reduce_whole_value(member, descriptor)) == wanted_whole()
 
 
 def member_identity_of(member: Any, descriptor: CollectionDescriptor) -> Any:
@@ -551,7 +591,8 @@ def member_indices(collection: Any, descriptor: CollectionDescriptor, identity: 
         )
     if not isinstance(collection, Sequence) or isinstance(collection, (str, bytes)):
         return ()
-    return tuple(index for index, member in enumerate(collection) if member_matches(member, descriptor, identity))
+    matches = _member_matcher(descriptor, identity)
+    return tuple(index for index, member in enumerate(collection) if matches(member))
 
 
 # ---------------------------------------------------------------------------
@@ -739,19 +780,21 @@ def resolve(
 
 def _walk_steps(
     layer: str, steps: Sequence[PathStep], registry: Registry
-) -> tuple[tuple[PathStep, ...], CollectionDescriptor | None]:
-    """*steps* walked through the registry's kinds, without a model: reduced steps, and the collection they end on.
+) -> tuple[tuple[PathStep, ...], CollectionDescriptor | None, FieldDescriptor | None]:
+    """*steps* walked through the registry's kinds, without a model: the reduced steps, and what they end on.
 
     Every :class:`MemberStep` into a ``whole_value`` list is replaced by its
     :func:`reduce_whole_value` form. A layer holding several kinds (the
     ``interfaces`` layer) is walked through every kind that declares the field,
     the first declaration with a collection answering. A step the registry
     cannot place is kept as it is and ends the walk; the resolver refuses it.
+    The field is the last step's declaration, ``None`` unless that step is a
+    field step a kind the walk reached declares.
     """
     try:
         kinds: list[ElementKindDescriptor] = list(registry.layer(layer).top_level_kinds)
     except KeyError:
-        return tuple(steps), None
+        return tuple(steps), None, None
     collection: CollectionDescriptor | None = None
     whole_value_member = False
     reduced: list[PathStep] = []
@@ -762,7 +805,9 @@ def _walk_steps(
             descriptor = with_collection or (declared[0] if declared else None)
             reduced.append(step)
             if descriptor is None:
-                return (*reduced, *steps[index + 1 :]), None
+                return (*reduced, *steps[index + 1 :]), None, None
+            if index == len(steps) - 1:
+                return tuple(reduced), None if whole_value_member else descriptor.collection, descriptor
             collection = None if whole_value_member else descriptor.collection
             element_kind = descriptor.element_kind
             kinds = (
@@ -783,10 +828,10 @@ def _walk_steps(
             continue
         reduced.append(step)
         if not isinstance(step, KeyStep) or collection is None:
-            return (*reduced, *steps[index + 1 :]), None
+            return (*reduced, *steps[index + 1 :]), None, None
         kinds = []
         collection = None
-    return tuple(reduced), collection
+    return tuple(reduced), collection, None
 
 
 def collection_at(layer: str, path: Sequence[Any], registry: Registry | None = None) -> CollectionDescriptor | None:
@@ -796,11 +841,24 @@ def collection_at(layer: str, path: Sequence[Any], registry: Registry | None = N
     is published in its reduced form.
     """
     registry = or_current(registry)
-    steps = tuple(
+    return _walk_steps(layer, _parsed_steps(path), registry)[1]
+
+
+def declared_field_at(layer: str, path: Sequence[Any], registry: Registry | None = None) -> FieldDescriptor | None:
+    """The field a path of ``$defs/pathStep`` JSON (or parsed steps) ends at, as a kind it reaches declares it.
+
+    ``None`` when the last step is no field step, or one no reached kind declares: a key inside a
+    value no kind describes, such as a record ``init``'s, is data and never a declared field.
+    """
+    registry = or_current(registry)
+    return _walk_steps(layer, _parsed_steps(path), registry)[2]
+
+
+def _parsed_steps(path: Sequence[Any]) -> tuple[PathStep, ...]:
+    return tuple(
         step if isinstance(step, (FieldStep, MemberStep, KeyStep)) else _step_from_json(step, index)
         for index, step in enumerate(path)
     )
-    return _walk_steps(layer, steps, registry)[1]
 
 
 def reduce_address(address: Address, registry: Registry | None = None) -> Address:
@@ -811,7 +869,7 @@ def reduce_address(address: Address, registry: Registry | None = None) -> Addres
     registry = or_current(registry)
     if not address.path:
         return address
-    steps, _ = _walk_steps(address.layer, address.path, registry)
+    steps, _, _ = _walk_steps(address.layer, address.path, registry)
     if steps == address.path:
         return address
     return Address(layer=address.layer, element=address.element, path=steps)

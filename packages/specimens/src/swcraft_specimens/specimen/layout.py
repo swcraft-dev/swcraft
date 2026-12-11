@@ -46,6 +46,7 @@ from .connectors import (
     FULL_SEARCH,
     ConnectorSolution,
     ConnectorSpec,
+    StarPlan,
     solution_connectors,
     solve_open,
     star_solution,
@@ -795,50 +796,56 @@ class _Sequence:
             floor = above[0]
 
 
+@dataclass(frozen=True)
+class Solving:
+    """A program and the configuration it encodes, solved together by `canonical` and `_begin`."""
+
+    program: Program
+    configuration: Configuration
+
+
 def canonical(
-    program: Program,
-    configuration: Configuration,
+    solving: Solving,
     choosable: Sequence[int] | None = None,
     *,
     stars: bool = False,
     options: SolverOptions = SolverOptions(),
     tally: Tally | None = None,
 ) -> Canonical | None:
-    """The canonical layout of `program`, or `None` when it has none.
+    """The canonical layout of `solving.program`, or `None` when it has none.
 
     With A unstated the count is the smallest feasible of `choosable` (every count up to A-bar when
     `None`); with `stars` the sequence goes on to the stars, the extras, the blocks and, on the exact
     program, the star placement. `tally` counts every solve, a "no" included.
     """
-    begun = _begin(program, configuration, choosable, options, Tally() if tally is None else tally)
+    begun = _begin(solving, choosable, options, Tally() if tally is None else tally)
     if begun is None:
         return None
     sequence, witness = begun
     if not stars:
-        return _counts(program, witness)
-    return _with_stars(sequence, witness, configuration)
+        return _counts(solving.program, witness)
+    return _with_stars(sequence, witness, solving.configuration)
 
 
 def _begin(
-    program: Program,
-    configuration: Configuration,
+    solving: Solving,
     choosable: Sequence[int] | None,
     options: SolverOptions,
     tally: Tally,
 ) -> tuple[_Sequence, tuple[int, ...]] | None:
     """Fix A (when unstated) and (c, u) per component; `None` when the program has no solution."""
-    sequence = _Sequence(program, options, tally)
-    if configuration.connectors is None:
+    sequence = _Sequence(solving.program, options, tally)
+    if solving.configuration.connectors is None:
         if choosable is None:
-            choosable = range(program.upper[program.connectors] + 1)
+            choosable = range(solving.program.upper[solving.program.connectors] + 1)
         witness = sequence.smallest_admitted(choosable)
     else:
-        witness = solve(program, None, options, tally)
+        witness = solve(solving.program, None, options, tally)
     if witness is None:
         return None
-    for a in range(len(configuration.counts)):
-        witness = sequence.largest(program.connected[a], witness)
-        witness = sequence.largest(program.unconnected[a], witness)
+    for a in range(len(solving.configuration.counts)):
+        witness = sequence.largest(solving.program.connected[a], witness)
+        witness = sequence.largest(solving.program.unconnected[a], witness)
     return sequence, witness
 
 
@@ -1151,33 +1158,18 @@ class Layout:
         )
 
     def solution(self, counts: Sequence[int], fan_outs: Sequence[int]) -> ConnectorSolution:
-        """The construction this layout decides, for `connectors.build_connectors(..., solution=...)`."""
-        return _laid(counts, fan_outs, self.open_units, self.providers, self.extras, self.pieces, self.blocks)
-
-
-def _laid(
-    counts: Sequence[int],
-    fan_outs: Sequence[int],
-    open_units: Sequence[int],
-    providers: Sequence[int],
-    extras: Sequence[int],
-    pieces: Pieces,
-    blocks: tuple[int, int, int, int],
-) -> ConnectorSolution:
-    """`connectors.star_solution` of these stars and blocks (C_oo, OH, HO, HH)."""
-    ordinary, to_hubs, from_hubs, hub_to_hub = blocks
-    return star_solution(
-        counts,
-        fan_outs,
-        open_units,
-        providers,
-        extras,
-        pieces,
-        ordinary=ordinary,
-        to_hubs=to_hubs,
-        from_hubs=from_hubs,
-        hub_to_hub=hub_to_hub,
-    )
+        """The construction this layout decides, for `ConnectorBuildOptions(solution=...)` of `build_connectors`."""
+        return star_solution(
+            counts,
+            fan_outs,
+            StarPlan(
+                open_units=self.open_units,
+                providers=self.providers,
+                extras=self.extras,
+                pieces=self.pieces,
+                blocks=self.blocks,
+            ),
+        )
 
 
 def check_layout(project: Project, layout: Layout) -> None:
@@ -1271,14 +1263,16 @@ def _realised(configuration: Configuration, found: Canonical, pieces: Pieces, st
     and a `GenerationError`, never a fallback to step 3.
     """
     providers, extras, blocks = found.starred()
-    solution = _laid(
+    solution = star_solution(
         configuration.counts,
         configuration.fan_outs,
-        configuration.open_units(found.connected),
-        providers,
-        extras,
-        pieces,
-        blocks,
+        StarPlan(
+            open_units=configuration.open_units(found.connected),
+            providers=providers,
+            extras=extras,
+            pieces=pieces,
+            blocks=blocks,
+        ),
     )
     return Layout.of_solution(
         configuration.counts,
@@ -1316,7 +1310,7 @@ def plan(configuration: Configuration, choosable: Sequence[int] | None = None) -
     """
     tally = Tally()
     relaxed = relaxed_program(configuration)
-    begun = _begin(relaxed, configuration, choosable, SolverOptions(), tally)
+    begun = _begin(Solving(relaxed, configuration), choosable, SolverOptions(), tally)
     if begun is None:
         return _answer(configuration, None, Trace(relaxed=False), tally)
     built = _step_two(configuration, *begun)
@@ -1326,7 +1320,7 @@ def plan(configuration: Configuration, choosable: Sequence[int] | None = None) -
     notice = NOTICE.get()
     if notice is not None:
         notice(EXACT_NOTICE)
-    exact = canonical(exact_program(configuration), configuration, choosable, stars=True, tally=tally)
+    exact = canonical(Solving(exact_program(configuration), configuration), choosable, stars=True, tally=tally)
     if exact is None:
         return _answer(configuration, None, Trace(relaxed=True, exact=False), tally)
     if exact.pieces is None:

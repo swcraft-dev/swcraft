@@ -1,9 +1,9 @@
 """Licensed-AUTOSAR-XSD resolution for the test suite, and its skip/fail policy.
 
-Not part of ``conftest.py``: :func:`require_licensed_schema` calls ``pytest.skip``, and
-``conftest.py`` is scanned by ``no_skip_offenders()``, which the mandatory acceptances
+Not among ``tools_helpers.HELPER_MODULES``: :func:`require_licensed_schema` calls ``pytest.skip``, and
+those modules are scanned by ``no_skip_offenders()``, which the mandatory acceptances
 (``test_template_acceptance.py``, ``test_reproducibility.py``) use to assert their preconditions
-never skip. ``conftest.py`` owns the ``--require-autosar-xsd`` option (pytest reads
+never skip. ``tools_plugin.py`` owns the ``--require-autosar-xsd`` option (pytest reads
 ``pytest_addoption`` from an initial conftest only) and hands its value here.
 """
 
@@ -26,7 +26,7 @@ SCHEMA_PATH_ENV_BY_VERSION: dict[ArxmlVersion, str] = {
     ArxmlVersion.V4_3_0: "SWCRAFT_AUTOSAR_XSD_PATH_4_3_0",
 }
 
-#: Set from ``--require-autosar-xsd`` by ``conftest.pytest_configure``. When
+#: Set from ``--require-autosar-xsd`` by ``tools_plugin.pytest_configure``. When
 #: true, an absent licensed schema fails instead of skipping.
 REQUIRE_LICENSED_XSD = False
 

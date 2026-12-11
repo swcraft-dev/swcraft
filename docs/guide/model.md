@@ -1258,6 +1258,60 @@ macOS, so the diagrams refuse them.
 differ only in case, such as `swc/Body/` beside `swc/body/`, are not reported either, although
 macOS and Windows hold them as one.
 
+## An element's UUID { #an-elements-uuid }
+
+<!-- purpose: How an element gets a correct uuid, why a copied one is an error, and how to repair one -->
+
+Every element SWCraft writes into the AUTOSAR file — a component and its ports, runnables and
+events, an interface, a connector, a data type, a composition and its members, and the rest of the
+architecture's parts — may carry a `uuid`: its AUTOSAR `UUID`, the identity a configuration tool
+recognises it by after the next export. The same value keeps a row of the
+[test tables](test-tables.md#a-rows-identity-and-what-a-rename-does) and an element's id in the
+[file for the requirements team](cli.md#publishing-the-architecture-to-the-requirements-team) through
+a rename. A task and each entry of its list of runnables carry one too: they are not written into
+the AUTOSAR file, so their `uuid` is the model's own identity, which the
+[test tables](test-tables.md#a-rows-identity-and-what-a-rename-does) name the task's and the entry's
+rows by. An entry keeps its `uuid` when what it names is renamed through the assistant; moved to
+another task, it keeps it only when the new entry states the old value. Requirements, sequences, the
+hardware and the external interface and type stubs carry none; an external component stub and its
+ports carry one like any other component.
+
+**Let SWCraft give the value; never type or copy one.** An element created through the assistant
+gets a new UUID, a renamed one keeps its own, and an imported one keeps the one its file states,
+or gets a new one where the file states none, an external component stub the import writes included
+([The element keeps its UUID](how-to/rename-an-element.md#the-element-keeps-its-uuid)). An element
+you wrote by hand, or one from a model older than UUIDs, has none until you ask:
+
+- **in VS Code**, click **assign UUIDs** in the line above the element's `name:` line, shown when
+  the element or one of its list entries lacks a `uuid`; or click
+  **Assign UUIDs** in the panel's *Model* section for the whole model
+  ([In VS Code](vscode.md#uuids-in-the-editor));
+- **on the command line**, `swcraft uuid assign --project swcraft.yaml` gives one to every element,
+  list entry and event that lacks one, or `--element swc:BrakeCtrl` to one element and its entries
+  alone; `--dry-run` counts them and writes nothing.
+
+`swcraft check-model` and `swcraft validate` report each such element as a warning,
+`identity.missing-uuid`, counting what it lacks: the AUTOSAR file is still written, and only
+`--warnings-as-errors` refuses the model for it ([Command line](cli.md#the-two-commands-that-grade)).
+In VS Code the warning's entry in the **Problems** panel offers the quick fix **Assign UUIDs**, which
+runs `swcraft uuid assign --element` for that element.
+
+Either way only `uuid` lines are added: no value is ever replaced, and nothing else in the file
+moves. A file that cannot be edited line by line — one holding a flow-style list such as
+`ports: [ … ]` — is refused, naming the element, and nothing is written: add the `uuid` there by
+hand, or rewrite the file in block style and run the command again. An edit that would change a
+line other than a `uuid` value, dropping a comment there, is refused the same way, naming the element
+and the line: set the `uuid` on that line by hand.
+
+**A copied `uuid` is an error.** Copying an element's file to start a new one copies its `uuid`
+too, and two elements holding one UUID identify neither: `swcraft check-model` reports both
+(`identity.duplicate-uuid`), `swcraft validate`, `swcraft generate arxml` and `swcraft generate
+test-tables` refuse the model, and the assistant can change nothing else until it is repaired. Repair
+it with the quick fix **Give this element new UUIDs** on either file's entry in the **Problems**
+panel, or with `swcraft uuid renew --project swcraft.yaml`: every holder of a duplicated UUID but one
+gets a fresh value, the element `--element` names (the one whose quick fix you picked) giving up its
+value, and every other duplicate of the model is repaired in the same run.
+
 ## Changing a model that already exists { #changing-a-model-that-already-exists }
 
 <!-- purpose: Changing an existing model safely: impact first, then edit, check, diff and validate -->

@@ -41,6 +41,7 @@ from swcraft_tools.cli.read_commands import (
     cmd_metrics,
     cmd_resource_report,
 )
+from swcraft_tools.cli.uuid_command import add_uuid_parser, cmd_uuid
 from swcraft_tools.env import force_utf8_streams
 from swcraft_tools.yaml_load import clear_parse_cache
 
@@ -77,6 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_change_report_parser(subparsers)
     add_passport_parser(subparsers)
     add_metrics_parser(subparsers)
+    add_uuid_parser(subparsers)
 
     return parser
 
@@ -132,6 +134,8 @@ def main() -> None:
             cmd_passport(args)
         elif args.command == "metrics":
             cmd_metrics(args)
+        elif args.command == "uuid":
+            cmd_uuid(args)
         else:
             parser.print_help()
             sys.exit(1)

@@ -18,6 +18,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 
 from swcraft_tools.diagnostics import Subject, field_step, key_step, member_step
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.safety import NO_ASIL, asil_rank, max_asil
 from swcraft_tools.scheduling_identity import SchedulingIdentities, identities_from
 from swcraft_tools.schema import (
@@ -37,7 +38,6 @@ from swcraft_tools.schema import (
 )
 from swcraft_tools.trace import allocated_requirement_ids
 from swcraft_tools.validator.compositions import stub_member_miss, stub_member_names
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 
 

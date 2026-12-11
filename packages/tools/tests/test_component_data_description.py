@@ -9,7 +9,7 @@ forms read back inline; an earlier release's layout, private forms directly unde
 imports them as elements.
 
 What it does **not** reach: the editing protocol's side
-(``packages/mcp/tests/test_component_exchange_tools.py``); the elements' XML
+(``packages/mcp/mcp_tests/test_component_exchange_tools.py``); the elements' XML
 (``test_data_description_writer.py``).
 """
 
@@ -22,8 +22,9 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path
+from fixed_uuids import without_uuids
 from lxml import etree
+from model_files import model_element_path
 from swcraft_tools.capability_markers import DATA_TYPES
 from swcraft_tools.component_exchange import (
     AmbiguousReferenceError,
@@ -127,11 +128,14 @@ def _tree(root: Path) -> dict[str, bytes]:
 
 def _elements(model_root: Path) -> dict[tuple[str, str], Any]:
     description = read_data_description(str(model_root))
-    return {(data_type_layer(element), element.name): element for element in description.elements}
+    # The UUIDs an import gives an element are `test_component_exchange_uuid.py`'s subject, not this module's.
+    return {(data_type_layer(element), element.name): without_uuids(element) for element in description.elements}
 
 
 def _types(model_root: Path) -> dict[tuple[str, str], Any]:
-    return {(data_type_layer(dt), dt.name): dt for dt in read_data_description(str(model_root)).data_types}
+    return {
+        (data_type_layer(dt), dt.name): without_uuids(dt) for dt in read_data_description(str(model_root)).data_types
+    }
 
 
 # The closure

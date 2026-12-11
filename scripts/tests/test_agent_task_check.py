@@ -22,14 +22,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import (
-    AGENT_TASK_BENCH,
-    REPO_ROOT,
-    agent_task_check_module,
-    copy_agent_task_bench,
-)
+from fixed_uuids import stated_uuids
+from repo_paths import REPO_ROOT
+from repo_scripts import AGENT_TASK_BENCH, agent_task_check_module, copy_agent_task_bench
 
 CHECK = agent_task_check_module()
+RunEvidence = CHECK.RunEvidence
 SCRIPT = REPO_ROOT / "scripts" / "agent_task_check.py"
 SET_DIR = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "agent-bench"
 BENCH = AGENT_TASK_BENCH
@@ -361,8 +359,8 @@ def test_the_import_task_reads_an_export_the_bench_carries(tmp_path: Path) -> No
 def test_a_question_passes_the_right_reply_and_fails_the_wrong_one(task_id: str) -> None:
     right, wrong = REPLIES[task_id]
     task = CHECK.load_task(task_id)
-    assert CHECK.check_task(BENCH, task, answer=right) == []
-    assert CHECK.check_task(BENCH, task, answer=wrong)
+    assert CHECK.check_task(BENCH, task, evidence=RunEvidence(answer=right)) == []
+    assert CHECK.check_task(BENCH, task, evidence=RunEvidence(answer=wrong))
 
 
 def test_every_question_has_replies_here() -> None:
@@ -373,7 +371,7 @@ def test_a_question_fails_when_the_run_changed_the_model(tmp_path: Path) -> None
     bench = bench_copy(tmp_path)
     lay_over(bench, "07-add-requirement")
     right, _ = REPLIES["16-tasks-on-a-core"]
-    failures = CHECK.check_task(bench, CHECK.load_task("16-tasks-on-a-core"), answer=right)
+    failures = CHECK.check_task(bench, CHECK.load_task("16-tasks-on-a-core"), evidence=RunEvidence(answer=right))
     assert failures == ["the model changed: requirements SWR-BRK-013, swc BrakeController"]
 
 
@@ -616,6 +614,53 @@ def test_a_layer_named_without_a_name_admits_no_removal(tmp_path: Path) -> None:
     (bench / "model" / "connectors" / "NvMToDiagnostics.yaml").unlink()
     failures = CHECK.check_task(bench, CHECK.load_task("01-connect-two-components"))
     assert any("connectors NvMToDiagnostics: *" in failure for failure in failures), failures
+
+
+# ---------------------------------------------------------------------------
+# The UUIDs an expected state keeps.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("overlay", sorted(EXPECTED.rglob("*.yaml"), key=lambda path: path.as_posix()), ids=str)
+def test_an_expected_state_states_only_the_benchs_uuids_each_once(overlay: Path) -> None:
+    """A kept element's file keeps the bench's values: none new, none repeated, none taken from another file."""
+    stated = stated_uuids(overlay.read_text(encoding="utf-8"))
+    task_id = overlay.relative_to(EXPECTED).parts[0]
+    held = BENCH / overlay.relative_to(EXPECTED / task_id)
+    bench_values = set(stated_uuids(held.read_text(encoding="utf-8"))) if held.is_file() else set()
+    assert len(stated) == len(set(stated))
+    assert set(stated) <= bench_values
+
+
+def _held_uuids(bench: Path) -> dict[str, str]:
+    """The UUIDs task 07's BrakeController holds after its expected state: the element's, a runnable's, an event's."""
+    controller = CHECK.read_model(bench)["swc"]["BrakeController"]
+    runnable = controller["runnables"][0]
+    return {"element": controller["uuid"], "member": runnable["uuid"], "occurrence": runnable["events"][0]["uuid"]}
+
+
+@pytest.mark.parametrize(
+    ("holder", "field"), [("element", "uuid"), ("member", "runnables"), ("occurrence", "runnables")]
+)
+@pytest.mark.parametrize("edit", ["dropped", "changed"])
+def test_a_run_that_dropped_or_changed_a_kept_uuid_fails_naming_its_field(
+    holder: str, field: str, edit: str, tmp_path: Path
+) -> None:
+    """A kept element, a surviving member and a kept event occurrence each hold the bench's UUID in the expected state.
+
+    So a run that loses or replaces one moves a field the task does not open: the checker names it.
+    """
+    bench = bench_copy(tmp_path)
+    lay_over(bench, "07-add-requirement")
+    value = _held_uuids(bench)[holder]
+    path = bench / "model" / "swc" / "application" / "BrakeController.yaml"
+    text = path.read_text(encoding="utf-8")
+    line = re.search(rf"^[ \t]*uuid: {re.escape(value)}\n", text, re.MULTILINE)
+    assert line is not None and text.count(value) == 1
+    replacement = "" if edit == "dropped" else line.group(0).replace(value, "00000000-0000-4000-8000-000000000007")
+    path.write_text(text.replace(line.group(0), replacement), encoding="utf-8", newline="\n")
+    failures = CHECK.check_task(bench, CHECK.load_task("07-add-requirement"))
+    assert any(f"swc BrakeController: {field}" in failure for failure in failures), failures
 
 
 # ---------------------------------------------------------------------------

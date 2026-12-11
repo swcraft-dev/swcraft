@@ -4,16 +4,21 @@ ports:
 - name: pBrakeRequest
   direction: provide
   interface: IBrakeRequest
+  uuid: 8cde5b5b-7b71-48eb-9218-0c5278f66e0f
 - name: rPermittedBrakeAction
   direction: require
   interface: IPermittedBrakeAction
+  uuid: fb790b33-b8b4-4c35-bd15-3b0078b63801
 runnables:
 - name: ProcessBrakeRequest
   events:
   - type: timing
     period: 0.05
+    uuid: 6e1aecfc-b9eb-490f-8619-9c271ba80d93
+  uuid: 271aa971-0081-49b2-b19f-cd02c3b0d745
 memory:
   RAM: 3072
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_SHOWCASE_BASELINE_001@1
+uuid: 8449067d-9011-4bf5-9c60-d679d2149c3f

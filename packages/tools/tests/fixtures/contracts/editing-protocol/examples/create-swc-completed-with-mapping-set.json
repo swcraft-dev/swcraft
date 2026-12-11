@@ -96,7 +96,8 @@
                 "description": "",
                 "measures": {},
                 "com_specs": [],
-                "satisfies": []
+                "satisfies": [],
+                "uuid": "00000000-0000-4000-8000-000000000004"
               }
             ],
             "runnables": [],
@@ -112,7 +113,8 @@
             ],
             "behavior_name": null,
             "package": null,
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000003"
           },
           "summary": "swc: + Logger",
           "origin": "client_and_server"

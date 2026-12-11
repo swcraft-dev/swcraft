@@ -2,3 +2,4 @@ name: SpeedMapping
 maps:
 - application: VehicleSpeed
   implementation: uint16
+uuid: a01f16fc-7f16-4bc2-852d-c8d2fb4c8b2a

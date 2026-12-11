@@ -10,7 +10,7 @@ dist/
 # checked against an observed difference (test_arxml_golden_differences.py).
 !packages/tools/tests/fixtures/arxml_golden/differences/before/*.arxml
 !packages/tools/tests/fixtures/arxml_golden/differences/after/*.arxml
-# Synthetic component files in an earlier release's writer shape (test_component_import.py).
+# Synthetic component files in an earlier release's writer shape (test_component_import_data_types.py).
 !packages/tools/tests/fixtures/component_exchange/earlier_release/*.arxml
 # The importer's synthetic exports, invented names only; each test pins its folder as a set
 # (test_arxml_import_shapes.py, test_external_stubs_import.py, test_operation_event_import.py).

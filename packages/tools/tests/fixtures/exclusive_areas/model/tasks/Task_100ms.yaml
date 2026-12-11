@@ -6,3 +6,5 @@ wcet: 5ms
 runnables:
 - swc: SpeedEstimator
   runnable: MonitorSpeed
+  uuid: 735c5bf5-661a-44eb-9a44-fa663ae1bbb5
+uuid: 1c790a15-ac48-4a5a-a522-0bbdaadc5148

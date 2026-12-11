@@ -26,6 +26,7 @@ from typing import Any
 
 import editing_vector_fixtures as fixtures
 import pytest
+from engine_model import assign_uuids
 from exclusive_area_support import (
     CALIBRATE,
     COMPONENT,
@@ -38,6 +39,7 @@ from exclusive_area_support import (
     area_model,
 )
 from external_stubs_support import change, put
+from fixed_uuids import minted
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import Address, FieldStep, MemberStep
@@ -203,6 +205,7 @@ class TestUnknownArea:
             },
         )
         change(model, "compositions/Root.yaml", lambda d: d["members"].append({"name": "Other", "type": "Other"}))
+        assign_uuids(model)
         _component(model, lambda d: _runnable(d, FILTER)["runs_inside"].append({"area": "Elsewhere"}))
 
         record = _only(model, UNKNOWN_AREA)
@@ -221,13 +224,15 @@ class TestUnknownArea:
         put(
             model,
             "swc/chassis/Foreign.yaml",
-            {
-                "name": "Foreign",
-                "external": True,
-                "external_ref": "/Foreign/Foreign",
-                "external_dest": "APPLICATION-SW-COMPONENT-TYPE",
-                "runnables": [{"name": "Hidden", "runs_inside": [{"area": "Nowhere"}]}],
-            },
+            minted(
+                {
+                    "name": "Foreign",
+                    "external": True,
+                    "external_ref": "/Foreign/Foreign",
+                    "external_dest": "APPLICATION-SW-COMPONENT-TYPE",
+                    "runnables": [minted({"name": "Hidden", "runs_inside": [{"area": "Nowhere"}]})],
+                }
+            ),
         )
 
         record = _only(model, "swc.external-with-ports")
@@ -281,8 +286,12 @@ class TestTheWidenedRules:
             "data_types/implementation/uint8.yaml",
             {"name": "uint8", "kind": "value_type", "base": "uint8_base"},
         )
+        assign_uuids(model)
         _component(
-            model, lambda d: d.update(variables=[{"name": name, "access": "explicit", "implementation_type": "uint8"}])
+            model,
+            lambda d: d.update(
+                variables=[minted({"name": name, "access": "explicit", "implementation_type": "uint8"})]
+            ),
         )
 
         record = _only(model, "name.name-space-collision")
@@ -319,13 +328,15 @@ class TestTheWidenedRules:
         put(
             model,
             "swc/chassis/Foreign.yaml",
-            {
-                "name": "Foreign",
-                "external": True,
-                "external_ref": "/Foreign/Foreign",
-                "external_dest": "APPLICATION-SW-COMPONENT-TYPE",
-                "exclusive_areas": [{"name": "Hidden"}],
-            },
+            minted(
+                {
+                    "name": "Foreign",
+                    "external": True,
+                    "external_ref": "/Foreign/Foreign",
+                    "external_dest": "APPLICATION-SW-COMPONENT-TYPE",
+                    "exclusive_areas": [minted({"name": "Hidden"})],
+                }
+            ),
         )
 
         record = _only(model, "swc.external-with-ports")
@@ -364,7 +375,7 @@ class TestSilence:
 
     def test_all_of_an_areas_runnables_in_one_task_is_silent(self, model: Path) -> None:
         def move(document: dict[str, Any]) -> None:
-            document["runnables"].append({"swc": COMPONENT, "runnable": MONITOR})
+            document["runnables"].append(minted({"swc": COMPONENT, "runnable": MONITOR}))
 
         change(model, "tasks/Task_10ms.yaml", move)
         (model / "tasks" / "Task_100ms.yaml").unlink()

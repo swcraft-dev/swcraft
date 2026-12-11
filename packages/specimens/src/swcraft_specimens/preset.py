@@ -248,20 +248,8 @@ def _load_value(path: Path) -> Any:
         raise PresetError(f"invalid YAML in preset {path}: {detail}") from None
 
 
-def load_preset(path: Path) -> Preset:
-    value = _load_value(path)
-    if not isinstance(value, dict):
-        raise PresetError(f"preset root must be a mapping: {path}")
-    _keys(value, ROOT_KEYS, "preset")
-    name = _required(value, "name", "preset")
-    if not isinstance(name, str) or not name:
-        _fail("name", "must be a non-empty string")
-    seed = _integer(_required(value, "seed", "preset"), "seed")
-    components = _integer(_required(value, "components", "preset"), "components", positive=True)
-    domains = _integer(_required(value, "domains", "preset"), "domains", positive=True)
-    if domains > components:
-        _fail("domains", "must be less than or equal to components")
-
+def _parse_cores(value: dict[Any, Any]) -> list[Core]:
+    """The preset's cores, each with a unique non-empty name and its ASIL capability."""
     raw_cores = _required(value, "cores", "preset")
     if not isinstance(raw_cores, list) or not raw_cores:
         _fail("cores", "must be a non-empty list")
@@ -283,7 +271,11 @@ def load_preset(path: Path) -> Preset:
         validate_unique_identifiers((core.name for core in cores), "core names")
     except ValueError as exc:
         _fail("cores", str(exc))
+    return cores
 
+
+def _parse_memories(value: dict[Any, Any]) -> dict[str, Memory]:
+    """The shared and private-per-core memories, each with a positive size and a threshold in (0, 1]."""
     memories = _map(_required(value, "memories", "preset"), "memories")
     _keys(memories, {"shared", "private_per_core"}, "memories")
     parsed_memories: dict[str, Memory] = {}
@@ -297,7 +289,11 @@ def load_preset(path: Path) -> Preset:
         )
         if not 0 < parsed_memories[memory_name].threshold <= 1:
             _fail(f"{memory_path}.threshold", "must be in (0, 1]")
+    return parsed_memories
 
+
+def _parse_periods(value: dict[Any, Any]) -> tuple[list[tuple[Decimal, int]], list[tuple[int, int]]]:
+    """The weighted periods, in milliseconds as written and in whole microseconds."""
     periods_raw = _map(_required(value, "periods_ms", "preset"), "periods_ms")
     if not periods_raw:
         _fail("periods_ms", "must not be empty")
@@ -319,8 +315,13 @@ def load_preset(path: Path) -> Preset:
         if 1_000_000 % period_us != 0:
             _fail(f"periods_ms.{period}", "does not provide an exact integer byte rate")
         periods_us.append((period_us, weight))
+    return periods, periods_us
 
-    runnable_range = _range(_required(value, "runnables_per_component", "preset"), "runnables_per_component")
+
+def _parse_execution(
+    value: dict[Any, Any], periods_us: list[tuple[int, int]]
+) -> list[tuple[int, ExecutionTimeParameters]]:
+    """The execution-time parameters per period, whose periods must equal the preset's periods."""
     execution_raw = _map(_required(value, "wcet_us_by_period", "preset"), "wcet_us_by_period")
     execution: list[tuple[int, ExecutionTimeParameters]] = []
     seen_keys: set[int] = set()
@@ -345,6 +346,41 @@ def load_preset(path: Path) -> Preset:
     expected_periods = {period_us for period_us, _ in periods_us}
     if expected_periods != seen_keys:
         _fail("wcet_us_by_period", "keys must match periods_ms exactly")
+    return execution
+
+
+def _parse_asil_weights(value: dict[Any, Any]) -> list[tuple[ASIL, int]]:
+    """The ASIL weights, whose sum must be positive."""
+    asil_raw = _map(_required(value, "asil_weights", "preset"), "asil_weights")
+    asil_weights: list[tuple[ASIL, int]] = []
+    for token, weight in asil_raw.items():
+        asil = _asil(token, f"asil_weights.{token}", allow_absent=False)
+        asil_weights.append((asil, _integer(weight, f"asil_weights.{token}", nonnegative=True)))
+    if not asil_weights or sum(weight for _, weight in asil_weights) <= 0:
+        _fail("asil_weights", "sum of weights must be positive")
+    return asil_weights
+
+
+def load_preset(path: Path) -> Preset:
+    value = _load_value(path)
+    if not isinstance(value, dict):
+        raise PresetError(f"preset root must be a mapping: {path}")
+    _keys(value, ROOT_KEYS, "preset")
+    name = _required(value, "name", "preset")
+    if not isinstance(name, str) or not name:
+        _fail("name", "must be a non-empty string")
+    seed = _integer(_required(value, "seed", "preset"), "seed")
+    components = _integer(_required(value, "components", "preset"), "components", positive=True)
+    domains = _integer(_required(value, "domains", "preset"), "domains", positive=True)
+    if domains > components:
+        _fail("domains", "must be less than or equal to components")
+
+    cores = _parse_cores(value)
+    parsed_memories = _parse_memories(value)
+    periods, periods_us = _parse_periods(value)
+
+    runnable_range = _range(_required(value, "runnables_per_component", "preset"), "runnables_per_component")
+    execution = _parse_execution(value, periods_us)
 
     signal_sizes = _weighted(_required(value, "signal_size_bytes", "preset"), "signal_size_bytes", positive_values=True)
     densities = tuple(
@@ -357,13 +393,7 @@ def load_preset(path: Path) -> Preset:
             "target_core_load",
         )
     )
-    asil_raw = _map(_required(value, "asil_weights", "preset"), "asil_weights")
-    asil_weights: list[tuple[ASIL, int]] = []
-    for token, weight in asil_raw.items():
-        asil = _asil(token, f"asil_weights.{token}", allow_absent=False)
-        asil_weights.append((asil, _integer(weight, f"asil_weights.{token}", nonnegative=True)))
-    if not asil_weights or sum(weight for _, weight in asil_weights) <= 0:
-        _fail("asil_weights", "sum of weights must be positive")
+    asil_weights = _parse_asil_weights(value)
     displaced = _integer(_required(value, "displaced_components", "preset"), "displaced_components", nonnegative=True)
     if displaced >= components:
         _fail("displaced_components", "must be less than components")

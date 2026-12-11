@@ -3,7 +3,7 @@
 Its sections, in order: the block outside and inside, its life, its key and its context,
 which are the six rules its docstring states; the observer; the tripwire's negative cases;
 the CLI opener; the editing openers. The server's three openers are in
-``packages/mcp/tests/test_single_read_tools.py``, the closed list of openers is the gate in
+``packages/mcp/mcp_tests/test_single_read_tools.py``, the closed list of openers is the gate in
 ``test_single_read_gate.py``, and the byte differential is ``test_single_read_bytes.py``.
 
 **What these tests do not reach.** They count ``parse_element``, so a read outside the
@@ -29,8 +29,9 @@ from typing import Any
 import pytest
 import single_read_support
 import yaml
-from conftest import REPO_ROOT, _write_manifest
+from model_files import write_project_manifest
 from node_support import requires_node
+from repo_paths import REPO_ROOT
 from single_read_support import read_twice
 from swcraft_tools import cli
 from swcraft_tools import model_state as ms
@@ -354,7 +355,7 @@ def test_single_read_is_public() -> None:
 
 
 def _changed_a_shared_element(root: Path, registry: ModelRegistry) -> None:
-    """What a consumer must never do to a layer it read in a block: ``mutations.py``'s kind of edit."""
+    """What a consumer must never do to a layer it read in a block: an in-place edit."""
     next(swc for swc in load_layer(root, "swc", registry=registry) if swc.ports).ports.clear()
 
 
@@ -677,7 +678,7 @@ def _rules(root: Path) -> Counter[str]:
 
 
 def test_two_task_files_of_one_name_stay_two_owners_in_a_block(model: Path) -> None:
-    """``validator._split_identities`` tells owners by ``id(task)``, and a block shares elements.
+    """``validator/scheduling._split_identities`` tells owners by ``id(task)``, and a block shares elements.
 
     Two files of one task name in two partitions: the finding exists only because the two are
     two objects, and the composer's second read inside the block answers from the memo.
@@ -706,7 +707,7 @@ def test_two_task_files_of_one_name_stay_two_owners_in_a_block(model: Path) -> N
 )
 def test_no_build_writes_under_the_model_the_block_holds(tmp_path: Path, model_root: str, dist_root: str) -> None:
     """``validate`` and ``generate`` write inside a block, and rule 2 holds because it is never here."""
-    _write_manifest(
+    write_project_manifest(
         tmp_path,
         {
             "name": "overlap",

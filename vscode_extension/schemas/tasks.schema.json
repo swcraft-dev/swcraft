@@ -54,6 +54,13 @@
         "type": "string"
       },
       "default": []
+    },
+    "uuid": {
+      "description": "The task's own identity in the model, kept exactly as stated: any non-empty text, prefixed (`DCE:…`) or bare. Tasks are not written to ARXML, so it is a model identity and names no ARXML element. SWCraft never recomputes or derives it; a task SWCraft creates or renames gets one, a version 4 UUID minted once where none is stated, and one already in the model without a value gets none by itself (`swcraft uuid assign` gives it one). Immutable once held but to repair a value two elements share; a rename keeps it.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [
@@ -85,6 +92,13 @@
         "runnable": {
           "description": "The name of a runnable of that component. Part of the composite identity, and so immutable; a runnable of one resolved component is mapped to at most one task across the model.",
           "type": "string"
+        },
+        "uuid": {
+          "description": "The entry's own identity in the model, kept exactly as stated: any non-empty text, prefixed (`DCE:…`) or bare. Tasks are not written to ARXML, so it is a model identity and names no ARXML element, and it is not part of the entry's identity triple. An entry SWCraft creates gets one, a version 4 UUID minted once where none is stated; an entry re-created by a rename of its runnable, member or component keeps it, and an entry moved to another task keeps it when the create states it. Immutable once held but to repair a value two elements share.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

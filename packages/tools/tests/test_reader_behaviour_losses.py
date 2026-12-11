@@ -41,13 +41,14 @@ from behaviour_losses_support import (
     snippet,
     unread_reason,
 )
-from conftest import ACCESS_POINTS_MODEL_ROOT
+from fixed_uuids import UUID_KEY_LINE, uuid_kinds_held, uuid_lines_closing_their_blocks
+from golden_models import ACCESS_POINTS_MODEL_ROOT
 from lxml import etree
 from project_support import init_project
 from swcraft_tools.arxml_reader import SkipCategory, SkipEntry, read_arxml
 from swcraft_tools.component_exchange import LossyComponentImportError, export_component, import_component
 from swcraft_tools.reader import read_swc_model
-from swcraft_tools.writer.yaml_documents import swc_to_dict
+from swcraft_tools.writer.elements import element_to_dict
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -597,6 +598,12 @@ def test_a_component_swcraft_exports_reimports_byte_identically_with_no_entry(tm
     # The export carries no trace link, so a fresh import writes the component
     # without the source's `satisfies` and nothing else differs.
     source = source.model_copy(update={"satisfies": []})
-    expected = yaml.safe_dump(swc_to_dict(source), default_flow_style=False, sort_keys=False)
+    expected = yaml.safe_dump(element_to_dict(source), default_flow_style=False, sort_keys=False)
     (written,) = list((project / "model").glob("swc/**/AccessSwc.yaml"))
-    assert written.read_text(encoding="utf-8") == expected
+    # The import keeps every UUID the source states, in its place, and mints one for each part `_rich_model` added
+    # without one: those lines alone are added.
+    text = written.read_text(encoding="utf-8")
+    lines = text.splitlines(keepends=True)
+    minted = [line for line in lines if (key := UUID_KEY_LINE.fullmatch(line.rstrip("\n"))) and key[1] not in expected]
+    assert "".join(line for line in lines if line not in minted) == expected
+    assert uuid_lines_closing_their_blocks(text) == uuid_kinds_held(source)

@@ -3,12 +3,14 @@
 // Every file under `src/fixtures/resources/` is the stdout of
 // `swcraft resource-report --format json`, verbatim: `basic.json` and `fit-core.json` over
 // `examples/basic` (the second asked `--fit-utilization 0.05`), and `over-budget.json`,
-// `unknown.json` and `fit-memory.json` over synthetic models `conftest`'s builders write (the
+// `unknown.json` and `fit-memory.json` over synthetic models `model_builders`' writers write (the
 // last asked `--fit-bytes 12288`). `packages/tools/tests/test_resource_panel_fixtures.py`
 // holds each equal to a fresh run of the CLI, so the drift check is on the Python side.
 // Re-record them all, after reading the difference, with
 //
-//   .venv/bin/python packages/tools/tests/test_resource_panel_fixtures.py
+//   .venv/bin/python -m pytest packages/tools/tests/test_resource_panel_fixtures.py --regenerate-fixtures
+//
+// (the run writes, then fails by design; run it again without the option, which must pass)
 //
 // — never to make a red run green. The two `fit-*` documents are the input of the test that
 // the view does not read a `fit` key.

@@ -185,7 +185,8 @@
             "description": "",
             "measures": {},
             "com_specs": [],
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleSWC: + ports[pDiag]"
         },
@@ -212,13 +213,15 @@
                 "type": "operation",
                 "port": "pDiag",
                 "operation": "ReadDtc",
-                "name": null
+                "name": null,
+                "uuid": "00000000-0000-4000-8000-000000000003"
               },
               {
                 "type": "operation",
                 "port": "pDiag",
                 "operation": "ClearDtc",
-                "name": null
+                "name": null,
+                "uuid": "00000000-0000-4000-8000-000000000004"
               }
             ],
             "reads": [],
@@ -232,7 +235,8 @@
             "symbol": null,
             "wcet": null,
             "wcet_type": null,
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "swc/ExampleSWC: + runnables[ServeDiagnostics]"
         }

@@ -18,13 +18,17 @@ from typing import Any
 import pytest
 
 
-def record_calls(monkeypatch: pytest.MonkeyPatch, module: ModuleType, names: Iterable[str]) -> list[str]:
+def record_calls(
+    monkeypatch: pytest.MonkeyPatch, module: ModuleType, names: Iterable[str], calls: list[str] | None = None
+) -> list[str]:
     """Wrap each of *names* on *module* so that every call appends its name; return that list.
 
     The list is live: it fills as the code under test runs. Each wrapper calls the
-    original unchanged; *monkeypatch* restores the originals after the test.
+    original unchanged; *monkeypatch* restores the originals after the test. Pass
+    *calls* to append to a list another call returned, so the calls of several
+    modules are recorded in one interleaved order.
     """
-    calls: list[str] = []
+    calls = [] if calls is None else calls
 
     def spy(name: str) -> Callable[..., Any]:
         original = getattr(module, name)

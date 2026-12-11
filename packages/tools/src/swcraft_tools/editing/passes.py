@@ -7,6 +7,7 @@ A     The request against the protocol shapes ``schema-violation``
 B     Each address and payload, in order      ``unknown-field`` ``immutable-field``
                                               ``identity-conflict`` ``schema-violation``
 C     The operations pass B could not apply   ``partial-change-set`` ``broken-reference``
+(id)  Each touched element's UUIDs            ``immutable-field`` ``identity-conflict``
 D     The assembled, materialized result      ``invalid-identifier`` ``broken-reference``
                                               ``consistency-violation`` ``schema-violation``
 ===== ======================================= =========================================================
@@ -15,7 +16,8 @@ D     The assembled, materialized result      ``invalid-identifier`` ``broken-re
 change-set operation in one round trip. **B** applies the operations in memory, in
 order, recording every refusal. **C** answers ``partial-change-set`` (never a
 partial commit or a silent reordering) when a *later* operation would have
-supplied the missing target, and ``broken-reference`` otherwise. **D** waives
+supplied the missing target, and ``broken-reference`` otherwise. The identity pass
+(``editing/identities.py``) settles every UUID before materialization. **D** waives
 nothing: a change set is accepted only when the whole staged result is valid, and
 it may repair a pre-existing violation. D's ``broken-reference`` is a dangling
 reference in the result, addressed at the referrers; C's is an address resolving
@@ -78,6 +80,7 @@ from swcraft_tools.editing.protocol import (
 )
 from swcraft_tools.editing.resolve import Role, reference_candidates
 from swcraft_tools.model_state import single_read
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.rendering import render_model_scalar
 from swcraft_tools.snapshot import ModelSnapshot, load_snapshot
 from swcraft_tools.validator import ConsistencyIssue, ConsistencyResult, check_cross_layer_consistency
@@ -101,6 +104,7 @@ __all__ = [
     "placement_violation",
     "reserved_name_violation",
     "retired_storage_violation",
+    "storage_directory_violation",
     "summary_not_derivable_violation",
     "target_occupied_violation",
     "target_vanished_violation",
@@ -270,7 +274,7 @@ def _later_supplier(
     return None
 
 
-def pass_d(model_root: str, arxml_version: str | None = None) -> tuple[Violation, ...]:
+def pass_d(model_root: ModelInput, arxml_version: str | None = None) -> tuple[Violation, ...]:
     """Pass D: the materialized staged result validated, with which code and where.
 
     *model_root* is the **shadow's** model root; *arxml_version* ``None`` means
@@ -282,7 +286,7 @@ def pass_d(model_root: str, arxml_version: str | None = None) -> tuple[Violation
 
 
 def pass_d_findings(
-    model_root: str, arxml_version: str | None = None
+    model_root: ModelInput, arxml_version: str | None = None
 ) -> tuple[tuple[Violation, ...], tuple[ConsistencyIssue, ...]]:
     """:func:`pass_d`'s violations, and the error findings they were translated from.
 
@@ -297,11 +301,12 @@ def pass_d_findings(
     ``materialize`` and the commit, which run with no block open.
     """
     with single_read():
-        consistency = check_cross_layer_consistency(model_root, arxml_version)
+        view = as_view(model_root)
+        consistency = check_cross_layer_consistency(view, arxml_version)
         if consistency.consistent:
             return (), ()
 
-        violations = diagnose(consistency, _nearest_names(model_root))
+        violations = diagnose(consistency, _nearest_names(view.model_root))
         if not violations:
             raise UndiagnosedInconsistency(
                 "check_cross_layer_consistency refused the staged result and none of its findings carries a rule the "
@@ -721,6 +726,23 @@ def target_vanished_violation(layer: str, element: str, message: str) -> Violati
     fix inside the change set, reported at the element.
     """
     return Violation(error=CONSISTENCY_VIOLATION, message=message, addresses=(Address(layer, element),))
+
+
+def storage_directory_violation(layer: str, message: str) -> Violation:
+    """A file where a layer's storage directory belongs, as ``consistency-violation`` at ``{layer}``.
+
+    The request is well formed and the client did not write the file, so the
+    model on disk is what is inconsistent, as for an unparseable element.
+    *message* names the layer and a model-root-relative storage name only.
+    """
+    return Violation(
+        error=CONSISTENCY_VIOLATION,
+        message=(
+            f"{message}. The request itself is well formed — what is inconsistent is the model on disk: move or "
+            "remove that file outside the protocol, then re-read the model and re-author the change set"
+        ),
+        addresses=(Address(layer),),
+    )
 
 
 #: Every :data:`~swcraft_tools.editing.address.MissReason`, mapped onto the code

@@ -15,8 +15,8 @@ maps onto an editing-protocol error code, and no warning rule does. :data:`WARNI
 
 :func:`check_cross_layer_consistency` (:mod:`.composer`) validates a whole model in a fixed
 order; each ``check_*`` function can also be called alone, with a
-:class:`~.model_view.ModelView` or a model root. This ``__init__`` re-exports every
-submodule's public names except ``model_view.py``'s, and no private name, listed in ``__all__``.
+:class:`~swcraft_tools.model_view.ModelView` or a model root. This ``__init__`` re-exports
+every submodule's public names, and no private name, listed in ``__all__``.
 """
 
 from __future__ import annotations
@@ -179,6 +179,11 @@ from swcraft_tools.validator.events import (
     GENERATED_RESULT_POINT_PREFIX,
     GENERATED_RETURNS_EVENT_PREFIX,
     GENERATED_TIMING_EVENT_PREFIX,
+    STATED_BEHAVIOR_NAME,
+    STATED_CALL_RESULT,
+    STATED_ENTRY_NAME,
+    STATED_EVENT_NAME,
+    STATED_EVENT_RESULT,
     async_call_records,
     call_returned_events,
     check_data_events,
@@ -187,6 +192,8 @@ from swcraft_tools.validator.events import (
     data_event_records,
     derived_event_names,
     derived_result_point_name,
+    event_form,
+    identifier_repair,
     operation_event_records,
     result_point_sites,
     runnable_event_subject,
@@ -222,6 +229,19 @@ from swcraft_tools.validator.hardware import (
     check_runnable_costs,
     hardware_capability_records,
 )
+from swcraft_tools.validator.identities import (
+    UuidHolder,
+    UuidNode,
+    check_duplicate_uuids,
+    check_missing_uuids,
+    duplicate_uuid_records,
+    element_uuid_nodes,
+    element_words,
+    layer_uuids,
+    missing_uuid_records,
+    uuid_holders,
+    uuid_nodes,
+)
 from swcraft_tools.validator.init_values import (
     check_init_conformance,
     external_type_chain,
@@ -241,6 +261,7 @@ from swcraft_tools.validator.names import (
     RESULT_POINT_CLAIM_WORDS,
     DuplicateEventName,
     NameSpaceCollision,
+    NameSpaceMembers,
     RootPackageMember,
     RunnableEventCollision,
     access_point_collision_repair,
@@ -260,6 +281,7 @@ from swcraft_tools.validator.names import (
     runnable_event_collisions,
     shared_access_point_names,
     stated_or_derived,
+    written_member_paths,
 )
 from swcraft_tools.validator.representable_text import (
     check_xml_representable_text,
@@ -343,6 +365,7 @@ __all__ = [
     "NAME_SPACE_LEVEL_PACKAGE",
     "NOT_RESOLVED",
     "NameSpaceCollision",
+    "NameSpaceMembers",
     "NotResolved",
     "OWN_PACKAGE_PHRASE",
     "PortEnd",
@@ -358,10 +381,17 @@ __all__ = [
     "RunnableEventCollision",
     "SEVERITY_ERROR",
     "SEVERITY_WARNING",
+    "STATED_BEHAVIOR_NAME",
+    "STATED_CALL_RESULT",
+    "STATED_ENTRY_NAME",
+    "STATED_EVENT_NAME",
+    "STATED_EVENT_RESULT",
     "STUB_MEMBER_LISTS",
     "SafetyReading",
     "StatedPhysics",
     "StatedTable",
+    "UuidHolder",
+    "UuidNode",
     "WARNING_RULES",
     "access_entries",
     "access_point_collision_repair",
@@ -389,6 +419,7 @@ __all__ = [
     "check_data_type_cycles",
     "check_data_type_references",
     "check_disabled_modes",
+    "check_duplicate_uuids",
     "check_exclusive_areas",
     "check_hardware_capability",
     "check_hardware_topology",
@@ -397,6 +428,7 @@ __all__ = [
     "check_init_conformance",
     "check_inter_runnable_variables",
     "check_mapping_set_references",
+    "check_missing_uuids",
     "check_name_space_collisions",
     "check_name_uniqueness",
     "check_operation_events",
@@ -442,9 +474,12 @@ __all__ = [
     "derived_result_point_name",
     "disabled_mode_records",
     "duplicate_event_names",
+    "duplicate_uuid_records",
     "duplicates",
     "effective_asil_levels",
     "effective_level_of",
+    "element_uuid_nodes",
+    "element_words",
     "emits_swc_timing",
     "emitted_access_point_names",
     "emitted_behavior_name",
@@ -453,6 +488,7 @@ __all__ = [
     "emitted_variable_access_names",
     "endpoint_type_field",
     "entry_step",
+    "event_form",
     "event_identity",
     "exclusive_area_entries",
     "exclusive_area_records",
@@ -464,6 +500,7 @@ __all__ = [
     "generated_init_constant",
     "generates_compu_method",
     "hardware_capability_records",
+    "identifier_repair",
     "implementation_end",
     "implementation_table",
     "implicit_read_records",
@@ -474,7 +511,9 @@ __all__ = [
     "interface_mismatch_reason",
     "is_queued",
     "is_unwritable_integer",
+    "layer_uuids",
     "mapped_pointer",
+    "missing_uuid_records",
     "name_space_collisions",
     "name_space_label",
     "not_judged_component",
@@ -526,9 +565,12 @@ __all__ = [
     "unique_names",
     "unknown_key_records",
     "unmapped_type_repairs",
+    "uuid_holders",
+    "uuid_nodes",
     "variable_access_entries",
     "variable_application_types",
     "variable_init_records",
     "with_records",
+    "written_member_paths",
     "xml_unrepresentable_text_message",
 ]

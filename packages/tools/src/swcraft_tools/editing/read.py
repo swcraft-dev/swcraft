@@ -112,8 +112,10 @@ __all__ = [
     "PageCursorNotFound",
     "PageNotApplicable",
     "PlacementNotPublishable",
+    "ReadClauses",
     "ReadForm",
     "ReadMissError",
+    "ReadSite",
     "ReadsCapability",
     "SummaryNotDerivable",
     "UnknownFilterField",
@@ -462,6 +464,37 @@ class Answer:
     page: Page | None = None
 
 
+@dataclass(frozen=True)
+class ReadSite:
+    """Where a read stands: the address, what it resolved to, its shape, its layer and the registry.
+
+    A step that narrows the resolution or reclassifies the shape (a member slice, a
+    filter, a page) re-binds the site with :func:`dataclasses.replace`.
+    """
+
+    address: Address
+    resolution: Resolved
+    shape: AddressShape
+    layer: reg.LayerDescriptor | None
+    registry: reg.Registry
+
+
+@dataclass(frozen=True)
+class ReadClauses:
+    """What a read asks beside its address and form: ``where``, the page, ``members``, ``derived`` and ``join``.
+
+    Carried as given: unlike :class:`~swcraft_tools.editing.protocol.ReadRequest` it
+    validates nothing, so it refuses nothing.
+    """
+
+    where: Sequence[WhereClause] = ()
+    limit: int | None = None
+    after: Any = ABSENT
+    members: str | None = None
+    derived: Sequence[str] = ()
+    join: Sequence[JoinEntry] = ()
+
+
 def address_shape(address: Address, resolution: Resolution) -> AddressShape:
     """Which of the four shapes *address* is, as ``discover`` names them.
 
@@ -678,39 +711,31 @@ def read_answer(
     # reclassifies the shape below: the CLI answers a layer address and nothing narrower
     # (`query.parse_request`); `_refuse_over_budget` reads the form (`QUERY_FORMS`) off the served answer.
     at_a_layer = shape == "layer"
-    if members is not None:
+    site = ReadSite(address, resolution, shape, layer, registry)
+    clauses = ReadClauses(where=where, limit=limit, after=after, members=members, derived=derived, join=join)
+    if clauses.members is not None:
         # The slice runs first: it changes what the set at this address is, and the
         # keys below select from, window and publish whatever set they are handed.
-        resolution = slice_members(resolution, shape, address, members, layer=layer, registry=registry)
         # A member slice answers a set of members, so from here the address takes the
         # collection shape's rules: default form, filter vocabulary, narrowing, count.
-        shape = "collection"
+        site = replace(site, resolution=slice_members(site, clauses.members), shape="collection")
     # The filter runs before the form: a slice of a summary could not see a field
     # the form dropped. A clause over a computed value (`derived.NAME.PATH`) waits
     # for the row kernel (`_answer_rows`).
-    declared_where, derived_where = _kernel_query.split_where(where)
-    if derived_where and not (derived or join):
+    declared_where, derived_where = _kernel_query.split_where(clauses.where)
+    if derived_where and not (clauses.derived or clauses.join):
         _refuse_derived_clauses(address, derived_where, (), _kernel_query.BARE_ROW_SHAPE)
-    resolution = select(resolution, shape, address, declared_where, snapshot, layer=layer, registry=registry)
-    if derived or join:
+    site = replace(site, resolution=select(site, declared_where, snapshot))
+    if clauses.derived or clauses.join:
         # Computed values and the join apply after the filter and before the page:
         # both multiply rows, and the page windows rows. Each join entry is counted
         # against the join row ceiling before it is built (`_join_bound`); the page
         # is measured against the response budget below.
+        # The site carries the registry the rows are read under; the block binds the same
+        # one as the ambient kernel registry, so a callee that resolves it agrees.
         try:
-            answer = _answer_rows(
-                snapshot,
-                address,
-                resolution,
-                members=members,
-                derived=derived,
-                join=join,
-                where=where,
-                limit=limit,
-                after=after,
-                layer=layer,
-                registry=registry,
-            )
+            with reg.kernel_context(site.registry):
+                answer = _answer_rows(snapshot, site, clauses)
         except JoinOverBudget as over_ceiling:
             # An identity-row request is a layer address in `index` form by the
             # envelope's rule (`check_rows`), so the CLI answers every one of
@@ -719,55 +744,18 @@ def read_answer(
                 _names_the_cli(over_ceiling)
             raise
         if bounded:
-            _refuse_over_budget(
-                answer,
-                address,
-                resolution,
-                shape,
-                registry=registry,
-                layer=layer,
-                where=where,
-                limit=limit,
-                after=after,
-                members=members,
-                derived=derived,
-                join=join,
-                at_a_layer=at_a_layer,
-            )
+            _refuse_over_budget(answer, site, clauses, at_a_layer=at_a_layer)
         return answer
     # The page runs between the filter and the form: `total` counts the selected
     # set, and the form publishes whatever the window holds.
-    resolution, page = paginate(
-        resolution, shape, address, limit, after, layer=layer, registry=registry, members=members
-    )
+    paged, page = paginate(site, clauses)
+    site = replace(site, resolution=paged)
     answer = replace(
-        _answer_at(
-            snapshot,
-            address,
-            resolution,
-            shape,
-            layer=layer,
-            registry=registry,
-            placement=placement,
-            form=form,
-            members=members,
-        ),
+        _answer_at(snapshot, site, placement=placement, form=form, members=clauses.members),
         page=page,
     )
     if bounded:
-        _refuse_over_budget(
-            answer,
-            address,
-            resolution,
-            shape,
-            registry=registry,
-            layer=layer,
-            where=where,
-            limit=limit,
-            after=after,
-            members=members,
-            at_a_layer=at_a_layer,
-        )
+        _refuse_over_budget(answer, site, clauses, at_a_layer=at_a_layer)
     return answer
 
 
@@ -781,21 +769,8 @@ def _names_the_cli(refusal: OverBudget) -> OverBudget:
     return refusal
 
 
-def _answer_rows(
-    snapshot: ModelSnapshot,
-    address: Address,
-    resolution: Resolved,
-    *,
-    members: str | None,
-    derived: Sequence[str],
-    join: Sequence[JoinEntry],
-    where: Sequence[WhereClause],
-    limit: int | None,
-    after: Any,
-    layer: reg.LayerDescriptor | None,
-    registry: reg.Registry,
-) -> Answer:
-    """Identity rows carrying *derived*, collapsed, joined and paged: the enhanced-row branch.
+def _answer_rows(snapshot: ModelSnapshot, site: ReadSite, clauses: ReadClauses) -> Answer:
+    """Identity rows carrying ``clauses.derived``, collapsed, joined and paged: the enhanced-row branch.
 
     The answer has ``index``'s shape, ``{"count", "identities"}``. Refusals are
     decided from the declarations before any value is computed, except each joined
@@ -810,19 +785,21 @@ def _answer_rows(
         JoinOverBudget: the rows built so far would exceed :data:`JOIN_ROW_CEILING`.
         PageCursorNotFound: ``after`` is no row of the computed set.
     """
-    _check_derived(address, derived, members)
-    shape = row_shape(_row_steps(members, address, layer=layer, registry=registry), derived, DERIVED)
-    derived_where = _kernel_query.split_where(where)[1]
-    _refuse_derived_clauses(address, derived_where, derived, shape)
+    _check_derived(site.address, clauses.derived, clauses.members)
+    shape = row_shape(
+        _row_steps(clauses.members, site.address, layer=site.layer, registry=site.registry), clauses.derived, DERIVED
+    )
+    derived_where = _kernel_query.split_where(clauses.where)[1]
+    _refuse_derived_clauses(site.address, derived_where, clauses.derived, shape)
     joined_layers: list[tuple[JoinEntry, tuple[tuple[str, str], ...], reg.LayerDescriptor | None, Resolved]] = []
-    for entry in join:
+    for entry in clauses.join:
         joined = entry.read
-        joined_layer = _layer_or_none(registry, joined.address.layer)
+        joined_layer = _layer_or_none(site.registry, joined.address.layer)
         try:
-            joined_resolution: Resolution = resolve(joined.address, snapshot, registry=registry)
+            joined_resolution: Resolution = resolve(joined.address, snapshot, registry=site.registry)
             if not joined_resolution.found:
                 raise ReadMissError(joined_resolution)
-            steps = _row_steps(joined.members, joined.address, layer=joined_layer, registry=registry)
+            steps = _row_steps(joined.members, joined.address, layer=joined_layer, registry=site.registry)
             _check_derived(joined.address, joined.derived, joined.members)
             right = row_shape(steps, joined.derived, DERIVED)
             _refuse_derived_clauses(joined.address, _kernel_query.split_where(joined.where)[1], joined.derived, right)
@@ -832,12 +809,14 @@ def _answer_rows(
         try:
             shape = join_shape(shape, on, entry.alias, right)
         except JoinPathOutside as outside:
-            raise JoinPathOutsideRow(address, str(outside)) from outside
+            raise JoinPathOutsideRow(site.address, str(outside)) from outside
         joined_layers.append((entry, on, joined_layer, joined_resolution))
     joins: list[RowJoin] = []
     for entry, on, joined_layer, joined_resolution in joined_layers:
         try:
-            identities = _joined_identities(snapshot, entry, joined_resolution, layer=joined_layer, registry=registry)
+            identities = _joined_identities(
+                snapshot, entry, joined_resolution, layer=joined_layer, registry=site.registry
+            )
         except _JOINED_READ_REFUSALS as refused:
             raise _named_by_alias(entry.alias, refused) from refused
         joins.append(
@@ -854,22 +833,25 @@ def _answer_rows(
             )
         )
     rows = identity_rows(
-        _selected_identities(resolution, members, layer=layer, registry=registry), sliced=members is not None
+        _selected_identities(site.resolution, clauses.members, layer=site.layer, registry=site.registry),
+        sliced=clauses.members is not None,
     )
     try:
         window, kernel_page = answer_rows(
             rows,
-            derived,
+            clauses.derived,
             derive=derive_rows,
             state=snapshot.state,
             joins=joins,
-            limit=limit,
-            after=QUERY_ABSENT if after is ABSENT else after,
-            bound=_join_bound(address, where=where, members=members, derived=derived, join=join),
+            limit=clauses.limit,
+            after=QUERY_ABSENT if clauses.after is ABSENT else clauses.after,
+            bound=_join_bound(site.address, clauses),
             where=_kernel_clauses(derived_where),
         )
     except RowCursorNotFound as missing:
-        raise PageCursorNotFound(address, after, row_cursor_refusal(json.dumps(after, ensure_ascii=False))) from missing
+        raise PageCursorNotFound(
+            site.address, clauses.after, row_cursor_refusal(json.dumps(clauses.after, ensure_ascii=False))
+        ) from missing
     page = None
     if kernel_page is not None:
         page = Page(
@@ -881,14 +863,7 @@ def _answer_rows(
     return Answer({"count": len(window), "identities": [dict(row) for row in window]}, "index", page)
 
 
-def _join_bound(
-    address: Address,
-    *,
-    where: Sequence[WhereClause],
-    members: str | None,
-    derived: Sequence[str],
-    join: Sequence[JoinEntry],
-) -> Callable[[JoinProduct], None]:
+def _join_bound(address: Address, clauses: ReadClauses) -> Callable[[JoinProduct], None]:
     """The bound :func:`~swcraft_tools.query.join_rows` asks before each entry builds a row.
 
     It holds the cumulative row count
@@ -907,7 +882,7 @@ def _join_bound(
         ceiling = JOIN_ROW_CEILING
         if product.built <= ceiling:
             return
-        size = _product_wire_bytes(product, address, where=where, members=members, derived=derived, join=join)
+        size = _product_wire_bytes(product, address, clauses)
         raise JoinOverBudget(
             address=address,
             product=product,
@@ -918,15 +893,7 @@ def _join_bound(
     return bound
 
 
-def _product_wire_bytes(
-    product: JoinProduct,
-    address: Address,
-    *,
-    where: Sequence[WhereClause],
-    members: str | None,
-    derived: Sequence[str],
-    join: Sequence[JoinEntry],
-) -> int:
+def _product_wire_bytes(product: JoinProduct, address: Address, clauses: ReadClauses) -> int:
     """The wire bytes of the ``readResponse`` carrying *product*'s rows unpaged, without building one row.
 
     :exc:`JoinOverBudget`'s ``measured.wire_bytes``: the answer the refused entry's
@@ -940,15 +907,7 @@ def _product_wire_bytes(
     envelope with an empty ``identities`` list and the real ``count``, plus every
     row's content, plus one comma between each two rows.
     """
-    envelope = measure_response(
-        {"count": product.rows, "identities": []},
-        address,
-        "index",
-        where=where,
-        members=members,
-        derived=derived,
-        join=join,
-    )
+    envelope = measure_response({"count": product.rows, "identities": []}, address, "index", clauses=clauses)
     separator = escaped_bytes("," + compact_json(product.alias) + ":") - 2
     rows = 0
     for lefts, rights in product.groups:
@@ -1063,22 +1022,18 @@ def _joined_identities(
     """
     joined = entry.read
     shape = address_shape(joined.address, resolution)
+    site = ReadSite(joined.address, resolution, shape, layer, registry)
     if joined.members is not None:
-        resolution = slice_members(resolution, shape, joined.address, joined.members, layer=layer, registry=registry)
-        shape = "collection"
+        site = replace(site, resolution=slice_members(site, joined.members), shape="collection")
     declared_where = _kernel_query.split_where(joined.where)[0]
-    resolution = select(resolution, shape, joined.address, declared_where, snapshot, layer=layer, registry=registry)
-    return _selected_identities(resolution, joined.members, layer=layer, registry=registry)
+    site = replace(site, resolution=select(site, declared_where, snapshot))
+    return _selected_identities(site.resolution, joined.members, layer=layer, registry=registry)
 
 
 def _answer_at(
     snapshot: ModelSnapshot,
-    address: Address,
-    resolution: Resolved,
-    shape: AddressShape,
+    site: ReadSite,
     *,
-    layer: reg.LayerDescriptor | None,
-    registry: reg.Registry,
     placement: Mapping[str, str] | None,
     form: ReadForm | None,
     members: str | None = None,
@@ -1087,55 +1042,57 @@ def _answer_at(
 
     Split out so the budget is measured over its result at one site.
     """
-    if layer is None:  # pragma: no cover - an undeclared layer always misses above
-        return Answer(_publish(resolution.value, registry), "full")
+    if site.layer is None:  # pragma: no cover - an undeclared layer always misses above
+        return Answer(_publish(site.resolution.value, site.registry), "full")
 
-    requested = DEFAULT_FORM_BY_SHAPE[shape] if form is None else form
+    requested = DEFAULT_FORM_BY_SHAPE[site.shape] if form is None else form
     if members is not None:
         # A member slice's rows are `{element, member}` objects; every width publishes
         # the members inside them through the collection's own projections.
-        return publish_member_rows(resolution.value, resolution.field, requested, registry)
+        return publish_member_rows(site.resolution.value, site.resolution.field, requested, site.registry)
 
-    if shape == "layer":
+    if site.shape == "layer":
         if requested == "index":
-            return Answer(layer_index(resolution.value, layer, registry), "index")
+            return Answer(layer_index(site.resolution.value, site.layer, site.registry), "index")
         if requested == "summary":
-            return Answer(_summarize_layer(resolution.value, snapshot, layer, registry), "summary")
-        return Answer(_publish_layer(resolution.value, snapshot, layer, registry), "full")
+            return Answer(_summarize_layer(site.resolution.value, snapshot, site.layer, site.registry), "summary")
+        return Answer(_publish_layer(site.resolution.value, snapshot, site.layer, site.registry), "full")
 
-    if shape == "collection":
+    if site.shape == "collection":
         # `collection` is the shape whose resolution *has* a field with a
         # collection on it — that is what `address_shape` classified it by.
-        field = resolution.field
+        field = site.resolution.field
         if field is None:
-            raise RuntimeError(f"a collection address resolves to a field; one in {address.layer!r} did not")
+            raise RuntimeError(f"a collection address resolves to a field; one in {site.address.layer!r} did not")
         if requested == "index":
-            return Answer(collection_index(resolution.value, field), "index")
+            return Answer(collection_index(site.resolution.value, field), "index")
         if requested == "summary":
-            return Answer(summarize_collection(resolution.value, field, registry), "summary")
-        return Answer(_publish(resolution.value, registry), "full")
+            return Answer(summarize_collection(site.resolution.value, field, site.registry), "summary")
+        return Answer(_publish(site.resolution.value, site.registry), "full")
 
-    kind = resolution.kind
+    kind = site.resolution.kind
     if requested == "summary" and kind is not None:
         # Asked first, for its exception alone: a top-level kind without its layer's
         # identity field is refused `schema-violation`, as at a layer address.
         # `_summary_narrows_kind` below swallows that exception (rightly, for the
         # hint chain it also serves).
-        summary_field_names(kind, registry)
-    if requested == "summary" and kind is not None and _summary_narrows_kind(kind, registry):
+        summary_field_names(kind, site.registry)
+    if requested == "summary" and kind is not None and _summary_narrows_kind(kind, site.registry):
         # Placement belongs to the element alone, so a path address summarizes with
         # none. `_summary_narrows_kind` serves `full` (echoed `full`) for a kind
         # whose summary selects nothing (`conversion`, `range`: `{}` would read as
         # the identity conversion) or selects every field with no collection to
         # count (no narrower than `full`). The hint chain reads the same predicate.
-        summarized = summarize(resolution.value, kind, registry, placement=None if address.path else placement)
+        summarized = summarize(
+            site.resolution.value, kind, site.registry, placement=None if site.address.path else placement
+        )
         return Answer(summarized, "summary")
 
     # A scalar, a map entry and a `whole_value` member are one value already, and
     # `index` has nothing to index: served and echoed as `full`.
-    if address.path:
-        return Answer(_publish(resolution.value, registry), "full")
-    return Answer(publish_element(resolution.value, registry, placement=placement), "full")
+    if site.address.path:
+        return Answer(_publish(site.resolution.value, site.registry), "full")
+    return Answer(publish_element(site.resolution.value, site.registry, placement=placement), "full")
 
 
 # ---------------------------------------------------------------------------
@@ -1148,15 +1105,7 @@ def _answer_at(
 
 
 def measure_response(
-    value: Any,
-    address: Address,
-    form: ReadForm,
-    *,
-    where: Sequence[WhereClause] = (),
-    page: Page | None = None,
-    members: str | None = None,
-    derived: Sequence[str] = (),
-    join: Sequence[JoinEntry] = (),
+    value: Any, address: Address, form: ReadForm, *, clauses: ReadClauses = ReadClauses(), page: Page | None = None
 ) -> int:
     """The wire bytes of the whole ``readResponse`` that would carry *value*.
 
@@ -1164,38 +1113,24 @@ def measure_response(
     the escaped count is not additive over keys. Building it through
     :class:`~swcraft_tools.editing.protocol.ReadResponse`, the constructor
     :func:`read` sends, keeps every envelope key inside the figure, so an admitted
-    response satisfies ``wire <= RESPONSE_BUDGET_WIRE_BYTES`` strictly.
+    response satisfies ``wire <= RESPONSE_BUDGET_WIRE_BYTES`` strictly. The echo
+    reads ``where``, ``members``, ``derived`` and ``join`` off *clauses*.
     """
     return measure(
         ReadResponse(
             address=address,
             value=value,
             form=form,
-            where=tuple(where),
+            where=tuple(clauses.where),
             page=page,
-            members=members,
-            derived=tuple(derived),
-            join=tuple(join),
+            members=clauses.members,
+            derived=tuple(clauses.derived),
+            join=tuple(clauses.join),
         ).to_json()
     )
 
 
-def _refuse_over_budget(
-    answer: Answer,
-    address: Address,
-    resolution: Resolved,
-    shape: AddressShape,
-    *,
-    registry: reg.Registry,
-    layer: reg.LayerDescriptor | None,
-    where: Sequence[WhereClause] = (),
-    limit: int | None = None,
-    after: Any = ABSENT,
-    members: str | None = None,
-    derived: Sequence[str] = (),
-    join: Sequence[JoinEntry] = (),
-    at_a_layer: bool = False,
-) -> None:
+def _refuse_over_budget(answer: Answer, site: ReadSite, clauses: ReadClauses, *, at_a_layer: bool = False) -> None:
     """The refusal of *answer* if the response carrying it would exceed the budget.
 
     :func:`measure_response` of the **served** form against
@@ -1212,42 +1147,42 @@ def _refuse_over_budget(
     * the CLI sentence is decided by the request's shape, not by whether the CLI's
       answer would fit a terminal.
     """
-    size = measure_response(
-        answer.value,
-        address,
-        answer.form,
-        where=where,
-        page=answer.page,
-        members=members,
-        derived=derived,
-        join=join,
-    )
+    size = measure_response(answer.value, site.address, answer.form, clauses=clauses, page=answer.page)
     if size <= RESPONSE_BUDGET_WIRE_BYTES:
         return
     # Under `derived` or `join` no narrower form is offered: an identity-row
     # request states `form: "index"`, and a hint at another form would be one
     # the envelope refuses. The page alone is the step left.
-    rows = bool(derived or join)
+    rows = bool(clauses.derived or clauses.join)
     hints: list[Hint] = [
-        ReadRequest(address=address, form=narrower, where=tuple(where), limit=limit, after=after, members=members)
-        for narrower in ([] if rows else narrower_forms(resolution, shape, answer.form, registry, layer))
+        ReadRequest(
+            address=site.address,
+            form=narrower,
+            where=tuple(clauses.where),
+            limit=clauses.limit,
+            after=clauses.after,
+            members=clauses.members,
+        )
+        for narrower in (
+            [] if rows else narrower_forms(site.resolution, site.shape, answer.form, site.registry, site.layer)
+        )
     ]
-    served = _element_count(answer, shape)
-    if shape in SET_SHAPES and served > HINT_PAGE_SIZE:
+    served = _element_count(answer, site.shape)
+    if site.shape in SET_SHAPES and served > HINT_PAGE_SIZE:
         hints.append(
             ReadRequest(
-                address=address,
+                address=site.address,
                 form=answer.form,
-                where=tuple(where),
+                where=tuple(clauses.where),
                 limit=HINT_PAGE_SIZE,
-                after=after,
-                members=members,
-                derived=tuple(derived),
-                join=tuple(join),
+                after=clauses.after,
+                members=clauses.members,
+                derived=tuple(clauses.derived),
+                join=tuple(clauses.join),
             )
         )
     refusal = OverBudget(
-        address=address,
+        address=site.address,
         measured=Measured(wire_bytes=size, budget=RESPONSE_BUDGET_WIRE_BYTES, elements=served),
         hints=tuple(hints),
     )
@@ -1508,16 +1443,8 @@ def _resolve_member_path(
     return tuple(chosen)
 
 
-def slice_members(
-    resolution: Resolved,
-    shape: AddressShape,
-    address: Address,
-    members: str,
-    *,
-    layer: reg.LayerDescriptor | None,
-    registry: reg.Registry,
-) -> Resolved:
-    """*resolution*, replaced by every member of one collection across the layer.
+def slice_members(site: ReadSite, members: str) -> Resolved:
+    """``site.resolution``, replaced by every member of one collection across the layer.
 
     Rows (:class:`MemberRow`) come in published element order, then member order;
     the result's ``field`` is the last step's collection. *members* may be a dotted
@@ -1532,28 +1459,28 @@ def slice_members(
     * rows per component type, not per instance: a type placed twice answers once.
 
     Raises:
-        MembersNotApplicable: *address* is not a layer address, a step names a
+        MembersNotApplicable: ``site.address`` is not a layer address, a step names a
             declared field that is not a collection, or a non-last step names a map.
         UnknownMemberCollection: no kind at some step declares that step at all.
     """
-    if shape != "layer" or layer is None:
+    if site.shape != "layer" or site.layer is None:
         named = {
             "collection": "one collection already, whose members it answers directly",
             "element": "an element",
-        }.get(shape, "a single value")
+        }.get(site.shape, "a single value")
         raise MembersNotApplicable(
-            address,
+            site.address,
             "`members` slices one collection across a whole layer, so it applies at a layer address; "
             f"this address names {named}",
         )
 
-    path = _resolve_member_path(members, address, layer, registry)
+    path = _resolve_member_path(members, site.address, site.layer, site.registry)
     field = path[-1]
     rows: list[MemberRow] = []
-    for element in ordered_layer_elements(resolution.value, layer, registry):
-        identity = canonical_value(getattr(element, layer.identity_field, None))
-        rows.extend(_rows_below(element, identity, (), path, registry))
-    return replace(resolution, value=rows, field=field, collection=field.collection, kind=None)
+    for element in ordered_layer_elements(site.resolution.value, site.layer, site.registry):
+        identity = canonical_value(getattr(element, site.layer.identity_field, None))
+        rows.extend(_rows_below(element, identity, (), path, site.registry))
+    return replace(site.resolution, value=rows, field=field, collection=field.collection, kind=None)
 
 
 def _rows_below(
@@ -1702,17 +1629,8 @@ def filter_kinds(
     return tuple(registry.element_kind(name) for name in collection.member_kinds)
 
 
-def select(
-    resolution: Resolved,
-    shape: AddressShape,
-    address: Address,
-    where: Sequence[WhereClause],
-    snapshot: ModelSnapshot,
-    *,
-    layer: reg.LayerDescriptor | None,
-    registry: reg.Registry,
-) -> Resolved:
-    """*resolution*, narrowed to what *where* selects, or unchanged when there is no filter.
+def select(site: ReadSite, where: Sequence[WhereClause], snapshot: ModelSnapshot) -> Resolved:
+    """``site.resolution``, narrowed to what *where* selects, or unchanged when there is no filter.
 
     The clauses are AND-composed and all checked against the declared vocabulary
     before any element is tested, so a request is refused whole. An empty result is
@@ -1720,27 +1638,27 @@ def select(
     request.
     """
     if not where:
-        return resolution
-    if shape not in SET_SHAPES:
+        return site.resolution
+    if site.shape not in SET_SHAPES:
         raise FilterNotApplicable(
-            address,
+            site.address,
             "a `where` selects from a set, so it applies at a layer address or at a collection "
-            f"address; this address names {'an element' if shape == 'element' else 'a single value'}",
+            f"address; this address names {'an element' if site.shape == 'element' else 'a single value'}",
         )
-    kinds = filter_kinds(resolution, shape, layer, registry)
+    kinds = filter_kinds(site.resolution, site.shape, site.layer, site.registry)
     for clause in where:
-        _check_clause(clause, kinds, address, shape, layer)
+        _check_clause(clause, kinds, site.address, site.shape, site.layer)
 
-    value = resolution.value
+    value = site.resolution.value
     if isinstance(value, Mapping):  # pragma: no cover - a map collection declares no member kind to filter by
         # A map collection's members. Unreachable on the shipped contract, whose one
         # map declares no member kind (every clause is an `UnknownFilterField`
         # first); kept for a map of a declared kind.
-        return replace(resolution, value={key: item for key, item in value.items() if _matches(item, where, None)})
-    table = _placement_table(snapshot, layer) if shape == "layer" and layer is not None else {}
+        return replace(site.resolution, value={key: item for key, item in value.items() if _matches(item, where, None)})
+    table = _placement_table(snapshot, site.layer) if site.shape == "layer" and site.layer is not None else {}
     return replace(
-        resolution,
-        value=[item for item in value if _matches(item, where, _raw_placement(item, layer, table))],
+        site.resolution,
+        value=[item for item in value if _matches(item, where, _raw_placement(item, site.layer, table))],
     )
 
 
@@ -1848,20 +1766,10 @@ def _clause_value(element: Any, name: str, placement: Mapping[str, str] | None) 
 # ---------------------------------------------------------------------------
 
 
-def paginate(
-    resolution: Resolved,
-    shape: AddressShape,
-    address: Address,
-    limit: int | None,
-    after: Any,
-    *,
-    layer: reg.LayerDescriptor | None,
-    registry: reg.Registry,
-    members: str | None = None,
-) -> tuple[Resolved, Page | None]:
-    """*resolution*, windowed to one page of it, or unchanged when no ``limit`` was named.
+def paginate(site: ReadSite, clauses: ReadClauses) -> tuple[Resolved, Page | None]:
+    """``site.resolution``, windowed to one page of it, or unchanged when ``clauses`` names no ``limit``.
 
-    Keyset, never offset: ``after`` names the identity to continue past, in the
+    Keyset, never offset: ``clauses.after`` names the identity to continue past, in the
     order every form publishes in. ``total`` is the selected set's size (after the
     filter, before the page), and ``next`` is present only when something follows.
 
@@ -1869,51 +1777,45 @@ def paginate(
         PageNotApplicable: the address names one thing, so there is no set to window.
         PageCursorNotFound: ``after`` names an identity the selected set does not carry.
     """
-    if limit is None:
+    if clauses.limit is None:
         # `after` without `limit` never reaches here: `$defs/readRequest`'s
         # `dependentRequired` and `ReadRequest.__post_init__` both refuse it.
-        return resolution, None
-    if shape not in SET_SHAPES:
-        raise PageNotApplicable(address, "element" if shape == "element" else "value")
+        return site.resolution, None
+    if site.shape not in SET_SHAPES:
+        raise PageNotApplicable(site.address, "element" if site.shape == "element" else "value")
 
-    units = _paged_units(resolution, shape, layer, registry, members)
+    units = _paged_units(site, clauses.members)
     total = len(units)
-    start = 0 if after is ABSENT else _cursor_position(units, after, address, resolution, shape, members) + 1
-    window = units[start : start + limit]
-    follows = start + limit < total
+    start = 0 if clauses.after is ABSENT else _cursor_position(units, site, clauses) + 1
+    window = units[start : start + clauses.limit]
+    follows = start + clauses.limit < total
     page = Page(
         total=total,
         returned=len(window),
         truncated=len(window) < total,
         next=window[-1][0] if follows and window else ABSENT,
     )
-    return replace(resolution, value=_windowed(resolution.value, window)), page
+    return replace(site.resolution, value=_windowed(site.resolution.value, window)), page
 
 
-def _paged_units(
-    resolution: Resolved,
-    shape: AddressShape,
-    layer: reg.LayerDescriptor | None,
-    registry: reg.Registry,
-    members: str | None = None,
-) -> list[tuple[Any, Any]]:
-    """``(identity, thing)`` for everything at a set address, in the published order.
+def _paged_units(site: ReadSite, members: str | None = None) -> list[tuple[Any, Any]]:
+    """``(identity, thing)`` for everything at ``site``'s set address, in the published order.
 
     The identity is read by the rule that publishes it in the ``index`` form, so a
     ``next`` cursor is a value the client has been shown and can send back
     verbatim, and a composite identity is an object.
     """
-    value = resolution.value
+    value = site.resolution.value
     if members is not None:
         # A member identity alone is not unique across the layer (two components may
         # each carry a port `pSpeed`), so the cursor names the owner too.
-        return [(_row_identity(row, resolution.field), row) for row in value]
-    if shape == "layer":
-        if layer is None:  # pragma: no cover - an undeclared layer always misses above
+        return [(_row_identity(row, site.resolution.field), row) for row in value]
+    if site.shape == "layer":
+        if site.layer is None:  # pragma: no cover - an undeclared layer always misses above
             return []
         return [
-            (canonical_value(getattr(element, layer.identity_field, None)), element)
-            for element in ordered_layer_elements(value, layer, registry)
+            (canonical_value(getattr(element, site.layer.identity_field, None)), element)
+            for element in ordered_layer_elements(value, site.layer, site.registry)
         ]
     if isinstance(value, Mapping):
         # A map entry is addressed by a `key` step, so its key is its identity, as
@@ -1921,7 +1823,7 @@ def _paged_units(
         return [(canonical_value(key), (key, entry)) for key, entry in value.items()]
     if value is None:  # pragma: no cover - no shipped collection field is optional
         return []
-    collection = _collection_of(resolution, shape)
+    collection = _collection_of(site.resolution, site.shape)
     if collection is None:  # pragma: no cover - a collection shape resolved a collection field
         return [(canonical_value(member), member) for member in value]
     return [(member_identity_of(member, collection), member) for member in value]
@@ -1937,15 +1839,8 @@ def _windowed(value: Any, window: Sequence[tuple[Any, Any]]) -> Any:
     return [member for _identity, member in window]
 
 
-def _cursor_position(
-    units: Sequence[tuple[Any, Any]],
-    after: Any,
-    address: Address,
-    resolution: Resolved,
-    shape: AddressShape,
-    members: str | None,
-) -> int:
-    """Where *after* sits in the selected set, or :class:`PageCursorNotFound`.
+def _cursor_position(units: Sequence[tuple[Any, Any]], site: ReadSite, clauses: ReadClauses) -> int:
+    """Where ``clauses.after`` sits in the selected set, or :class:`PageCursorNotFound`.
 
     Compared through :func:`~swcraft_tools.editing.address.values_equal`, the
     equality a ``member`` step resolves by, after completing a composite identity
@@ -1953,20 +1848,20 @@ def _cursor_position(
     (:func:`~swcraft_tools.editing.address.complete_composite_identity`), so a
     ``summary`` row's identity continues the page its full form does.
     """
-    wanted = after
-    collection = resolution.field.collection if resolution.field is not None else None
-    if members is not None:
-        if isinstance(after, Mapping) and "member" in after:
-            wanted = {**after, "member": complete_composite_identity(after["member"], collection)}
-    elif shape == "collection":
-        wanted = complete_composite_identity(after, collection)
+    wanted = clauses.after
+    collection = site.resolution.field.collection if site.resolution.field is not None else None
+    if clauses.members is not None:
+        if isinstance(clauses.after, Mapping) and "member" in clauses.after:
+            wanted = {**clauses.after, "member": complete_composite_identity(clauses.after["member"], collection)}
+    elif site.shape == "collection":
+        wanted = complete_composite_identity(clauses.after, collection)
     for position, (identity, _thing) in enumerate(units):
         if values_equal(identity, wanted):
             return position
     raise PageCursorNotFound(
-        address,
-        after,
-        f"no element or member at this address carries the identity {json.dumps(after, ensure_ascii=False)}, "
+        site.address,
+        clauses.after,
+        f"no element or member at this address carries the identity {json.dumps(clauses.after, ensure_ascii=False)}, "
         "so there is no page to continue past it; `after` names an identity this address answered, and one "
         "removed since is refused rather than answered with a different window",
     )

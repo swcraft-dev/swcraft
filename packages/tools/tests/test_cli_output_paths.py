@@ -27,8 +27,9 @@ from pathlib import Path
 
 import pytest
 import swcraft_tools.env as env_module
-from conftest import REPO_ROOT, make_git_repository
 from node_support import requires_node
+from repo_paths import REPO_ROOT
+from standalone_project import make_git_repository
 from swcraft_tools.cli import main
 from swcraft_tools.project import require_project
 

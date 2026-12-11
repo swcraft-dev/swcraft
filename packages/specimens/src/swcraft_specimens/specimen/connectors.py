@@ -502,41 +502,45 @@ class ConnectorSolution:
     from_hubs: int
 
 
-def star_solution(
-    counts: Sequence[int],
-    fan_outs: Sequence[int],
-    open_units: Sequence[int],
-    providers: Sequence[int],
-    extras: Sequence[int],
-    pieces: Sequence[tuple[int, int, int]],
-    *,
-    ordinary: int,
-    to_hubs: int,
-    from_hubs: int,
-    hub_to_hub: int,
-) -> ConnectorSolution:
-    """A construction decided elsewhere (the entry planner's layout).
-
-    `build_connectors(..., solution=...)` lays it with no search.
+@dataclass(frozen=True, kw_only=True)
+class StarPlan:
+    """The construction decided elsewhere (the entry planner's layout) that `star_solution` checks.
 
     `open_units` holds per component its ports no connector end reaches (its unconnected and its
     delegation-only ones); `providers` and `extras` its stars and its connectors beyond one per
-    star; `pieces` the stars as (component, interface index into `fan_outs`, connectors); the
-    blocks are C_oo (`ordinary`), OH (`to_hubs`: an ordinary provide end, a hub require end), HO
-    (`from_hubs`) and HH (`hub_to_hub`). Each is checked in integers against the others and the
-    connector module's closed form; a mismatch, an interface the stars overfill
-    above all, is a `GenerationError`. What this does not check: the stated leaves (U, u1, A, L),
-    which the post-check of `build_connectors` holds the laid ports to.
+    star; `pieces` the stars as (component, interface index into `fan_outs`, connectors);
+    `blocks` the block totals C_oo, OH (an ordinary provide end, a hub require end), HO and HH,
+    in that order.
     """
+
+    open_units: Sequence[int]
+    providers: Sequence[int]
+    extras: Sequence[int]
+    pieces: Sequence[tuple[int, int, int]]
+    blocks: tuple[int, int, int, int]
+
+
+def star_solution(counts: Sequence[int], fan_outs: Sequence[int], plan: StarPlan) -> ConnectorSolution:
+    """A construction decided elsewhere (the entry planner's layout).
+
+    `build_connectors(..., options=ConnectorBuildOptions(solution=...))` lays it with no search.
+
+    Each part of `plan` (a `StarPlan`) is checked in integers against the others and the connector
+    module's closed form; a mismatch, an interface the stars overfill above all, is a
+    `GenerationError`. What this does not check: the stated leaves (U, u1, A, L), which the
+    post-check of `build_connectors` holds the laid ports to.
+    """
+    blocks = plan.blocks
+    ordinary, to_hubs, from_hubs, hub_to_hub = blocks
     n = len(counts)
-    if not (len(open_units) == len(providers) == len(extras) == n):
+    if not (len(plan.open_units) == len(plan.providers) == len(plan.extras) == n):
         raise GenerationError("the star solution does not give every component")
-    if any(not 0 <= units <= count for units, count in zip(open_units, counts, strict=True)):
+    if any(not 0 <= units <= count for units, count in zip(plan.open_units, counts, strict=True)):
         raise GenerationError("the star solution's open ports exceed a component's ports")
     used = [0] * len(fan_outs)
     stars = [0] * n
     edges = [0] * n
-    for node, room, amount in pieces:
+    for node, room, amount in plan.pieces:
         if not (0 <= node < n and 0 <= room < len(fan_outs) and amount >= 1):
             raise GenerationError("the star solution holds a star outside the configuration")
         used[room] += amount + 1
@@ -549,16 +553,15 @@ def star_solution(
             f"({used[overfilled[0]]} ports of {fan_outs[overfilled[0]]})"
         )
     if (
-        list(stars) != list(providers)
-        or [p + e for p, e in zip(providers, extras, strict=True)] != edges
-        or min(extras, default=0) < 0
+        list(stars) != list(plan.providers)
+        or [p + e for p, e in zip(plan.providers, plan.extras, strict=True)] != edges
+        or min(plan.extras, default=0) < 0
     ):
         raise GenerationError("the star solution's stars differ from its providers and extras")
     hubs = hub_count(counts)
-    ins = [count - units - star for count, units, star in zip(counts, open_units, providers, strict=True)]
+    ins = [count - units - star for count, units, star in zip(counts, plan.open_units, plan.providers, strict=True)]
     outs = edges
     connectors = sum(outs)
-    blocks = (ordinary, to_hubs, from_hubs, hub_to_hub)
     if (
         min(ins, default=0) < 0
         or min(blocks) < 0
@@ -571,10 +574,10 @@ def star_solution(
     ):
         raise GenerationError("the star solution's blocks differ from its stars")
     return ConnectorSolution(
-        tuple(open_units),
-        tuple(providers),
-        tuple(extras),
-        tuple(ConnectorPiece(node, room, amount) for node, room, amount in pieces),
+        tuple(plan.open_units),
+        tuple(plan.providers),
+        tuple(plan.extras),
+        tuple(ConnectorPiece(node, room, amount) for node, room, amount in plan.pieces),
         ordinary,
         hub_to_hub,
         to_hubs,
@@ -768,7 +771,7 @@ def _solve_units(fixed: _Fixed, units: tuple[int, ...], budget: Budget, *, exact
     for ordinary in _orders(n, hubs, links, connectors):
         if hub_kept > connectors - ordinary:
             continue
-        for block in _blocks(connectors, hubs, ordinary, hub_reached, ordinary_reached, ordinary_kept):
+        for block in _blocks(fixed, ordinary, hub_reached, ordinary_reached, ordinary_kept):
             solution = _try_providers(fixed, block, units, budget, exact=exact)
             if solution is not None or budget.left < 0:
                 return solution
@@ -974,8 +977,7 @@ def _orders(n: int, hubs: int, links: int, connectors: int) -> list[int]:
 
 
 def _blocks(
-    connectors: int,
-    hubs: int,
+    fixed: _Fixed,
     ordinary: int,
     hub_reached: int,
     ordinary_reached: int,
@@ -987,22 +989,22 @@ def _blocks(
     (none negative) and bounds; HH = 0 alone with fewer than two hubs, and none leaving an
     ordinary component's kept reached ports (`ordinary_kept`) above its bound.
     """
-    lowest = max(0, hub_reached - connectors + ordinary)
-    highest = min(connectors - ordinary, ordinary + connectors - ordinary_reached)
-    if hubs < 2:
+    lowest = max(0, hub_reached - fixed.connectors + ordinary)
+    highest = min(fixed.connectors - ordinary, ordinary + fixed.connectors - ordinary_reached)
+    if fixed.hubs < 2:
         highest = min(highest, 0)
-    highest = min(highest, connectors - ordinary_kept)
+    highest = min(highest, fixed.connectors - ordinary_kept)
     for hub_to_hub in range(lowest, highest + 1):
-        ordinary_extras = ordinary + connectors - ordinary_reached - hub_to_hub
-        hub_extras = connectors - ordinary - hub_reached + hub_to_hub
+        ordinary_extras = ordinary + fixed.connectors - ordinary_reached - hub_to_hub
+        hub_extras = fixed.connectors - ordinary - hub_reached + hub_to_hub
         if ordinary_extras < 0 or hub_extras < 0:
             continue
         yield _Block(
             ordinary,
             hub_to_hub,
             ordinary_reached,
-            Category(0, ordinary_extras, connectors - hub_to_hub),
-            Category(0, hub_extras, connectors - ordinary),
+            Category(0, ordinary_extras, fixed.connectors - hub_to_hub),
+            Category(0, hub_extras, fixed.connectors - ordinary),
         )
 
 
@@ -1029,8 +1031,7 @@ def _solve_fixed(fixed: _Fixed, budget: Budget, variants: Budget, *, exact: bool
         for on_hubs in range(max(0, unconnected - ordinary_room), min(unconnected, hub_room) + 1):
             on_ordinary = unconnected - on_hubs
             for block in _blocks(
-                connectors,
-                hubs,
+                fixed,
                 ordinary,
                 hub_ports - on_hubs,
                 ordinary_ports - on_ordinary,
@@ -1068,11 +1069,13 @@ def _try_providers(
         if not budget.spend():
             return None
         packed = _pack(
-            reach,
-            hubs,
-            block.ordinary._replace(providers=ordinary_providers),
-            block.hub._replace(providers=hub_providers),
-            fixed.fan_outs,
+            _PackProblem(
+                reach,
+                hubs,
+                block.ordinary._replace(providers=ordinary_providers),
+                block.hub._replace(providers=hub_providers),
+                fixed.fan_outs,
+            ),
             exact=exact,
         )
         if packed is not None:
@@ -1094,29 +1097,21 @@ def _try_providers(
 # --- packing the stars into the interfaces -------------------------------------------------------
 
 
-def _pack(
-    reach: Sequence[int],
-    hubs: int,
-    ordinary: Category,
-    hub: Category,
-    fan_outs: Sequence[int],
-    *,
-    exact: bool,
-) -> Packing | None:
+def _pack(problem: _PackProblem, *, exact: bool) -> Packing | None:
     """Per component (providers, extras) and the stars placed into the interfaces, or `None`.
 
     The greedy packings first; the exact search only in the second pass of the search (`exact`),
     so that a configuration the greedy packings meet never waits on it.
     """
-    stars = ordinary.providers + hub.providers
+    stars = problem.ordinary.providers + problem.hub.providers
     if exact:
-        return _exact_pack(reach, hubs, ordinary, hub, fan_outs) if stars <= EXACT_STARS else None
+        return _exact_pack(problem) if stars <= EXACT_STARS else None
     for descending in (True, False):
-        packed = _room_pack(reach, hubs, ordinary, hub, fan_outs, descending=descending)
+        packed = _room_pack(problem, descending=descending)
         if packed is not None:
             return packed
     for spread in (True, False):
-        packed = _greedy_pack(reach, hubs, ordinary, hub, fan_outs, spread=spread)
+        packed = _greedy_pack(problem, spread=spread)
         if packed is not None:
             return packed
     return None
@@ -1167,16 +1162,20 @@ def _room_plan(fan_outs: Sequence[int], stars: int, ports: int) -> list[int] | N
     return None
 
 
-def _room_pack(
-    reach: Sequence[int],
-    hubs: int,
-    ordinary: Category,
-    hub: Category,
-    fan_outs: Sequence[int],
-    *,
-    descending: bool,
-) -> Packing | None:
+@dataclass(frozen=True)
+class _PackProblem:
+    """What a packing places: the components' reach, the hub count, the two categories and the fan-outs."""
+
+    reach: Sequence[int]
+    hubs: int
+    ordinary: Category
+    hub: Category
+    fan_outs: Sequence[int]
+
+
+def _room_pack(problem: _PackProblem, *, descending: bool) -> Packing | None:
     """The interfaces first: split them into stars, then the stars over the components."""
+    reach, ordinary, hub, fan_outs = problem.reach, problem.ordinary, problem.hub, problem.fan_outs
     n = len(reach)
     stars = ordinary.providers + hub.providers
     extras = ordinary.extras + hub.extras
@@ -1191,6 +1190,21 @@ def _room_pack(
     if added is None:
         return None
     room_extras = {i: room[i] - 2 * added[i] for i in used}
+    split = _hub_split(hub, used, added, room_extras, descending)
+    if split is None:
+        return None
+    on_hub, hub_extra = split
+    return _place_pieces(problem, _pieces_by_side(used, added, on_hub, room_extras, hub_extra))
+
+
+def _hub_split(
+    hub: Category,
+    used: Sequence[int],
+    added: Mapping[int, int],
+    room_extras: Mapping[int, int],
+    descending: bool,
+) -> tuple[dict[int, int], dict[int, int]] | None:
+    """The hub stars and the hub extras per interface, or `None` when the interfaces cannot hold them."""
     # The hub stars per interface: at most all but one in each first (the interface stays mixed,
     # so its extras split freely), then whole interfaces; ordered by the interface's extras.
     by_extras = sorted(used, key=lambda i: ((-1 if descending else 1) * room_extras[i], i))
@@ -1216,6 +1230,17 @@ def _room_pack(
             rest -= take
     if rest:
         return None
+    return on_hub, hub_extra
+
+
+def _pieces_by_side(
+    used: Sequence[int],
+    added: Mapping[int, int],
+    on_hub: Mapping[int, int],
+    room_extras: Mapping[int, int],
+    hub_extra: Mapping[int, int],
+) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Per side, each interface's stars as (extras, interface), the extras spread evenly over them."""
     pieces_by_side: tuple[list[tuple[int, int]], list[tuple[int, int]]] = ([], [])
     for i in used:
         for side, number, extra in (
@@ -1225,6 +1250,15 @@ def _room_pack(
             if number:
                 per, more = divmod(extra, number)
                 pieces_by_side[side].extend((per + (1 if j < more else 0), i) for j in range(number))
+    return pieces_by_side
+
+
+def _place_pieces(
+    problem: _PackProblem, pieces_by_side: tuple[list[tuple[int, int]], list[tuple[int, int]]]
+) -> Packing | None:
+    """The stars over the components of their side, the most extras first, or `None` when one fits nowhere."""
+    reach, hubs, ordinary, hub = problem.reach, problem.hubs, problem.ordinary, problem.hub
+    n = len(reach)
     providers = [0] * n
     extra_of = [0] * n
     pieces: list[ConnectorPiece] = []
@@ -1266,30 +1300,22 @@ def _spread(
     return values
 
 
-def _greedy_pack(
-    reach: Sequence[int],
-    hubs: int,
-    ordinary: Category,
-    hub: Category,
-    fan_outs: Sequence[int],
-    *,
-    spread: bool,
-) -> Packing | None:
-    n = len(reach)
+def _greedy_pack(problem: _PackProblem, *, spread: bool) -> Packing | None:
+    n = len(problem.reach)
     providers = [0] * n
     extras = [0] * n
-    for side, (count, extra, bound) in ((ORDINARY_SIDE, ordinary), (HUB_SIDE, hub)):
-        nodes = sorted(_category_nodes(reach, hubs, side), key=lambda a: (reach[a], a))
+    for side, (count, extra, bound) in ((ORDINARY_SIDE, problem.ordinary), (HUB_SIDE, problem.hub)):
+        nodes = sorted(_category_nodes(problem.reach, problem.hubs, side), key=lambda a: (problem.reach[a], a))
         chosen = nodes[: min(count, len(nodes))]
         if not count:
             if extra:
                 return None
             continue
-        given = _spread(chosen, {a: reach[a] for a in chosen}, count - len(chosen), dict.fromkeys(chosen, 1))
+        given = _spread(chosen, {a: problem.reach[a] for a in chosen}, count - len(chosen), dict.fromkeys(chosen, 1))
         if given is None:
             return None
         order = sorted(chosen, key=lambda a: (-given[a], a))
-        added = _spread(order, {a: bound - reach[a] for a in chosen}, extra, dict.fromkeys(chosen, 0))
+        added = _spread(order, {a: bound - problem.reach[a] for a in chosen}, extra, dict.fromkeys(chosen, 0))
         if added is None:
             return None
         for a in chosen:
@@ -1306,7 +1332,7 @@ def _greedy_pack(
             sizes.append((1 + extras[a], a))
             sizes.extend((1, a) for _ in range(providers[a] - 1))
     sizes.sort(key=lambda item: (-item[0], item[1]))
-    rooms = sorted((size, index) for index, size in enumerate(fan_outs))
+    rooms = sorted((size, index) for index, size in enumerate(problem.fan_outs))
     pieces: list[ConnectorPiece] = []
     for edges, a in sizes:
         position = bisect.bisect_left(rooms, (edges + 1, -1))
@@ -1322,14 +1348,10 @@ class _Exhausted(Exception):
     """The exact packing ran out of steps."""
 
 
-def _exact_pack(
-    reach: Sequence[int],
-    hubs: int,
-    ordinary: Category,
-    hub: Category,
-    fan_outs: Sequence[int],
-) -> Packing | None:
+def _exact_pack(problem: _PackProblem) -> Packing | None:
     """Every split of the providers and the extras and every placement, searched in order."""
+    reach, hubs, fan_outs = problem.reach, problem.hubs, problem.fan_outs
+    ordinary, hub = problem.ordinary, problem.hub
     n = len(reach)
     order = [a for a in range(hubs, n)] + [a for a in range(hubs)]
     bound = {a: (hub.bound if a < hubs else ordinary.bound) for a in range(n)}
@@ -1642,81 +1664,56 @@ class _PortRecord(NamedTuple):
     key: tuple[int, ...]
 
 
+@dataclass(frozen=True)
+class ConnectorNaming:
+    """The names `build_connectors` gives.
+
+    `interfaces` names the named interfaces in fan-out order (`interfaces[i]` holds `fan_outs[i]`
+    ports); `component_names` names the components in count order; `connector_names` is the
+    identifier plan's.
+    """
+
+    interfaces: Sequence[AnyInterface]
+    component_names: Sequence[str]
+    connector_names: Sequence[str]
+
+
+@dataclass(frozen=True)
+class ConnectorBuildOptions:
+    """How `build_connectors` decides the construction.
+
+    `search` is the one the shape decided with. Only the first `connectable` fan-outs (every one
+    when `None`) hold stars: the others are the external interface stubs', whose ports are all
+    unconnected. With `solution` (`star_solution` or `solve_open`'s) nothing is searched: its
+    stars, blocks and open ports are laid as they are, `unconnected` (when given) the unconnected
+    placement within its open ports, which the post-check holds to U and u1.
+    """
+
+    search: Search = FULL_SEARCH
+    connectable: int | None = None
+    unconnected: Sequence[int] | None = None
+    solution: ConnectorSolution | None = None
+
+
 def build_connectors(
     spec: ConnectorSpec,
     counts: Sequence[int],
     fan_outs: Sequence[int],
-    interfaces: Sequence[AnyInterface],
-    component_names: Sequence[str],
-    connector_names: Sequence[str],
-    search: Search = FULL_SEARCH,
-    *,
-    connectable: int | None = None,
-    unconnected: Sequence[int] | None = None,
-    solution: ConnectorSolution | None = None,
+    naming: ConnectorNaming,
+    options: ConnectorBuildOptions = ConnectorBuildOptions(),
 ) -> ConnectorPlan:
     """The ports and the connectors of a feasible configuration.
 
-    `interfaces` names the named interfaces in fan-out order (`interfaces[i]` holds `fan_outs[i]`
-    ports); `component_names` names the components in count order; `connector_names` is the
-    identifier plan's; `search` is the one the shape decided with.
-    Only the first `connectable` fan-outs (every one when `None`) hold stars: the others are the
-    external interface stubs', whose ports are all unconnected.
-    With `solution` (`star_solution` or `solve_open`'s) nothing is searched: its stars, blocks and
-    open ports are laid as they are, `unconnected` (when given) the unconnected placement within
-    its open ports, which the post-check holds to U and u1; a star on an interface stub is a
-    `GenerationError`. Without it the search decides the construction.
+    `naming` gives the interfaces, components and connectors their names; `options` the search,
+    the connectable fan-outs and a given solution (`ConnectorBuildOptions`). A star of a given
+    solution on an interface stub is a `GenerationError`. Without a solution the search decides
+    the construction.
     """
-    stars_in = tuple(fan_outs if connectable is None else fan_outs[:connectable])
-    if solution is not None:
-        if any(piece.room >= len(stars_in) for piece in solution.pieces):
-            raise GenerationError("the given solution places a star on an interface stub")
-    else:
-        solution = _solve(spec, counts, stars_in, search)
-    if solution is None:
-        raise GenerationError("the connectors were refused after feasibility")
-    n = len(counts)
-    hubs = hub_count(counts)
-    targets = _edges(solution, counts, hubs)
-    records: list[list[_PortRecord]] = [[] for _ in range(n)]
-    used = [0] * len(fan_outs)
-    links: list[tuple[int, int, int, int]] = []
-    cursor = [0] * n
-    sequence = 0
-    pieces = sorted(solution.pieces, key=lambda p: (p.node, p.room, -p.edges))
-    for number, piece in enumerate(pieces):
-        records[piece.node].append(_PortRecord(piece.room, _PROVIDE, sequence, (number,)))
-        sequence += 1
-        used[piece.room] += piece.edges + 1
-        ends = targets[piece.node][cursor[piece.node] : cursor[piece.node] + piece.edges]
-        cursor[piece.node] += piece.edges
-        if len(ends) != piece.edges:
-            raise GenerationError("the connectors do not fill the stars")
-        for slot, target in enumerate(ends):
-            records[target].append(_PortRecord(piece.room, _REQUIRE, sequence, (number, slot)))
-            links.append((piece.node, number, target, slot))
-            sequence += 1
-    if cursor != [len(t) for t in targets]:
-        raise GenerationError("the stars do not take every connector")
-    spare = [fan_out - taken for fan_out, taken in zip(fan_outs, used, strict=True)]
-    owners = [a for a in range(n) for _ in range(solution.unconnected[a])]
-    if sum(spare) != len(owners) or min(spare, default=0) < 0:
-        raise GenerationError("the interfaces do not hold the unconnected ports")
-    rooms = [room for room, amount in enumerate(spare) for _ in range(amount)]
-    for index, (owner, room) in enumerate(zip(owners, rooms, strict=True)):
-        records[owner].append(_PortRecord(room, _REQUIRE, sequence, (-1, index)))
-        sequence += 1
-    names: dict[tuple[int, tuple[int, ...]], str] = {}
-    ports: list[tuple[Port, ...]] = []
-    for a in range(n):
-        ordered = sorted(records[a])
-        component_ports: list[Port] = []
-        for position, record in enumerate(ordered, start=1):
-            name = f"P{position}"
-            names[(a, record.key)] = name
-            direction = "provide" if record.rank == _PROVIDE else "require"
-            component_ports.append(Port(name, direction, interfaces[record.room].name))
-        ports.append(tuple(component_ports))
+    interfaces, component_names, connector_names = naming.interfaces, naming.component_names, naming.connector_names
+    unconnected = options.unconnected
+    solution = _resolved_solution(spec, counts, fan_outs, options)
+    records, links, pieces = _lay_records(solution, counts, fan_outs)
+    names, ports = _name_ports(records, interfaces)
     if len(links) != len(connector_names):
         raise GenerationError("the connectors do not match the identifier plan")
     connectors = tuple(
@@ -1751,6 +1748,78 @@ def build_connectors(
         solution.unconnected if unconnected is None else unconnected,
     )
     return plan
+
+
+def _resolved_solution(
+    spec: ConnectorSpec, counts: Sequence[int], fan_outs: Sequence[int], options: ConnectorBuildOptions
+) -> ConnectorSolution:
+    """The given solution, checked to place no star on a stub, else the search's; refused when there is none."""
+    connectable, solution, search = options.connectable, options.solution, options.search
+    stars_in = tuple(fan_outs if connectable is None else fan_outs[:connectable])
+    if solution is not None:
+        if any(piece.room >= len(stars_in) for piece in solution.pieces):
+            raise GenerationError("the given solution places a star on an interface stub")
+    else:
+        solution = _solve(spec, counts, stars_in, search)
+    if solution is None:
+        raise GenerationError("the connectors were refused after feasibility")
+    return solution
+
+
+def _lay_records(
+    solution: ConnectorSolution, counts: Sequence[int], fan_outs: Sequence[int]
+) -> tuple[list[list[_PortRecord]], list[tuple[int, int, int, int]], list[ConnectorPiece]]:
+    """Each component's port records, the links between the stars' ports and the stars in laying order."""
+    n = len(counts)
+    hubs = hub_count(counts)
+    targets = _edges(solution, counts, hubs)
+    records: list[list[_PortRecord]] = [[] for _ in range(n)]
+    used = [0] * len(fan_outs)
+    links: list[tuple[int, int, int, int]] = []
+    cursor = [0] * n
+    sequence = 0
+    pieces = sorted(solution.pieces, key=lambda p: (p.node, p.room, -p.edges))
+    for number, piece in enumerate(pieces):
+        records[piece.node].append(_PortRecord(piece.room, _PROVIDE, sequence, (number,)))
+        sequence += 1
+        used[piece.room] += piece.edges + 1
+        ends = targets[piece.node][cursor[piece.node] : cursor[piece.node] + piece.edges]
+        cursor[piece.node] += piece.edges
+        if len(ends) != piece.edges:
+            raise GenerationError("the connectors do not fill the stars")
+        for slot, target in enumerate(ends):
+            records[target].append(_PortRecord(piece.room, _REQUIRE, sequence, (number, slot)))
+            links.append((piece.node, number, target, slot))
+            sequence += 1
+    if cursor != [len(t) for t in targets]:
+        raise GenerationError("the stars do not take every connector")
+    spare = [fan_out - taken for fan_out, taken in zip(fan_outs, used, strict=True)]
+    owners = [a for a in range(n) for _ in range(solution.unconnected[a])]
+    if sum(spare) != len(owners) or min(spare, default=0) < 0:
+        raise GenerationError("the interfaces do not hold the unconnected ports")
+    rooms = [room for room, amount in enumerate(spare) for _ in range(amount)]
+    for index, (owner, room) in enumerate(zip(owners, rooms, strict=True)):
+        records[owner].append(_PortRecord(room, _REQUIRE, sequence, (-1, index)))
+        sequence += 1
+    return records, links, pieces
+
+
+def _name_ports(
+    records: Sequence[Sequence[_PortRecord]], interfaces: Sequence[AnyInterface]
+) -> tuple[dict[tuple[int, tuple[int, ...]], str], list[tuple[Port, ...]]]:
+    """The ports of each component, named `P<n>` in record order, and each record's port name by its key."""
+    names: dict[tuple[int, tuple[int, ...]], str] = {}
+    ports: list[tuple[Port, ...]] = []
+    for a in range(len(records)):
+        ordered = sorted(records[a])
+        component_ports: list[Port] = []
+        for position, record in enumerate(ordered, start=1):
+            name = f"P{position}"
+            names[(a, record.key)] = name
+            direction = "provide" if record.rank == _PROVIDE else "require"
+            component_ports.append(Port(name, direction, interfaces[record.room].name))
+        ports.append(tuple(component_ports))
+    return names, ports
 
 
 def _reached(connectors: Sequence[Connector]) -> set[tuple[str | None, str]]:

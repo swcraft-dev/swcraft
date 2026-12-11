@@ -28,7 +28,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import _root_composition, write_model_element
+from model_builders import write_root_composition
+from model_files import write_model_element
 from swcraft_tools.arxml_import.registry import NameCollisionError, PathRegistry
 from swcraft_tools.arxml_reader import ImportModel, read_arxml
 from swcraft_tools.differ import diff_snapshots
@@ -97,7 +98,7 @@ def _write_model(model_root: Path) -> None:
     )
     # The composition the connector above is drawn inside. It names none, so it
     # belongs to the root.
-    _root_composition(model_root, ["SpeedSensorSWC", "SpeedCtrlSWC"])
+    write_root_composition(model_root, ["SpeedSensorSWC", "SpeedCtrlSWC"])
     _write_yaml(
         model_root / "tasks" / "Task10ms.yaml",
         {

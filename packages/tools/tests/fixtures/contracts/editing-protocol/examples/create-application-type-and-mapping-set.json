@@ -105,7 +105,8 @@
             "compu_method_ref": null,
             "data_constr_ref": null,
             "description": "Vehicle speed, physical view",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "application_types: + VehicleSpeed_Kph"
         },
@@ -124,7 +125,8 @@
               }
             ],
             "description": "Physical types and the implementation types that store them",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "mapping_sets: + PhysicalMapping"
         }

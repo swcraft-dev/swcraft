@@ -25,11 +25,13 @@ import {
   CheckDocumentError,
   type CheckFinding,
   CONFIRM_LINK_RULE,
+  DUPLICATE_UUID_RULE,
   describeFindingCounts,
   FINDING_COUNTS_TOOLTIP,
   LINK_FIELDS,
   linkAt,
   MANIFEST_UNKNOWN_KEY_RULE,
+  MISSING_UUID_RULE,
   type Placement,
   PROBLEMS_FOCUS_COMMAND,
   parseCheckDocument,
@@ -1517,8 +1519,11 @@ test("readCheckRun: a launch failure names the executable; a stdout it cannot re
   assert.equal(notJson.summary, notJson.kind === "refused" ? notJson.reason : "");
 });
 
-test("QUICK_FIX_RULES: the two link warnings and nothing else", () => {
-  assert.deepEqual([...QUICK_FIX_RULES].sort(), [CONFIRM_LINK_RULE, STATE_VERSION_RULE].sort());
+test("QUICK_FIX_RULES: the two link warnings, the duplicate and the missing UUID, and nothing else", () => {
+  assert.deepEqual(
+    [...QUICK_FIX_RULES].sort(),
+    [CONFIRM_LINK_RULE, STATE_VERSION_RULE, DUPLICATE_UUID_RULE, MISSING_UUID_RULE].sort(),
+  );
 });
 
 test("LINK_FIELDS: the fields the published versioned-list-values relations end at, and no other", () => {

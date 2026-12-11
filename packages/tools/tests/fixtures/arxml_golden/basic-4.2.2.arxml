@@ -7,84 +7,84 @@
         <AR-PACKAGE>
           <SHORT-NAME>Base</SHORT-NAME>
           <ELEMENTS>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="63d051be-031c-49e9-a197-e676ce98c47e">
               <SHORT-NAME>bool_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>8</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>BOOLEAN</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>boolean</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="ad1a9437-554b-470d-8acd-635eb9b8e71e">
               <SHORT-NAME>boolean_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>8</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>BOOLEAN</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>boolean</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="dacb77f0-7481-4fa3-b36e-4ef4d0eb6420">
               <SHORT-NAME>float32_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>32</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>IEEE754</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>float</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="c380b9cc-7802-48e2-bf4a-fed204daf302">
               <SHORT-NAME>float64_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>64</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>IEEE754</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>double</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="aa618ae1-e9a5-4c4a-b97f-61b5358ec862">
               <SHORT-NAME>int16_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>16</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>2C</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>int16_t</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="d6bf8fd2-7262-48fb-9d24-2e8ad332c578">
               <SHORT-NAME>int32_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>32</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>2C</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>int32_t</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="035be53d-8178-4533-851a-a766f5f6d061">
               <SHORT-NAME>int64_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>64</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>2C</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>int64_t</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="42c7b1f3-f304-420a-82f1-4143f1f53948">
               <SHORT-NAME>int8_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>8</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>2C</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>int8_t</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="511ab33f-166e-41ea-bb02-3670d12d7925">
               <SHORT-NAME>uint16_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>16</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>NONE</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>uint16_t</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="2fb75fb3-fb55-4417-8b5f-ff41e2479c44">
               <SHORT-NAME>uint32_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>32</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>NONE</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>uint32_t</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="d7c11251-9341-4370-9e7f-5b37aa83eade">
               <SHORT-NAME>uint64_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>64</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>NONE</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>uint64_t</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="bd28e20d-6c67-4f2c-921b-e2081b32f75c">
               <SHORT-NAME>uint8_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>8</BASE-TYPE-SIZE>
@@ -96,7 +96,7 @@
         <AR-PACKAGE>
           <SHORT-NAME>Implementation</SHORT-NAME>
           <ELEMENTS>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="4eab2d6c-7d6f-43bc-9d41-e49771be8b6c">
               <SHORT-NAME>bool</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -108,7 +108,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="02d35fa0-cc8d-4c93-81e1-91c0eebb1953">
               <SHORT-NAME>boolean</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -120,7 +120,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="3eaf2a17-43f3-41e7-8fed-36dcc34a4e35">
               <SHORT-NAME>float32</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -132,7 +132,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="243bc80c-8b1b-4c44-8b8c-fda7dc00aee6">
               <SHORT-NAME>float64</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -144,7 +144,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="1685c4e4-dca5-43ce-afed-02f2d541745c">
               <SHORT-NAME>int16</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -156,7 +156,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="226f8efd-eb3b-4da6-a400-53944fd97a7c">
               <SHORT-NAME>int32</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -168,7 +168,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="afda46ad-35cb-431b-8813-69f53dcaa0eb">
               <SHORT-NAME>int64</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -180,7 +180,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="81d3fff7-7f13-46a2-a228-8042814fad29">
               <SHORT-NAME>int8</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -192,7 +192,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="76c38ab0-177a-4829-b195-293ddf3f888e">
               <SHORT-NAME>uint16</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -204,7 +204,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="0243a85f-3742-4e5a-b163-56682009b055">
               <SHORT-NAME>uint32</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -216,7 +216,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="2febce3a-4d20-46d2-8647-dd372474e72a">
               <SHORT-NAME>uint64</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -228,7 +228,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="0ff4bbab-ed7e-4bed-bfa8-422e10a913bf">
               <SHORT-NAME>uint8</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -247,14 +247,14 @@
     <AR-PACKAGE>
       <SHORT-NAME>PortInterfaces</SHORT-NAME>
       <ELEMENTS>
-        <CLIENT-SERVER-INTERFACE>
+        <CLIENT-SERVER-INTERFACE UUID="ea4c5d8e-3c92-48c6-b199-2aed35726e27">
           <SHORT-NAME>IDiagnosticService</SHORT-NAME>
           <IS-SERVICE>false</IS-SERVICE>
           <OPERATIONS>
-            <CLIENT-SERVER-OPERATION>
+            <CLIENT-SERVER-OPERATION UUID="3ad88aca-0cb2-468f-89b8-8fd52021fc55">
               <SHORT-NAME>ReadDtc</SHORT-NAME>
               <ARGUMENTS>
-                <ARGUMENT-DATA-PROTOTYPE>
+                <ARGUMENT-DATA-PROTOTYPE UUID="070efe5d-8f74-4e6d-b699-5afe15e0a205">
                   <SHORT-NAME>dtc_id</SHORT-NAME>
                   <SW-DATA-DEF-PROPS>
                     <SW-DATA-DEF-PROPS-VARIANTS>
@@ -267,7 +267,7 @@
                   <DIRECTION>IN</DIRECTION>
                   <SERVER-ARGUMENT-IMPL-POLICY>USE-ARGUMENT-TYPE</SERVER-ARGUMENT-IMPL-POLICY>
                 </ARGUMENT-DATA-PROTOTYPE>
-                <ARGUMENT-DATA-PROTOTYPE>
+                <ARGUMENT-DATA-PROTOTYPE UUID="20b6ae51-4b7e-4451-8514-295683694ce0">
                   <SHORT-NAME>status</SHORT-NAME>
                   <SW-DATA-DEF-PROPS>
                     <SW-DATA-DEF-PROPS-VARIANTS>
@@ -282,10 +282,10 @@
                 </ARGUMENT-DATA-PROTOTYPE>
               </ARGUMENTS>
             </CLIENT-SERVER-OPERATION>
-            <CLIENT-SERVER-OPERATION>
+            <CLIENT-SERVER-OPERATION UUID="f0194a63-2ffc-4e5f-93d8-65d1e548bb99">
               <SHORT-NAME>ClearDtc</SHORT-NAME>
               <ARGUMENTS>
-                <ARGUMENT-DATA-PROTOTYPE>
+                <ARGUMENT-DATA-PROTOTYPE UUID="c4ca68ea-7763-4618-84f0-6b20a22f8342">
                   <SHORT-NAME>dtc_id</SHORT-NAME>
                   <SW-DATA-DEF-PROPS>
                     <SW-DATA-DEF-PROPS-VARIANTS>
@@ -298,7 +298,7 @@
                   <DIRECTION>IN</DIRECTION>
                   <SERVER-ARGUMENT-IMPL-POLICY>USE-ARGUMENT-TYPE</SERVER-ARGUMENT-IMPL-POLICY>
                 </ARGUMENT-DATA-PROTOTYPE>
-                <ARGUMENT-DATA-PROTOTYPE>
+                <ARGUMENT-DATA-PROTOTYPE UUID="6dc7fc4c-1816-4804-b0fa-c3d7e1538040">
                   <SHORT-NAME>result</SHORT-NAME>
                   <SW-DATA-DEF-PROPS>
                     <SW-DATA-DEF-PROPS-VARIANTS>
@@ -315,11 +315,11 @@
             </CLIENT-SERVER-OPERATION>
           </OPERATIONS>
         </CLIENT-SERVER-INTERFACE>
-        <SENDER-RECEIVER-INTERFACE>
+        <SENDER-RECEIVER-INTERFACE UUID="5a71405d-670f-44f6-a357-43a93439a753">
           <SHORT-NAME>IExample</SHORT-NAME>
           <IS-SERVICE>false</IS-SERVICE>
           <DATA-ELEMENTS>
-            <VARIABLE-DATA-PROTOTYPE>
+            <VARIABLE-DATA-PROTOTYPE UUID="e0a86b58-e312-4075-9cdf-9c368214d24d">
               <SHORT-NAME>value</SHORT-NAME>
               <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/DataTypes/Implementation/float32</TYPE-TREF>
             </VARIABLE-DATA-PROTOTYPE>
@@ -330,13 +330,13 @@
     <AR-PACKAGE>
       <SHORT-NAME>ComponentTypes</SHORT-NAME>
       <ELEMENTS>
-        <APPLICATION-SW-COMPONENT-TYPE>
+        <APPLICATION-SW-COMPONENT-TYPE UUID="892a771e-4bdb-4be4-8a8a-f38c4952e24d">
           <SHORT-NAME>ExampleConsumerSWC</SHORT-NAME>
           <DESC>
             <L-2 L="FOR-ALL">Example software component consuming data from ExampleSWC</L-2>
           </DESC>
           <PORTS>
-            <R-PORT-PROTOTYPE>
+            <R-PORT-PROTOTYPE UUID="9defdd39-1471-4736-8c05-6a65ab226c6a">
               <SHORT-NAME>rIn</SHORT-NAME>
               <DESC>
                 <L-2 L="FOR-ALL">Example input port requiring data</L-2>
@@ -359,7 +359,7 @@
             <SWC-INTERNAL-BEHAVIOR>
               <SHORT-NAME>ExampleConsumerSWC_InternalBehavior</SHORT-NAME>
               <EVENTS>
-                <TIMING-EVENT>
+                <TIMING-EVENT UUID="7d8e0335-1a4e-4302-939c-85eb5d793aa6">
                   <SHORT-NAME>TMT_ExampleConsumerRun</SHORT-NAME>
                   <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/ComponentTypes/ExampleConsumerSWC/ExampleConsumerSWC_InternalBehavior/ExampleConsumerRun</START-ON-EVENT-REF>
                   <PERIOD>0.01</PERIOD>
@@ -367,7 +367,7 @@
               </EVENTS>
               <HANDLE-TERMINATION-AND-RESTART>NO-SUPPORT</HANDLE-TERMINATION-AND-RESTART>
               <RUNNABLES>
-                <RUNNABLE-ENTITY>
+                <RUNNABLE-ENTITY UUID="ed564e9d-3f2e-4ce7-9bff-9c1f4565a800">
                   <SHORT-NAME>ExampleConsumerRun</SHORT-NAME>
                   <MINIMUM-START-INTERVAL>0.01</MINIMUM-START-INTERVAL>
                   <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>
@@ -382,13 +382,13 @@
           <SHORT-NAME>ExampleConsumerSWC_Implementation</SHORT-NAME>
           <BEHAVIOR-REF DEST="SWC-INTERNAL-BEHAVIOR">/ComponentTypes/ExampleConsumerSWC/ExampleConsumerSWC_InternalBehavior</BEHAVIOR-REF>
         </SWC-IMPLEMENTATION>
-        <APPLICATION-SW-COMPONENT-TYPE>
+        <APPLICATION-SW-COMPONENT-TYPE UUID="9919fc1b-0a3b-4896-adc0-7c0bbe25bcd0">
           <SHORT-NAME>ExampleSWC</SHORT-NAME>
           <DESC>
             <L-2 L="FOR-ALL">Example software component for testing and demonstration</L-2>
           </DESC>
           <PORTS>
-            <P-PORT-PROTOTYPE>
+            <P-PORT-PROTOTYPE UUID="27fbd23e-083e-4b83-8e7d-1d2f0cbb9c36">
               <SHORT-NAME>pOut</SHORT-NAME>
               <DESC>
                 <L-2 L="FOR-ALL">Example output port providing data</L-2>
@@ -407,7 +407,7 @@
             <SWC-INTERNAL-BEHAVIOR>
               <SHORT-NAME>ExampleSWC_InternalBehavior</SHORT-NAME>
               <EVENTS>
-                <TIMING-EVENT>
+                <TIMING-EVENT UUID="783213aa-11d0-4643-a3e7-f16c8f983545">
                   <SHORT-NAME>TMT_ExampleRun</SHORT-NAME>
                   <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/ComponentTypes/ExampleSWC/ExampleSWC_InternalBehavior/ExampleRun</START-ON-EVENT-REF>
                   <PERIOD>0.01</PERIOD>
@@ -415,7 +415,7 @@
               </EVENTS>
               <HANDLE-TERMINATION-AND-RESTART>NO-SUPPORT</HANDLE-TERMINATION-AND-RESTART>
               <RUNNABLES>
-                <RUNNABLE-ENTITY>
+                <RUNNABLE-ENTITY UUID="13180ceb-16cf-4c83-a9a3-1e0961cb2f63">
                   <SHORT-NAME>ExampleRun</SHORT-NAME>
                   <MINIMUM-START-INTERVAL>0.01</MINIMUM-START-INTERVAL>
                   <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>
@@ -430,7 +430,7 @@
           <SHORT-NAME>ExampleSWC_Implementation</SHORT-NAME>
           <BEHAVIOR-REF DEST="SWC-INTERNAL-BEHAVIOR">/ComponentTypes/ExampleSWC/ExampleSWC_InternalBehavior</BEHAVIOR-REF>
         </SWC-IMPLEMENTATION>
-        <COMPOSITION-SW-COMPONENT-TYPE>
+        <COMPOSITION-SW-COMPONENT-TYPE UUID="db3e3c85-e4bf-4784-a8cb-8703543ae1e1">
           <SHORT-NAME>Root</SHORT-NAME>
           <LONG-NAME>
             <L-4 L="FOR-ALL">Root composition</L-4>
@@ -441,14 +441,14 @@
           <PORTS>
           </PORTS>
           <COMPONENTS>
-            <SW-COMPONENT-PROTOTYPE>
+            <SW-COMPONENT-PROTOTYPE UUID="c55c76a2-116a-42b4-b9f9-655b9cd6aad1">
               <SHORT-NAME>ExampleSWC</SHORT-NAME>
               <DESC>
                 <L-2 L="FOR-ALL">The provider of IExample.</L-2>
               </DESC>
               <TYPE-TREF DEST="APPLICATION-SW-COMPONENT-TYPE">/ComponentTypes/ExampleSWC</TYPE-TREF>
             </SW-COMPONENT-PROTOTYPE>
-            <SW-COMPONENT-PROTOTYPE>
+            <SW-COMPONENT-PROTOTYPE UUID="dec20890-f98f-4f77-b6f8-3d4e81a5c348">
               <SHORT-NAME>ExampleConsumerSWC</SHORT-NAME>
               <DESC>
                 <L-2 L="FOR-ALL">The consumer of IExample.</L-2>
@@ -457,7 +457,7 @@
             </SW-COMPONENT-PROTOTYPE>
           </COMPONENTS>
           <CONNECTORS>
-            <ASSEMBLY-SW-CONNECTOR>
+            <ASSEMBLY-SW-CONNECTOR UUID="ff71ff94-8cbd-42f2-8fe0-d98e8814f701">
               <SHORT-NAME>Example_to_Consumer</SHORT-NAME>
               <DESC>
                 <L-2 L="FOR-ALL">ExampleSWC provides IExample data to ExampleConsumerSWC</L-2>

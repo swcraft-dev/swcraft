@@ -68,7 +68,7 @@ def test_no_site_asks_the_application_half_directly() -> None:
 def test_the_two_whole_kind_predicates_each_call_their_half_once() -> None:
     """The positive half: the allowed calls exist, so the scan above is not vacuous."""
     for relative, predicate, half in (
-        ("writer/arxml_generation.py", "generated_data_type_forms", "generated_application_forms"),
+        ("writer/arxml_generation/naming.py", "generated_data_type_forms", "generated_application_forms"),
         ("validator/generated_names.py", "generated_data_type_forms", "_generated_application_forms"),
     ):
         tree = ast.parse((PACKAGE_ROOT / relative).read_text(encoding="utf-8"))

@@ -1,0 +1,6 @@
+name: uint8_base
+kind: base_type
+size: 8
+encoding: NONE
+native_declaration: uint8_t
+uuid: 531c4536-62e0-4aa7-8f55-56e251cd24b7

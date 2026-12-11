@@ -3,5 +3,8 @@ kind: record
 fields:
 - name: x
   type: Distance_T
+  uuid: 1ca4d4ac-75c9-4a01-bf6e-481ed0d39049
 - name: gear
   type: Gear_T
+  uuid: 480bdec8-e8dd-4ee8-aecd-f2fd5bfdd1dd
+uuid: bb18efe7-638e-4049-8bc5-a14adbc88aff

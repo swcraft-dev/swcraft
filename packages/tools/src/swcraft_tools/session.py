@@ -7,9 +7,10 @@ The editing protocol stages every change set through it (``swcraft_tools.editing
 this class); :class:`CommitConflictError` is what the protocol publishes as ``stale-baseline``.
 
 :meth:`ScopedSession.open` fingerprints the real model *first* and reads the baseline from the copy,
-so any concurrent change to the real model, one landing mid-copy included, makes
-:meth:`ScopedSession.commit` refuse. There is no lock: a write during the copy can be captured
-partially in the shadow.
+so a concurrent change to the real model that still stands makes :meth:`ScopedSession.commit`
+refuse. There is no lock: a write during the copy can be captured partially in the shadow, and one
+undone before the commit passes that check, which is why
+:meth:`ScopedSession.shadow_matches_baseline` holds the copy itself to the fingerprint.
 
 **Races.** Two in-process commits against one real model are serialized by :func:`commit_lock`, not
 held across the review. An external writer (another process, an editor) is neither detected nor
@@ -34,7 +35,7 @@ import shutil
 import tempfile
 import threading
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -174,9 +175,13 @@ def model_fingerprint(model_root: str) -> str:
     root = Path(model_root)
     if not root.is_dir():
         raise FileNotFoundError("model_fingerprint: the model root was not found or is not a directory")
+    return _framed_digest(root, _iter_model_files(root))
 
+
+def _framed_digest(root: Path, files: Iterable[Path]) -> str:
+    """The framed sha256 :func:`model_fingerprint` defines, over *files* below *root*."""
     records: list[tuple[str, int, bytes]] = []
-    for path in _iter_model_files(root):
+    for path in files:
         content = path.read_bytes()
         records.append((path.relative_to(root).as_posix(), len(content), hashlib.sha256(content).digest()))
     records.sort(key=lambda record: record[0])
@@ -351,6 +356,24 @@ class ScopedSession:
         if self._baseline_fingerprint is None:
             raise RuntimeError("ScopedSession: the session was never opened")
         return self._baseline_fingerprint
+
+    def shadow_matches_baseline(self) -> bool:
+        """Whether the shadow model, as it stands, is the model state :attr:`baseline_fingerprint` describes.
+
+        The fingerprint is taken before the copy, so a writer that changes the real model during the copy and
+        restores it before the commit leaves the open-time and the commit-time fingerprint checks passing over a
+        shadow neither of them describes.
+        Comparing the copy itself closes that. A file below a directory the real model holds as a link is left
+        out, as :func:`model_fingerprint` leaves it out; the commit refuses such a project whole.
+        """
+        shadow = Path(self.shadow_model_root)
+        real = Path(self.real_model_root)
+        copied = (
+            path
+            for path in _iter_model_files(shadow)
+            if not any((real / folder).is_symlink() for folder in path.relative_to(shadow).parents[:-1])
+        )
+        return _framed_digest(shadow, copied) == self.baseline_fingerprint
 
     @property
     def baseline_snapshot(self) -> ModelSnapshot:

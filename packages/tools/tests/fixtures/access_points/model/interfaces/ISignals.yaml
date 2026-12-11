@@ -1,8 +1,11 @@
 name: ISignals
 kind: sender_receiver
 description: The one sender-receiver interface every read and every write here goes through.
+uuid: 5a4e510f-f6f3-4269-883e-3dfdbe84b141
 data_elements:
 - name: speed
   implementation_type: uint8
+  uuid: baec283c-cf72-4683-a911-6938f3a77eaa
 - name: level
   implementation_type: uint8
+  uuid: 557a8858-d9d9-4913-916e-0b2f7a9086ad

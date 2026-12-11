@@ -13,7 +13,7 @@ reading it out of ``_scaffold_model_directories`` would compare the function wit
 witness: the tests that call the scaffolder into ``tmp_path`` read the directories back off disk.
 
 What these tests do not reach: anything ``swcraft init`` writes besides the model subdirectories (the manifest,
-``.vscode/mcp.json``, the ``--integration moon`` template: ``test_cli.py``'s and ``test_template_contents.py``'s);
+``.vscode/mcp.json``, the ``--integration moon`` template: ``test_cli_init.py``'s and ``test_template_contents.py``'s);
 what is written into a scaffolded directory; ``swc``'s ``{group}/`` placement directories, created per element;
 whether a scaffolded project validates.
 """

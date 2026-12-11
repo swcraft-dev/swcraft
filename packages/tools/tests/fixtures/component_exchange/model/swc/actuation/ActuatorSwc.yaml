@@ -9,14 +9,19 @@ ports:
 - name: pStatus
   direction: provide
   interface: IActuatorStatus
+  uuid: 980f689f-3a63-4c54-94c2-744ddb518182
 - name: rSpeed
   direction: require
   interface: IVehicleSpeed
+  uuid: 672eb738-eb2f-445b-ba89-d726a6824aa8
 runnables:
 - name: ActuatorMain
   events:
   - type: timing
     period: 0.02
+    uuid: b10024c6-f3f1-4845-9c63-ae84258b19b0
+  uuid: b4b764b8-814e-4892-9f44-8de43a6382ee
 handle_termination_and_restart: no_support
 satisfies:
 - REQ-EXCH-001@1
+uuid: ff04ab32-6a94-4a03-9ba8-d9e9c57460d8

@@ -45,6 +45,7 @@ from swcraft_tools.implicit_access import (
     implicit_accesses,
 )
 from swcraft_tools.markdown_cells import cell_text, code_span, table
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.resource_analysis import (
     FINDING_MISSING_BUDGET,
     SEVERITY_ERROR,
@@ -193,11 +194,14 @@ def _render_consumer(resource: Resource, consumer: ConsumerUsage) -> str:
     return f"    - {consumer.name}: {format_amount(resource, consumer)}{detail}"
 
 
-def resource_report(model_root: str, topology: Sequence[TopologyRecord] = ()) -> ResourceReport:
+def resource_report(model_root: ModelInput, topology: Sequence[TopologyRecord] = ()) -> ResourceReport:
     """Build the resource utilization report for the model at *model_root*.
 
+    The three analyses share one view, so each layer is read at most once when its read succeeds;
+    a failed read is not held, so a later analysis tries the layer again.
+
     Args:
-        model_root: Root directory of the model.
+        model_root: A model view, or the root directory a new view is built over.
         topology: the hardware topology findings a caller already computed, to
             be rendered in the report's ``TOPOLOGY`` section. Defaults to none:
             this function runs no check of its own.
@@ -208,12 +212,13 @@ def resource_report(model_root: str, topology: Sequence[TopologyRecord] = ()) ->
             connector or composition file the arrivals read, and -- once an
             implicit access exists -- a composition file that section reads.
     """
+    view = as_view(model_root)
     return ResourceReport(
-        model_root=model_root,
-        analysis=analyze_resource_budgets(model_root),
+        model_root=view.model_root,
+        analysis=analyze_resource_budgets(view),
         topology=tuple(topology),
-        arrivals=arrivals(model_root),
-        implicit=implicit_accesses(model_root),
+        arrivals=arrivals(view),
+        implicit=implicit_accesses(view),
     )
 
 

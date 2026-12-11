@@ -38,6 +38,7 @@ from swcraft_specimens.preset import load_preset
 from swcraft_specimens.specimen.hardware import PARTITION_COEXISTENCE
 from swcraft_specimens.specimen.identifiers import SPECIMEN_LIMITS
 from swcraft_specimens.specimen.tasks import TASK_COEXISTENCE
+from swcraft_specimens.uuids import carrier_uuid
 from swcraft_specimens.validate import validate_file_map
 from tests.oracle.new_kinds import (
     C0,
@@ -50,6 +51,15 @@ from tests.oracle.new_kinds import (
     project_with_later_kinds,
     project_with_new_kinds,
 )
+
+#: Each type layer's contract layer name, by its directory under ``data_types/``.
+TYPE_LAYERS = {
+    "units": "units",
+    "compu_methods": "compu_methods",
+    "constraints": "data_constraints",
+    "application": "application_types",
+    "mapping_sets": "mapping_sets",
+}
 
 
 def _document(tree: dict[str, bytes], path: str) -> Any:
@@ -116,7 +126,12 @@ def test_an_external_interface_renders_as_a_stub_not_as_client_server() -> None:
 def test_each_type_kind_renders_in_its_layer_with_its_fields_in_a_fixed_order(
     path: str, document: dict[str, Any]
 ) -> None:
-    tree = build_file_map(project_with_new_kinds())
+    project = project_with_new_kinds()
+    tree = build_file_map(project)
+    # Every element of the five type layers is a carrier: its uuid comes last, at its address.
+    layer = TYPE_LAYERS[path.split("/")[2]]
+    assert project.uuid_seed is not None
+    document = dict(document, uuid=carrier_uuid(project.uuid_seed, (layer, document["name"])))
     # Equality of the parsed document holds the fields; the key list holds their order.
     assert _document(tree, path) == document
     assert _keys(tree, path) == list(document)
@@ -161,7 +176,8 @@ def test_the_file_map_hands_the_new_documents_to_the_passport_pass() -> None:
 def test_a_file_the_model_does_not_hold_in_a_type_layer_is_refused() -> None:
     project = project_with_new_kinds()
     tree = dict(build_file_map(project))
-    tree["model/data_types/units/Un9.yaml"] = b"name: Un9\n"
+    # A carrier the contract admits, so the refusal is the file map's.
+    tree["model/data_types/units/Un9.yaml"] = b"name: Un9\nuuid: 00000000-0000-4000-8000-000000000009\n"
     overhead = load_preset(ROOT / "tests/fixtures/tiny.yaml").task_overhead_us
     with pytest.raises(GenerationError, match=r"rendered data_types/units file map mismatch"):
         validate_file_map(tree, project, task_overhead_us=overhead)
@@ -479,6 +495,7 @@ def test_a_task_names_its_partition_with_its_budget_and_coexistence() -> None:
         "runnables",
         "coexistence",
         "satisfies",
+        "uuid",
     ]
     document = _document(tree, path)
     assert document["partition"] == PARTITION0
@@ -492,6 +509,7 @@ def test_a_task_names_its_partition_with_its_budget_and_coexistence() -> None:
         "partition",
         "wcet",
         "runnables",
+        "uuid",
     ]
     assert _document(tree, f"model/tasks/{TASK1}.yaml")["partition"] == PARTITION1
 

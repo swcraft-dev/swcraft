@@ -6,5 +6,8 @@ members:
   - name: Chassis
     composition: Chassis
     description: The nested composition.
+    uuid: 36c7343d-4d95-47f5-92a5-56ff8c977476
   - name: Diag
     type: DiagServer
+    uuid: 1a4e46ee-31b9-4d88-9c9c-fa933c63259d
+uuid: dcf0f40a-3be4-43fc-ae47-9ab7dd89ff0e

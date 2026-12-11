@@ -3,3 +3,5 @@ kind: sender_receiver
 data_elements:
 - name: value
   implementation_type: uint8
+  uuid: 06ca04f5-e45a-4dca-be7e-33adc0e99267
+uuid: fbecc039-e9e8-4ac8-97bc-54f875e460ba

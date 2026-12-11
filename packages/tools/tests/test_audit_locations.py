@@ -7,13 +7,11 @@ either platform, or carries the home directory or the project's location.
 
 What the gate does not reach:
 
-- the agent host's records, which ``packages/agent/`` writes (``packages/agent/tests/test_scoped_turn.py``
+- the agent host's records, which ``packages/agent/`` writes (``packages/agent/agent_tests/test_scoped_turn.py``
   holds their one location, ``call_refused``'s ``target``);
 - a relative location escaping the project (``../x``) inside ``args``, which are recorded as given;
 - a ``result`` that is a sentence, not a path, which ``AuditLog`` records as given (no live writer
   produces one);
-- the ``mutations.py`` writers other than ``create_swc``: they share one ``audit`` helper and result
-  shape, so one stands for the class;
 - a log written by an earlier release, which nothing converts: only the commit's rebase reads a
   ``result``, from the shadow log a session creates empty.
 """
@@ -26,12 +24,11 @@ from pathlib import Path
 from typing import Any
 
 import editing_vector_fixtures as fixtures
-from swcraft_tools.editing.audit import AUDIT_FILENAME, project_audit_log
+from swcraft_tools.editing.audit import AUDIT_FILENAME
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.engine import handle_request
 from swcraft_tools.editing.staging import baseline_token
-from swcraft_tools.project import is_absolute_anywhere, require_project
-from swcraft_tools.writer import create_swc
+from swcraft_tools.project import is_absolute_anywhere
 
 
 def _approve(proposal: Any) -> ApprovalDecision:
@@ -90,13 +87,11 @@ def test_no_record_any_writer_writes_carries_an_absolute_path_or_the_home(tmp_pa
     assert declined.get("status") == "abandoned", declined
     rejected = _change_set(project, _UNKNOWN, review=_approve)
     assert rejected.get("response") == "error", rejected
-    log = project_audit_log(require_project(str(project / "swcraft.yaml")))
-    create_swc(str(project / "model"), "AuditedSwc", group="audited", swc_type="application", auditor=log)
 
     lines = (project / "dist" / AUDIT_FILENAME).read_text(encoding="utf-8").splitlines()
     records = [json.loads(line) for line in lines if line.strip()]
     operations = {record["operation"] for record in records}
-    assert {"write_element", "remove_element", "create_swc"} <= operations, operations
+    assert {"write_element", "remove_element"} <= operations, operations
     assert {"change_set_committed", "change_set_abandoned", "change_set_rejected"} <= operations, operations
 
     forbidden = {str(Path.home()), str(tmp_path), str(project.resolve()), Path.home().as_posix()}

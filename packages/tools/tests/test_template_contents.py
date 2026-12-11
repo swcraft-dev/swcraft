@@ -29,7 +29,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, TEMPLATE_ROOT, dev_module, parser_subcommand_options
+from parser_support import parser_subcommand_options
+from repo_paths import REPO_ROOT, TEMPLATE_ROOT
+from repo_scripts import dev_module
 from swcraft_tools import __version__
 from swcraft_tools import cli as swcraft_cli
 from swcraft_tools.agent_clients import load_client_table
@@ -124,7 +126,7 @@ SHARED_AGENT_STATEMENTS = (
 #: construction (an approval binds to one change-set id, so nothing can detect the
 #: resubmission), so they are pinned in the documents, in both roots.
 SHARED_PROFILE_STATEMENTS = (
-    # The fifth weakening direction: `packages/mcp/tests/test_vscode_agent_profile.py`
+    # The fifth weakening direction: `packages/mcp/mcp_tests/test_vscode_agent_profile.py`
     # pins the `.github/` copy alone, so these rows keep the scaffolded prompt from
     # drifting back to four directions.
     "**Admitting** a core to a memory's",
@@ -163,9 +165,9 @@ BOUNDED_READ_STATEMENTS = (
 #: descending into a collection is the agent's own move.
 #:
 #: These are statements about what the server does; nothing here proves it does
-#: it. `packages/tools/tests/test_editing_read.py`, `test_editing_budget.py` and
-#: `packages/tools/tests/test_discover_budget.py` are that oracle, and
-#: `packages/agent/tests/test_acceptance.py` holds the same guidance in the standalone
+#: it. `packages/tools/tests/test_editing_read.py`, `test_editing_read_members_derived.py`,
+#: `test_editing_budget.py` and `packages/tools/tests/test_discover_budget.py` are that oracle, and
+#: `packages/agent/agent_tests/test_acceptance.py` holds the same guidance in the standalone
 #: agent's system prompt.
 # No `discover` summary sentence: the template's profile carries the schema and
 # asks `discover` for the baseline alone, so the two profiles differ there.
@@ -755,7 +757,7 @@ class TestMoonBuildGraph:
         """`moon.yml`'s `outputs:` and `swcraft.yaml`'s roots agree; nothing at runtime reconciles them.
 
         `clean-outputs` reads `dist_root`/`views_root` from the manifest, so its task passes no
-        root. Its own refusals are `test_cli.py`'s."""
+        root. Its own refusals are `test_cli_clean_outputs.py`'s."""
         manifest = yaml.safe_load(
             (TEMPLATE_ROOT / "swcraft.yaml").read_text(encoding="utf-8").replace("{{PROJECT_NAME}}", "placeholder")
         )
@@ -921,7 +923,7 @@ class TestClientFiles:
     """The Codex and Claude Code files, with their markers, read the way each client reads them.
 
     Does not reach: a client starting the server
-    (``packages/mcp/tests/test_client_stanzas.py``), a client running the hook, whether a client
+    (``packages/mcp/mcp_tests/test_client_stanzas.py``), a client running the hook, whether a client
     honours ``enabledMcpjsonServers`` or ``default_tools_approval_mode``, and the onboarding assets'
     copies of the four files other than ``AGENTS.md`` (the extension's own sync test).
     """
@@ -1388,7 +1390,7 @@ class TestAgentInstructions:
 
         These sentences are the whole enforcement; no mechanism stands behind them.
         This guard is the only one that reads the template's copy
-        (`packages/mcp/tests/test_vscode_agent_profile.py` pins the `.github/` copy).
+        (`packages/mcp/mcp_tests/test_vscode_agent_profile.py` pins the `.github/` copy).
         """
         _assert_in_both_architect_profiles(statement)
 
@@ -1400,7 +1402,7 @@ class TestAgentInstructions:
 
         Does not reach the profiles against each other, or whether the server
         enforces the sentences: `packages/tools/tests/test_editing_budget.py` and
-        `packages/mcp/tests/test_response_budget.py` are that oracle.
+        `packages/mcp/mcp_tests/test_response_budget.py` are that oracle.
         """
         _assert_in_both_architect_profiles(statement)
 
@@ -1409,7 +1411,7 @@ class TestAgentInstructions:
         """The model-query guidance (request keys, paged chain step) is in both profiles.
 
         Does not reach the profiles against each other, a third home (the standalone
-        agent's prompt is `packages/agent/tests/test_acceptance.py`'s subject), or the
+        agent's prompt is `packages/agent/agent_tests/test_acceptance.py`'s subject), or the
         `impact_of` parameters, which live in the tool's own description.
         """
         _assert_in_both_architect_profiles(statement)
@@ -1716,7 +1718,7 @@ class TestTheFailedBuildRestatement:
     it and then checks it, so a failing XSD or structural check exits 1 with the file
     on disk, and ``generate-diagrams`` / ``generate-needs`` depend on
     ``check-model`` alone, so a failing ``moon run :build`` can leave their outputs.
-    ``packages/tools/tests/test_cli.py`` pins the behaviour; this pins the prose.
+    ``packages/tools/tests/test_cli_validate.py`` pins the behaviour; this pins the prose.
 
     Does not reach any file but the scaffolded README, and cannot tell a correct
     sentence from a merely different one.

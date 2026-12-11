@@ -7,17 +7,21 @@ ports:
   com_specs:
   - data_element: event
     queue_length: 4
+  uuid: 18e6eb3a-8093-4f59-bdf0-caef67875fea
 - name: pBrakeDiagnostics
   direction: provide
   interface: IBrakeDiagnostics
   satisfies:
   - REQ_SHOWCASE_BASELINE_002@1
+  uuid: 48299cc8-46e9-4bc7-ba22-7f5b9615e8fa
 - name: rNvStorage
   direction: require
   interface: INvStorage
+  uuid: d8d4e96b-865d-4071-b232-70b31c3ec5e3
 - name: rEcuMode
   direction: require
   interface: IEcuMode
+  uuid: d60bb4b5-5d79-4a70-bc07-341e40c456c7
 - name: pForwardedThermalStatus
   direction: provide
   interface: IThermalProtectionStatus
@@ -30,15 +34,19 @@ runnables:
     - port: rEcuMode
       mode_group_ref: /Platform/Interfaces/EcuMode/currentMode
       mode_ref: /Platform/ModeDeclarationGroups/EcuModes/SLEEP
+    uuid: c573d5ee-2ea1-4373-b6de-9aedd9a6abe3
   reads:
   - port: rThermalProtectionEvent
     element: event
+    uuid: 37142b14-9af5-4bb4-8398-16b9d3310def
   calls:
   - port: rNvStorage
     operation: WriteBlock
     name: Call_StoreSnapshot
+    uuid: de6a8423-9553-463c-9234-a31f5d5b1417
   satisfies:
   - REQ_BTP_DIAGNOSTICS@1
+  uuid: 82bf1772-4a01-4e52-98ab-648236fad5ff
 - name: ServeSnapshot
   concurrent: true
   events:
@@ -46,7 +54,10 @@ runnables:
     port: pBrakeDiagnostics
     operation: ReadSnapshot
     name: OIT_ServeReadSnapshot
+    uuid: 8646dbe7-df89-4fa6-bbf4-bfecd96de6c6
+  uuid: 5db0cfa5-e5a1-4846-8a9a-6cd3dbccf9ee
 behavior_name: DiagnosticManagerBehavior
+uuid: e819d992-6bba-45a3-9e6f-9cd0e29e73fe
 memory:
   RAM: 1536
 handle_termination_and_restart: can_be_terminated

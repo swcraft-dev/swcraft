@@ -1,16 +1,19 @@
-"""The package facades: each name they serve is the owning module's own object, and no test patches them.
+"""The package facades: each name they serve is the owning module's own object, and no test patches them alone.
 
-``swcraft_tools.query`` and ``swcraft_tools.cli`` are packages whose ``__init__`` re-exports, by
-``__all__``, the names their callers read. Three claims hold each facade:
+``swcraft_tools.query``, ``swcraft_tools.cli``, ``swcraft_tools.arxml_reader``, ``swcraft_tools.copilot_guard``,
+``swcraft_tools.allocation`` and ``swcraft_tools.writer.arxml_generation`` are packages whose ``__init__``
+re-exports, by ``__all__``, the names their callers read. Three claims hold each facade:
 
 * every name in ``__all__`` is the object its owner defines (an explicit owner map, because a
   constant such as ``JOIN_MAX_ENTRIES`` carries no ``__module__``), and ``__all__`` is exactly the
-  map's names;
-* no test patches the facade: a function looks a global up in the module that binds it, so a patch on
-  the facade misses every function that looks the name up elsewhere, and an assertion that the stand-in
-  was not called passes vacuously. The scan refuses every ``setattr``/``delattr``/``patch.object`` on
-  the facade and every dotted string ``swcraft_tools.query.X``, unless ``X`` is a submodule; the
-  ``__init__`` holds only imports and ``__all__``. Planted files prove both checks fire;
+  map's names; an import is never the owner's own, except an alias ``OWN_ALIASES`` lists with the
+  object it binds;
+* no test patches the facade alone: a function looks a global up in the module that binds it, so a facade
+  patch misses every other lookup and a stand-in "not called" passes vacuously (``package_patch``'s
+  ``patch_everywhere``, the facade with every binding module, is the route). The scan refuses every
+  ``setattr``/``delattr``/``patch.object`` on the facade and every dotted string ``swcraft_tools.query.X``,
+  unless ``X`` is a submodule; the ``__init__`` holds only imports and ``__all__``. Planted files prove both
+  checks fire;
 * the production code that reads a name off the facade object itself, the one place a facade patch
   would reach, is exactly ``FACADE_READERS``. Everywhere else a test patches a name on each module that
   looks it up.
@@ -19,10 +22,10 @@ The scan reads the open test trees; the closed half of this check runs it over t
 
 What this does not reach: a patch spelled through ``importlib``, ``vars()`` or ``sys.modules``; a
 ``patch.multiple`` and a patch whose object or attribute is passed by keyword (``target=``, ``name=``,
-``attribute=``); a dotted target assembled at run time; an attribute named by a variable, which the
-scan cannot resolve and passes; a facade name rebound to another module in another scope (bindings are
-read without scopes, so such a file is refused, never passed); the readers of ``scripts/``; and any
-facade not in ``FACADES``.
+``attribute=``); a dotted target assembled at run time; ``package_patch``'s own ``setattr``; an attribute
+named by a variable, which the scan cannot resolve and passes; a facade name rebound to another module in
+another scope (bindings are read without scopes, so such a file is refused, never passed); the readers of
+``scripts/``; and any facade not in ``FACADES``.
 """
 
 from __future__ import annotations
@@ -41,8 +44,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 #: The open test trees the patch scan reads.
 TEST_TREES = (
     "packages/tools/tests",
-    "packages/mcp/tests",
-    "packages/agent/tests",
+    "packages/mcp/mcp_tests",
+    "packages/agent/agent_tests",
     "packages/specimens/tests",
     "scripts/tests",
 )
@@ -167,6 +170,323 @@ FACADES: Mapping[str, Mapping[str, str]] = {
         **dict.fromkeys(("main",), "dispatch"),
         **dict.fromkeys(("toolchain_pin_problem",), "swcraft_tools.toolchain_pin"),
     },
+    "swcraft_tools.arxml_reader": {
+        **dict.fromkeys(
+            (
+                "exact_decimal",
+                "is_infinite_limit",
+                "OTHER_LIMIT",
+                "parse_exact_number",
+                "parse_float_literal",
+                "parse_int_literal",
+                "stripped_spelling",
+            ),
+            "number_grammar",
+        ),
+        **dict.fromkeys(
+            (
+                "ABORT",
+                "AppArrayDataTypeInfo",
+                "AppPrimitiveDataTypeInfo",
+                "AppRecordDataTypeInfo",
+                "AR_NS",
+                "AssemblyConnectorInfo",
+                "blank_short_name",
+                "cite",
+                "ClientComSpecInfo",
+                "com_spec_block",
+                "ComponentPrototypeInfo",
+                "CompositionInfo",
+                "CompuMethodInfo",
+                "CompuRationalScaleInfo",
+                "CompuScaleInfo",
+                "ComSpecInfo",
+                "ConnectorPortRef",
+                "ConstantArray",
+                "ConstantRecord",
+                "ConstantRecordField",
+                "ConstantScalar",
+                "ConstantSpecInfo",
+                "ConstantValue",
+                "CSArgumentInfo",
+                "CSInterfaceInfo",
+                "CSOperationInfo",
+                "DataConstrInfo",
+                "DataElementComSpecInfo",
+                "DataTypeMapInfo",
+                "DataTypeMappingSetInfo",
+                "DelegationConnectorInfo",
+                "DisabledModeInfo",
+                "duplicate_name_reason",
+                "FALLBACK_JUDGING_RELEASE",
+                "ImplDataTypeInfo",
+                "ImplSubElementInfo",
+                "ImportModel",
+                "local_tag",
+                "MultidimensionalTimeInfo",
+                "not_supported",
+                "phys_limits",
+                "PhysLimit",
+                "PortApiOptionInfo",
+                "PortComSpecInitInfo",
+                "RawElement",
+                "RecordElementInfo",
+                "REPORT",
+                "ServerComSpecInfo",
+                "SkipCategory",
+                "SkipEffect",
+                "SkipEntry",
+                "SkipLog",
+                "SkipReason",
+                "source_uuid",
+                "SRDataElementInfo",
+                "SRInterfaceInfo",
+                "StandardRule",
+                "SwBaseTypeInfo",
+                "SwcAccessInfo",
+                "SwcAreaRefInfo",
+                "SwcEventInfo",
+                "SwcInfo",
+                "SwcLocalAccessInfo",
+                "SwcPortInfo",
+                "SwcResultPointInfo",
+                "SwcRunnableInfo",
+                "SwcTimingInfo",
+                "SwcVariableInfo",
+                "TimingConstraintInfo",
+                "UnitInfo",
+                "ValueForm",
+                "VARIANT_RICH_DUPLICATE_CLAUSE",
+            ),
+            "model",
+        ),
+        **dict.fromkeys(
+            (
+                "CARRIED_SW_CALIBRATION_ACCESSES",
+                "CARRIED_SW_IMPL_POLICIES",
+                "CLOSED_CHILD_TABLES",
+                "CONDITIONAL_TABLES",
+                "report_uncarried_uuid",
+                "UUID_CARRYING_TAGS",
+                "VARIATION_POINT_READ_OWNERS",
+            ),
+            "reporting",
+        ),
+        **dict.fromkeys(("parse_xsd_boolean",), "type_readers"),
+        **dict.fromkeys(
+            (
+                "CARRIED_APPLICATION_CATEGORIES",
+                "DATA_ELEMENT_COM_SPEC_KINDS",
+                "EXECUTION_TIME_CONSTRAINT",
+                "MAPPED_PORT_KINDS",
+            ),
+            "component_readers",
+        ),
+        **dict.fromkeys(("read_arxml",), "walk"),
+    },
+    "swcraft_tools.writer.arxml_generation": {
+        **dict.fromkeys(
+            (
+                "ACCESS_LIST_PREFIXES",
+                "access_point_added_length",
+                "access_point_name",
+                "BUDGET_SUFFIX",
+                "CALL_POINT_PREFIX",
+                "COM_SPEC_SILENT_VALUES",
+                "COMPOSITION_SWC_TAG",
+                "COMPU_METHOD_SUFFIX",
+                "COMPU_SUFFIX",
+                "DATA_EVENT_PREFIX",
+                "emits_swc_timing",
+                "event_element",
+                "generated_data_type_forms",
+                "generates_kind_form",
+                "IMPLEMENTATION_SUFFIX",
+                "INIT_CONSTANT_ADDED_LENGTH",
+                "init_constant_name",
+                "INIT_CONSTANT_SUFFIX",
+                "INIT_EVENT_PREFIX",
+                "INTERNAL_BEHAVIOR_SUFFIX",
+                "OPERATION_EVENT_PREFIX",
+                "RANGE_SUFFIX",
+                "READ_ACCESS_PREFIX",
+                "READ_VARIABLE_PREFIX",
+                "RESERVED_DATA_TYPE_FORM_RULES",
+                "RESERVED_DATA_TYPE_RULES",
+                "resolve_type_ref",
+                "RESULT_POINT_PREFIX",
+                "RETURNS_EVENT_PREFIX",
+                "runnable_access_entries",
+                "SERVER_QUEUE_LENGTH",
+                "SW_CALIBRATION_ACCESS_LITERALS",
+                "SW_IMPL_POLICY_LITERALS",
+                "TIMING_EVENT_PREFIX",
+                "TIMING_SUFFIX",
+                "UNIT_SUFFIX",
+                "VARIABLE_ACCESS_LIST_PREFIXES",
+                "WRITE_ACCESS_PREFIX",
+                "WRITE_VARIABLE_PREFIX",
+            ),
+            "naming",
+        ),
+        **dict.fromkeys(
+            (
+                "composite_dependencies",
+                "topological_sort_data_types",
+            ),
+            "data_types",
+        ),
+        **dict.fromkeys(("argument_array_typed",), "interfaces"),
+        **dict.fromkeys(("com_spec_value",), "components"),
+        **dict.fromkeys(
+            (
+                "build_workspace",
+                "generate_arxml",
+                "generate_arxml_cli",
+                "generate_component_arxml",
+            ),
+            "document",
+        ),
+    },
+    "swcraft_tools.copilot_guard": {
+        **dict.fromkeys(
+            (
+                "CLAUDE",
+                "claude_project_directory",
+                "claude_session_project",
+                "CLAUDE_SETTINGS_FILES",
+                "CODEX",
+                "CODEX_HOOK_FILE",
+                "codex_project_directory",
+                "COPILOT",
+                "Decision",
+                "directory_identity",
+                "distinct_directories",
+                "GLOB_PATH_KEYS",
+                "guarded_project",
+                "guarded_projects",
+                "GuardedProject",
+                "HOSTS",
+                "is_saved_answer",
+                "KIRO",
+                "KIRO_HOOKS_FOLDER",
+                "kiro_project_directory",
+                "kiro_reason_line",
+                "manifest_present",
+                "parse_payload",
+                "payload_directory",
+                "READ_PATH_KEYS",
+                "read_project",
+                "READ_TOOLS",
+                "SAVED_ANSWER_NAME",
+                "SEARCH_PATH_KEYS",
+                "SEARCH_TOOLS",
+            ),
+            "shared",
+        ),
+        **dict.fromkeys(("CODEX_PATCH_TOOLS", "CODEX_SHELL_TOOLS"), "shell"),
+        **dict.fromkeys(
+            ("CLAUDE_DENIED_TOOLS", "CLAUDE_SHELL_TOOLS", "CLAUDE_WRITE_PATH_KEYS", "CLAUDE_WRITE_TOOLS"), "claude"
+        ),
+        **dict.fromkeys(
+            ("KIRO_ALLOWED_TOOLS", "KIRO_CODE_OPERATIONS", "KIRO_JUDGED_TOOLS", "KIRO_MCP_PREFIX", "KiroTool"), "kiro"
+        ),
+        **dict.fromkeys(("decide", "decide_all", "render", "run_hook"), "hook"),
+    },
+    "swcraft_tools.allocation": {
+        **dict.fromkeys(
+            (
+                "AllocationConfig",
+                "AllocationConstraints",
+                "AllocationError",
+                "AllocationSearch",
+                "ConfigFileUnreadableError",
+                "DEFAULT_NAME",
+                "DEFAULT_TIME_LIMIT_S",
+                "ExperimentError",
+                "load_config",
+                "ModelRefusedError",
+                "NotRepresentableError",
+                "parse_config",
+                "SolverExecutionError",
+                "SolverMissingError",
+                "SolverUnloadableError",
+            ),
+            "config",
+        ),
+        **dict.fromkeys(
+            (
+                "ADMISSIBLE",
+                "CLASS_HARD",
+                "CLASS_LOCKED",
+                "CLASS_REMOVABLE",
+                "CLASS_SAFETY",
+                "FREQUENCY_NOT_ESTABLISHED",
+                "link_sets",
+                "NOT_FREE_EXTERNAL",
+                "NOT_FREE_NO_RUNNABLE",
+                "NOT_FREE_NO_TASKED_RUNNABLE",
+                "NOT_FREE_PLACED_NOWHERE",
+                "NOT_FREE_TWO_PARTITIONS",
+                "NOT_FREE_UNDEFINED_WALK",
+                "Projection",
+                "read_projection",
+                "runnable_kind",
+                "UNSIZED_EXTERNAL_INTERFACE",
+                "UNSIZED_NO_MAPPING",
+                "UNSIZED_SHAPE",
+                "UNSIZED_UNDECLARED",
+            ),
+            "projection",
+        ),
+        **dict.fromkeys(
+            (
+                "BUDGET_CAP_REASON",
+                "BudgetCapExceeded",
+                "candidate_order",
+                "Curve",
+                "CURVE_STATUSES",
+                "CurvePoint",
+                "ENUMERATION_AT_K",
+                "ENUMERATION_CUT_SHORT",
+                "ENUMERATION_EXHAUSTED",
+                "Move",
+                "move_set_key",
+                "moves_of",
+                "NOT_REPRESENTABLE",
+                "RefusedSet",
+                "SearchModel",
+                "Solution",
+                "solve_curve",
+                "STATUS_FEASIBLE",
+                "STATUS_INFEASIBLE",
+                "STATUS_OPTIMAL",
+                "STATUS_UNKNOWN",
+                "TABLE_MISSED_REASON",
+                "write_move_set",
+                "ZERO_RULE_REASON",
+            ),
+            "search",
+        ),
+        **dict.fromkeys(
+            (
+                "AllocationRun",
+                "Fingerprint",
+                "NO_TOLERANCE_CLAIM",
+                "read_report_links",
+                "render_markdown",
+                "REPORT_SECTIONS",
+                "ReportLinks",
+                "result_document",
+                "result_json",
+                "RESULT_SCHEMA_VERSION",
+                "run_allocation",
+                "SECTION_DATA_GAPS",
+                "summary_line",
+            ),
+            "report",
+        ),
+    },
 }
 
 #: The production trees whose reads of a name off a facade (at import or at a call) are held to ``FACADE_READERS``.
@@ -182,6 +502,17 @@ FACADE_READERS: Mapping[str, Mapping[str, frozenset[str]]] = {
     },
     "swcraft_tools.cli": {
         "packages/tools/src/swcraft_tools/entry.py": frozenset({"main"}),
+    },
+    "swcraft_tools.arxml_reader": {},
+    "swcraft_tools.writer.arxml_generation": {},
+    "swcraft_tools.copilot_guard": {
+        "packages/tools/src/swcraft_tools/cli/guard_command.py": frozenset({"HOSTS", "run_hook"}),
+        "packages/tools/src/swcraft_tools/entry.py": frozenset({"HOSTS", "run_hook"}),
+    },
+    "swcraft_tools.allocation": {
+        "packages/tools/src/swcraft_tools/cli/experiment_command.py": frozenset(
+            {"AllocationError", "ConfigFileUnreadableError", "result_json", "run_allocation"}
+        ),
     },
 }
 
@@ -307,19 +638,47 @@ def scan_trees(root: Path, trees: Iterable[str], facade: str) -> list[str]:
     return hits
 
 
-def _top_level_definitions(module_name: str) -> set[str]:
-    """The names a module's own top-level statements define (not the names it imports)."""
-    module = importlib.import_module(module_name)
-    tree = ast.parse(Path(module.__file__ or "").read_text(encoding="utf-8"))
+#: The aliased imports a module owns as its own spelling: module, then alias and the dotted object it binds.
+#: ``AR_NS`` is the reader's name for the AUTOSAR namespace that ``arxml_version.NAMESPACE`` holds; the
+#: reader's ``model`` binds it once and the facade serves it from there. Any other aliased import stays
+#: another module's name, so the owner map cannot pass on one.
+OWN_ALIASES: Mapping[str, Mapping[str, str]] = {
+    "swcraft_tools.arxml_reader.model": {"AR_NS": "swcraft_tools.arxml_version.NAMESPACE"},
+}
+
+
+def top_level_definitions(source: str, own_aliases: Mapping[str, str]) -> set[str]:
+    """The names the top-level statements of *source* define, each name of a tuple target too, not the names it imports.
+
+    An aliased ``from M import N as A`` counts only when *own_aliases* maps ``A`` to ``M.N``.
+    """
     names: set[str] = set()
-    for node in tree.body:
+    for node in ast.parse(source).body:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             names.add(node.name)
         elif isinstance(node, ast.Assign):
-            names |= {target.id for target in node.targets if isinstance(target, ast.Name)}
+            names |= {
+                name.id
+                for target in node.targets
+                for name in (target.elts if isinstance(target, ast.Tuple | ast.List) else [target])
+                if isinstance(name, ast.Name)
+            }
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             names.add(node.target.id)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            names |= {
+                alias.asname
+                for alias in node.names
+                if alias.asname and own_aliases.get(alias.asname) == f"{node.module}.{alias.name}"
+            }
     return names
+
+
+def _top_level_definitions(module_name: str) -> set[str]:
+    """The names *module_name*'s own top-level statements define, with its ``OWN_ALIASES``."""
+    module = importlib.import_module(module_name)
+    source = Path(module.__file__ or "").read_text(encoding="utf-8")
+    return top_level_definitions(source, OWN_ALIASES.get(module_name, {}))
 
 
 @pytest.mark.parametrize("facade", sorted(FACADES))
@@ -335,6 +694,55 @@ def test_each_served_name_is_the_owning_modules_own_object(facade: str, name: st
     owning = owning_module(facade, owner)
     assert name in _top_level_definitions(owning), f"{owning} does not define {name}"
     assert getattr(importlib.import_module(facade), name) is getattr(importlib.import_module(owning), name)
+
+
+@pytest.mark.parametrize(("module_name", "aliases"), sorted(OWN_ALIASES.items()))
+def test_each_own_alias_is_the_object_it_names(module_name: str, aliases: Mapping[str, str]) -> None:
+    module = importlib.import_module(module_name)
+    for alias, dotted in aliases.items():
+        origin, _, name = dotted.rpartition(".")
+        assert getattr(module, alias) is getattr(importlib.import_module(origin), name), f"{module_name}.{alias}"
+
+
+_PLANTED_DEFINITIONS = """
+from swcraft_tools.arxml_version import NAMESPACE as AR_NS
+from swcraft_tools.capability_markers import SDG_GID as GID
+from swcraft_tools.arxml_version import NAMESPACE as OTHER_NS
+from swcraft_tools.arxml_version import NAMESPACE
+CONSTANT = 1
+TYPED: int = 2
+FIRST, SECOND = 3, 4
+
+
+def function():
+    pass
+
+
+class Klass:
+    pass
+"""
+
+
+def test_only_a_listed_alias_counts_as_a_definition() -> None:
+    """A plain or unlisted aliased re-import is refused; a listed alias, an assignment and a definition count."""
+    listed = {"AR_NS": "swcraft_tools.arxml_version.NAMESPACE", "GID": "swcraft_tools.arxml_version.NAMESPACE"}
+    assert top_level_definitions(_PLANTED_DEFINITIONS, listed) == {
+        "AR_NS",
+        "CONSTANT",
+        "TYPED",
+        "FIRST",
+        "SECOND",
+        "function",
+        "Klass",
+    }
+    assert top_level_definitions(_PLANTED_DEFINITIONS, {}) == {
+        "CONSTANT",
+        "TYPED",
+        "FIRST",
+        "SECOND",
+        "function",
+        "Klass",
+    }
 
 
 @pytest.mark.parametrize("facade", sorted(FACADES))

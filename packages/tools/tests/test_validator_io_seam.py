@@ -1,11 +1,12 @@
-"""No module of the validator package reads storage except ``model_view.py``.
+"""No module of the validator package reads storage: every read goes through the edge.
 
-Every check reads the model through a ``ModelView``. This scan parses every module of the
-package and fails on a call, outside ``model_view.py``, to a layer reader, to one of the named
-storage and root-taking helpers, to ``open``, or to a path or ``os`` function that reads, probes or
-lists the disk; and on an import of any of those names, so an alias cannot hide a call. A call of a
-``ModelView`` method on any receiver is the view's own and passes, unless the receiver is a module the
-source imports (``model_state.declared_identity(...)``).
+Every check reads the model through a ``ModelView`` (``swcraft_tools/model_view.py``, outside the
+package). This scan parses every module of the package and fails on a call to a layer reader, to
+any public function of ``model_state`` or ``data_description``, to one of the named analyses, to
+``open``, or to a path or ``os`` function that reads, probes or lists the disk; and on an import of
+any of those names, so an alias cannot hide a call. A call of a ``ModelView`` method on any receiver
+is the view's own and passes, unless the receiver is a module the source imports
+(``model_state.declared_identity(...)``).
 
 **What it does not reach.** The lists are closed by name: I/O behind another module's function that is
 not on them is not seen, a path method is recognised by its name alone, and a name reached by a string
@@ -16,25 +17,16 @@ disk *through* the view on its first access to a layer, and no test runs a check
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 
 import pytest
 import validator_package
-from swcraft_tools import reader
-from swcraft_tools.validator.model_view import ModelView
+from io_seam import READER_FUNCTIONS, STORAGE_LOADERS, storage_reads
+from swcraft_tools import model_view
 
-#: The module that is the edge.
-EDGE = "model_view.py"
-
-#: Every layer reader ``reader.py`` defines.
-READER_FUNCTIONS: frozenset[str] = frozenset(
-    node.name
-    for node in ast.parse(Path(reader.__file__ or "").read_text(encoding="utf-8")).body
-    if isinstance(node, ast.FunctionDef) and node.name.startswith(("read_", "find_"))
-)
-
-#: The storage and root-taking helpers outside the package.
+#: The storage helpers outside the package, and the three analyses whose pure cores a check calls instead
+#: (``analyze_resources``, ``identities_from``, ``satisfying_elements_of``): a check is handed the model it
+#: reads and computes over it, so it never starts an analysis of its own, view or no view.
 STORAGE_HELPERS: frozenset[str] = frozenset(
     {
         "scan_layer",
@@ -48,95 +40,37 @@ STORAGE_HELPERS: frozenset[str] = frozenset(
     }
 )
 
-#: Path methods and ``os``/``os.path`` functions that read, probe or list the disk, recognised by name
-#: on any receiver.
-PATH_METHODS: frozenset[str] = frozenset(
-    {
-        "read_text",
-        "read_bytes",
-        "open",
-        "exists",
-        "glob",
-        "rglob",
-        "iterdir",
-        "stat",
-        "lstat",
-        "is_file",
-        "is_dir",
-        "isfile",
-        "isdir",
-        "listdir",
-        "scandir",
-        "walk",
-    }
-)
-
-#: The modules whose disk functions an import may bind by name.
-OS_MODULES: frozenset[str] = frozenset({"os", "os.path"})
-
-FORBIDDEN: frozenset[str] = READER_FUNCTIONS | STORAGE_HELPERS
-
-#: The view's own public methods and properties: a call of one on a view is the edge, not a read.
-VIEW_MEMBERS: frozenset[str] = frozenset(name for name in vars(ModelView) if not name.startswith("_"))
+#: ``yaml_load`` is not forbidden: parsing text taken from ``view.stored_text`` is no storage read.
+FORBIDDEN: frozenset[str] = READER_FUNCTIONS | STORAGE_LOADERS | STORAGE_HELPERS
 
 
-def storage_reads(source: str, *, label: str) -> list[str]:
-    """Every forbidden call or import in *source*, as ``label:line name``."""
-    tree = ast.parse(source)
-    imported_modules = {
-        alias.asname or alias.name.partition(".")[0]
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Import)
-        for alias in node.names
-    } | {
-        alias.asname or alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module is not None and not node.module.startswith("typing")
-        for alias in node.names
-    }
-    found: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            found.extend(
-                f"{label}:{node.lineno} imports {alias.name}"
-                for alias in node.names
-                if alias.name in FORBIDDEN or (node.module in OS_MODULES and alias.name in PATH_METHODS)
-            )
-        elif isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Name) and func.id in FORBIDDEN:
-                found.append(f"{label}:{node.lineno} calls {func.id}")
-            elif isinstance(func, ast.Attribute) and _reads(func, imported_modules):
-                found.append(f"{label}:{node.lineno} calls .{func.attr}")
-    return found
-
-
-def _reads(func: ast.Attribute, imported_modules: set[str]) -> bool:
-    """Whether the attribute call *func* reads: a disk name, or a forbidden name not the view's own."""
-    if func.attr in PATH_METHODS:
-        return True
-    if func.attr not in FORBIDDEN:
-        return False
-    on_a_module = isinstance(func.value, ast.Name) and func.value.id in imported_modules
-    return on_a_module or func.attr not in VIEW_MEMBERS
+def _reads(source: str, label: str = "planted.py") -> list[str]:
+    return storage_reads(source, label=label, forbidden=FORBIDDEN)
 
 
 def test_the_lists_are_populated() -> None:
     assert {"read_swc_model", "read_interfaces", "read_hardware", "read_sequences"} <= READER_FUNCTIONS
+    assert {
+        "load_layer",
+        "load_layer_with_placement",
+        "stored_element_files",
+        "stored_storage_names",
+        "parse_element",
+        "read_data_description",
+    } <= FORBIDDEN
+    assert "load_yaml_document" not in FORBIDDEN
 
 
-def test_the_edge_is_one_of_the_packages_modules_and_it_reads() -> None:
-    (edge,) = [path for path in validator_package.paths() if path.name == EDGE]
+def test_the_edge_exists_outside_the_package_and_it_reads() -> None:
+    edge = Path(model_view.__file__ or "")
 
-    assert storage_reads(edge.read_text(encoding="utf-8"), label=EDGE)
+    assert edge.name not in {path.name for path in validator_package.paths()}
+    assert _reads(edge.read_text(encoding="utf-8"), label=edge.name)
 
 
-def test_no_module_of_the_package_but_the_edge_reads_storage() -> None:
+def test_no_module_of_the_package_reads_storage() -> None:
     found = [
-        read
-        for path in validator_package.paths()
-        if path.name != EDGE
-        for read in storage_reads(path.read_text(encoding="utf-8"), label=path.name)
+        read for path in validator_package.paths() for read in _reads(path.read_text(encoding="utf-8"), label=path.name)
     ]
 
     assert found == [], "storage read outside the view:\n" + "\n".join(found)
@@ -149,6 +83,9 @@ def test_no_module_of_the_package_but_the_edge_reads_storage() -> None:
         "from swcraft_tools import reader\n\ndef f(root):\n    return reader.read_tasks(root)\n",
         "from swcraft_tools.reader import read_hardware as hw\n",
         "from swcraft_tools.model_state import scan_layer\n",
+        "from swcraft_tools.model_state import load_layer\n\ndef f(root):\n    return load_layer(root, 'tasks')\n",
+        "from swcraft_tools import model_state\n\ndef f(r):\n    return model_state.load_layer_with_placement(r)\n",
+        "from swcraft_tools.model_state import stored_element_files, parse_element\n",
         "def f(root):\n    return identities_for(root)\n",
         "def f(root):\n    return satisfying_elements(root)\n",
         "def f(root):\n    return analyze_resource_budgets(root)\n",
@@ -165,10 +102,18 @@ def test_no_module_of_the_package_but_the_edge_reads_storage() -> None:
         "import os\n\ndef f(path):\n    return os.path.isfile(path)\n",
         "from os import listdir\n",
         "from swcraft_tools import model_state\n\ndef f(path):\n    return model_state.declared_identity(path, 'id')\n",
+        "import swcraft_tools.model_state\n\ndef f(p):\n    return swcraft_tools.model_state.declared_identity(p, 1)\n",
     ],
 )
 def test_a_planted_module_that_reads_is_refused(planted: str) -> None:
-    assert storage_reads(planted, label="planted.py")
+    assert _reads(planted)
+
+
+def test_a_loader_planted_in_a_real_module_is_refused() -> None:
+    storage = next(path for path in validator_package.paths() if path.name == "storage.py")
+    source = storage.read_text(encoding="utf-8") + "\n\ndef _planted(root):\n    return load_layer(root, 'tasks')\n"
+
+    assert [found.partition(" ")[2] for found in _reads(source)] == ["calls load_layer"]
 
 
 def test_a_module_reading_through_the_view_passes() -> None:
@@ -181,4 +126,4 @@ def test_a_module_reading_through_the_view_passes() -> None:
         "    return view.declared_identity('swc', path), view.layer_present('hardware'), view.stored_paths('swc')\n"
     )
 
-    assert storage_reads(source, label="clean.py") == []
+    assert _reads(source, label="clean.py") == []

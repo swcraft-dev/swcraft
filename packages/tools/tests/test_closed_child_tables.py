@@ -20,11 +20,11 @@ from pathlib import Path
 
 import pytest
 from swcraft_tools.arxml_reader import (
-    _IDENTIFIABLE_TABLE,
     CLOSED_CHILD_TABLES,
     CONDITIONAL_TABLES,
     VARIATION_POINT_READ_OWNERS,
 )
+from swcraft_tools.arxml_reader.reporting import _IDENTIFIABLE_TABLE
 
 CHILD_SETS_PATH = Path(__file__).parent / "fixtures" / "xsd_child_sets.json"
 CHILD_SETS = json.loads(CHILD_SETS_PATH.read_text(encoding="utf-8"))

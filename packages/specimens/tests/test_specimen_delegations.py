@@ -28,6 +28,7 @@ from swcraft_specimens.specimen.connectors import (
     FULL_SEARCH,
     ConnectorSpec,
     Search,
+    StarPlan,
     solve_open,
     star_solution,
     unconnected_placements,
@@ -530,14 +531,13 @@ def two_partly_entered() -> Layout:
     solution = star_solution(
         counts,
         (4, 4, 4),
-        (1, 1, 1, 1, 2, 2),
-        (1, 0, 0, 0, 0, 0),
-        (2, 0, 0, 0, 0, 0),
-        ((0, 0, 3),),
-        ordinary=3,
-        to_hubs=0,
-        from_hubs=0,
-        hub_to_hub=0,
+        StarPlan(
+            open_units=(1, 1, 1, 1, 2, 2),
+            providers=(1, 0, 0, 0, 0, 0),
+            extras=(2, 0, 0, 0, 0, 0),
+            pieces=((0, 0, 3),),
+            blocks=(3, 0, 0, 0),
+        ),
     )
     return Layout.of_solution(counts, (0, 0, 1, 1, 0, 0), solution, 15, 3, source=SOLVER, step=2)
 
@@ -599,9 +599,9 @@ class TestTheLayoutIsExecuted:
         laid: list[tuple[Any, ...]] = []
         original = star_solution
 
-        def spied(*args: Any, **kwargs: Any) -> Any:
-            laid.append(tuple(args[5]))
-            return original(*args, **kwargs)
+        def spied(counts: Any, fan_outs: Any, plan: Any, **kwargs: Any) -> Any:
+            laid.append(tuple(plan.pieces))
+            return original(counts, fan_outs, plan, **kwargs)
 
         monkeypatch.setattr(layout_module, "solve_open", not_built)
         monkeypatch.setattr(layout_module, "first_fit", not_built)

@@ -1,7 +1,7 @@
 """Deny a read or a write through the mode bits, or skip when they do not bite.
 
-Lives beside ``conftest.py`` because ``test_reproducibility`` and ``test_template_acceptance``
-fail on any skip in ``conftest.py``.
+Lives outside ``tools_helpers.HELPER_MODULES`` because ``test_reproducibility`` and
+``test_template_acceptance`` fail on any skip in the files their skip scan reads.
 
 The guard is a real attempt, not a ``sys.platform`` or ``os.geteuid`` check: a process running
 as root reads a mode-``000`` file, and Windows maps ``chmod`` onto a read-only attribute that

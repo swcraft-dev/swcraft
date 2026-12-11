@@ -13,10 +13,26 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from swcraft_tools.arxml_import.merge import CONFLICT, MAP, MergeDecisions, declared_paths
+from swcraft_tools.arxml_import.port_mapping import (
+    PortScope,
+    com_spec_member_misses,
+    disabled_modes,
+    held_stub_com_specs,
+    late_ports,
+    map_ports,
+    port_init_equivalents,
+    port_init_labels,
+    port_init_radix,
+    report_disabled_mode,
+    report_port_api_options,
+    server_queue_length_losses,
+    unreadable_time_value_reason,
+)
 from swcraft_tools.arxml_import.registry import PortInitKey, PortInitOutcome, VariableTypeOutcome
 from swcraft_tools.arxml_import.runnable_accesses import (
     CallPoint,
     ReturnsEventBinding,
+    ReturnsEventScope,
     bind_polls,
     map_returns_event,
     map_runnable_accesses,
@@ -27,42 +43,29 @@ from swcraft_tools.arxml_import.swc_mapping import (
     HANDLE_TERMINATION_AND_RESTART_VALUES,
     RETURNS_EVENT,
     BudgetPlan,
+    ComponentScope,
     EligibleBudget,
     GeneratedSource,
-    HeldStubRecord,
     ImportedSwc,
     MappedAreas,
+    MappedInterfaces,
     MappedVariables,
-    PortOutcome,
-    UnansweredRecord,
     budget_records,
     build_interface_path_index,
-    com_spec_member_misses,
     data_type_mappings,
-    disabled_modes,
-    held_stub_com_specs,
-    late_ports,
     map_area_refs,
     map_data_event,
     map_exclusive_areas,
     map_local_accesses,
     map_operation_event,
-    map_ports,
     map_variables,
     parent_package_name,
     plan_budgets,
-    port_init_equivalents,
-    port_init_labels,
-    port_init_radix,
     record_budgets,
-    report_disabled_mode,
-    report_port_api_options,
-    server_queue_length_losses,
     settle_runnable_symbols,
     stated_symbol,
-    unreadable_time_value_reason,
 )
-from swcraft_tools.arxml_import.unresolved import UnresolvedReferences
+from swcraft_tools.arxml_import.unresolved import ExportDecisions, UnresolvedReferences
 from swcraft_tools.arxml_reader import (
     ImportModel,
     SkipCategory,
@@ -80,8 +83,8 @@ from swcraft_tools.arxml_reader import (
     duplicate_name_reason,
     not_supported,
 )
+from swcraft_tools.model_registry import segment_refusal
 from swcraft_tools.schema import InitEvent, Interface, Port, Runnable, SWComponent, TimingEvent
-from swcraft_tools.writer.mutations import check_path_segment
 
 
 @dataclass(frozen=True)
@@ -123,15 +126,14 @@ class _SwcState:
 
     raw: SwcInfo
     ports: list[Port]
-    port_by_path: dict[str, PortOutcome]
     mapped_variables: MappedVariables
     behaviour_variable_paths: frozenset[str]
     mapped_areas: MappedAreas
+    #: What the events and accesses share: the component's ports by path, and its ``held`` (what names a
+    #: member of a target that may become an interface stub, held for the stub decision) and ``misses``.
+    scope: ComponentScope
     access_collapses: list[str] = field(default_factory=list)
     generated_sources: list[GeneratedSource] = field(default_factory=list)
-    #: What names a member of a target that may become an interface stub, held for the stub decision.
-    held_records: list[HeldStubRecord] = field(default_factory=list)
-    member_misses: list[UnansweredRecord] = field(default_factory=list)
     runnables_by_name: dict[str, Runnable] = field(default_factory=dict)
     runnable_name_by_path: dict[str, str] = field(default_factory=dict)
     seen_runnable_names: set[str] = field(default_factory=set)
@@ -147,29 +149,24 @@ class _SwcState:
 
 
 def map_swcs(
-    model: ImportModel,
-    interfaces: list[Interface],
-    iface_skip_log: SkipLog | None = None,
-    merges: MergeDecisions | None = None,
-    unresolved: UnresolvedReferences | None = None,
+    decisions: ExportDecisions,
+    interface_mapping: MappedInterfaces,
     mapping_set_name_by_path: dict[str, str] | None = None,
     *,
     port_inits: Mapping[PortInitKey, PortInitOutcome],
     variable_types: Mapping[str, VariableTypeOutcome],
 ) -> tuple[list[ImportedSwc], SkipLog]:
-    """Map every APPLICATION-SW-COMPONENT-TYPE of *model* onto a ``SWComponent``.
+    """Map every APPLICATION-SW-COMPONENT-TYPE of the export onto a ``SWComponent``.
 
     The components are mapped in declaration order, each paired with its ``group``
     (``ImportedSwc``); each ``SWC-TIMING`` is then recorded against the components and
     runnables kept.
 
     Args:
-        model: the reader's model of the export.
-        interfaces: the interfaces already mapped, which port references resolve through.
-        iface_skip_log: ``map_interfaces``' own skip log for this model, which tells which
-            raw interface declarations survived. ``None`` is an empty log.
-        merges: the merge verdict for this model; ``None`` decides nothing.
-        unresolved: the record of references the export does not resolve, or ``None``.
+        decisions: the reader's model of the export (``model``), its merge verdict (``merges``)
+            and the record of references it does not resolve (``unresolved``); ``None`` decides nothing.
+        interface_mapping: the interfaces already mapped, which port references resolve through, and
+            ``map_interfaces``' own skip log, which tells which raw interface declarations survived.
         mapping_set_name_by_path: the emitted name of each mapping set by its path.
         port_inits: ``map_interfaces``' decision on each port com-spec that initializes its
             element with a value of its own; empty when there is nothing to carry.
@@ -185,16 +182,13 @@ def map_swcs(
     """
     acc = _SwcAccumulator()
     ctx = _swc_context(
-        model,
-        interfaces,
-        iface_skip_log,
-        merges,
-        unresolved,
+        decisions,
+        interface_mapping,
         mapping_set_name_by_path,
         port_inits=port_inits,
         variable_types=variable_types,
     )
-    for raw in model.swcs:
+    for raw in decisions.model.swcs:
         _map_swc(ctx, acc, raw)
 
     record_budgets(ctx.budget_plan, acc.created_paths, acc.carried_runnable_paths, acc.skip_log)
@@ -202,18 +196,16 @@ def map_swcs(
 
 
 def _swc_context(
-    model: ImportModel,
-    interfaces: list[Interface],
-    iface_skip_log: SkipLog | None,
-    merges: MergeDecisions | None,
-    unresolved: UnresolvedReferences | None,
+    decisions: ExportDecisions,
+    interface_mapping: MappedInterfaces,
     mapping_set_name_by_path: dict[str, str] | None,
     *,
     port_inits: Mapping[PortInitKey, PortInitOutcome],
     variable_types: Mapping[str, VariableTypeOutcome],
 ) -> _SwcContext:
     """Build the lookups :func:`map_swcs` reads for every component, once per call."""
-    interface_log = iface_skip_log if iface_skip_log is not None else SkipLog()
+    model, merges, unresolved = decisions.model, decisions.merges, decisions.unresolved
+    interfaces, interface_log = interface_mapping.interfaces, interface_mapping.skip_log
     interface_path_to_name = build_interface_path_index(model, interfaces, interface_log, merges)
     interface_chain_logs = (interface_log, model.skip_log)
     # Built once per call, never per access: a per-access rebuild is quadratic on a large export.
@@ -257,8 +249,9 @@ def _claim_swc(ctx: _SwcContext, acc: _SwcAccumulator, raw: SwcInfo) -> str | No
     verdict does not map is passed over. A repeated name (a flat namespace) is skipped
     with a reason, first wins; nothing is renamed.
 
-    ``group``, the parent AR-PACKAGE SHORT-NAME, must pass ``check_path_segment`` (no
-    ``/``, ``\\`` or ``..``): no schema validator covers it and ``run_import`` writes under
+    ``group``, the parent AR-PACKAGE SHORT-NAME, must be one directory segment by the
+    kernel's rule (``model_registry.segment_refusal(..., directory=True)``, the rule every
+    placement value passes): no schema validator covers it and ``run_import`` writes under
     ``root / "swc" / group``. A rejected group skips the whole component.
     """
     skip_log = acc.skip_log
@@ -288,13 +281,16 @@ def _claim_swc(ctx: _SwcContext, acc: _SwcAccumulator, raw: SwcInfo) -> str | No
 
     # Checked before any port or runnable work, so every consumer excludes the component, not only the write.
     group = parent_package_name(raw.path)
-    try:
-        check_path_segment(group, "group")
-    except ValueError:
+    refusal = segment_refusal(group, "group", directory=True)
+    if refusal is not None:
+        # A separator or `..` anywhere in the group keeps the report's escape line, one wording for that set;
+        # any other refused group is a name no directory can carry, and the line says which rule it breaks.
+        escapes = "/" in group or "\\" in group or ".." in group
+        why = "would escape the model root" if escapes else f"is not one directory name ({refusal})"
         skip_log.record(
             raw.path,
             "APPLICATION-SW-COMPONENT-TYPE",
-            f"group name {group!r} (from parent AR-PACKAGE SHORT-NAME) would escape the model root -- SWC skipped",
+            f"group name {group!r} (from parent AR-PACKAGE SHORT-NAME) {why} -- SWC skipped",
             category=SkipCategory.NOT_SUPPORTED,
             effect="abort",
         )
@@ -312,29 +308,44 @@ def _swc_state(ctx: _SwcContext, acc: _SwcAccumulator, raw: SwcInfo) -> _SwcStat
     model = ctx.model
     skip_log = acc.skip_log
     ports, port_by_path = map_ports(
-        raw.name,
+        PortScope(
+            owner_name=raw.name,
+            interface_path_to_name=ctx.interface_path_to_name,
+            skip_log=skip_log,
+            unresolved=ctx.unresolved,
+            field_id="swc.port.interface",
+            variant_rich=model.variant_rich,
+            declared=ctx.declared,
+            chain_logs=ctx.interface_chain_logs,
+            interface_by_name=ctx.interface_by_name,
+            report_interfaces=None,
+            port_inits=ctx.port_inits,
+        ),
         raw.ports,
-        ctx.interface_path_to_name,
-        skip_log,
-        ctx.unresolved,
-        variant_rich=model.variant_rich,
-        declared=ctx.declared,
-        chain_logs=ctx.interface_chain_logs,
-        interface_by_name=ctx.interface_by_name,
-        port_inits=ctx.port_inits,
     )
     report_port_api_options(raw, skip_log, model.skip_log)
     # The variables and areas go before the runnables whose accesses name them.
     mapped_variables = map_variables(raw, ctx.variable_types, ctx.unresolved, skip_log)
     behaviour_variable_paths = frozenset(variable.path for variable in raw.variables)
     mapped_areas = map_exclusive_areas(raw, skip_log)
+    scope = ComponentScope(
+        swc_name=raw.name,
+        swc_path=raw.path,
+        declared=ctx.declared,
+        port_by_path=port_by_path,
+        interface_by_name=ctx.interface_by_name,
+        skip_log=skip_log,
+        unresolved=ctx.unresolved,
+        held=[],
+        misses=[],
+    )
     return _SwcState(
         raw=raw,
         ports=ports,
-        port_by_path=port_by_path,
         mapped_variables=mapped_variables,
         behaviour_variable_paths=behaviour_variable_paths,
         mapped_areas=mapped_areas,
+        scope=scope,
     )
 
 
@@ -443,28 +454,12 @@ def _map_runnable(
     raw = state.raw
     skip_log = acc.skip_log
     reads, writes, calls, collapses, access_sources = map_runnable_accesses(
-        raw.name,
-        runnable.name,
-        runnable.accesses,
-        port_by_path=state.port_by_path,
-        interface_by_name=ctx.interface_by_name,
-        skip_log=skip_log,
-        swc_path=raw.path,
-        declared=ctx.declared,
-        unresolved=ctx.unresolved,
-        held=state.held_records,
-        misses=state.member_misses,
-        call_points=state.call_points,
+        state.scope, runnable.name, runnable.accesses, call_points=state.call_points
     )
     state.access_collapses.extend(collapses)
     state.generated_sources.extend(access_sources)
     reads_variables, writes_variables, local_collapses, local_sources = map_local_accesses(
-        raw.name,
-        runnable.name,
-        runnable.local_accesses,
-        state.mapped_variables,
-        state.behaviour_variable_paths,
-        skip_log,
+        state.scope, runnable.name, runnable.local_accesses, state.mapped_variables, state.behaviour_variable_paths
     )
     state.access_collapses.extend(local_collapses)
     state.generated_sources.extend(local_sources)
@@ -497,6 +492,7 @@ def _map_runnable(
         description=runnable.description,
         wcet=planned_budget.budget.text if planned_budget is not None else None,
         wcet_type=planned_budget.wcet_type if planned_budget is not None else None,
+        uuid=runnable.uuid,
     )
     if planned_budget is not None:
         state.carried_budgets.append(planned_budget)
@@ -517,54 +513,44 @@ def _map_swc_events(ctx: _SwcContext, acc: _SwcAccumulator, state: _SwcState) ->
     raw = state.raw
     behaviour_path = f"{raw.path}/{raw.behavior_name or ''}"
     binding = ReturnsEventBinding.of(raw)
+    scope = ReturnsEventScope(
+        swc_name=raw.name,
+        behaviour_path=behaviour_path,
+        skipped_runnables=state.skipped_runnables,
+        call_points=state.call_points,
+        binding=binding,
+        skip_log=acc.skip_log,
+        reader_log=ctx.model.skip_log,
+        collapses=state.access_collapses,
+    )
 
     for event in raw.events:
         if event.kind == RETURNS_EVENT:
-            _map_swc_returns_event(ctx, acc, state, event, behaviour_path, binding)
+            _map_swc_returns_event(scope, state, event)
             continue
         _map_swc_event(ctx, acc, state, event)
 
     bind_polls(
-        raw.name,
+        scope,
         raw,
         kept=state.kept_runnables,
         runnables_by_name=state.runnables_by_name,
-        call_points=state.call_points,
-        behaviour_path=behaviour_path,
-        skip_log=acc.skip_log,
-        reader_log=ctx.model.skip_log,
-        collapses=state.access_collapses,
         sources=state.generated_sources,
-        taken=binding.taken,
     )
 
 
-def _map_swc_returns_event(
-    ctx: _SwcContext,
-    acc: _SwcAccumulator,
-    state: _SwcState,
-    event: SwcEventInfo,
-    behaviour_path: str,
-    binding: ReturnsEventBinding,
-) -> None:
-    """Map one returns event onto the runnable it starts, as ``map_returns_event`` decides it.
+def _map_swc_returns_event(scope: ReturnsEventScope, state: _SwcState, event: SwcEventInfo) -> None:
+    """Map one returns event onto the runnable it starts, as ``map_returns_event`` decides it in *scope*.
 
     A kept event is the runnable's last one; its source and its result point's source are
     recorded for the report.
     """
     raw = state.raw
     returns = map_returns_event(
-        raw.name,
+        scope,
         event,
         raw=raw,
         runnable_name_by_path=state.runnable_name_by_path,
-        skipped_runnables=state.skipped_runnables,
-        call_points=state.call_points,
-        binding=binding,
-        behaviour_path=behaviour_path,
-        skip_log=acc.skip_log,
-        reader_log=ctx.model.skip_log,
-        collapses=state.access_collapses,
     )
     if returns is not None:
         started, returns_event, point = returns
@@ -591,7 +577,7 @@ def _map_swc_event(ctx: _SwcContext, acc: _SwcAccumulator, state: _SwcState, eve
     """
     raw = state.raw
     skip_log = acc.skip_log
-    port_by_path = state.port_by_path
+    port_by_path = state.scope.port_by_path
     target_name = state.runnable_name_by_path.get(event.runnable_ref) if event.runnable_ref else None
     if target_name is None:
         skip_log.record(
@@ -616,20 +602,7 @@ def _map_swc_event(ctx: _SwcContext, acc: _SwcAccumulator, state: _SwcState, eve
     # One arm per event kind the reader admits, and no `else` meaning any of them:
     # an operation event taken for an init event would be a silent wrong mapping.
     if event.kind == "OPERATION-INVOKED-EVENT":
-        operation_event = map_operation_event(
-            raw.name,
-            event,
-            port_by_path=port_by_path,
-            interface_by_name=ctx.interface_by_name,
-            skip_log=skip_log,
-            swc_path=raw.path,
-            declared=ctx.declared,
-            unresolved=ctx.unresolved,
-            held=state.held_records,
-            misses=state.member_misses,
-            runnable_name=target_name,
-            position=events_before,
-        )
+        operation_event = map_operation_event(state.scope, event, runnable_name=target_name, position=events_before)
         if operation_event is not None:
             runnable.events.append(operation_event)
     elif event.kind == "TIMING-EVENT":
@@ -659,25 +632,13 @@ def _map_swc_event(ctx: _SwcContext, acc: _SwcAccumulator, state: _SwcState, eve
                 type="timing",
                 period=event.period,
                 disabled_modes=disabled_modes(event, port_by_path, skip_log),
+                uuid=event.uuid,
             )
         )
     elif event.kind == "INIT-EVENT":
-        runnable.events.append(InitEvent(type="init"))
+        runnable.events.append(InitEvent(type="init", uuid=event.uuid))
     elif event.kind == "DATA-RECEIVED-EVENT":
-        data_event = map_data_event(
-            raw.name,
-            event,
-            port_by_path=port_by_path,
-            interface_by_name=ctx.interface_by_name,
-            skip_log=skip_log,
-            swc_path=raw.path,
-            declared=ctx.declared,
-            unresolved=ctx.unresolved,
-            held=state.held_records,
-            misses=state.member_misses,
-            runnable_name=target_name,
-            position=events_before,
-        )
+        data_event = map_data_event(state.scope, event, runnable_name=target_name, position=events_before)
         if data_event is not None:
             runnable.events.append(data_event)
     else:
@@ -704,7 +665,7 @@ def _keep_imported_swc(ctx: _SwcContext, acc: _SwcAccumulator, state: _SwcState,
     """
     raw = state.raw
     unresolved = ctx.unresolved
-    port_by_path = state.port_by_path
+    port_by_path = state.scope.port_by_path
     mapped_variables = state.mapped_variables
     mapped_areas = state.mapped_areas
     swc = SWComponent(
@@ -720,6 +681,7 @@ def _keep_imported_swc(ctx: _SwcContext, acc: _SwcAccumulator, state: _SwcState,
         ),
         variables=mapped_variables.variables,
         exclusive_areas=mapped_areas.areas,
+        uuid=raw.uuid,
     )
     queue_length_losses = server_queue_length_losses(raw.name, port_by_path)
     budget_sources, budget_normalizations = budget_records(state.carried_budgets)
@@ -735,11 +697,11 @@ def _keep_imported_swc(ctx: _SwcContext, acc: _SwcAccumulator, state: _SwcState,
             port_init_radix=port_init_radix(port_by_path),
             port_init_equivalents=port_init_equivalents(port_by_path),
             port_init_labels=port_init_labels(port_by_path),
-            held_stub_records=state.held_records,
+            held_stub_records=state.scope.held,
             held_stub_com_specs=held_stub_com_specs(port_by_path),
             late_ports=late_ports(port_by_path),
             com_spec_member_misses=com_spec_member_misses(port_by_path),
-            behaviour_member_misses=state.member_misses,
+            behaviour_member_misses=state.scope.misses,
             budget_sources=budget_sources,
             budget_normalizations=budget_normalizations,
             variable_init_radix=mapped_variables.radix_lines,

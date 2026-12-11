@@ -3,3 +3,4 @@ kind: reference_type
 base: BrakeTemperatureRaw_T
 description: The implementation type that stores the physical brake temperature.
 package: Brake
+uuid: 64dad3e5-8f68-4f4e-839b-7f9620efe23c

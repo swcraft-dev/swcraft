@@ -9,10 +9,11 @@ reported as ``ValueError("Invalid <layer> YAML in <storage name>: <details>")``,
 error), with no input value, error type or URL. The refusal is :class:`ElementParseError`, a
 ``ValueError`` subclass naming the file by its model-root-relative storage name; see its docstring.
 
-The eleven ``read_*`` and seven ``find_*_file`` functions are one-line wrappers over
-:func:`read_layer` and :func:`find_element_file`, which take the directory, the recursion and the
-file suffix from the kernel registry's storage record, so a layer the contract adds is readable
-with no edit here. Each wrapper names one layer; they are kept as this package's public API.
+The eleven ``read_*`` functions are one-line wrappers over :func:`read_layer`, and
+:func:`find_element_file` is the one lookup by identity; both take the directory, the recursion
+and the file suffix from the kernel registry's storage record, so a layer the contract adds is
+readable with no edit here. Each wrapper names one layer; they are kept as this package's public
+API.
 
 ``ElementParseError`` and ``_load_element`` are re-exports of :mod:`swcraft_tools.model_state`'s
 names (``reader.ElementParseError is model_state.ElementParseError``).
@@ -76,7 +77,7 @@ def swc_placement(yaml_file: Path, swc_dir: Path) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# The two generic functions the wrappers delegate to
+# The two generic functions: the read the wrappers delegate to, and the lookup
 # ---------------------------------------------------------------------------
 
 
@@ -261,66 +262,3 @@ def read_sequences(model_root: str) -> list[Sequence]:
         ValueError: a YAML file fails to parse or validate; the message names the file.
     """
     return read_layer(model_root, "sequences")
-
-
-def find_swc_file(model_root: str, swc_name: str) -> str | None:
-    """Find YAML file path for SWC by name field.
-
-    Returns:
-        Absolute path string if found, None otherwise.
-    """
-    return find_element_file(model_root, "swc", swc_name)
-
-
-def find_requirement_file(model_root: str, req_id: str) -> str | None:
-    """Find YAML file path for a requirement by id field.
-
-    Returns:
-        Absolute path string if found, None otherwise.
-    """
-    return find_element_file(model_root, "requirements", req_id)
-
-
-def find_connector_file(model_root: str, name: str) -> str | None:
-    """Find YAML file path for a connector by name field.
-
-    Returns:
-        Absolute path string if found, None otherwise.
-    """
-    return find_element_file(model_root, "connectors", name)
-
-
-def find_data_type_file(model_root: str, name: str) -> str | None:
-    """Find YAML file path for an implementation type by name field.
-
-    Returns:
-        Absolute path string if found, None otherwise.
-    """
-    return find_element_file(model_root, "implementation_types", name)
-
-
-def find_task_file(model_root: str, name: str) -> str | None:
-    """Find YAML file path for a task by name field.
-
-    Returns:
-        Absolute path string if found, None otherwise.
-    """
-    return find_element_file(model_root, "tasks", name)
-
-
-def find_hardware_file(model_root: str, name: str) -> str | None:
-    """Find YAML file path for a hardware element by name field.
-
-    Returns:
-        Absolute path string if found, None otherwise.
-    """
-    return find_element_file(model_root, "hardware", name)
-
-
-def find_sequence_file(model_root: str, name: str) -> str | None:
-    """Find YAML file path for a sequence by name field.
-
-    Returns:
-        Absolute path string if found, None otherwise.
-    """
-    return find_element_file(model_root, "sequences", name)

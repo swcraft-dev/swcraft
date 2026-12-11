@@ -27,14 +27,19 @@ import pytest
 import yaml
 from behaviour_losses_support import add_xml, snippet
 from committed_trees_support import committed_model_roots, tree_id
-from conftest import model_element_path
 from lxml import etree
+from model_files import model_element_path
 from project_support import init_project
 from swcraft_tools.arxml_import import run_import
+from swcraft_tools.arxml_import.reconcile import data_type_key
+from swcraft_tools.arxml_import.report import generated_name_losses
 from swcraft_tools.arxml_import.type_mapping import _SW_CALIBRATION_ACCESS_VALUES, _SW_IMPL_POLICY_VALUES
 from swcraft_tools.arxml_reader import (
     CARRIED_SW_CALIBRATION_ACCESSES,
     CARRIED_SW_IMPL_POLICIES,
+    AppPrimitiveDataTypeInfo,
+    CompuMethodInfo,
+    ImportModel,
     SkipCategory,
     SkipEntry,
     StandardRule,
@@ -43,6 +48,7 @@ from swcraft_tools.arxml_version import NAMESPACE, ArxmlVersion
 from swcraft_tools.component_exchange import LossyComponentImportError, export_component, import_component
 from swcraft_tools.component_exchange.report import NOT_CARRIED_HEADING
 from swcraft_tools.model_state import ElementParseError
+from swcraft_tools.schema import DataType, EnumDataType, EnumLiteral, ReferenceDataType
 from swcraft_tools.writer import generate_arxml
 
 NS = f"{{{NAMESPACE}}}"
@@ -52,6 +58,16 @@ INIT_VALUES_MODEL_ROOT = Path(__file__).parent / "fixtures" / "init_values" / "m
 BEHAVIOURAL = "abort"
 DESCRIPTIVE = "report"
 NOT_SUPPORTED = SkipCategory.NOT_SUPPORTED
+#: The line a skipped element adds where its source states a ``UUID``, as every element of the fixture does.
+UUID_NOT_CARRIED = "UUID not carried: the model holds no UUID for this element -- not imported or preserved"
+
+
+def _uuid_line(path: str) -> str:
+    return f"{path} | UUID | {UUID_NOT_CARRIED}"
+
+
+def _uuid_entry(path: str) -> tuple[str, str, str, SkipCategory, str]:
+    return (path, "UUID", DESCRIPTIVE, NOT_SUPPORTED, UUID_NOT_CARRIED)
 
 
 # ---------------------------------------------------------------------------
@@ -428,7 +444,8 @@ class TestAnUnreadableTimeValueIsNeverZero:
 
         added = _added_entries(exchange_source, tmp_path, mutate)
         assert [(e.path, e.tag, e.effect, e.category, e.reason) for e in added] == [
-            (paths[0], "TIMING-EVENT", BEHAVIOURAL, NOT_SUPPORTED, self._reason("PERIOD", text, "timing event"))
+            (paths[0], "TIMING-EVENT", BEHAVIOURAL, NOT_SUPPORTED, self._reason("PERIOD", text, "timing event")),
+            _uuid_entry(paths[0]),
         ]
 
     @pytest.mark.parametrize("text", _UNREADABLE_TIME_VALUES)
@@ -562,7 +579,7 @@ class TestANoBreakSpaceIsNoXmlWhitespace:
     (:class:`TestAnUnreadableIsServiceDropsItsInterface`), the fields held elsewhere
     (``INTERNAL-CONSTRS`` in ``test_value_type_range.py``, the server ``QUEUE-LENGTH`` in
     ``test_operation_event_import.py``, the application value's ``CATEGORY`` in
-    ``test_arxml_reader.py``, the merge comparison's texts in ``test_arxml_import_merges.py``).
+    ``test_arxml_reader.py``, the merge comparison's texts in ``test_arxml_import_merge_signatures.py``).
     """
 
     CASES = [
@@ -701,6 +718,17 @@ class TestANoBreakSpaceIsNoXmlWhitespace:
                 "/PortInterfaces/IVehicleSpeed/speed | VARIABLE-DATA-PROTOTYPE | chain-skipped: interface "
                 "'IVehicleSpeed' was skipped (data element 'speed': unresolved reference "
                 "/DataTypes/Implementation/Speed_T)",
+                *(
+                    _uuid_line(path)
+                    for path in (
+                        f"{ACTUATOR}/rSpeed",
+                        "/ComponentTypes/Root/speedLink",
+                        "/ComponentTypes/SensorSwc/pSpeed",
+                        "/DataTypes/Implementation/Speed_T",
+                        "/PortInterfaces/IVehicleSpeed",
+                        "/PortInterfaces/IVehicleSpeed/speed",
+                    )
+                ),
             ],
             id="implementation-category",
         ),
@@ -816,6 +844,16 @@ class TestAnUnreadableIsServiceDropsItsInterface:
                     NOT_SUPPORTED,
                     "provider end: unresolved reference /ComponentTypes/SensorSwc/pSpeed (port was skipped)",
                 ),
+                *(
+                    _uuid_entry(path)
+                    for path in (
+                        IVEHICLE_SPEED,
+                        f"{IVEHICLE_SPEED}/speed",
+                        f"{ACTUATOR}/rSpeed",
+                        "/ComponentTypes/SensorSwc/pSpeed",
+                        "/ComponentTypes/Root/speedLink",
+                    )
+                ),
             ]
         )
 
@@ -837,6 +875,16 @@ class TestAnUnreadableIsServiceDropsItsInterface:
                     BEHAVIOURAL,
                     NOT_SUPPORTED,
                     f"unresolved reference {ICAL} (interface was skipped)",
+                ),
+                *(
+                    _uuid_entry(path)
+                    for path in (
+                        ICAL,
+                        SET_OFFSET,
+                        f"{SET_OFFSET}/raw",
+                        f"{SET_OFFSET}/samples",
+                        "/ComponentTypes/SensorSwc/rCalib",
+                    )
                 ),
             ]
         )
@@ -1421,16 +1469,27 @@ class TestTheValueSpecificationLabels:
 class TestTheDocumentationFamilies:
     """F13, F14 and F15."""
 
-    def test_f13_an_elements_documentation_and_uuid(self, exchange_source, tmp_path) -> None:
+    def test_f13_an_elements_documentation_and_a_generated_forms_uuid(self, exchange_source, tmp_path) -> None:
+        """A generated form's UUID has no field to land in; an interface's is carried and takes no line."""
+
         def mutate(root):
             interface = _element(root, "/PortInterfaces/IVehicleSpeed")
             interface.set("UUID", "1234")
+            _element(root, BEHAVIOUR).set("UUID", "5678")
             _insert_after_short_name(interface, '<INTRODUCTION><P><L-1 L="EN">Why.</L-1></P></INTRODUCTION>')
             _insert_after_short_name(_element(root, ACTUATOR), '<LONG-NAME><L-4 L="FOR-ALL"/></LONG-NAME>')
 
         assert _added(exchange_source, tmp_path, mutate) == [
+            (BEHAVIOUR, "UUID", DESCRIPTIVE, NOT_SUPPORTED),
             ("/PortInterfaces/IVehicleSpeed", "INTRODUCTION", DESCRIPTIVE, NOT_SUPPORTED),
-            ("/PortInterfaces/IVehicleSpeed", "UUID", DESCRIPTIVE, NOT_SUPPORTED),
+        ]
+
+    def test_f13_an_empty_uuid_is_one_line_and_the_element_imports(self, exchange_source, tmp_path) -> None:
+        def mutate(root):
+            _element(root, "/PortInterfaces/IVehicleSpeed").set("UUID", "")
+
+        assert _added(exchange_source, tmp_path, mutate) == [
+            ("/PortInterfaces/IVehicleSpeed", "UUID", DESCRIPTIVE, NOT_SUPPORTED)
         ]
 
     def test_f14_a_desc_not_carried_exactly_is_one_line_however_often_it_is_read(
@@ -1498,7 +1557,7 @@ class TestTheDocumentationFamilies:
 class TestEveryDescriptionReadIsJudgedOnce:
     """F14 is recorded at one site for every ``DESC`` the reader reads, and once per element.
 
-    The callers of ``_extract_description``: the index judges every indexed element,
+    The callers of ``extract_description``: the index judges every indexed element,
     and a kind's own reader reads the same ``DESC`` again, so one element's variant is one line
     however often it is read. The ``COMPU-SCALE``'s, which the index never sees, has a test of
     its own (:class:`TestTheDocumentationFamilies`).
@@ -1930,6 +1989,52 @@ class TestTheGeneratedNames:
         )
 
 
+class TestAFormNameIsJudgedOnlyWhereTheWriterGeneratesIt:
+    """F19 for a form: a form the writer does not generate for the type records nothing.
+
+    Called directly: an enumeration whose ``literals`` the import left unset keeps its table's name; a type whose
+    compu method reference is absent or names no compu method of the file has no form to compare; nor has a type of
+    another kind whose source is an application primitive type.
+    """
+
+    TYPE = "/T/Gear_T"
+    METHOD = "/T/GearTable"
+
+    def _losses(self, literals: list[EnumLiteral] | None, compu_method_ref: str | None) -> list[tuple[str, str, str]]:
+        gear = (
+            EnumDataType(name="Gear_T", kind="enum", literals=literals)
+            if literals is not None
+            else EnumDataType(name="Gear_T", kind="enum", compu_method_ref="GearTable")
+        )
+        return self._losses_of(gear, compu_method_ref)
+
+    def _losses_of(self, gear: DataType, compu_method_ref: str | None) -> list[tuple[str, str, str]]:
+        model = ImportModel(source_path="source.arxml")
+        model.app_primitive_data_types.append(
+            AppPrimitiveDataTypeInfo(path=self.TYPE, name="Gear_T", compu_method_ref=compu_method_ref, description="")
+        )
+        model.compu_methods.append(
+            CompuMethodInfo(path=self.METHOD, name="GearTable", category="TEXTTABLE", scales=[], description="")
+        )
+        skip_log = generated_name_losses(model, [gear], [], {data_type_key(gear): self.TYPE}, not_stated={})
+        return [(entry.path, entry.tag, entry.reason) for entry in skip_log]
+
+    def test_an_enumeration_naming_a_table_keeps_its_name(self) -> None:
+        assert self._losses(None, self.METHOD) == []
+
+    def test_an_enumeration_with_literals_names_its_table_itself(self) -> None:
+        losses = self._losses([EnumLiteral(name="PARK", value=0)], self.METHOD)
+        assert [(path, tag) for path, tag, _reason in losses] == [(self.METHOD, "SHORT-NAME")]
+        assert "(COMPU-METHOD)" in losses[0][2]
+
+    def test_a_type_of_another_kind_sourced_from_an_application_type_is_no_line(self) -> None:
+        assert self._losses_of(ReferenceDataType(name="Gear_T", kind="reference_type", base="uint8"), self.METHOD) == []
+
+    @pytest.mark.parametrize("compu_method_ref", [None, "/T/Elsewhere"])
+    def test_a_reference_to_no_form_of_the_file_is_no_line(self, compu_method_ref: str | None) -> None:
+        assert self._losses([EnumLiteral(name="PARK", value=0)], compu_method_ref) == []
+
+
 class TestTheClosedTablesReportWhatNoFamilyReads:
     """A child or an attribute a closed table names *unread* is one behavioural line."""
 
@@ -2000,7 +2105,7 @@ class TestImportComponentSplitsTheEffect:
     @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "write"])
     def test_a_descriptive_line_is_printed_and_imported_past(self, actuator_export, tmp_path, dry_run) -> None:
         def mutate(root):
-            _element(root, "/PortInterfaces/IVehicleSpeed").set("UUID", "1234")
+            _element(root, BEHAVIOUR).set("UUID", "1234")
             # Declined, not stated: equal to its runnable's name ignoring case.
             _element(root, f"{BEHAVIOUR}/TMT_ActuatorMain").find(f"{NS}SHORT-NAME").text = "ACTUATORMAIN"
 
@@ -2010,7 +2115,7 @@ class TestImportComponentSplitsTheEffect:
         assert report.swc_action == "created"
         assert sorted(line.split(" ", 2)[:2] for line in report.not_carried_lines) == [
             ["SHORT-NAME", f"{BEHAVIOUR}/ACTUATORMAIN:"],
-            ["UUID", "/PortInterfaces/IVehicleSpeed:"],
+            ["UUID", f"{BEHAVIOUR}:"],
         ]
         rendered = report.render()
         assert f"{NOT_CARRIED_HEADING} (2; " in rendered

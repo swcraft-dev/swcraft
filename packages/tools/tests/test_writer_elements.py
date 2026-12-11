@@ -5,16 +5,12 @@ Three groups of question, in the order they matter:
 * **Byte-for-byte reproduction.** Writing an *unmodified* element must reproduce
   its file exactly, for every layer and element kind. It is a stronger and far
   cheaper check than a round trip through the reader — it fails on a changed key
-  order, a dropped optional field, a differently rendered float — and it is the
-  only thing that catches a divergence between ``elements.element_to_dict``'s
-  derived serialization and the hand-written
-  ``yaml_documents.swc_to_dict``/``task_to_dict`` style. The corpus is authored
-  **through** ``mutations.py`` wherever a public ``create_*`` exists, in two
-  variants (every optional field set, and none of them), and the set of element
-  kinds it covers is *derived from the registry*: a new top-level kind fails this
-  file until the corpus grows. A kind no ``create_*`` builds is hand-authored in
-  the writer's own layout; :data:`_RICH_COMPOSITION` says why that is the
-  stronger fixture rather than a shortcut.
+  order, a dropped optional field, a differently rendered float. The corpus is written
+  by hand, in two variants (every optional field set, and none of them), and the
+  set of element kinds it covers is *derived from the registry*: a new top-level
+  kind fails this file until the corpus grows. Each document is written as it
+  states it (:data:`_RICH_DOCUMENTS`), or as bytes in the writer's own layout;
+  :data:`_RICH_COMPOSITION` says why that is the stronger fixture rather than a shortcut.
 * **The path guard.** A target that is not a composition of single path segments
   is refused before any filesystem access, and no write can land outside
   ``model_root``.
@@ -28,13 +24,17 @@ or not — is ``test_identifier_coverage.py``'s.
 
 from __future__ import annotations
 
+import ast
 import copy
+import inspect
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from conftest import at_most_steps, model_element_path
+from call_bounds import at_most_steps
+from engine_model import commit_on_scaffold, complete_component, create
+from model_files import model_element_path, write_yaml_file
 from pydantic import BaseModel, TypeAdapter
 from swcraft_tools.contract import load_binding, load_contract
 from swcraft_tools.editing.registry import build_registry
@@ -55,7 +55,7 @@ from swcraft_tools.schema import (
     SWComponent,
     Task,
 )
-from swcraft_tools.writer import elements, mutations, yaml_documents
+from swcraft_tools.writer import elements, write_checks
 from swcraft_tools.writer.elements import (
     READ_BACK_MISMATCH,
     UNEXPECTED_EXCEPTION,
@@ -75,7 +75,7 @@ from swcraft_tools.yaml_load import load_yaml_document
 from test_writer_compositions import COMPOSITION_NAME_SITES, CompositionNameSite, one_of_each_site
 
 # ---------------------------------------------------------------------------
-# The corpus, authored through mutations.py
+# The corpus, written by hand
 # ---------------------------------------------------------------------------
 
 
@@ -131,71 +131,259 @@ def _write_composition(root: Path, document: str) -> None:
         handle.write(document)
 
 
+#: The rich corpus's files, by model-root-relative path, each written by :func:`write_yaml_file` as stated
+#: (:func:`_write_documents`).
+_RICH_DOCUMENTS: dict[str, dict[str, Any]] = {
+    "connectors/Sensor_to_Control.yaml": {
+        "name": "Sensor_to_Control",
+        "from": {"swc": "Sensor", "port": "pSpeed"},
+        "to": {"swc": "Control", "port": "rSpeed"},
+        "description": "The speed link",
+    },
+    "data_types/application/Buffer.yaml": {
+        "name": "Buffer",
+        "kind": "array",
+        "element_type": "Distance",
+        "length": 8,
+        "description": "A buffer",
+    },
+    "data_types/application/Gear.yaml": {
+        "name": "Gear",
+        "kind": "enum",
+        "compu_method_ref": "GearTable",
+        "description": "A gear",
+    },
+    "data_types/application/Mode.yaml": {
+        "name": "Mode",
+        "kind": "enum",
+        "literals": [{"name": "Off", "value": 0}, {"name": "On", "value": 1}],
+        "description": "A mode",
+    },
+    "data_types/application/Point.yaml": {
+        "name": "Point",
+        "kind": "record",
+        "fields": [{"name": "x", "type": "Distance"}, {"name": "y", "type": "Distance"}],
+        "description": "A point",
+    },
+    "data_types/base/uint8.yaml": {
+        "name": "uint8",
+        "kind": "base_type",
+        "size": 8,
+        "encoding": "unsigned",
+        "native_declaration": "unsigned char",
+        "description": "A byte",
+    },
+    "data_types/implementation/GearValue.yaml": {
+        "name": "GearValue",
+        "kind": "value_type",
+        "base": "uint8",
+        "compu_method_ref": "GearTable",
+        "description": "A stored gear",
+    },
+    "data_types/implementation/Speed.yaml": {
+        "name": "Speed",
+        "kind": "value_type",
+        "base": "uint8",
+        "unit": "km/h",
+        "value_min": 0.0,
+        "value_max": 250.0,
+        "description": "Vehicle speed",
+    },
+    "hardware/CORE0.yaml": {
+        "name": "CORE0",
+        "kind": "core",
+        "threshold": 0.7,
+        "enforcement": "advisory",
+        "hw_id": 0,
+        "description": "Application core",
+    },
+    "hardware/CPU.yaml": {"name": "CPU", "kind": "processor", "description": "The application processor"},
+    "hardware/PARTITION0.yaml": {
+        "name": "PARTITION0",
+        "kind": "partition",
+        "core": "CORE0",
+        "asil": "B",
+        "coexistence": "The QM component is separated by the memory protection unit",
+        "description": "The application partition",
+    },
+    "hardware/RAM.yaml": {
+        "name": "RAM",
+        "kind": "memory",
+        "type": "RAM",
+        "size": 65536,
+        "accessible": ["CORE0"],
+        "threshold": 0.8,
+        "enforcement": "strict",
+        "description": "On-chip RAM",
+    },
+    "interfaces/IDiag.yaml": {
+        "name": "IDiag",
+        "kind": "client_server",
+        "operations": [
+            {"name": "ReadDtc", "arguments": [{"name": "dtc", "direction": "in", "implementation_type": "uint8"}]},
+            {"name": "ClearDtc", "arguments": []},
+        ],
+        "description": "Diagnostics",
+    },
+    "interfaces/ISpeed.yaml": {
+        "name": "ISpeed",
+        "kind": "sender_receiver",
+        "data_elements": [
+            {"name": "value", "implementation_type": "Speed"},
+            {"name": "valid", "implementation_type": "uint8"},
+        ],
+        "description": "Speed",
+    },
+    "requirements/REQ_001.yaml": {
+        "id": "REQ_001",
+        "title": "The speed shall be sampled",
+        "description": "Full prose.",
+        "req_type": "spec",
+        "version": 1,
+        "source": "architecture",
+    },
+    "sequences/speed_cycle.yaml": {
+        "name": "speed_cycle",
+        "task": "Task_10ms",
+        "title": "The speed cycle",
+        "steps": [
+            {"swc": "Sensor", "runnable": "SensorRun", "note": "samples"},
+            {"swc": "Control", "runnable": "ControlRun", "note": "actuates"},
+        ],
+    },
+    "swc/control/Control.yaml": {
+        "name": "Control",
+        "type": "application",
+        "ports": [{"name": "rSpeed", "direction": "require", "interface": "ISpeed"}],
+        "runnables": [{"name": "ControlRun", "events": []}],
+        "satisfies": ["REQ_001@1"],
+    },
+    "swc/sensors/Sensor.yaml": {
+        "name": "Sensor",
+        "type": "application",
+        "ports": [{"name": "pSpeed", "direction": "provide", "interface": "ISpeed"}],
+        "runnables": [
+            {"name": "SensorRun", "min_start_interval": 0.005, "events": [{"type": "timing", "period": 0.01}]},
+            {"name": "SensorInit", "events": [{"type": "init"}]},
+        ],
+        "memory": {"RAM": 2048},
+        "satisfies": ["REQ_001@1"],
+    },
+    "tasks/Task_10ms.yaml": {
+        "name": "Task_10ms",
+        "period": 0.01,
+        "priority": 5,
+        "partition": "PARTITION0",
+        "wcet": "1200us",
+        "description": "10 ms task",
+        "runnables": [{"swc": "Sensor", "runnable": "SensorRun"}, {"swc": "Control", "runnable": "ControlRun"}],
+    },
+}
+
+
+#: The minimal corpus's counterpart of :data:`_RICH_DOCUMENTS`. ``Sensor`` is the bare component (no ports, no
+#: runnables, no memory, no description), so the empty-collection case is in the corpus; ``Producer`` and
+#: ``Consumer`` carry the endpoints the connector and the sequence need. The task has no wcet and no
+#: description; ``steps`` may not be empty, so it carries the one mapping the sequence needs.
+_MINIMAL_DOCUMENTS: dict[str, dict[str, Any]] = {
+    "connectors/Producer_to_Consumer.yaml": {
+        "name": "Producer_to_Consumer",
+        "from": {"swc": "Producer", "port": "pSpeed"},
+        "to": {"swc": "Consumer", "port": "rSpeed"},
+    },
+    "data_types/application/Buffer.yaml": {"name": "Buffer", "kind": "array", "element_type": "Distance", "length": 8},
+    "data_types/application/Mode.yaml": {"name": "Mode", "kind": "enum", "literals": [{"name": "Off", "value": 0}]},
+    "data_types/application/Point.yaml": {
+        "name": "Point",
+        "kind": "record",
+        "fields": [{"name": "x", "type": "Distance"}],
+    },
+    "data_types/base/uint8.yaml": {"name": "uint8", "kind": "base_type", "size": 8, "encoding": "unsigned"},
+    "data_types/implementation/Speed.yaml": {"name": "Speed", "kind": "value_type", "base": "uint8"},
+    "hardware/CORE0.yaml": {"name": "CORE0", "kind": "core", "threshold": 0.7, "enforcement": "strict"},
+    "hardware/CPU.yaml": {"name": "CPU", "kind": "processor"},
+    "hardware/PARTITION0.yaml": {"name": "PARTITION0", "kind": "partition", "core": "CORE0"},
+    "hardware/RAM.yaml": {
+        "name": "RAM",
+        "kind": "memory",
+        "type": "RAM",
+        "size": 65536,
+        "accessible": ["CORE0"],
+        "threshold": 0.8,
+        "enforcement": "strict",
+    },
+    "interfaces/IDiag.yaml": {
+        "name": "IDiag",
+        "kind": "client_server",
+        "operations": [{"name": "ReadDtc", "arguments": []}],
+    },
+    "interfaces/ISpeed.yaml": {
+        "name": "ISpeed",
+        "kind": "sender_receiver",
+        "data_elements": [{"name": "value", "implementation_type": "Speed"}],
+    },
+    "requirements/REQ_001.yaml": {
+        "id": "REQ_001",
+        "title": "The speed shall be sampled",
+        "description": "Full prose.",
+        "req_type": "req",
+        "version": 1,
+        "source": "architecture",
+    },
+    "sequences/speed_cycle.yaml": {
+        "name": "speed_cycle",
+        "task": "Task_10ms",
+        "steps": [{"swc": "Producer", "runnable": "ProducerRun"}],
+    },
+    "swc/control/Consumer.yaml": {
+        "name": "Consumer",
+        "type": "application",
+        "ports": [{"name": "rSpeed", "direction": "require", "interface": "ISpeed"}],
+        "runnables": [],
+    },
+    "swc/sensors/Producer.yaml": {
+        "name": "Producer",
+        "type": "application",
+        "ports": [{"name": "pSpeed", "direction": "provide", "interface": "ISpeed"}],
+        "runnables": [{"name": "ProducerRun", "events": []}],
+    },
+    "swc/sensors/Sensor.yaml": {"name": "Sensor", "type": "application", "ports": [], "runnables": []},
+    "tasks/Task_10ms.yaml": {
+        "name": "Task_10ms",
+        "period": 0.01,
+        "priority": 5,
+        "partition": "PARTITION0",
+        "runnables": [{"swc": "Producer", "runnable": "ProducerRun"}],
+    },
+}
+
+
+def _write_documents(root: Path, documents: dict[str, dict[str, Any]]) -> None:
+    """Write each document of *documents* at its model-root-relative path, as it states it."""
+    for relative, document in documents.items():
+        write_yaml_file(root / relative, document)
+
+
 def _build_rich(root: Path) -> None:
     """Every element kind, with every optional field set to a non-default value."""
-    r = str(root)
-
-    mutations.create_hardware_element(r, "CPU", "processor", description="The application processor")
-    mutations.create_hardware_element(
-        r, "CORE0", "core", threshold=0.7, hw_id=0, enforcement="advisory", description="Application core"
-    )
-    mutations.create_hardware_element(
-        r,
-        "RAM",
-        "memory",
-        threshold=0.8,
-        memory_type="RAM",
-        size=65536,
-        accessible=["CORE0"],
-        enforcement="strict",
-        description="On-chip RAM",
-    )
-    # A partition, every optional field set.
-    mutations.create_hardware_element(
-        r,
-        "PARTITION0",
-        "partition",
-        core="CORE0",
-        asil="B",
-        coexistence="The QM component is separated by the memory protection unit",
-        description="The application partition",
-    )
-
-    mutations.create_data_type(
-        r, "uint8", "base_type", size=8, encoding="unsigned", native_declaration="unsigned char", description="A byte"
-    )
-    mutations.create_data_type(
-        r, "Speed", "value_type", base="uint8", unit="km/h", value_min=0.0, value_max=250.0, description="Vehicle speed"
-    )
-    # `create_data_type` builds no reference type, so the file is written the way
-    # the generic writer writes one: declaration order, the empty default omitted.
+    _write_documents(root, _RICH_DOCUMENTS)
+    # A reference type is written the way the generic writer writes one:
+    # declaration order, the empty default omitted.
     (model_element_path(root, "WheelSpeed", kind="reference_type")).write_text(
         "name: WheelSpeed\nkind: reference_type\nbase: Speed\ndescription: Another name for Speed\n",
         encoding="utf-8",
         newline="\n",
     )
-    mutations.create_data_type(
-        r, "Mode", "enum", literals=[{"name": "Off", "value": 0}, {"name": "On", "value": 1}], description="A mode"
-    )
-    # `create_data_type` builds no application type, so the file is written the
-    # way the generic writer writes one: declaration order, every optional field set.
+    # An application type is written the way the generic writer writes one:
+    # declaration order, every optional field set.
     (model_element_path(root, "Distance", kind="application_type")).write_text(
         "name: Distance\nkind: application_type\nunit: m\nconversion:\n  factor: 0.1\n  offset: -40.0\n"
         "range:\n  min: 0.0\n  max: 400.0\ndescription: A distance\n",
         encoding="utf-8",
         newline="\n",
     )
-    mutations.create_data_type(
-        r,
-        "Point",
-        "record",
-        fields=[{"name": "x", "type": "Distance"}, {"name": "y", "type": "Distance"}],
-        description="A point",
-    )
-    mutations.create_data_type(r, "Buffer", "array", element_type="Distance", length=8, description="A buffer")
     # The external stubs, the implementation kinds and the data description
-    # elements below: no `create_*` builds them, so each is hand-written the same
-    # way.
+    # elements below are written the same way.
     (model_element_path(root, "ForeignT", kind="external_type")).write_text(
         "name: ForeignT\nkind: external_type\nexternal_ref: /Foreign/ImplementationDataTypes/ForeignT\n"
         "external_dest: IMPLEMENTATION-DATA-TYPE\ndescription: Declared by another file of the delivery\n",
@@ -219,8 +407,7 @@ def _build_rich(root: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    # The value type naming a texttable goes through `create_data_type`, which
-    # takes it.
+    # The value type naming a texttable is in `_RICH_DOCUMENTS`.
     (model_element_path(root, "Kmh", layer="units")).parent.mkdir(parents=True, exist_ok=True)
     (model_element_path(root, "Kmh", layer="units")).write_text(
         "name: Kmh\ndisplay_name: km/h\ndescription: Kilometres per hour\n", encoding="utf-8", newline="\n"
@@ -249,10 +436,6 @@ def _build_rich(root: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    mutations.create_data_type(r, "Gear", "enum", description="A gear", compu_method_ref="GearTable")
-    mutations.create_data_type(
-        r, "GearValue", "value_type", base="uint8", description="A stored gear", compu_method_ref="GearTable"
-    )
     (model_element_path(root, "GearRef", kind="reference_type")).write_text(
         "name: GearRef\nkind: reference_type\nbase: GearValue\ncompu_method_ref: GearTable\n"
         "description: Another name for GearValue\n",
@@ -274,54 +457,6 @@ def _build_rich(root: Path) -> None:
         newline="\n",
     )
 
-    mutations.create_interface(
-        r,
-        "ISpeed",
-        [{"name": "value", "implementation_type": "Speed"}, {"name": "valid", "implementation_type": "uint8"}],
-        description="Speed",
-    )
-    mutations.create_cs_interface(
-        r,
-        "IDiag",
-        [
-            {"name": "ReadDtc", "arguments": [{"name": "dtc", "direction": "in", "implementation_type": "uint8"}]},
-            {"name": "ClearDtc", "arguments": []},
-        ],
-        description="Diagnostics",
-    )
-
-    mutations.create_swc(r, "Sensor", "sensors", "application", None, {"RAM": 2048})
-    mutations.add_port(r, "Sensor", "pSpeed", "provide", "ISpeed")
-    mutations.add_runnable(r, "Sensor", "SensorRun", 0.005)
-    mutations.add_timing_event(r, "Sensor", "SensorRun", 0.01)
-    mutations.add_runnable(r, "Sensor", "SensorInit")
-    mutations.add_init_event(r, "Sensor", "SensorInit")
-
-    mutations.create_swc(r, "Control", "control")
-    mutations.add_port(r, "Control", "rSpeed", "require", "ISpeed")
-    mutations.add_runnable(r, "Control", "ControlRun")
-
-    mutations.create_connector(r, "Sensor_to_Control", "Sensor", "pSpeed", "Control", "rSpeed", "The speed link")
-
-    mutations.create_requirement(r, "REQ_001", "The speed shall be sampled", "Full prose.", "spec")
-    mutations.add_trace_link(r, "REQ_001", "Sensor")
-    mutations.add_trace_link(r, "REQ_001", "Control")
-
-    mutations.create_task(r, "Task_10ms", 0.01, 5, "PARTITION0", "10 ms task", None, "1200us")
-    mutations.map_runnable_to_task(r, "Task_10ms", "Sensor", "SensorRun")
-    mutations.map_runnable_to_task(r, "Task_10ms", "Control", "ControlRun")
-
-    mutations.create_sequence(
-        r,
-        "speed_cycle",
-        "Task_10ms",
-        [
-            {"swc": "Sensor", "runnable": "SensorRun", "note": "samples"},
-            {"swc": "Control", "runnable": "ControlRun", "note": "actuates"},
-        ],
-        title="The speed cycle",
-    )
-
     _write_composition(root, _RICH_COMPOSITION)
 
 
@@ -333,28 +468,16 @@ def _build_minimal(root: Path) -> None:
     at the same falsy value, so a corpus that only ever set them would prove
     neither.
     """
-    r = str(root)
+    _write_documents(root, _MINIMAL_DOCUMENTS)
 
-    mutations.create_hardware_element(r, "CPU", "processor")
-    mutations.create_hardware_element(r, "CORE0", "core", threshold=0.7)
-    mutations.create_hardware_element(
-        r, "RAM", "memory", threshold=0.8, memory_type="RAM", size=65536, accessible=["CORE0"]
-    )
-    mutations.create_hardware_element(r, "PARTITION0", "partition", core="CORE0")
-
-    mutations.create_data_type(r, "uint8", "base_type", size=8, encoding="unsigned")
-    mutations.create_data_type(r, "Speed", "value_type", base="uint8")
     (model_element_path(root, "WheelSpeed", kind="reference_type")).write_text(
         "name: WheelSpeed\nkind: reference_type\nbase: Speed\n", encoding="utf-8", newline="\n"
     )
-    mutations.create_data_type(r, "Mode", "enum", literals=[{"name": "Off", "value": 0}])
     # An application type declaring no unit, no conversion and no range, and a
     # mapping set with no description, hand-written for `_build_rich`'s reason.
     (model_element_path(root, "Distance", kind="application_type")).write_text(
         "name: Distance\nkind: application_type\n", encoding="utf-8", newline="\n"
     )
-    mutations.create_data_type(r, "Point", "record", fields=[{"name": "x", "type": "Distance"}])
-    mutations.create_data_type(r, "Buffer", "array", element_type="Distance", length=8)
     # The two stubs with their reference pair left blank: that loads, and is
     # `check-model`'s finding rather than the schema's, so it is the stub at
     # every default.
@@ -399,31 +522,6 @@ def _build_minimal(root: Path) -> None:
         encoding="utf-8",
         newline="\n",
     )
-
-    mutations.create_interface(r, "ISpeed", [{"name": "value", "implementation_type": "Speed"}])
-    mutations.create_cs_interface(r, "IDiag", [{"name": "ReadDtc"}])
-
-    # No ports, no runnables, no memory, no description — the bare component.
-    mutations.create_swc(r, "Sensor", "sensors")
-
-    # A second and third component carry the endpoints the connector and the
-    # sequence need; ``Sensor`` above stays bare so the empty-collection case is
-    # still in the corpus.
-    mutations.create_swc(r, "Producer", "sensors")
-    mutations.add_port(r, "Producer", "pSpeed", "provide", "ISpeed")
-    mutations.add_runnable(r, "Producer", "ProducerRun")
-    mutations.create_swc(r, "Consumer", "control")
-    mutations.add_port(r, "Consumer", "rSpeed", "require", "ISpeed")
-    mutations.create_connector(r, "Producer_to_Consumer", "Producer", "pSpeed", "Consumer", "rSpeed")
-
-    mutations.create_requirement(r, "REQ_001", "The speed shall be sampled", "Full prose.")
-
-    # No wcet and no description — ``steps`` may not be empty, so the task
-    # carries the one mapping the sequence needs.
-    mutations.create_task(r, "Task_10ms", 0.01, 5, "PARTITION0")
-    mutations.map_runnable_to_task(r, "Task_10ms", "Producer", "ProducerRun")
-
-    mutations.create_sequence(r, "speed_cycle", "Task_10ms", [{"swc": "Producer", "runnable": "ProducerRun"}])
 
     _write_composition(root, _MINIMAL_COMPOSITION)
 
@@ -754,9 +852,7 @@ class TestRunnableAccessRoundTrip:
     reproduced without the keys, which rests on the contract's `omitAtDefault`
     exactly as `min_start_interval` does above.
 
-    Does not reach `yaml_documents.runnable_to_dict`, the hand-written serializer
-    the importer and the mutations write through;
-    :class:`TestTheTwoWritersAgreeOnTheAccessLists` holds it to this one.
+    :class:`TestTheSerializerOnTheAccessLists` asks `element_to_dict` directly.
     """
 
     def test_a_runnable_with_every_list_is_reproduced_in_order(self, tmp_path: Path) -> None:
@@ -785,20 +881,10 @@ class TestRunnableAccessRoundTrip:
         assert (root / "swc" / "g" / "Control.yaml").read_text(encoding="utf-8") == _RUNNABLE_WITHOUT_ACCESS_SWC
 
 
-class TestTheTwoWritersAgreeOnTheAccessLists:
-    """The hand-written and the generic serializer agree on a runnable with the three lists.
+class TestTheSerializerOnTheAccessLists:
+    """`element_to_dict`, which every write path dumps through, over a runnable with the three lists."""
 
-    `yaml_documents.runnable_to_dict` (which the importer and the mutations write
-    through) and `elements.element_to_dict` must produce the same dict, and the
-    bytes the round-trip class above pins. The corpus at the top of this module is
-    the parity gate for *mutation-authored* elements; this class asks the two
-    functions directly.
-
-    Does not reach the mutations themselves (their preservation tests, one per
-    mutation sharing `swc_to_dict`).
-    """
-
-    def test_a_runnable_with_every_list_serializes_identically_through_both(self) -> None:
+    def test_a_runnable_with_every_list_serializes_to_its_file(self) -> None:
         """The lists, the exclusive areas, the area lists and the data-received events serialize alike through both."""
         element = TypeAdapter(SWComponent).validate_python(yaml.safe_load(_RUNNABLE_WITH_ACCESS_SWC))
         runnable = element.runnables[0]
@@ -812,23 +898,20 @@ class TestTheTwoWritersAgreeOnTheAccessLists:
             ("value", 0, None),
             ("valid", 1, "DRT_SpeedValid"),
         ], "the comparison would be vacuous"
-        hand_written = yaml_documents.swc_to_dict(element)
-        generic = element_to_dict(element)
-        assert hand_written == generic
-        assert yaml.safe_dump(hand_written, default_flow_style=False, sort_keys=False) == _RUNNABLE_WITH_ACCESS_SWC
+        written = element_to_dict(element)
+        assert yaml.safe_dump(written, default_flow_style=False, sort_keys=False) == _RUNNABLE_WITH_ACCESS_SWC
 
     def test_by_is_written_only_where_it_is_set(self) -> None:
         element = TypeAdapter(SWComponent).validate_python(yaml.safe_load(_RUNNABLE_WITH_ACCESS_SWC))
-        reads = yaml_documents.runnable_to_dict(element.runnables[0])["reads"]
+        reads = element_to_dict(element.runnables[0])["reads"]
         assert reads == [{"port": "rSpeed", "element": "value"}, {"port": "rSpeed", "element": "valid", "by": "value"}]
 
-    def test_a_runnable_without_lists_carries_no_list_key_through_either(self) -> None:
-        """Both writers honour `omitAtDefault`, so a runnable without lists carries no list key through either."""
+    def test_a_runnable_without_lists_carries_no_list_key(self) -> None:
+        """`omitAtDefault` holds, so a runnable without lists carries no list key."""
         element = TypeAdapter(SWComponent).validate_python(yaml.safe_load(_RUNNABLE_WITHOUT_ACCESS_SWC))
-        hand_written = yaml_documents.swc_to_dict(element)
-        assert hand_written == element_to_dict(element)
-        assert set(hand_written["runnables"][0]) == {"name", "events"}
-        assert yaml.safe_dump(hand_written, default_flow_style=False, sort_keys=False) == _RUNNABLE_WITHOUT_ACCESS_SWC
+        written = element_to_dict(element)
+        assert set(written["runnables"][0]) == {"name", "events"}
+        assert yaml.safe_dump(written, default_flow_style=False, sort_keys=False) == _RUNNABLE_WITHOUT_ACCESS_SWC
 
 
 # ---------------------------------------------------------------------------
@@ -1027,7 +1110,10 @@ class TestRemoveContract:
         """
         root = tmp_path / "model"
         root.mkdir()
-        mutations.create_hardware_element(str(root), "CORE0", "core", threshold=0.7)
+        write_yaml_file(
+            root / "hardware" / "CORE0.yaml",
+            {"name": "CORE0", "kind": "core", "threshold": 0.7, "enforcement": "strict"},
+        )
 
         remove_element(str(root), "hardware/CORE0.yaml")
 
@@ -1067,6 +1153,9 @@ class TestRemoveContract:
 _LONG_RUNNABLE = "R" * 126
 
 
+_GEAR_ENUM = {"name": "Gear_T", "kind": "enum", "literals": [{"name": "PARK", "value": 0}]}
+
+
 class TestNestedNameGuards:
     """``write_element`` writes a whole component at once, so it alone can emit a bad *nested* or *counted* name.
 
@@ -1104,7 +1193,7 @@ class TestNestedNameGuards:
         assert "TIMING-EVENT" in self._refuses(root, swc)
 
     def test_the_retroactive_event_counter_is_checked_in_its_final_shape(self, tmp_path: Path) -> None:
-        """The case ``add_init_event`` cannot reach and this writer can.
+        """The case a one-event-per-call writer could not reach and this writer can.
 
         A 125-character runnable emits a legal 128-character ``IT_`` name while
         it carries one event, and an illegal 130-character ``{base}_0`` /
@@ -1180,11 +1269,9 @@ class TestNestedNameGuards:
         assert list(root.rglob("*")) == []
 
     def test_a_reserved_data_type_name_is_refused(self, tmp_path: Path) -> None:
-        root = tmp_path / "model"
-        root.mkdir()
         # `{x}_CompuMethod` over an **enum** `x` is the one data-type name still
         # reserved for a KIND.
-        mutations.create_data_type(str(root), "Gear_T", "enum", literals=[{"name": "PARK", "value": 0}])
+        root = commit_on_scaffold(tmp_path / "model", create("application_types", "Gear_T", _GEAR_ENUM))
 
         # The method collides inside the enum's package only, so the occupant is
         # an application type.
@@ -1198,9 +1285,7 @@ class TestNestedNameGuards:
 
     def test_a_base_type_under_a_generated_name_of_another_package_is_written(self, tmp_path: Path) -> None:
         """A base type lies in ``/DataTypes/Base``, the enum's method in ``/DataTypes/Application``."""
-        root = tmp_path / "model"
-        root.mkdir()
-        mutations.create_data_type(str(root), "Gear_T", "enum", literals=[{"name": "PARK", "value": 0}])
+        root = commit_on_scaffold(tmp_path / "model", create("application_types", "Gear_T", _GEAR_ENUM))
 
         write_element(
             str(root),
@@ -1217,9 +1302,8 @@ class TestNestedNameGuards:
         ``SWC-IMPLEMENTATION`` generated for an existing component, which is why
         the guard needs one declared beside it.
         """
-        root = tmp_path / "model"
-        root.mkdir()
-        mutations.create_swc(str(root), "A", group="g")
+        component = complete_component({"name": "A", "group": "g", "type": "application"})
+        root = commit_on_scaffold(tmp_path / "model", create("swc", "A", component))
 
         with pytest.raises(ValueError, match="auto-generated SWC-IMPLEMENTATION name"):
             write_element(str(root), "swc/g/A_Implementation.yaml", SWComponent(name="A_Implementation"))
@@ -1253,7 +1337,7 @@ class TestTheCompositionsFourNameSites:
     Driven from :data:`~test_writer_compositions.COMPOSITION_NAME_SITES`, whose
     own derivation test fails on a new site, so none can arrive ungraded.
 
-    The **exporter's** twin (``arxml_generation._check_composition_names``) and
+    The **exporter's** twin (``arxml_generation.model_checks.check_composition_names``) and
     the reporting check are graded in ``test_validator_compositions.py``, from
     the same table.
     """
@@ -1699,3 +1783,64 @@ class TestAWriteGivenNoEditIsTheWriteOfToday:
 
         assert (root / _TARGET).read_bytes() == _whole(_new())
         assert [entry["args"] for entry in auditor.entries] == [{"target": _TARGET, "layer": "swc", "identity": "A"}]
+
+
+# ---------------------------------------------------------------------------
+# No literal survives
+# ---------------------------------------------------------------------------
+
+
+def _literal_joins(source: str) -> list[str]:
+    """Every ``/`` join, ``Path(...)`` call or ``join``/``joinpath`` call in *source* with a string operand."""
+    tree = ast.parse(source)
+    joins = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.BinOp)
+        and isinstance(node.op, ast.Div)
+        and any(isinstance(side, ast.Constant | ast.JoinedStr) for side in (node.left, node.right))
+    ]
+    composers = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Name) and node.func.id == "Path")
+            or (isinstance(node.func, ast.Attribute) and node.func.attr in {"join", "joinpath"})
+        )
+        and any(isinstance(argument, ast.Constant | ast.JoinedStr) for argument in node.args)
+    ]
+    return [ast.unparse(node) for node in (*joins, *composers)]
+
+
+def test_no_path_join_on_the_write_path_has_a_literal_component() -> None:
+    """No ``/`` join, ``Path(...)`` or ``join``/``joinpath`` call on the write path has a string operand.
+
+    The write path is ``elements.py`` and the checks it calls, ``write_checks.py``; ``write_element`` is handed
+    the storage name the allocation chose. ``Path(model_root, "swc", ...)`` composes without a ``/``, hence the
+    call scan beside the operator scan.
+
+    Does not cover the allocation that composes a create's path (``editing/staging.py::_locate`` through
+    ``model_state.free_storage_path``), which ``test_generic_core_gate.py`` holds against layer-directory
+    literals; nor the ``.yaml`` and layer-name strings in message text or in
+    :class:`~swcraft_tools.writer.write_checks.ReservedNameError`'s layer argument: those are wording, pinned by
+    ``test_reserved_name_policies_forms.py``.
+    """
+    found = {
+        module.__name__: _literal_joins(Path(inspect.getfile(module)).read_text(encoding="utf-8"))
+        for module in (elements, write_checks)
+    }
+
+    assert found == {elements.__name__: [], write_checks.__name__: []}
+
+
+@pytest.mark.parametrize(
+    "planted",
+    ['Path(model_root) / "swc"', 'Path(model_root, "swc")', 'os.path.join(model_root, f"{name}.yaml")'],
+)
+def test_the_literal_join_scan_reports_a_planted_join(planted: str) -> None:
+    source = Path(inspect.getfile(elements)).read_text(encoding="utf-8")
+
+    assert _literal_joins(f"{source}\n\ndef _planted(model_root, name):\n    return {planted}\n") == [
+        ast.unparse(ast.parse(planted, mode="eval").body)
+    ]

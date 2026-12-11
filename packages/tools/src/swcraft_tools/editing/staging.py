@@ -10,7 +10,8 @@ real model, then copies it.
 **One optimistic token, checked twice**, with no lock: by
 :meth:`StagedChangeSet.require_baseline` before pass B and by
 :meth:`StagedChangeSet.commit` immediately before the apply, both against the one
-fingerprint taken at open. A stale result is never re-based.
+fingerprint taken at open; the first also holds the copy to that fingerprint. A
+stale result is never re-based.
 
 **Materialization writes real files** into the shadow, because pass D validates
 from disk; ``dist/`` is left untouched. Commit and abandon are host-side acts,
@@ -36,10 +37,12 @@ from swcraft_tools.editing.renames import ElementRenames, element_rename_pairs
 from swcraft_tools.model_registry import ModelRegistry, compose_storage_path
 from swcraft_tools.model_state import (
     LayerFile,
+    StorageAddress,
     StorageNameRefusal,
     free_storage_path,
     stored_element_files,
 )
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.session import CommitConflictError, ScopedSession, model_fingerprint
 from swcraft_tools.snapshot import ModelSnapshot
 
@@ -62,6 +65,7 @@ __all__ = [
     "PlacementRefusal",
     "RewrittenFile",
     "StagedChangeSet",
+    "StagedText",
     "StaleBaselineError",
     "TargetOccupied",
     "TargetVanished",
@@ -125,6 +129,21 @@ _NOT_A_PURE_RENAME = "not a pure rename to {}: " + _NOT_CARRIED
 #: The reason for a rename whose old file could not be read as UTF-8, so the new
 #: file is written whole.
 _SOURCE_UNREADABLE = "the renamed element's old file could not be read as text"
+
+
+@dataclass(frozen=True)
+class StagedText:
+    """One element file's text before and after materialization, line ends kept.
+
+    It names the element, never the file. *before* is ``None`` for a created
+    file and *after* for a removed one; either is ``None`` too where the file
+    cannot be read as UTF-8. A rename's two files are two rows.
+    """
+
+    layer: str
+    identity: str
+    before: str | None
+    after: str | None
 
 
 @dataclass(frozen=True)
@@ -256,6 +275,7 @@ class StagedChangeSet:
     def __init__(self, session: ScopedSession) -> None:
         self._session = session
         self._rewritten: tuple[RewrittenFile, ...] = ()
+        self._texts: tuple[StagedText, ...] = ()
         self._renames: tuple[tuple[str, str, str], ...] = ()
         self._rename_sources: dict[tuple[str, str], _RenameSource] = {}
 
@@ -293,6 +313,14 @@ class StagedChangeSet:
         return self._rewritten
 
     @property
+    def texts(self) -> tuple[StagedText, ...]:
+        """Every file :meth:`materialize` removed or wrote, its text before and after, removals first.
+
+        Empty until materialization.
+        """
+        return self._texts
+
+    @property
     def renames(self) -> tuple[tuple[str, str, str], ...]:
         """The whole-element renames :meth:`materialize` found, as ``(layer, was, now)``.
 
@@ -306,11 +334,16 @@ class StagedChangeSet:
     def require_baseline(self, claimed: str) -> None:
         """The fail-fast check: refuse a change set taken against a moved model.
 
+        The shadow itself is held to the baseline too: a change caught by the
+        copy and undone in the real model before the commit would pass both
+        token checks and be committed unreviewed.
+
         Raises:
-            StaleBaselineError: the model moved. Nothing has been staged into
-                the shadow and the real model is byte-identical.
+            StaleBaselineError: the model moved, or moved while it was copied.
+                Nothing has been staged into the shadow and the real model is
+                byte-identical.
         """
-        if claimed != self.baseline:
+        if claimed != self.baseline or not self._session.shadow_matches_baseline():
             raise StaleBaselineError(
                 "the baseline token this change set carries no longer describes the model: another writer "
                 "committed a change after it was read. Nothing was applied and the model is byte-identical. "
@@ -447,17 +480,36 @@ class StagedChangeSet:
                     whole.append(
                         RewrittenFile(element.layer, element.identity, reason, dropped_keys=dropped, removed=True)
                     )
+            texts = [
+                StagedText(element.layer, element.identity, _stored_text(shadow / target), None)
+                for target, element in removed
+            ]
             paths = [_remove_one(self.model_root, target, auditor, element) for target, element in removed]
+            # Taken after the removals, so the guards judge the outcome; read once, then kept equal to the files.
+            view = ModelView(self.model_root)
+            shared = _Materialization(view=view, auditor=auditor, registry=registry)
             for model, element, placement, write_target in located:
+                prior = None if write_target is None else _stored_text(shadow / write_target)
                 if write_target is None:
                     write_target = locate(element, placement)
                 source = self._rename_sources.get((element.layer, element.identity)) if element.before is None else None
-                path, row = _write_one(self.model_root, write_target, model, auditor, element, registry, renamed=source)
+                path, row = _write_one(shared, write_target, model, element, renamed=source)
+                view.written(element.layer, model, replaces=_same_element(element, registry))
                 paths.append(path)
+                texts.append(StagedText(element.layer, element.identity, prior, _stored_text(shadow / write_target)))
                 if row is not None:
                     whole.append(row)
             self._rewritten = tuple(whole)
+            self._texts = tuple(texts)
             return paths
+
+
+def _same_element(element: TouchedElement, registry: reg.Registry) -> Callable[[Any], bool] | None:
+    """Return whether a held element is the one *element* rewrites in its file; ``None`` for a created element."""
+    if element.before is None:
+        return None
+    identity_field = registry.layer(element.layer).identity_field
+    return lambda held: getattr(held, identity_field, None) == element.identity
 
 
 def _rename_pairs(touched: Sequence[TouchedElement], registry: reg.Registry) -> ElementRenames:
@@ -466,7 +518,7 @@ def _rename_pairs(touched: Sequence[TouchedElement], registry: reg.Registry) -> 
     Asked of :func:`~swcraft_tools.editing.renames.element_rename_pairs`, as the
     safety guard does, over the published values the delta carries: neither the
     client's JSON (``1`` vs ``1.0``) nor a writer dict (``init: 0`` vs
-    ``init: false``) is that value.
+    ``init: false``) is that value. Each value goes without its declared ``uuid``.
     """
     removed: list[tuple[str, str, Any]] = []
     created: list[tuple[str, str, Any]] = []
@@ -477,11 +529,8 @@ def _rename_pairs(touched: Sequence[TouchedElement], registry: reg.Registry) -> 
         assert value is not None  # exactly one side is present
         layer = registry.layer(element.layer)
         placement = {name: value[name] for name in _placement_names(layer) if name in value}
-        triple = (
-            element.layer,
-            element.identity,
-            publish_element(_instantiate(registry, layer, value), registry, placement=placement or None),
-        )
+        published = publish_element(_instantiate(registry, layer, value), registry, placement=placement or None)
+        triple = (element.layer, element.identity, reg.element_uuid_stripped(published, element.layer, registry))
         (created if element.before is None else removed).append(triple)
     return element_rename_pairs(removed, created)
 
@@ -521,18 +570,29 @@ def _kernel_registry(registry: reg.Registry) -> ModelRegistry:
     return kernel
 
 
+@dataclass(frozen=True)
+class _Materialization:
+    """What every write of one materialization shares: the model root's view, the auditor and the registry.
+
+    *view* is the one object the materialization's loop keeps equal to the files after each write.
+    """
+
+    view: ModelView
+    auditor: Any
+    registry: reg.Registry
+
+
 def _write_one(
-    model_root: str,
+    shared: _Materialization,
     target: str,
     model: BaseModel,
-    auditor: Any,
     element: TouchedElement,
-    registry: reg.Registry,
     *,
     renamed: _RenameSource | None = None,
 ) -> tuple[str, RewrittenFile | None]:
     """One :func:`write_element`, with its target-exists refusal given an identity; its path, and its row.
 
+    *shared.view* is the materialization's view of the model root, which the name guards read.
     Only this frame knows which element the path was for; the writer's message
     is not reused because it names the target, which is storage.
 
@@ -544,12 +604,13 @@ def _write_one(
     line changed; a fallback row names the old identity. Every other create is a
     whole write.
     """
+    model_root = shared.view.model_root
     before = element.before
     edited = None
     row = None
-    layer = registry.layer(element.layer)
+    layer = shared.registry.layer(element.layer)
     if before is not None:
-        edited = edited_text(model_root, target, model, lambda: _instantiate(registry, layer, before))
+        edited = edited_text(model_root, target, model, lambda: _instantiate(shared.registry, layer, before))
     elif renamed is not None:
         if renamed.text is None:
             edited = EditedText(None, _SOURCE_UNREADABLE)
@@ -558,7 +619,7 @@ def _write_one(
                 model_root,
                 target,
                 model,
-                lambda: _instantiate(registry, layer, renamed.before),
+                lambda: _instantiate(shared.registry, layer, renamed.before),
                 source_text=renamed.text,
             )
     if edited is not None and edited.text is None and not edited.in_writer_form:
@@ -571,7 +632,7 @@ def _write_one(
             dropped_keys=edited.dropped_keys,
         )
     try:
-        return write_element(model_root, target, model, auditor, create=before is None, edited=edited), row
+        return write_element(shared.view, target, model, shared.auditor, create=before is None, edited=edited), row
     except TargetExistsError as occupied:
         raise TargetOccupied(
             element.layer,
@@ -680,7 +741,7 @@ def _locate(
     identity = published[layer.identity_field]
     if element.before is None:
         try:
-            free = free_storage_path(shadow, layer.name, identity, placement, registry=kernel)
+            free = free_storage_path(StorageAddress(shadow, layer.name, identity, placement), registry=kernel)
         except StorageNameRefusal as refused:
             # Not relayed: the kernel's sentence spells the suffix, a fragment of a file name.
             raise PlacementRefusal(

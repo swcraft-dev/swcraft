@@ -175,69 +175,84 @@ def load_scenarios(path: Path) -> list[dict[str, Any]]:
     scenarios = _list(root.get("scenarios"), "scenarios")
     seen: set[str] = set()
     for index, raw_scenario in enumerate(scenarios):
-        s = _mapping(raw_scenario, f"scenarios[{index}]")
-        _check_keys(
-            s,
-            {
-                "id",
-                "description",
-                "presets",
-                "command",
-                "expected_exit_code",
-                "format",
-                "assertions",
-            },
-            f"scenario {index}",
-        )
-        sid = s.get("id")
-        if not isinstance(sid, str) or not re.fullmatch(r"[a-z][a-z0-9-]+", sid):
-            _fail(f"scenario {index}: invalid id")
-        if sid in seen:
-            _fail(f"duplicate scenario id: {sid}")
-        seen.add(sid)
-        if not isinstance(s.get("description"), str) or not s["description"]:
-            _fail(f"scenario {sid}: description is required")
-        presets = _list(s.get("presets"), f"scenario {sid}.presets")
-        if not presets or any(p not in {"small", "medium", "large"} for p in presets):
-            _fail(f"scenario {sid}: invalid preset reference")
-        command = _list(s.get("command"), f"scenario {sid}.command")
-        if not command or any(not isinstance(x, str) or not x for x in command):
-            _fail(f"scenario {sid}: command must be a non-empty list of strings")
-        if command[0] != "swcraft" or any(x in {"sh", "bash", "zsh", "cmd", "powershell"} for x in command):
-            _fail(f"scenario {sid}: forbidden command")
-        for ci, token in enumerate(command):
-            _validate_placeholder_scalar(token, f"scenario {sid}.command[{ci}]")
-        if not isinstance(s.get("expected_exit_code"), int) or s["expected_exit_code"] < 0:
-            _fail(f"scenario {sid}: expected_exit_code must be a non-negative integer")
-        if s.get("format") not in {"text", "json"}:
-            _fail(f"scenario {sid}: format must be text or json")
-        assertions = _list(s.get("assertions"), f"scenario {sid}.assertions")
-        if not assertions:
-            _fail(f"scenario {sid}: at least one assertion is required")
-        assertion_ids: set[str] = set()
-        for ai, raw_assertion in enumerate(assertions):
-            a = _mapping(raw_assertion, f"scenario {sid}.assertions[{ai}]")
-            _check_keys(
-                a,
-                {"id", "op", "path", "expected", "source", "identity", "where", "contains"},
-                f"assertion {sid}[{ai}]",
-            )
-            aid = a.get("id")
-            if not isinstance(aid, str) or aid in assertion_ids:
-                _fail(f"scenario {sid}: invalid or duplicate assertion id")
-            assertion_ids.add(aid)
-            if a.get("op") not in ALLOWED_OPS:
-                _fail(f"scenario {sid}.{aid}: unknown assertion operator")
-            for key in ("path", "expected", "source"):
-                if key in a:
-                    _validate_placeholder_scalar(a[key], f"scenario {sid}.{aid}.{key}")
-            if a["op"] not in {
-                "resource_totals",
-                "file_non_empty",
-                "stdout_contains",
-            } and not isinstance(a.get("path"), str):
-                _fail(f"scenario {sid}.{aid}: path is required")
+        _validate_scenario(index, raw_scenario, seen)
     return scenarios
+
+
+def _validate_scenario(index: int, raw_scenario: Any, seen: set[str]) -> None:
+    """Refuse an invalid scenario; record its id in ``seen``."""
+    scenario = _mapping(raw_scenario, f"scenarios[{index}]")
+    _check_keys(
+        scenario,
+        {
+            "id",
+            "description",
+            "presets",
+            "command",
+            "expected_exit_code",
+            "format",
+            "assertions",
+        },
+        f"scenario {index}",
+    )
+    sid = scenario.get("id")
+    if not isinstance(sid, str) or not re.fullmatch(r"[a-z][a-z0-9-]+", sid):
+        _fail(f"scenario {index}: invalid id")
+    if sid in seen:
+        _fail(f"duplicate scenario id: {sid}")
+    seen.add(sid)
+    if not isinstance(scenario.get("description"), str) or not scenario["description"]:
+        _fail(f"scenario {sid}: description is required")
+    presets = _list(scenario.get("presets"), f"scenario {sid}.presets")
+    if not presets or any(p not in {"small", "medium", "large"} for p in presets):
+        _fail(f"scenario {sid}: invalid preset reference")
+    _validate_command(sid, scenario)
+    if not isinstance(scenario.get("expected_exit_code"), int) or scenario["expected_exit_code"] < 0:
+        _fail(f"scenario {sid}: expected_exit_code must be a non-negative integer")
+    if scenario.get("format") not in {"text", "json"}:
+        _fail(f"scenario {sid}: format must be text or json")
+    assertions = _list(scenario.get("assertions"), f"scenario {sid}.assertions")
+    if not assertions:
+        _fail(f"scenario {sid}: at least one assertion is required")
+    assertion_ids: set[str] = set()
+    for assertion_index, raw_assertion in enumerate(assertions):
+        _validate_assertion(sid, assertion_index, raw_assertion, assertion_ids)
+
+
+def _validate_command(sid: str, scenario: dict[str, Any]) -> None:
+    """Refuse a scenario command that is not a ``swcraft`` argument list of known placeholders."""
+    command = _list(scenario.get("command"), f"scenario {sid}.command")
+    if not command or any(not isinstance(x, str) or not x for x in command):
+        _fail(f"scenario {sid}: command must be a non-empty list of strings")
+    if command[0] != "swcraft" or any(x in {"sh", "bash", "zsh", "cmd", "powershell"} for x in command):
+        _fail(f"scenario {sid}: forbidden command")
+    for ci, token in enumerate(command):
+        _validate_placeholder_scalar(token, f"scenario {sid}.command[{ci}]")
+
+
+def _validate_assertion(scenario_id: str, index: int, raw_assertion: Any, assertion_ids: set[str]) -> None:
+    """Refuse an invalid assertion of scenario ``scenario_id``; record its id in ``assertion_ids``."""
+    assertion = _mapping(raw_assertion, f"scenario {scenario_id}.assertions[{index}]")
+    _check_keys(
+        assertion,
+        {"id", "op", "path", "expected", "source", "identity", "where", "contains"},
+        f"assertion {scenario_id}[{index}]",
+    )
+    aid = assertion.get("id")
+    if not isinstance(aid, str) or aid in assertion_ids:
+        _fail(f"scenario {scenario_id}: invalid or duplicate assertion id")
+    assertion_ids.add(aid)
+    if assertion.get("op") not in ALLOWED_OPS:
+        _fail(f"scenario {scenario_id}.{aid}: unknown assertion operator")
+    for key in ("path", "expected", "source"):
+        if key in assertion:
+            _validate_placeholder_scalar(assertion[key], f"scenario {scenario_id}.{aid}.{key}")
+    if assertion["op"] not in {
+        "resource_totals",
+        "file_non_empty",
+        "stdout_contains",
+    } and not isinstance(assertion.get("path"), str):
+        _fail(f"scenario {scenario_id}.{aid}: path is required")
 
 
 def _assertion(
@@ -400,6 +415,7 @@ def run_suite(
             _fail(f"{preset}: generation failed: {generated.stderr.strip()}")
         generation = json.loads((preset_out / "generation.json").read_text(encoding="utf-8"))
         generator_provenance(generation, preset, swcraft_specimens_version)
+        # The generated model holds its UUIDs (the generator writes them), so the scenarios judge it as generated.
         preset_result: dict[str, Any] = {
             "preset": preset,
             "seed": generation["preset"]["seed"],

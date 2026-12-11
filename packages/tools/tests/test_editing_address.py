@@ -380,6 +380,65 @@ def test_a_scalar_whole_value_list_counts_the_same_way(snapshot: ModelSnapshot) 
     assert len(addr.member_indices(links, LINKS, "REQ-SPEED-001@2")) == 0
 
 
+#: Collections in both forms a walk meets, a model's and a published one's, with duplicates, members without the
+#: identity field, a number spelled two ways, a boolean beside an integer and an optional identity field left out.
+_MATCHED_COLLECTIONS = {
+    "ports": (
+        PORTS,
+        [
+            {"name": "pOut", "direction": "provide"},
+            {"direction": "require"},
+            {"name": "pOut", "direction": "require"},
+            Port(name="pIn", direction="require", interface="IOther"),
+            {"name": 1},
+            {"name": True},
+        ],
+        ["pOut", "pIn", "absent", 1, 1.0, True, None, {"name": "pOut"}],
+    ),
+    "task-runnables": (
+        TASK_RUNNABLES,
+        [
+            TaskRunnableRef(swc="A", runnable="Run"),
+            {"swc": "A", "runnable": "Run"},
+            {"swc": "A", "instance": None, "runnable": "Run"},
+            {"instance": "A", "runnable": "Run"},
+            {"swc": "A"},
+        ],
+        [
+            {"swc": "A", "runnable": "Run"},
+            {"swc": "A", "instance": None, "runnable": "Run"},
+            {"instance": "A", "runnable": "Run"},
+            {"swc": "A"},
+            {"swc": "A", "runnable": "Run", "extra": 1},
+            "Run",
+        ],
+    ),
+    "events": (
+        EVENTS,
+        [
+            {"type": "timing", "period": 0.01},
+            TimingEvent(type="timing", period=0.01),
+            {"type": "timing", "period": 1},
+            {"type": "timing", "period": 1.0, "uuid": "00000000-0000-4000-8000-000000000001"},
+            {"type": "init"},
+        ],
+        [{"type": "timing", "period": 0.01}, {"type": "timing", "period": 1.0}, {"type": "init"}, {"type": "timing"}],
+    ),
+    "links": (LINKS, ["R@1", "R@1", "R@2", 1, True], ["R@1", "R@2", 1, 1.0, True, "absent"]),
+}
+
+
+@pytest.mark.parametrize("name", _MATCHED_COLLECTIONS)
+def test_the_indices_are_every_member_that_matches_in_order(name: str) -> None:
+    descriptor, members, identities = _MATCHED_COLLECTIONS[name]
+    for identity in identities:
+        expected = tuple(
+            index for index, member in enumerate(members) if addr.member_matches(member, descriptor, identity)
+        )
+        assert addr.member_indices(members, descriptor, identity) == expected, identity
+    assert addr.member_indices(members, descriptor, identities[0]), "the matrix holds a match"
+
+
 def test_a_map_has_no_members_to_match(snapshot: ModelSnapshot) -> None:
     """A `whole_value` MAP is not a multiset: its key is the identity and it is unique by construction."""
     assert MEMORY.kind == "map" and MEMORY.member_identity == "whole_value"

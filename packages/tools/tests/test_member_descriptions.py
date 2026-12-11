@@ -7,23 +7,17 @@ their place. This module holds:
 
 * **the contract and the schema**: each field is declared with the port's shape and sentence, last in
   its kind, and each class loads it and defaults it to ``""``;
-* **the derived serializer**: ``writer/elements.write_element`` writes a described member with the key
-  last and leaves an empty one out;
-* **every hand-written dump**: ``writer/yaml_documents.py``'s ``runnable_to_dict``,
-  ``data_type_to_dict`` (the literals, the fields and the implementation elements),
-  ``data_element_to_dict`` and ``cs_operation_to_dict``, and ``arxml_import/report.py``'s
-  ``_data_element_to_dict`` and ``interface_to_dict``, each writing the key last, omitting it when
-  ``""``, and agreeing with the derived serializer;
-* **every calling mutation**: the six that rewrite a component through ``swc_to_dict`` keep a runnable
-  description they do not touch, and ``create_interface``, ``create_cs_interface`` and
-  ``create_data_type`` write the descriptions they are given;
+* **the serializer**: ``writer/elements.element_to_dict``, which every write path dumps through, writes a
+  described member with the key last, leaves an empty one out, keeps a stated UUID last and reloads equal;
+* **the editing engine**: an edit of each shape that rewrites a component (a port, a runnable, an event, a
+  memory budget set, changed and removed) keeps a runnable's description and declared cost it does not touch,
+  and a create of an interface or an application type writes the descriptions it is given;
 * **the component import's projection** of the seven.
 
 What it does **not** reach: the importers' reading of a ``DESC`` into these fields, and the ARXML
 writer, which writes each as its element's ``DESC`` (pinned by ``test_description_emission.py`` and
-``test_model_contract_coverage.py``'s
-``test_every_declared_description_is_written_and_only_the_stubs_rows_say_otherwise``). The byte
-identity of the two data-element dumps over a described element is ``test_arxml_import_cli.py``'s.
+``test_model_contract_coverage_arxml.py``'s
+``test_every_declared_description_is_written_and_only_the_stubs_rows_say_otherwise``).
 """
 
 from __future__ import annotations
@@ -33,17 +27,27 @@ from typing import Any
 
 import pytest
 import yaml
-from external_stubs_support import change, put
+from engine_model import (
+    commit,
+    commit_on_scaffold,
+    complete_component,
+    create,
+    float32_types,
+    remove,
+    sender_receiver,
+    update,
+)
+from fixed_uuids import fixed_uuid, without_uuids
 from model_contract_fixtures import load_contract
-from operation_event_support import INTERFACE, SERVER, SERVER_FILE, load, mixed_event_model
-from swcraft_tools.arxml_import.report import _data_element_to_dict as report_data_element_to_dict
-from swcraft_tools.arxml_import.report import interface_to_dict
+from model_files import model_element_path
+from pydantic import BaseModel
 from swcraft_tools.component_exchange.divergence import (
     projected_data_type,
     projected_interface,
     projected_swc,
 )
 from swcraft_tools.component_exchange.target_carry import carry_target_descriptions
+from swcraft_tools.element_identity import UUID_FIELD
 from swcraft_tools.schema import (
     CSArgument,
     CSInterface,
@@ -59,20 +63,9 @@ from swcraft_tools.schema import (
     SRInterface,
     SWComponent,
 )
-from swcraft_tools.writer import (
-    create_cs_interface,
-    create_data_type,
-    create_interface,
-    mutations,
-    write_element,
-)
+from swcraft_tools.writer import write_element
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.yaml_documents import (
-    cs_operation_to_dict,
-    data_element_to_dict,
-    data_type_to_dict,
-    runnable_to_dict,
-)
+from swcraft_tools.yaml_load import load_yaml_document
 
 #: The seven fields, with the class each is bound to and the noun its sentence
 #: names -- written out rather than read off the contract, since the contract
@@ -128,10 +121,11 @@ def _dump(document: dict[str, Any]) -> str:
 
 
 #: The fields appended after a ``description``: a data element's two properties, and a runnable's
-#: ``symbol``, budget (``wcet``, ``wcet_type``) and trace link ``satisfies``. ``description`` stays the
-#: last field of the ones declared before them, which is what "last in its kind" asserts below.
+#: ``symbol``, budget (``wcet``, ``wcet_type``) and trace link ``satisfies``, and every kind's AUTOSAR
+#: ``uuid``. ``description`` stays the last field of the ones declared before them, which is what "last in
+#: its kind" asserts below.
 _APPENDED_AFTER_DESCRIPTION = frozenset(
-    {"sw_impl_policy", "sw_calibration_access", "symbol", "wcet", "wcet_type", "satisfies"}
+    {"sw_impl_policy", "sw_calibration_access", "symbol", "wcet", "wcet_type", "satisfies", "uuid"}
 )
 
 
@@ -236,6 +230,32 @@ def _implementation_record(description: str = "") -> ImplementationRecordDataTyp
     )
 
 
+def _with_uuids(element: Any, counter: list[int] | None = None) -> Any:
+    """Return *element* with a :func:`fixed_uuid` stated on it and on every member whose kind declares the field."""
+    counter = [0] if counter is None else counter
+    update: dict[str, Any] = {}
+    for name in type(element).model_fields:
+        value = getattr(element, name)
+        if isinstance(value, list) and value and isinstance(value[0], BaseModel):
+            update[name] = [_with_uuids(member, counter) for member in value]
+    if UUID_FIELD in type(element).model_fields:
+        counter[0] += 1
+        update[UUID_FIELD] = fixed_uuid(counter[0])
+    return element.model_copy(update=update)
+
+
+def _uuid_holders(value: Any) -> Any:
+    """Yield every dict of a dumped document that carries a ``uuid`` key."""
+    if isinstance(value, dict):
+        if UUID_FIELD in value:
+            yield value
+        for member in value.values():
+            yield from _uuid_holders(member)
+    elif isinstance(value, list):
+        for member in value:
+            yield from _uuid_holders(member)
+
+
 def _described_members(document: dict[str, Any]) -> list[dict[str, Any]]:
     """Every member dict of a dumped owner that carries the member kinds' fields."""
     for key in ("data_elements", "literals", "fields", "elements"):
@@ -286,211 +306,181 @@ class TestTheDerivedSerializer:
         assert text.count("description: Free text, kept.") == 2
 
 
+class TestTheSerializerKeepsStatedUuidsAndReloads:
+    @pytest.mark.parametrize("owner", sorted(OWNERS))
+    def test_a_stated_uuid_is_kept_last_on_the_owner_and_every_member(self, owner: str) -> None:
+        written = element_to_dict(_with_uuids(OWNERS[owner](TEXT)))
+        stated = list(_uuid_holders(written))
+        assert stated, owner
+        for member in stated:
+            assert list(member)[-1] == UUID_FIELD, (owner, member)
+
+    @pytest.mark.parametrize("owner", sorted(OWNERS))
+    def test_the_owner_reloads_equal(self, owner: str) -> None:
+        element = OWNERS[owner](TEXT)
+        assert type(element).model_validate(yaml.safe_load(_dump(element_to_dict(element)))) == element
+
+
 # ---------------------------------------------------------------------------
-# The hand-written dumps
+# An engine edit of a component, and the engine's creates
 # ---------------------------------------------------------------------------
 
 
-#: Each hand-written dump, the owner it writes and how to read its member dicts back out of its result.
-HAND_WRITTEN: dict[str, tuple[Any, Any]] = {
-    "yaml_documents.runnable_to_dict": (runnable_to_dict, _runnable),
-    "yaml_documents.data_element_to_dict": (lambda iface: data_element_to_dict(iface.data_elements[0]), _sr),
-    "yaml_documents.cs_operation_to_dict": (lambda iface: cs_operation_to_dict(iface.operations[0]), _cs),
-    "yaml_documents.data_type_to_dict[enum]": (data_type_to_dict, _enum),
-    "yaml_documents.data_type_to_dict[record]": (data_type_to_dict, _record),
-    "yaml_documents.data_type_to_dict[implementation_record]": (data_type_to_dict, _implementation_record),
-    "report._data_element_to_dict": (lambda iface: report_data_element_to_dict(iface.data_elements[0]), _sr),
-    "report.interface_to_dict[sender_receiver]": (interface_to_dict, _sr),
-    "report.interface_to_dict[client_server]": (interface_to_dict, _cs),
+#: The component the edits rewrite: ``Described`` carries a description, ``Costed`` a declared cost.
+_CARRIER: dict[str, Any] = {
+    "name": "Carrier",
+    "type": "application",
+    "group": "body",
+    "ports": [{"name": "pSpeed", "direction": "provide", "interface": "ISpeed"}],
+    "runnables": [
+        {"name": "Described", "events": [{"type": "timing", "period": 0.01}], "description": TEXT},
+        {"name": "Costed", "events": [{"type": "timing", "period": 0.01}], "wcet": "250us", "wcet_type": "gross"},
+    ],
 }
 
-
-class TestEveryHandWrittenDump:
-    @pytest.mark.parametrize("dump", sorted(HAND_WRITTEN))
-    def test_the_key_is_last_and_the_text_is_kept(self, dump: str) -> None:
-        serializer, owner = HAND_WRITTEN[dump]
-        written = serializer(owner(TEXT))
-        members = _described_members(written)
-        assert members, dump
-        for member in members:
-            assert list(member)[-1] == "description", (dump, member)
-            assert member["description"] == TEXT, (dump, member)
-
-    @pytest.mark.parametrize("dump", sorted(HAND_WRITTEN))
-    def test_an_empty_description_writes_no_key(self, dump: str) -> None:
-        serializer, owner = HAND_WRITTEN[dump]
-        members = _described_members(serializer(owner()))
-        assert len(members) == len(_described_members(serializer(owner(TEXT)))) > 0, dump
-        for member in members:
-            assert "description" not in member, (dump, member)
-
-    @pytest.mark.parametrize("dump", sorted(HAND_WRITTEN))
-    def test_it_agrees_with_the_derived_serializer(self, dump: str) -> None:
-        """The key order of every member dict, and so the bytes, the derived walk writes."""
-        serializer, owner = HAND_WRITTEN[dump]
-        for description in ("", TEXT):
-            hand = _described_members(serializer(owner(description)))
-            derived = _described_members(element_to_dict(owner(description)))
-            assert hand == derived, dump
-            assert [list(member) for member in hand] == [list(member) for member in derived], dump
-
-    def test_the_owner_reloads_equal_through_each_mutations_dump(self) -> None:
-        for build in (_enum, _record, _implementation_record):
-            element = build(TEXT)
-            assert type(element).model_validate(yaml.safe_load(_dump(data_type_to_dict(element)))) == element
-        runnable = _runnable(TEXT)
-        assert Runnable.model_validate(yaml.safe_load(_dump(runnable_to_dict(runnable)))) == runnable
-        for build in (_sr, _cs):
-            element = build(TEXT)
-            assert type(element).model_validate(yaml.safe_load(_dump(interface_to_dict(element)))) == element
-
-
-# ---------------------------------------------------------------------------
-# The calling mutations
-# ---------------------------------------------------------------------------
-
-
-RAM0: dict[str, Any] = {
+_ADVISORY_RAM: dict[str, Any] = {
     "name": "RAM0",
     "kind": "memory",
     "type": "RAM",
     "size": 4096,
     "accessible": ["CORE0"],
     "threshold": 0.8,
+    "enforcement": "advisory",
 }
 
 
-def _with_other_runnable(model_root: Path) -> None:
-    change(model_root, SERVER_FILE, lambda document: document["runnables"].append({"name": "Other", "events": []}))
+def _other(*steps: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"field": "runnables"}, {"member": "Other"}, *steps]
 
 
-def _with_a_budget(model_root: Path) -> None:
-    put(model_root, "hardware/RAM0.yaml", RAM0)
-    change(model_root, SERVER_FILE, lambda document: document.update({"memory": {"RAM0": 64}}))
+def _other_event(event: dict[str, Any]) -> dict[str, Any]:
+    return create("swc", "Carrier", event, _other({"field": "events"}, {"member": event}))
 
 
-#: Every mutation that rewrites an existing component through `swc_to_dict` (`create_swc` writes a new
-#: file with no runnable, so it has nothing to keep): ``(prepare, call)``.
-REWRITING_MUTATIONS: dict[str, tuple[Any, Any]] = {
-    "add_port": (lambda _root: None, lambda root: mutations.add_port(root, SERVER, "pSecond", "provide", INTERFACE)),
-    "add_runnable": (lambda _root: None, lambda root: mutations.add_runnable(root, SERVER, "Other")),
-    "add_timing_event": (_with_other_runnable, lambda root: mutations.add_timing_event(root, SERVER, "Other", 0.02)),
-    "add_init_event": (_with_other_runnable, lambda root: mutations.add_init_event(root, SERVER, "Other")),
-    "set_swc_memory_budget": (_with_a_budget, lambda root: mutations.set_swc_memory_budget(root, SERVER, "RAM0", 128)),
-    "unset_swc_memory_budget": (_with_a_budget, lambda root: mutations.unset_swc_memory_budget(root, SERVER, "RAM0")),
+_OTHER = create("swc", "Carrier", {"name": "Other"}, _other())
+_BUDGET = create("swc", "Carrier", 64, [{"field": "memory"}, {"key": "RAM0"}])
+
+#: An engine edit of each shape a narrow writer rewrote an existing component in: ``(setup, edit)``, committed
+#: in turn.
+COMPONENT_EDITS: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {
+    "add-port": (
+        [],
+        create(
+            "swc",
+            "Carrier",
+            {"name": "pSecond", "direction": "provide", "interface": "ISpeed"},
+            [{"field": "ports"}, {"member": "pSecond"}],
+        ),
+    ),
+    "add-runnable": ([], _OTHER),
+    "add-timing-event": ([_OTHER], _other_event({"type": "timing", "period": 0.02})),
+    "add-init-event": ([_OTHER], _other_event({"type": "init"})),
+    "set-memory-budget": ([_BUDGET], update("swc", "Carrier", [{"field": "memory"}, {"key": "RAM0"}], 128)),
+    "remove-memory-budget": ([_BUDGET], remove("swc", "Carrier", [{"field": "memory"}, {"key": "RAM0"}])),
 }
 
 
-class TestEveryCallingMutationKeepsTheRunnablesDescription:
-    """A preservation test per mutation that rewrites a component."""
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    """``Carrier`` as :data:`_CARRIER` over ``float32`` and ``ISpeed``, an advisory ``RAM0`` on ``CORE0``."""
+    commit_on_scaffold(
+        tmp_path / "model",
+        *float32_types(),
+        sender_receiver("ISpeed", "speed", "float32"),
+        create("application_types", "Phys", {"name": "Phys", "kind": "application_type"}),
+        create("hardware", "CORE0", {"name": "CORE0", "kind": "core", "threshold": 1.0, "enforcement": "advisory"}),
+        create("hardware", "RAM0", _ADVISORY_RAM),
+        create("swc", "Carrier", complete_component(_CARRIER)),
+    )
+    return tmp_path
 
-    @pytest.mark.parametrize("mutation", sorted(REWRITING_MUTATIONS))
-    def test_it_keeps_the_text_last(self, tmp_path: Path, mutation: str) -> None:
-        model = mixed_event_model(tmp_path / "model")
-        prepare, call = REWRITING_MUTATIONS[mutation]
-        prepare(model)
-        change(model, SERVER_FILE, lambda document: document["runnables"][0].update({"description": TEXT}))
 
-        call(str(model))
+def _carrier_runnables(project: Path) -> dict[str, dict[str, Any]]:
+    path = project / "model" / "swc" / "body" / "Carrier.yaml"
+    return {
+        runnable["name"]: runnable for runnable in load_yaml_document(path.read_text(encoding="utf-8"))["runnables"]
+    }
 
-        runnable = load(model, SERVER_FILE)["runnables"][0]
+
+def _edited(project: Path, edit: str) -> dict[str, dict[str, Any]]:
+    setup, operation = COMPONENT_EDITS[edit]
+    if setup:
+        commit(project, *setup)
+    commit(project, operation)
+    return _carrier_runnables(project)
+
+
+class TestAnEngineEditKeepsTheRunnablesDescription:
+    @pytest.mark.parametrize("edit", sorted(COMPONENT_EDITS))
+    def test_it_keeps_the_text_last(self, project: Path, edit: str) -> None:
+        runnable = _edited(project, edit)["Described"]
+
         assert runnable["description"] == TEXT
-        assert list(runnable)[-1] == "description"
+        assert list(runnable)[-2:] == ["description", "uuid"]
 
 
 # ---------------------------------------------------------------------------
 # A runnable's declared cost
 # ---------------------------------------------------------------------------
 #
-# Not a description, but the same erasure risk on the same dump: `runnable_to_dict`, which every
-# mutation and both importers share through `swc_to_dict`, must name the field or erase it.
+# Not a description, but a field every write path carries the same way.
 
 
 def _costed_runnable(wcet: str | None = "250us", wcet_type: str | None = "net") -> Runnable:
     return Runnable(name="Run", events=[], description=TEXT, symbol="Run_Entry", wcet=wcet, wcet_type=wcet_type)
 
 
-class TestTheRunnablesCostThroughTheHandWrittenDump:
-    def test_it_agrees_with_the_derived_serializer_and_is_written_last(self) -> None:
-        runnable = _costed_runnable()
-        hand = runnable_to_dict(runnable)
-        derived = element_to_dict(runnable)
-        assert hand == derived
-        assert list(hand) == list(derived)
-        assert list(hand)[-3:] == ["symbol", "wcet", "wcet_type"]
-        assert (hand["wcet"], hand["wcet_type"]) == ("250us", "net")
+class TestTheRunnablesCostThroughTheSerializer:
+    def test_it_is_written_last(self) -> None:
+        written = element_to_dict(_costed_runnable())
+        assert list(written)[-3:] == ["symbol", "wcet", "wcet_type"]
+        assert (written["wcet"], written["wcet_type"]) == ("250us", "net")
 
     def test_a_runnable_without_one_writes_no_key(self) -> None:
-        hand = runnable_to_dict(_costed_runnable(None, None))
-        assert "wcet" not in hand and "wcet_type" not in hand
-        assert hand == element_to_dict(_costed_runnable(None, None))
+        written = element_to_dict(_costed_runnable(None, None))
+        assert "wcet" not in written and "wcet_type" not in written
 
     def test_the_runnable_reloads_equal(self) -> None:
         runnable = _costed_runnable()
-        assert Runnable.model_validate(yaml.safe_load(_dump(runnable_to_dict(runnable)))) == runnable
+        assert Runnable.model_validate(yaml.safe_load(_dump(element_to_dict(runnable)))) == runnable
 
 
-class TestEveryCallingMutationKeepsTheRunnablesCost:
-    """A preservation test per mutation that rewrites a component, for ``wcet`` and ``wcet_type``."""
+class TestAnEngineEditKeepsTheRunnablesCost:
+    @pytest.mark.parametrize("edit", sorted(COMPONENT_EDITS))
+    def test_it_keeps_the_cost_last(self, project: Path, edit: str) -> None:
+        runnable = _edited(project, edit)["Costed"]
 
-    @pytest.mark.parametrize("mutation", sorted(REWRITING_MUTATIONS))
-    def test_it_keeps_the_cost_last(self, tmp_path: Path, mutation: str) -> None:
-        model = mixed_event_model(tmp_path / "model")
-        prepare, call = REWRITING_MUTATIONS[mutation]
-        prepare(model)
-        change(
-            model,
-            SERVER_FILE,
-            lambda document: document["runnables"][0].update({"wcet": "250us", "wcet_type": "gross"}),
-        )
-
-        call(str(model))
-
-        runnable = load(model, SERVER_FILE)["runnables"][0]
         assert (runnable["wcet"], runnable["wcet_type"]) == ("250us", "gross")
-        assert list(runnable)[-2:] == ["wcet", "wcet_type"]
+        assert list(runnable)[-3:] == ["wcet", "wcet_type", "uuid"]
 
 
-class TestTheCreatingMutationsWriteTheTexts:
-    def test_create_interface(self, tmp_path: Path) -> None:
-        path = create_interface(
-            str(tmp_path),
-            "ISpeed",
-            [
-                {"name": "speed", "implementation_type": "uint8", "description": TEXT},
-                {"name": "raw", "implementation_type": "uint8"},
-            ],
-        )
-        written = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-        assert written["data_elements"] == [
-            {"name": "speed", "implementation_type": "uint8", "description": TEXT},
-            {"name": "raw", "implementation_type": "uint8"},
+def _written(project: Path, layer: str, name: str) -> Any:
+    """The stored document without the UUIDs the engine minted."""
+    path = model_element_path(project / "model", name, layer=layer)
+    return without_uuids(load_yaml_document(path.read_text(encoding="utf-8")))
+
+
+class TestTheEnginesCreatesWriteTheTexts:
+    def test_a_sender_receiver_interface(self, project: Path) -> None:
+        elements = [
+            {"name": "speed", "implementation_type": "float32", "description": TEXT},
+            {"name": "raw", "implementation_type": "float32"},
         ]
+        value = {"name": "IRaw", "kind": "sender_receiver", "data_elements": elements}
 
-    def test_create_cs_interface(self, tmp_path: Path) -> None:
-        path = create_cs_interface(
-            str(tmp_path),
-            "IRead",
-            [
-                {
-                    "name": "Read",
-                    "arguments": [
-                        {"name": "value", "direction": "out", "implementation_type": "uint8", "description": TEXT}
-                    ],
-                    "description": TEXT,
-                },
-                {"name": "Reset"},
-            ],
-        )
-        written = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-        assert written["operations"] == [
-            {
-                "name": "Read",
-                "arguments": [
-                    {"name": "value", "direction": "out", "implementation_type": "uint8", "description": TEXT}
-                ],
-                "description": TEXT,
-            },
+        commit(project, create("interfaces", "IRaw", value))
+
+        assert _written(project, "interfaces", "IRaw")["data_elements"] == elements
+
+    def test_a_client_server_interface(self, project: Path) -> None:
+        argument = {"name": "value", "direction": "out", "implementation_type": "float32", "description": TEXT}
+        operations = [{"name": "Read", "arguments": [argument], "description": TEXT}, {"name": "Reset"}]
+        value = {"name": "IRead", "kind": "client_server", "operations": operations}
+
+        commit(project, create("interfaces", "IRead", value))
+
+        assert _written(project, "interfaces", "IRead")["operations"] == [
+            operations[0],
             {"name": "Reset", "arguments": []},
         ]
 
@@ -498,12 +488,13 @@ class TestTheCreatingMutationsWriteTheTexts:
         ("kind", "keyword", "members"),
         [
             ("enum", "literals", [{"name": "OFF", "value": 0, "description": TEXT}, {"name": "ON", "value": 1}]),
-            ("record", "fields", [{"name": "x", "type": "uint8", "description": TEXT}, {"name": "y", "type": "uint8"}]),
+            ("record", "fields", [{"name": "x", "type": "Phys", "description": TEXT}, {"name": "y", "type": "Phys"}]),
         ],
     )
-    def test_create_data_type(self, tmp_path: Path, kind: str, keyword: str, members: list[dict[str, Any]]) -> None:
-        path = create_data_type(str(tmp_path), "Thing", kind, **{keyword: members})
-        assert yaml.safe_load(Path(path).read_text(encoding="utf-8"))[keyword] == members
+    def test_an_application_type(self, project: Path, kind: str, keyword: str, members: list[dict[str, Any]]) -> None:
+        commit(project, create("application_types", "Thing", {"name": "Thing", "kind": kind, keyword: members}))
+
+        assert _written(project, "application_types", "Thing")[keyword] == members
 
 
 # ---------------------------------------------------------------------------

@@ -6,14 +6,21 @@ operations:
       - name: dtc_id
         direction: in
         implementation_type: uint16
+        uuid: 070efe5d-8f74-4e6d-b699-5afe15e0a205
       - name: status
         direction: out
         implementation_type: uint8
+        uuid: 20b6ae51-4b7e-4451-8514-295683694ce0
+    uuid: 3ad88aca-0cb2-468f-89b8-8fd52021fc55
   - name: ClearDtc
     arguments:
       - name: dtc_id
         direction: in
         implementation_type: uint16
+        uuid: c4ca68ea-7763-4618-84f0-6b20a22f8342
       - name: result
         direction: out
         implementation_type: uint8
+        uuid: 6dc7fc4c-1816-4804-b0fa-c3d7e1538040
+    uuid: f0194a63-2ffc-4e5f-93d8-65d1e548bb99
+uuid: ea4c5d8e-3c92-48c6-b199-2aed35726e27

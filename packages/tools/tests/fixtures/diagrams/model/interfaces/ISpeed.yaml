@@ -3,3 +3,5 @@ kind: sender_receiver
 data_elements:
   - name: speed
     implementation_type: uint8
+    uuid: 01409f2d-9ba7-4769-851a-3b6660aea4b1
+uuid: b5e5bc08-b32d-4616-86a3-6b4a19b982d7

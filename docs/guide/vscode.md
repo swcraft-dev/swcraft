@@ -84,14 +84,16 @@ have to guess which project a button is about to act on:
 Under it are three sections. Model and Experiments are always expanded; Setup is expanded until
 the project is set up, and then folds away:
 
-- **Model** — Build, Check Model, Diagrams, Test Tables, which generates the tables of placement and
-  scheduling the test team verifies and opens them in a read-only tab ([its page](test-tables.md)),
+- **Model** — Build, Check Model, Diagrams, Test Tables, which generates the tables of components and
+  task scheduling the test team verifies and opens them in a read-only tab, each component and task a
+  group of rows and each row's `row_uuid` drawn whole ([its page](test-tables.md)),
   Change Report ([its page](change-report.md)),
   Resource Report, which fills the **Resources** view below the panel and opens the report of each
   core's and memory's budget in a tab ([below](#the-resources-view)), Architecture Metrics, which opens
   the report of the architecture's state and where it is heading in a tab ([its page](metrics.md)),
   Export Component, Import Component ([below](#importing-a-component)), Import Requirements
-  ([below](#importing-requirements)).
+  ([below](#importing-requirements)), Assign UUIDs, which gives a UUID to every element of the
+  model that lacks one ([below](#uuids-in-the-editor)).
 - **Experiments** — Allocation (CARMA), which asks where a component could move and opens the
   answer in the Markdown preview ([below](#experiments)), and Trace Links, which searches for the
   links between your requirements and your model's elements and shows them in the **Trace Links**
@@ -167,13 +169,16 @@ the files it wrote — and saving a
 model file runs nothing either — it only marks what is out of date. Either way the extension never
 writes a model file itself: the command line is the only thing that changes your model on its
 own, **Import Component** and **Import Requirements** each run the command line's import only after
-its dry run has shown you what it would change and you clicked **Write**, and a quick fix ([below](#the-red-squiggles-are-not-the-gate)) changes the open file
+its dry run has shown you what it would change and you clicked **Write**, **Assign UUIDs**, its
+lens and its quick fix run `swcraft uuid`, which adds or replaces `uuid` lines and nothing else
+([below](#uuids-in-the-editor)), and a quick fix ([below](#the-red-squiggles-are-not-the-gate)) changes the open file
 only when you pick it, for you to save.
 
 While a command runs, the panel says so in three places and raises no popup: a thin
 progress bar under the view's title, the item's text `running…`, and a text in the status bar at
 the bottom of the window. Every command that runs the command line shows it — **Check Model**,
-**Export Component**, **Import Component**, **Import Requirements**, **Test Tables**, **Change Report**, **Impact of This Element** (and
+**Export Component**, **Import Component**, **Import Requirements**, **Test Tables**, **Assign UUIDs** (and its lens and
+quick fix), **Change Report**, **Impact of This Element** (and
 the Impact view's **Refresh**), **Resource Report** (and the
 Resources view's **Refresh**, which runs the same report and opens no tab), **Architecture Metrics**,
 **Allocation (CARMA)**,
@@ -396,7 +401,9 @@ requirements import's mapping file, by its name — any file whose name ends in 
 An unknown key is the one mistake where the editor and **Check Model** say the same thing: a key
 the editor underlines as not allowed — in a model file or in `swcraft.yaml` — is also an error of the
 model check (`model.unknown-key`, or `manifest.unknown-key` for the manifest), placed on the same
-line, so a misspelt key stops Build instead of being dropped with its value.
+line, so a misspelt key stops Build instead of being dropped with its value. In an implementation
+type, a base type, a unit, a compu method or a data constraint file the check refuses the whole
+file instead, naming the key.
 
 A field's default reaches you through completion rather than hover; the description reaches
 both. Everything the hovers say is also on the reference pages of this guide, laid out for
@@ -588,6 +595,55 @@ the cursor on the entry and press Ctrl+. (Cmd+. on macOS), or use *Quick Fix* on
 **Problems** panel or in its hover — no light bulb appears on its own. A save never applies a fix,
 whatever `editor.codeActionsOnSave` says, and no fix is marked preferred, so the Auto Fix keystroke
 does not apply one you did not pick.
+
+### UUIDs in the editor { #uuids-in-the-editor }
+
+<!-- purpose: Giving elements their UUIDs in VS Code, and repairing a UUID two elements share -->
+
+Three commands give the model's elements their UUIDs, and a fourth repairs a UUID two elements
+share ([An element's UUID](model.md#an-elements-uuid) says what one is for). Each runs `swcraft uuid` with your project, which writes `uuid` values into
+the saved model files and nothing else, at once and without a review: the click is your decision.
+
+- **The assign UUIDs lens.** On an element whose kind carries a UUID, **assign UUIDs** shows last in
+  the line above its `name:` line when the element has no `uuid:` line, or when an entry of one of its
+  lists — a port, a runnable, an event — has none. A click runs `swcraft uuid assign --element
+  <layer>:<name>`, with the name the file's `name:` line holds (not the file name), and gives the
+  element and every entry of it that lacks one a new UUID; a value already there is never replaced.
+- **The quick fix Assign UUIDs.** An element that lacks a UUID, itself or in an entry of its lists,
+  puts a warning, `identity.missing-uuid`, on its file in the **Problems** panel after **Check Model**
+  or **Build**. On that entry, open the quick-fix menu and pick **Assign UUIDs**: it runs the lens's
+  command, `swcraft uuid assign --element <layer>:<name>`, for that file's element. It changes no text
+  in the editor, and it is never applied on its own: like every quick fix here, it runs only when you
+  pick it.
+- **The quick fix Give this element new UUIDs.** Two elements holding one UUID put an error,
+  `identity.duplicate-uuid`, on each of the two files in the **Problems** panel after **Check Model**
+  or **Build**.
+  On either entry, open the quick-fix menu (Ctrl+. or Cmd+. on macOS, as for the link fixes above)
+  and pick **Give this element new UUIDs**: it runs `swcraft uuid renew --element <layer>:<name>`
+  for that file's element, which gets fresh values where it shares one, while the other holder keeps
+  its own; any other duplicate of the model is repaired in the same run. It changes no text in the
+  editor — the command line writes the file.
+- **Assign UUIDs in the panel** (and *SWCraft: Assign UUIDs* in the palette) works on the whole
+  model. It first asks the command line how many values it would write — `swcraft uuid assign
+  --dry-run` — and then asks you once: *assign N UUID(s) in M element(s)? No existing UUID is
+  replaced.* **Assign** runs `swcraft uuid assign`; when nothing lacks a UUID, it says *Nothing to
+  assign* and asks nothing.
+
+While a model file has unsaved changes, all four refuse before they run and name the file: save or
+revert it first, because the command line reads and writes the saved files. After a run that wrote,
+the model check runs again, so the lens and the **Problems** entries follow the files. A model
+holding a UUID twice must be repaired first: the **assign UUIDs** lens, the quick fix **Assign UUIDs**
+and the panel's **Assign UUIDs** then fail with the holders named and `swcraft uuid renew` suggested, in the **SWCraft** output channel. A file the
+command line cannot edit line by line — a flow-style list such as `ports: [ … ]` — is refused there
+too, naming the element, and nothing is written: add its `uuid` by hand, or rewrite the file in block
+style and click again.
+
+The lens reads the file's text, the way navigation does ([above](#following-a-reference)), so where
+it cannot read a part of the file — a flow value such as `ports: [ … ]`, an anchor or an alias, a key
+continued over several lines — it can be missing, or shown on an element that lacks nothing; a click
+then writes nothing, and the output channel says *Nothing to assign*. The lens adds no entry to
+**Problems**; the model check does, a warning per element without its UUIDs, and a model whose
+elements have no UUIDs is not an error.
 
 ## Diagrams, and the shortest way to see one { #diagrams-and-the-shortest-way-to-see-one }
 
@@ -2190,6 +2246,7 @@ preview) and **Open Proposals File** (the JSON, in an ordinary editor).
 | `swcraft.exportComponent` | SWCraft: Export Component |
 | `swcraft.importComponent` | SWCraft: Import Component |
 | `swcraft.importRequirements` | SWCraft: Import Requirements |
+| `swcraft.assignUuids` | SWCraft: Assign UUIDs ([above](#uuids-in-the-editor)) |
 | `swcraft.experimentAllocation` | SWCraft: Allocation Experiment (CARMA) |
 | `swcraft.experimentTrace` | SWCraft: Trace Link Search… |
 | `swcraft.onboardProject` | SWCraft: Onboard Project |
@@ -2204,7 +2261,9 @@ entries in the `…` at the top of the SWCraft view rather than tree items; **Im
 menu and the Impact view's title bar ([above](#the-impact-view)), and **Show in Diagram** in the editor's
 context menu and on the `diagram` link above an element's name, never in the panel, because it
 needs an element and a cursor the panel does not have; every other command of the list is an item of the
-tree. The Trace Links tree's own commands — *New Search…*,
+tree. The **assign UUIDs** lens and the quick fix **Assign UUIDs** run a command of their own,
+`swcraft.assignElementUuids`, and the quick fix **Give this element new UUIDs** another,
+`swcraft.renewElementUuids`; neither is in the palette, because each needs the element it was offered on. The Trace Links tree's own commands — *New Search…*,
 *Choose Documents…*, *Other Element…*, *Mark Strong*, *Clear*, *Apply…*, *Open Report*, *Open
 Proposals File*, *Accept (Tick)*, *Reject*, *Undo Reject*, *Open Element*, *Choose Another Element…*
 and *Remove Choice* — are in the Trace Links view's title bar and menus or on the panel's Trace Links nodes, and not in the

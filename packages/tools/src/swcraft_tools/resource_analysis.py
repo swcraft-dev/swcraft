@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 
 from swcraft_tools.diagnostics import Subject, field_step, key_step
 from swcraft_tools.execution_budget import UNIT_LIST, Budget, parse_budget
-from swcraft_tools.reader import read_hardware, read_swc_model, read_tasks
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.schema import Core, Hardware, Memory, SWComponent, Task, core_of, hardware_by_name
 
 if TYPE_CHECKING:
@@ -514,14 +514,14 @@ def _analyze_memory(resource: Memory, swcs: list[SWComponent]) -> ResourceUsage:
 # ---------------------------------------------------------------------------
 
 
-def analyze_resource_budgets(model_root: str) -> ResourceAnalysis:
-    """Analyze the budgets the model's ``hardware/`` layer declares, read from disk.
+def analyze_resource_budgets(model_root: ModelInput) -> ResourceAnalysis:
+    """Analyze the budgets the model's ``hardware/`` layer declares, read through the model view.
 
     Reads ``tasks/`` and ``swc/`` only when :func:`has_resources` finds a
     declared core or memory.
 
     Args:
-        model_root: Root directory of the model.
+        model_root: A model view, or the root directory a new view is built over.
 
     Returns:
         The :class:`ResourceAnalysis` :func:`analyze_resources` computes.
@@ -530,11 +530,12 @@ def analyze_resource_budgets(model_root: str) -> ResourceAnalysis:
         ValueError: if any ``hardware/*.yaml`` or ``tasks/*.yaml`` file is
             malformed (propagated from the reader).
     """
-    hardware = read_hardware(model_root)
+    view = as_view(model_root)
+    hardware = view.hardware
     if not has_resources(hardware):
         return ResourceAnalysis()
-    tasks = read_tasks(model_root)
-    swcs = read_swc_model(model_root)
+    tasks = view.tasks
+    swcs = view.swcs
     return analyze_resources(hardware, tasks, swcs)
 
 

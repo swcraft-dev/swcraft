@@ -34,6 +34,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from engine_model import assign_uuids
 from node_support import requires_node
 from scratch_git import git as _git
 from swcraft_tools import change_report as change_report_module
@@ -110,9 +111,13 @@ def _commit(project: Path) -> None:
     _git("commit", "-q", "-m", "before", cwd=project)
 
 
-IEXAMPLE = "name: IExample\nkind: sender_receiver\ndata_elements:\n  - name: value\n    implementation_type: float32\n"
+DATA_ELEMENT_TYPE = "    implementation_type: float32\n"
 PORT_DESCRIPTION = "    description: Example output port providing data\n"
+#: `ExampleSWC`'s port `pOut` up to its last line, the `uuid` the example states for it.
+PORT_END = PORT_DESCRIPTION + "    uuid: 27fbd23e-083e-4b83-8e7d-1d2f0cbb9c36\n"
 RUN_EVENTS = "      - type: timing\n        period: 0.01\n"
+#: `ExampleRun`'s timing event up to its last line, the `uuid` the example states for it.
+EVENT_END = RUN_EVENTS + "        uuid: 783213aa-11d0-4643-a3e7-f16c8f983545\n"
 
 
 def _requirement(identifier: str, description: str) -> str:
@@ -126,16 +131,16 @@ def build_project(directory: Path) -> Path:
     """The committed fixture with the working-tree edit of the module docstring; returns the manifest."""
     project = _copy_basic(directory)
     model = project / "model"
-    _write(model / "interfaces" / "IExample.yaml", IEXAMPLE + "    init: 0\n")
+    _replace(model / "interfaces" / "IExample.yaml", DATA_ELEMENT_TYPE, DATA_ELEMENT_TYPE + "    init: 0\n")
     _write(model / "requirements" / "REQ_EXAMPLE_002.yaml", _requirement("REQ_EXAMPLE_002", "The second."))
     _write(model / "requirements" / "REQ_EXAMPLE_003.yaml", _requirement("REQ_EXAMPLE_003", "Nothing satisfies it."))
     example = model / "swc" / "example" / "ExampleSWC.yaml"
     _replace(example, PORT_DESCRIPTION, PORT_DESCRIPTION + "    satisfies:\n    - REQ_EXAMPLE_002@1\n")
     _commit(project)
 
-    _write(model / "interfaces" / "IExample.yaml", IEXAMPLE + "    init: 5\n")
+    _replace(model / "interfaces" / "IExample.yaml", "    init: 0\n", "    init: 5\n")
     _replace(example, "    satisfies:\n    - REQ_EXAMPLE_002@1\n", "")
-    _replace(example, RUN_EVENTS, RUN_EVENTS + "    satisfies:\n    - REQ_EXAMPLE_002@1\n")
+    _replace(example, EVENT_END, EVENT_END + "    satisfies:\n    - REQ_EXAMPLE_002@1\n")
     _replace(model / "requirements" / "REQ_EXAMPLE_001.yaml", "version: 1", "version: 2")
     _replace(model / "swc" / "example" / "ExampleConsumerSWC.yaml", "REQ_EXAMPLE_001@1", "REQ_EXAMPLE_001@2")
     _write(
@@ -145,7 +150,8 @@ def build_project(directory: Path) -> Path:
         "  RAM0: 1024\nhandle_termination_and_restart: no_support\nsatisfies:\n- REQ_EXAMPLE_002\n",
     )
     root = model / "compositions" / "Root.yaml"
-    _write(root, root.read_text(encoding="utf-8") + "  - name: MonitorSWC\n    type: MonitorSWC\n")
+    # The member goes last in `members`, before the composition's own top-level `uuid` line.
+    _replace(root, "\nuuid: ", "\n  - name: MonitorSWC\n    type: MonitorSWC\nuuid: ")
     _write(
         model / "connectors" / "Example_to_Monitor.yaml",
         "name: Example_to_Monitor\nfrom:\n  swc: ExampleSWC\n  port: pOut\nto:\n  swc: MonitorSWC\n  port: rMon\n",
@@ -158,7 +164,11 @@ def build_project(directory: Path) -> Path:
     old_connector.unlink()
     task = model / "tasks" / "Task_10ms.yaml"
     _replace(task, "wcet: 1200us", "wcet: 1500us")
-    _write(task, task.read_text(encoding="utf-8") + "- swc: MonitorSWC\n  runnable: MonitorRun\n")
+    # The new entry goes at the end of `runnables:`, before the task's own top-level `uuid:` line.
+    text = task.read_text(encoding="utf-8")
+    _write(task, text.replace("\nuuid: ", "\n- swc: MonitorSWC\n  runnable: MonitorRun\nuuid: ", 1))
+    # What the edit adds holds its UUIDs, as a user's edit does once `swcraft uuid assign` ran.
+    assign_uuids(model)
     return project / "swcraft.yaml"
 
 
@@ -507,7 +517,7 @@ def removal_report(tmp_path_factory: pytest.TempPathFactory) -> ChangeReport:
     )
     example = model / "swc" / "example" / "ExampleSWC.yaml"
     diag_port = "  - name: rDiag\n    direction: require\n    interface: IDiagnosticService\n"
-    _replace(example, PORT_DESCRIPTION, PORT_DESCRIPTION + diag_port)
+    _replace(example, PORT_END, PORT_END + diag_port)
     _commit(project)
     (model / "hardware" / "RAM1.yaml").unlink()
     (model / "interfaces" / "IDiagnosticService.yaml").unlink()
@@ -581,7 +591,7 @@ def test_a_writer_refusal_names_the_side_and_not_the_writer_text(
         reached.append(model_root)
         raise ValueError(f"refused in {model_root}")
 
-    monkeypatch.setattr("swcraft_tools.writer.arxml_generation._build_document", refuse)
+    monkeypatch.setattr("swcraft_tools.writer.arxml_generation.document._build_document", refuse)
     result = compute_change_report(require_project(str(fixture_project)), "HEAD", diagrams=False)
     assert (result.arxml.compared, result.arxml.reason) == (
         False,

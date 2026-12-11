@@ -4,10 +4,14 @@ description: >-
   The narrower client-server interface: two of `ICommandFull`'s three
   operations, and `Reset`'s one argument differs in **name** while agreeing in
   direction and resolved type — the pair `[constr_1076]` calls compatible.
+uuid: f7aa1ded-3b47-431e-8a6d-3ed37892648e
 operations:
   - name: Start
+    uuid: 5e41720b-bcad-4bc5-a1e3-c33beccd3eed
   - name: Reset
     arguments:
       - name: id
         direction: in
         implementation_type: Tally
+        uuid: ee4a9d8e-4334-48f1-8c74-eff7809aef8e
+    uuid: 74b00048-7164-4b0e-9ab4-d04547abb783

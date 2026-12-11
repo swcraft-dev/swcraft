@@ -31,6 +31,18 @@ The team's requirements tool exports these as a ``needs.json`` of their own; the
 
 .. needimport:: doors.json
 
+Test cases
+----------
+
+A test case links the architecture element it verifies by the element's need id, which a rename does not change.
+
+.. test:: Brake request forwarding
+   :id: TC_001
+   :status: approved
+   :links: SWC-2eb833c9-26d0-4118-9c85-429e7af60c9c
+
+   A brake request on the bus reaches the actuator within 10 ms.
+
 SWCraft's architecture
 ----------------------
 

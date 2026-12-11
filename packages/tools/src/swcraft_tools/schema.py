@@ -2,27 +2,119 @@
 
 from __future__ import annotations
 
+import functools
 import math
 import re
-from collections.abc import Iterable, Mapping
-from typing import Annotated, Literal
+import types
+from collections.abc import Iterable, Iterator, Mapping
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from typing_extensions import TypeAliasType
 
+from swcraft_tools.element_identity import Uuid
 from swcraft_tools.execution_budget import parse_budget
 
 
 class ModelElement(BaseModel):
-    """The base every model element inherits, for one reason: `allow_inf_nan=False`.
+    """The base every model element inherits: no non-finite float and no bool in a number place.
 
     Pydantic accepts `NaN` and `±Infinity` (YAML `.nan` / `.inf`) into a `float`
     field by default, and nothing in an architecture model has a meaning for
     them. Set on the base rather than per field because a hand-rolled bound such
-    as `v < 0` passes `NaN`.
+    as `v < 0` passes `NaN`; the bool check is on the base so that a new field is
+    reached by its type alone, if that is a bare `int` or `float` in `list` and
+    `dict` only (`test_schema_bool_is_not_a_number.py` catches any other shape).
     """
 
     model_config = ConfigDict(allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def a_bool_is_not_a_number(cls, data: object) -> object:
+        """Refuse ``true`` or ``false`` where a field, or an item of it, holds a number.
+
+        Pydantic's lax mode would read them as ``1`` and ``0``. A numeric string and an
+        integral float are still coerced; a field whose type admits a ``bool`` is untouched.
+        Every such bool of *data* is reported at its own location, as a field's error is.
+
+        Raises:
+            ValidationError: one ``value_error`` per bool found, at the bool's location.
+        """
+        if isinstance(data, Mapping):
+            # Keyed by location: a union of two containers would otherwise report one bool twice.
+            found = {
+                (key, *place): value
+                for key, annotation in _number_fields(cls)
+                if key in data
+                for place, value in _bools_in_a_number_place(annotation, data[key])
+            }
+            # Pydantic's `InitErrorDetails` shape, whose type is `pydantic_core`'s, an undeclared dependency.
+            errors: list[Any] = [
+                {"type": "value_error", "loc": loc, "input": value, "ctx": {"error": _BOOL_IS_NOT_A_NUMBER}}
+                for loc, value in found.items()
+            ]
+            if errors:
+                raise ValidationError.from_exception_data(cls.__name__, errors)
+        return data
+
+
+#: The reason a bool in a number place is refused with.
+_BOOL_IS_NOT_A_NUMBER = "true or false is not a number"
+
+
+@functools.cache
+def _number_fields(model: type[BaseModel]) -> tuple[tuple[str, object], ...]:
+    """Return the input key and annotation of each field of *model* that holds a number place."""
+    return tuple(
+        (field.alias or name, field.annotation)
+        for name, field in model.model_fields.items()
+        if _holds_a_number_place(field.annotation)
+    )
+
+
+def _union_members(annotation: object) -> tuple[object, ...]:
+    """Return the members of a union annotation, or the annotation alone."""
+    if isinstance(annotation, types.UnionType) or get_origin(annotation) is Union:
+        return get_args(annotation)
+    return (annotation,)
+
+
+def _items_of(annotation: object, container: type) -> tuple[object, ...]:
+    """Return the item (``list``) or value (``dict``) types of the *container* members of *annotation*."""
+    return tuple(get_args(member)[-1] for member in _union_members(annotation) if get_origin(member) is container)
+
+
+def _a_bool_reads_as_a_number(annotation: object) -> bool:
+    """Whether a ``bool`` given for *annotation* would be validated as an ``int`` or a ``float``."""
+    members = _union_members(annotation)
+    return bool not in members and any(member in (int, float) for member in members)
+
+
+def _holds_a_number_place(annotation: object) -> bool:
+    """Whether *annotation*, or a ``list`` item or ``dict`` value inside it, is a number place."""
+    inner = _items_of(annotation, list) + _items_of(annotation, dict)
+    return _a_bool_reads_as_a_number(annotation) or any(_holds_a_number_place(item) for item in inner)
+
+
+def _bools_in_a_number_place(annotation: object, value: object) -> Iterator[tuple[tuple[str | int, ...], bool]]:
+    """Yield the location inside *value*, and the value, of each ``bool`` where *annotation* places a number.
+
+    The location is ``()`` for *value* itself, then a ``list`` index or a ``dict`` key per level.
+    A nested model is not entered: it inherits :class:`ModelElement`'s check.
+    """
+    if isinstance(value, bool):
+        if _a_bool_reads_as_a_number(annotation):
+            yield (), value
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            step = key if isinstance(key, str | int) else str(key)  # an error location holds text and indexes only
+            for inner in _items_of(annotation, dict):
+                yield from (((step, *place), found) for place, found in _bools_in_a_number_place(inner, item))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            for inner in _items_of(annotation, list):
+                yield from (((index, *place), found) for place, found in _bools_in_a_number_place(inner, item))
 
 
 def _reject_path_traversal(v: str, label: str) -> str:
@@ -82,6 +174,7 @@ class TimingEvent(ModelElement):
     # (`TMT_{runnable}`). Part of the identity only while stated; whether it is
     # a legal, unique identifier is `check-model`'s.
     name: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("period")
     @classmethod
@@ -95,6 +188,7 @@ class InitEvent(ModelElement):
     type: Literal["init"]
     # The event's stated SHORT-NAME, `TimingEvent.name`'s rule.
     name: str | None = None
+    uuid: Uuid | None = None
 
 
 class OperationEvent(ModelElement):
@@ -111,6 +205,7 @@ class OperationEvent(ModelElement):
     operation: str
     # The event's stated SHORT-NAME, `TimingEvent.name`'s rule.
     name: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("port", "operation")
     @classmethod
@@ -141,6 +236,7 @@ class DataEvent(ModelElement):
     disabled_modes: list[DisabledMode] = []
     # The event's stated SHORT-NAME, `TimingEvent.name`'s rule (`DRT_{port}_{element}` derived).
     name: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("port", "element")
     @classmethod
@@ -171,6 +267,7 @@ class CallReturnedEvent(ModelElement):
     result: str | None = None
     # The event's stated SHORT-NAME, `TimingEvent.name`'s rule (`ASRT_{port}_{operation}` derived).
     name: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("port", "operation")
     @classmethod
@@ -199,6 +296,7 @@ class DataReadRef(ModelElement):
     by: Literal["value", "implicit"] | None = None
     # The access point's stated SHORT-NAME; `None` is derived (`R_{port}_{element}`). Not part of the identity.
     name: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("port", "element")
     @classmethod
@@ -221,6 +319,7 @@ class DataWriteRef(ModelElement):
     by: Literal["implicit"] | None = None
     # The stated SHORT-NAME, `DataReadRef.name`'s rule (`W_{port}_{element}` derived).
     name: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("port", "element")
     @classmethod
@@ -249,6 +348,7 @@ class OperationCallRef(ModelElement):
     timeout: float | None = None  # seconds; must be >= 0
     # The stated SHORT-NAME, `DataReadRef.name`'s rule (`Call_{port}_{operation}` derived).
     name: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("port", "operation")
     @classmethod
@@ -300,6 +400,7 @@ class VariableReadRef(ModelElement):
     variable: str
     # The stated SHORT-NAME, `DataReadRef.name`'s rule (`RV_{variable}` derived).
     name: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("variable")
     @classmethod
@@ -315,6 +416,7 @@ class VariableWriteRef(ModelElement):
     variable: str
     # The stated SHORT-NAME, `DataReadRef.name`'s rule (`WV_{variable}` derived).
     name: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("variable")
     @classmethod
@@ -499,6 +601,7 @@ class Runnable(ModelElement):
     wcet_type: Literal["gross", "net"] | None = None
     # The trace link, as `SWComponent.satisfies` states it.
     satisfies: list[str] = []
+    uuid: Uuid | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -667,6 +770,7 @@ class Port(ModelElement):
     com_specs: list[PortComSpec] = []
     # The trace link, as `SWComponent.satisfies` states it.
     satisfies: list[str] = []
+    uuid: Uuid | None = None
 
     @field_validator("com_specs")
     @classmethod
@@ -714,6 +818,7 @@ class Connector(ModelElement):
     # is a property of the model.
     composition: str | None = None
     description: str = ""
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -776,6 +881,7 @@ class Variable(ModelElement):
     # AUTOSAR's swCalibrationAccess, `DataElement.sw_calibration_access`'s
     # literals; absent is the standard's `notAccessible` and writes nothing.
     sw_calibration_access: Literal["not_accessible", "read_only", "read_write"] | None = None
+    uuid: Uuid | None = None
 
     @field_validator("application_type")
     @classmethod
@@ -817,6 +923,7 @@ class ExclusiveArea(ModelElement):
 
     name: str
     description: str = ""
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -887,6 +994,7 @@ class SWComponent(ModelElement):
     # after `@`, the version the link was confirmed for (`REQ-12@3`). The
     # grammar and the resolution are `check-model`'s.
     satisfies: list[str] = []
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -962,6 +1070,7 @@ class DataElement(ModelElement):
     # written value, which records what the source states.
     sw_impl_policy: Literal["standard", "queued"] | None = None
     sw_calibration_access: Literal["not_accessible", "read_only", "read_write"] | None = None
+    uuid: Uuid | None = None
 
     @field_validator("application_type")
     @classmethod
@@ -1007,6 +1116,7 @@ class SRInterface(ModelElement):
     is_service: bool = False
     # The trace link, as `SWComponent.satisfies` states it.
     satisfies: list[str] = []
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1030,6 +1140,7 @@ class CSArgument(ModelElement):
     application_type: str | None = None
     implementation_type: str | None = None
     description: str = ""
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1065,6 +1176,7 @@ class CSOperation(ModelElement):
     name: str
     arguments: list[CSArgument] = []
     description: str = ""
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1085,6 +1197,7 @@ class CSInterface(ModelElement):
     is_service: bool = False
     # The trace link, as `SWComponent.satisfies` states it.
     satisfies: list[str] = []
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1334,6 +1447,7 @@ class CompositionPort(ModelElement):
     direction: Literal["provide", "require"]
     interface: str
     description: str = ""
+    uuid: Uuid | None = None
 
     @field_validator("name", "interface")
     @classmethod
@@ -1360,6 +1474,7 @@ class CompositionMember(ModelElement):
     type: str | None = None
     composition: str | None = None
     description: str = ""
+    uuid: Uuid | None = None
 
     @field_validator("name", "type", "composition")
     @classmethod
@@ -1388,6 +1503,7 @@ class Delegation(ModelElement):
     member: str
     member_port: str
     description: str = ""
+    uuid: Uuid | None = None
 
     @field_validator("name", "port", "member", "member_port")
     @classmethod
@@ -1409,6 +1525,7 @@ class Composition(ModelElement):
     package: str | None = None
     # The trace link, as `SWComponent.satisfies` states it.
     satisfies: list[str] = []
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1454,6 +1571,7 @@ class BaseDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1511,6 +1629,7 @@ class ValueDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1558,6 +1677,7 @@ class ReferenceDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1613,6 +1733,7 @@ class EnumDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1649,6 +1770,7 @@ class RecordField(ModelElement):
     name: str
     type: str
     description: str = ""
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1672,6 +1794,7 @@ class RecordDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1696,6 +1819,7 @@ class ArrayDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1850,6 +1974,7 @@ class ApplicationDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1950,6 +2075,7 @@ class ImplementationElement(ModelElement):
     name: str
     type: str
     description: str = ""
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -1984,6 +2110,7 @@ class ImplementationRecordDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -2018,6 +2145,7 @@ class ImplementationArrayDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -2064,6 +2192,7 @@ class PointerDataType(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -2133,6 +2262,7 @@ class MappingSet(ModelElement):
     description: str = ""
     # Package placement, `SWComponent.package`'s terms.
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -2175,6 +2305,7 @@ class Unit(ModelElement):
     display_name: str = ""
     description: str = ""
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -2220,6 +2351,7 @@ class TextTable(ModelElement):
     entries: list[TableEntry]
     description: str = ""
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -2281,6 +2413,7 @@ class Linear(ModelElement):
     limits: LinearLimits | None = None
     description: str = ""
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -2324,6 +2457,7 @@ class DataConstr(ModelElement):
     level: int | None = None
     description: str = ""
     package: str | None = None
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod
@@ -2359,6 +2493,7 @@ class TaskRunnableRef(ModelElement):
     swc: str | None = None
     instance: str | None = None
     runnable: str
+    uuid: Uuid | None = None
 
     @field_validator("swc", "instance", "runnable")
     @classmethod
@@ -2398,6 +2533,7 @@ class Task(ModelElement):
     coexistence: str = ""
     # The trace link, as `SWComponent.satisfies` states it.
     satisfies: list[str] = []
+    uuid: Uuid | None = None
 
     @field_validator("name")
     @classmethod

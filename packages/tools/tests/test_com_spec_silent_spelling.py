@@ -12,7 +12,7 @@ What this module does **not** reach: ``import model`` builds a model from the fi
 the unstated form (``test_behavioural_import.py``'s
 ``test_a_swcraft_written_file_carries_no_com_specs_and_no_line``), which is an equivalence and no
 loss; a queued element's ``queue_length`` has no silent value, so only the projection's unit case
-names it; and the MCP draft of the same import is ``packages/mcp/tests/test_import_change_set.py``'s.
+names it; and the MCP draft of the same import is ``packages/mcp/mcp_tests/test_import_change_set.py``'s.
 """
 
 from __future__ import annotations

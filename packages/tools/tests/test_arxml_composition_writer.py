@@ -21,18 +21,15 @@ not an independent oracle; the three byte goldens and ``TestSemanticRoundTrip`` 
 
 from __future__ import annotations
 
+import re
 import shutil
 
 import pytest
 import yaml
-from conftest import (
-    GOLDEN_MODEL_ROOTS,
-    _root_composition,
-    golden_slice,
-    make_empty_model_root,
-    read_golden,
-    write_model_element,
-)
+from golden_models import GOLDEN_MODEL_ROOTS, golden_slice, read_golden
+from model_builders import write_root_composition
+from model_files import make_empty_model_root, write_model_element
+from swcraft_tools.data_description import DataDescription
 from swcraft_tools.reader import (
     read_compositions,
     read_connectors,
@@ -41,15 +38,15 @@ from swcraft_tools.reader import (
     read_swc_model,
 )
 from swcraft_tools.schema import Composition, CompositionMember, Connector, ConnectorEndpoint, SWComponent
-from swcraft_tools.writer.arxml_generation import (
-    _check_connectors,
+from swcraft_tools.writer.arxml_generation import build_workspace, generate_arxml
+from swcraft_tools.writer.arxml_generation.components import emit_swcs
+from swcraft_tools.writer.arxml_generation.compositions import (
+    _CompositionTables,
     _emit_assembly_connector,
     _emit_composition,
-    _emit_compositions,
-    _emit_swcs,
-    build_workspace,
-    generate_arxml,
+    emit_compositions,
 )
+from swcraft_tools.writer.arxml_generation.model_checks import check_connectors
 from swcraft_tools.writer.arxml_xml import AR_NAMESPACE, ArxmlDocument, ShortNameScope, serialize_fragment
 from swcraft_tools.writer.composition_structure import compositions_by_name
 
@@ -167,8 +164,8 @@ def _emit_whole_package(model_root: str, composition: str = ROOT_NAME) -> tuple[
     swcs = read_swc_model(model_root)
     connectors = read_connectors(model_root)
     compositions = read_compositions(model_root)
-    _emit_swcs(document.component_types, swcs, _model_interfaces(model_root))
-    emitted = _emit_compositions(
+    emit_swcs(document.component_types, swcs, _model_interfaces(model_root))
+    emitted = emit_compositions(
         document.component_types,
         compositions,
         swcs,
@@ -214,7 +211,7 @@ def composition_shapes(tmp_path_factory) -> tuple[str, str]:
         _write_model(model_root, f"swc/{subdir}", swc)
     for stem, connector in _SHAPE_CONNECTORS:
         _write_model(model_root, "connectors", connector, stem=stem)
-    _root_composition(model_root, _SHAPE_MEMBERS, name=ROOT_NAME)
+    write_root_composition(model_root, _SHAPE_MEMBERS, name=ROOT_NAME)
     output = tmp_path / "out.arxml"
     generate_arxml(str(model_root), str(output))
     return output.read_text(encoding="utf-8"), str(model_root)
@@ -237,7 +234,8 @@ class TestCompositionEmitter:
     def test_one_component_prototype_per_declared_member(self, golden):
         model_root = str(GOLDEN_MODEL_ROOTS[golden])
         _document, emitted = _emit_whole_package(model_root)
-        assert emitted.count("<SW-COMPONENT-PROTOTYPE>") == len(_root_of(model_root).members)
+        # An opening tag, bare or carrying the member's `UUID` attribute.
+        assert len(re.findall(r"<SW-COMPONENT-PROTOTYPE[ >]", emitted)) == len(_root_of(model_root).members)
 
     def test_prototypes_follow_the_declared_member_order(self, composition_shapes):
         """The prototype order is the root's ``members`` list, which disagrees with read and alphabetical order."""
@@ -286,10 +284,9 @@ class TestCompositionEmitter:
             ArxmlDocument().component_types,
             Composition(name="Empty", title="Empty"),
             [],
-            {},
-            {},
-            {},
-            {},
+            _CompositionTables(
+                swc_map={}, composition_index={}, interface_registry={}, type_registry=DataDescription(())
+            ),
         )
         assert "<COMPONENTS>" not in serialize_fragment(node)
         assert "<CONNECTORS>" not in serialize_fragment(node)
@@ -424,7 +421,7 @@ class TestConnectorConsistencyGate:
 
     @staticmethod
     def _emit(document: ArxmlDocument, model_root: str):
-        return _emit_compositions(
+        return emit_compositions(
             document.component_types,
             read_compositions(model_root),
             read_swc_model(model_root),
@@ -444,7 +441,7 @@ class TestConnectorConsistencyGate:
         # this asserts they really are one copy for one model.
         model_root = self._inconsistent_model(tmp_path)
         with pytest.raises(ValueError) as emitted:
-            _check_connectors(model_root)
+            check_connectors(model_root)
         with pytest.raises(ValueError) as via_workspace:
             build_workspace(model_root)
         assert str(emitted.value) == str(via_workspace.value)
@@ -533,7 +530,7 @@ class TestTheGateIsTheLayerNotTheConnectorList:
         document = ArxmlDocument()
         # `{}` for both registries, spelled rather than defaulted: this model
         # really declares no interface and no data type.
-        assert _emit_compositions(document.component_types, [], [], [], {}, model_root, {}) == []
+        assert emit_compositions(document.component_types, [], [], [], {}, model_root, {}) == []
         assert document.serialize() == read_golden("empty-4.2.2")
 
     def test_a_connector_with_no_composition_to_hold_it_is_refused(self, tmp_path):

@@ -38,9 +38,13 @@ from typing import Any
 import pytest
 import validator_package
 import yaml
-from conftest import GOLDEN_MODEL_ROOTS, write_model_element
+from emission_scan import cross_element_layer_failures, emission_layers
+from golden_models import GOLDEN_MODEL_ROOTS
 from growth import LINEAR_GROWTH, growth
+from model_contract_fixtures import load_binding, load_contract
+from model_files import write_model_element
 from pydantic import TypeAdapter
+from swcraft_tools import model_view
 from swcraft_tools.diagnostics import Subject, SubjectStep, field_step, member_step
 from swcraft_tools.editing.diagnosis import BROKEN_REFERENCE, CONSISTENCY_VIOLATION, RULE_CODES, diagnose
 from swcraft_tools.reader import read_interfaces, read_swc_model
@@ -52,15 +56,8 @@ from swcraft_tools.validator import (
     check_cross_layer_consistency,
     check_port_interface_references,
     check_runnable_access,
-    model_view,
     names,
     runnable_access_records,
-)
-from test_model_contract_conformance import (
-    cross_element_layer_failures,
-    emission_layers,
-    load_binding,
-    load_contract,
 )
 
 # ---------------------------------------------------------------------------
@@ -639,7 +636,7 @@ class TestTheAcceptanceEdgeCases:
     """Three edge cases of this pass: one list alone, one pair on both sides, an empty port list.
 
     The on-disk half of "one list alone" is
-    `test_writer_behavior.py::test_one_list_alone_is_written_alone`'s.
+    `test_runnable_editing.py::TestARunnableCarriesItsAccessLists::test_one_list_alone_is_written_alone`'s.
     """
 
     @pytest.mark.parametrize(

@@ -21,9 +21,9 @@ reference. Nothing about a relation resolution the contract does not declare (``
 closed three-value vocabulary and :mod:`swcraft_tools.relations` owns each one's own refusals),
 nothing about what ``check_hardware_topology`` makes of the edges the graph emits for a memory budget
 no memory answers to, and nothing about the identity-key uniqueness refusal, which is
-``differ.build_key_map``'s and is covered by ``test_impact.py`` and ``test_cli.py``. ``_targets``'
-matching branch (a relation whose target field is not the target layer's identity) has no shipped
-edge and is exercised on a planted declaration.
+``differ.build_key_map``'s and is covered by ``test_impact.py``, ``test_cli_diff.py`` and
+``test_cli_impact.py``. ``_targets``' matching branch (a relation whose target field is not the
+target layer's identity) has no shipped edge and is exercised on a planted declaration.
 """
 
 from __future__ import annotations
@@ -324,7 +324,7 @@ SILENT_ON_THE_FIXTURE = frozenset({"field:interfaces.external_interface.satisfie
 
 def test_the_external_interface_link_emits_its_pair_on_a_planted_tree(tmp_path: Path) -> None:
     """The allowance above, witnessed: a stub carrying ``satisfies`` emits the one pair."""
-    from conftest import write_model_element
+    from model_files import write_model_element
 
     model_root = tmp_path / "model"
     write_model_element(

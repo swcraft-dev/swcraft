@@ -8,9 +8,12 @@ ports:
   - name: pOut
     direction: provide
     interface: ISignal
+    uuid: 6ca15f40-b3e9-4e40-b7ef-04c684d5670b
   - name: pInner
     direction: provide
     interface: ITrigger
+    uuid: 41ae814d-486c-41bf-b293-6491835ad8a8
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_COMPOSITIONS_001@1
+uuid: 113825ca-f13c-4dd5-a6d8-8eb9b4eac997

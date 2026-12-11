@@ -11,9 +11,9 @@ manifest:
   refused as ``swc.external-with-ports``, writing nothing;
 * **the hint is no reference** — removing or renaming an interface a hint names
   commits, and the hint is left as it was (it simply stops resolving);
-* **a mutation on a stub keeps its ports' hints** — through the protocol, and
-  through every ``writer/mutations.py`` caller of ``swc_to_dict`` that can
-  reach a stub;
+* **an edit of a stub keeps its ports' hints** — a description update and a
+  hint-only port commit and keep them, and a runnable, an event or a memory
+  budget, which a stub cannot declare, is refused with the stub unchanged;
 * **the stub's generated names** — a stub emits no ``SWC-IMPLEMENTATION`` and no
   ``SWC-INTERNAL-BEHAVIOR``, so a stub name of 112 to 128 characters, which
   ``check-model`` and the exporter accept, is accepted by the protocol too;
@@ -39,6 +39,9 @@ import external_stubs_support as stubs
 import pytest
 import swcraft_tools.editing.registry as reg
 import yaml
+from engine_model import commit, create, remove
+from engine_refusal import model_tree, refused
+from fixed_uuids import without_uuids
 from swcraft_tools.editing.apply import StagedModel
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import emitted_identifier_violations
@@ -47,8 +50,7 @@ from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import SWComponent
 from swcraft_tools.validator import check_cross_layer_consistency, check_identifier_conformance
-from swcraft_tools.writer import mutations
-from swcraft_tools.writer.arxml_generation import _check_component_names
+from swcraft_tools.writer.arxml_generation.naming import check_component_names
 from swcraft_tools.writer.elements import write_element
 
 STUB = "swc/external/ExternalStub.yaml"
@@ -97,20 +99,12 @@ def _change_set(project: Path, operations: list[dict[str, Any]], review: Any = _
     )
 
 
-def _tree(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"), key=lambda path: path.as_posix())
-        if path.is_file()
-    }
-
-
 def _load(project: Path, relative: str) -> dict[str, Any]:
     return yaml.safe_load((project / "model" / relative).read_text(encoding="utf-8"))
 
 
 def _ports(project: Path, relative: str = STUB) -> dict[str, dict[str, Any]]:
-    return {port["name"]: port for port in _load(project, relative)["ports"]}
+    return {port["name"]: port for port in without_uuids(_load(project, relative))["ports"]}
 
 
 def _port_address(port: str, *field: str, element: str = "ExternalStub") -> dict[str, Any]:
@@ -217,59 +211,46 @@ class TestTheProtocolWritesAStubsPort:
         assert _clean(project)
 
     def test_a_port_still_delegated_to_is_not_removed(self, project: Path) -> None:
-        before = _tree(project / "model")
-
-        response = _change_set(project, [{"operation": "remove", "address": _port_address("rExt")}])
+        response = refused(project, {"operation": "remove", "address": _port_address("rExt")})
 
         assert response["response"] == "error", response
-        assert _tree(project / "model") == before
 
 
 class TestADeclaredInterfaceOnAStubsPortIsRefused:
     """``swc.external-with-ports``, restated: a stub's port never carries an ``interface`` or ``measures``."""
 
     def test_a_port_created_with_an_interface(self, project: Path) -> None:
-        before = _tree(project / "model")
         port = {"name": "pNew", "direction": "provide", "interface": "ITrigger"}
 
-        response = _change_set(project, [{"operation": "create", "address": _port_address("pNew"), "value": port}])
+        response = refused(project, {"operation": "create", "address": _port_address("pNew"), "value": port})
 
         assert response["error"] == "consistency-violation", response
         assert PORTS_PREFIX in response["message"]
         assert response["addresses"] == [{"layer": "swc", "element": "ExternalStub", "path": [{"field": "ports"}]}]
-        assert _tree(project / "model") == before
 
     def test_an_interface_set_on_an_existing_port(self, project: Path) -> None:
-        before = _tree(project / "model")
-
-        response = _change_set(
-            project, [{"operation": "update", "address": _port_address("pExt", "interface"), "value": "ITrigger"}]
+        response = refused(
+            project, {"operation": "update", "address": _port_address("pExt", "interface"), "value": "ITrigger"}
         )
 
         assert response["error"] == "consistency-violation", response
         assert PORTS_PREFIX in response["message"]
-        assert _tree(project / "model") == before
 
     def test_measures_on_a_stubs_port(self, project: Path) -> None:
-        before = _tree(project / "model")
-
-        response = _change_set(
+        response = refused(
             project,
-            [
-                {
-                    "operation": "create",
-                    "address": {
-                        **_port_address("rExt", "measures"),
-                        "path": [*_port_address("rExt", "measures")["path"], {"key": "trigger"}],
-                    },
-                    "value": "e2e",
-                }
-            ],
+            {
+                "operation": "create",
+                "address": {
+                    **_port_address("rExt", "measures"),
+                    "path": [*_port_address("rExt", "measures")["path"], {"key": "trigger"}],
+                },
+                "value": "e2e",
+            },
         )
 
         assert response["error"] == "consistency-violation", response
         assert PORTS_PREFIX in response["message"]
-        assert _tree(project / "model") == before
 
     def test_the_hint_is_no_interface(self, project: Path) -> None:
         """The control: the same value as a hint commits, and nothing reads it as a declaration."""
@@ -346,19 +327,36 @@ class TestAnInterfaceAHintNamesIsNotHeld:
 
     def test_a_declared_reference_is_still_held(self, hinted: Path) -> None:
         """The control: an interface a declared port names is refused as a broken reference."""
-        before = _tree(hinted / "model")
-
-        response = _change_set(
-            hinted, [{"operation": "remove", "address": {"layer": "interfaces", "element": "ITrigger"}}]
-        )
+        response = refused(hinted, {"operation": "remove", "address": {"layer": "interfaces", "element": "ITrigger"}})
 
         assert response["error"] == "broken-reference", response
-        assert _tree(hinted / "model") == before
 
 
 # ---------------------------------------------------------------------------
 # A mutation on a stub keeps its ports' hints
 # ---------------------------------------------------------------------------
+
+
+#: The stub's two ports, carrying only their hints.
+_HINTS = {
+    "pExt": {"name": "pExt", "direction": "provide", "observed_interface": "ITrigger"},
+    "rExt": {"name": "rExt", "direction": "require"},
+}
+
+#: A declared memory a budget could name: advisory, so the fixture's other components may leave it unbudgeted.
+RAM0: dict[str, Any] = {
+    "name": "RAM0",
+    "kind": "memory",
+    "type": "RAM",
+    "size": 4096,
+    "accessible": ["CORE0"],
+    "threshold": 0.8,
+    "enforcement": "advisory",
+}
+
+
+def _on_stub(field: str, member: str, value: Any) -> dict[str, Any]:
+    return create("swc", "ExternalStub", value, [{"field": field}, {"member": member}])
 
 
 class TestAMutationOnAStubKeepsTheHints:
@@ -377,58 +375,52 @@ class TestAMutationOnAStubKeepsTheHints:
         assert response["status"] == "committed", response
         assert _ports(project)["pExt"] == {"name": "pExt", "direction": "provide", "observed_interface": "ITrigger"}
 
+    def test_a_port_created_on_the_stub_keeps_the_hints(self, project: Path) -> None:
+        """``add_port``'s shape on the live path: a hint-only port is committed beside the two."""
+        port = {"name": "pMore", "direction": "provide", "observed_interface": "ITrigger"}
+
+        commit(project, create("swc", "ExternalStub", port, [{"field": "ports"}, {"member": "pMore"}]))
+
+        assert _ports(project) == {**_HINTS, "pMore": port}
+
     @pytest.mark.parametrize(
-        "mutate",
+        ("edit", "code"),
         [
+            pytest.param(_on_stub("runnables", "Run", {"name": "Run"}), "consistency-violation", id="add_runnable"),
             pytest.param(
-                lambda root: mutations.add_port(root, "ExternalStub", "pMore", "provide", "ITrigger"), id="add_port"
+                _on_stub("runnables", "Run", {"name": "Run", "events": [{"type": "timing", "period": 0.01}]}),
+                "consistency-violation",
+                id="add_timing_event",
             ),
-            pytest.param(lambda root: mutations.add_runnable(root, "ExternalStub", "Run"), id="add_runnable"),
             pytest.param(
-                lambda root: mutations.add_timing_event(root, "ExternalStub", "Existing", 0.01), id="add_timing_event"
+                _on_stub("runnables", "Run", {"name": "Run", "events": [{"type": "init"}]}),
+                "consistency-violation",
+                id="add_init_event",
             ),
-            pytest.param(lambda root: mutations.add_init_event(root, "ExternalStub", "Existing"), id="add_init_event"),
             pytest.param(
-                lambda root: mutations.set_swc_memory_budget(root, "ExternalStub", "RAM0", 64),
+                create("swc", "ExternalStub", 64, [{"field": "memory"}, {"key": "RAM0"}]),
+                "consistency-violation",
                 id="set_swc_memory_budget",
             ),
             pytest.param(
-                lambda root: mutations.unset_swc_memory_budget(root, "ExternalStub", "RAM0"),
+                remove("swc", "ExternalStub", [{"field": "memory"}, {"key": "RAM0"}]),
+                "broken-reference",
                 id="unset_swc_memory_budget",
             ),
         ],
     )
-    def test_every_mutation_that_rewrites_the_file(self, project: Path, mutate: Any) -> None:
-        """Each ``swc_to_dict`` caller that can reach an existing stub keeps the hints through its rewrite.
+    def test_an_edit_a_stub_cannot_carry_is_refused_and_keeps_the_hints(
+        self, project: Path, edit: dict[str, Any], code: str
+    ) -> None:
+        """The runnable, event and budget shapes the narrow writers wrote into a stub: a stub declares none of them.
 
-        What each adds may be a finding; ``check-model`` judges that, these narrow writers do not.
-        ``create_swc`` writes a new file and is not asked.
+        The engine refuses each (``swc.external-with-…`` at pass D, or no budget to remove), so a stub never holds
+        the runnable or the budget those writers edited, and its hints stay as they were.
         """
-        model_root = project / "model"
-        stubs.put(
-            model_root,
-            "hardware/RAM0.yaml",
-            {
-                "name": "RAM0",
-                "kind": "memory",
-                "type": "RAM",
-                "size": 4096,
-                "accessible": ["CORE0"],
-                "threshold": 0.8,
-                "enforcement": "strict",
-            },
-        )
+        commit(project, create("hardware", "RAM0", RAM0))
 
-        def seed(document: dict[str, Any]) -> None:
-            document["memory"] = {"RAM0": 8}
-            document["runnables"] = [{"name": "Existing"}]
-
-        stubs.change(model_root, STUB, seed)
-
-        mutate(str(model_root))
-
-        assert _ports(project)["pExt"] == {"name": "pExt", "direction": "provide", "observed_interface": "ITrigger"}
-        assert _ports(project)["rExt"] == {"name": "rExt", "direction": "require"}
+        assert refused(project, edit)["error"] == code
+        assert _ports(project) == _HINTS
 
 
 # ---------------------------------------------------------------------------
@@ -479,7 +471,7 @@ class TestAStubsGeneratedNamesAreNotCharged:
 
         assert _clean(project)
         assert check_identifier_conformance(str(project / "model")).records == ()
-        _check_component_names([SWComponent.model_validate(_long_stub(external=True))])
+        check_component_names([SWComponent.model_validate(_long_stub(external=True))])
 
     def test_the_protocol_creates_it(self, project: Path) -> None:
         response = _create_long(project, external=True)
@@ -489,13 +481,13 @@ class TestAStubsGeneratedNamesAreNotCharged:
         assert _clean(project)
 
     def test_a_declared_component_of_that_name_is_still_refused(self, project: Path) -> None:
-        before = _tree(project / "model")
+        before = model_tree(project / "model")
 
         response = _create_long(project, external=False)
 
         assert response["error"] == "invalid-identifier", response
         assert "_Implementation" in response["message"]
-        assert _tree(project / "model") == before
+        assert model_tree(project / "model") == before
 
     def test_the_element_writers_guard(self, tmp_path: Path) -> None:
         (tmp_path / "swc").mkdir()
@@ -604,38 +596,37 @@ class TestTheReservedImplementationNameAsksForAnEmittingBase:
         assert response["status"] == "committed", response
         assert _clean(project)
 
-    def test_the_mutation_path_agrees(self, project: Path) -> None:
-        mutations.create_swc(str(project / "model"), "ExternalStub_Implementation", "core")
-
-        assert (project / "model" / "swc" / "core" / "ExternalStub_Implementation.yaml").is_file()
-
     def test_the_guard_reads_the_flag_check_model_loads(self, project: Path) -> None:
-        """``external: "true"`` loads as a stub (pydantic's lax ``bool``), so the guard must call it one too."""
+        """``external: "true"`` loads as a stub (pydantic's lax ``bool``), so the guard must call it one too.
+
+        The lax spelling is written by hand: it is the model under test, not a form the engine writes.
+        """
         _seed_component(project, {**_stub("Lax"), "external": "true"}, "external")
         (lax,) = [swc for swc in read_swc_model(str(project / "model")) if swc.name == "Lax"]
         assert lax.external is True
 
-        mutations.create_swc(str(project / "model"), "Lax_Implementation", "core")
+        response = _create_component(project, _declared("Lax_Implementation"), "core")
 
+        assert response["status"] == "committed", response
         assert (project / "model" / "swc" / "core" / "Lax_Implementation.yaml").is_file()
 
     def test_a_declared_twin_of_a_declared_component_is_still_refused(self, project: Path) -> None:
-        before = _tree(project / "model")
+        before = model_tree(project / "model")
 
         response = _create_component(project, _declared("Beta_Implementation"), "core")
 
         assert response["response"] == "error", response
         assert "collides with the auto-generated SWC-IMPLEMENTATION name for 'Beta'" in response["message"]
-        assert _tree(project / "model") == before
+        assert model_tree(project / "model") == before
 
     def test_a_stub_named_for_a_declared_components_implementation_is_still_refused(self, project: Path) -> None:
         """``check-model`` reports it, so the protocol refuses it: the name is judged, the stub emits nothing."""
-        before = _tree(project / "model")
+        before = model_tree(project / "model")
 
         response = _create_component(project, _stub("Beta_Implementation"), "external")
 
         assert response["response"] == "error", response
-        assert _tree(project / "model") == before
+        assert model_tree(project / "model") == before
 
         _seed_component(project, _stub("Beta_Implementation"), "external")
         assert "name.swc-implementation-collision" in [
@@ -644,12 +635,12 @@ class TestTheReservedImplementationNameAsksForAnEmittingBase:
 
     def test_a_declared_component_beside_an_existing_implementation_name_is_still_refused(self, project: Path) -> None:
         _seed_component(project, _stub("Lone_Implementation"), "external")
-        before = _tree(project / "model")
+        before = model_tree(project / "model")
 
         response = _create_component(project, _declared("Lone"), "core")
 
         assert response["response"] == "error", response
-        assert _tree(project / "model") == before
+        assert model_tree(project / "model") == before
 
 
 # ---------------------------------------------------------------------------
@@ -723,13 +714,13 @@ class TestARatedComponentConvertedIntoAStubAsks:
         assert _ports(rated, stubs.RATED_CONSUMER_FILE)["rIn"] == {"name": "rIn", "direction": "require"}
 
     def test_a_declined_answer_abandons_and_writes_nothing(self, rated: Path) -> None:
-        before = _tree(rated / "model")
+        before = model_tree(rated / "model")
 
         response, (asked, _lines) = _questions(rated, _convert(), safety_approved=False)
 
         assert asked == [[_CLEARED]]
         assert response.get("status") != "committed", response
-        assert _tree(rated / "model") == before
+        assert model_tree(rated / "model") == before
 
     def test_the_prompt_line_reads_none_rather_than_a_python_value(self, rated: Path) -> None:
         _response, (_asked, lines) = _questions(rated, _convert())
@@ -759,7 +750,7 @@ class TestARatedComponentConvertedIntoAStubAsks:
 
     def test_a_declared_component_cannot_clear_the_interface_at_all(self, rated: Path) -> None:
         """The owner is external or the change set never reaches the question: pass D refuses first."""
-        before = _tree(rated / "model")
+        before = model_tree(rated / "model")
 
         response, (asked, _lines) = _questions(
             rated,
@@ -774,7 +765,7 @@ class TestARatedComponentConvertedIntoAStubAsks:
 
         assert response["error"] == "broken-reference", response
         assert asked == []
-        assert _tree(rated / "model") == before
+        assert model_tree(rated / "model") == before
 
     def test_a_stub_created_new_asks_nothing(self, rated: Path) -> None:
         """Declaring a stub with bare ports withdraws no protection: nothing was judged before."""

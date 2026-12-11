@@ -31,7 +31,7 @@ from swcraft_tools.editing.address import Address, FieldStep, KeyStep, MemberSte
 from swcraft_tools.editing.apply import StagedModel
 from swcraft_tools.editing.protocol import Violation
 from swcraft_tools.editing.resolve import Role, append_sentence
-from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH, check_identifier
+from swcraft_tools.identifier import GeneratedForm, check_identifier
 
 # The kernel, for which layers are ARXML-bound and which element kind a
 # `schema.py` class realizes: the published `LayerDescriptor` carries no
@@ -57,12 +57,17 @@ from swcraft_tools.validator import (
     GENERATED_RETURNS_EVENT_PREFIX,
     GENERATED_TIMING_EVENT_PREFIX,
     RESERVED_IMPLEMENTATION_SUFFIX,
+    STATED_BEHAVIOR_NAME,
+    STATED_CALL_RESULT,
+    STATED_ENTRY_NAME,
+    STATED_EVENT_RESULT,
     STUB_MEMBER_LISTS,
     ConsistencyIssue,
     ConsistencyResult,
     derived_result_point_name,
+    identifier_repair,
 )
-from swcraft_tools.validator.events import unique_names
+from swcraft_tools.validator.events import event_form, unique_names
 
 # The data-type forms come from the writer's own tables, the only place that
 # carries their kind scope. `writer/` imports nothing from `editing/`, so the
@@ -409,6 +414,8 @@ RULE_CODES: dict[str, _Mapping] = {
     # A character no XML 1.0 document can carry: inconsistent with every artifact
     # the model would be written into.
     "text.xml-unrepresentable-character": _Mapping(CONSISTENCY_VIOLATION),
+    # Two holders of one UUID: inconsistent with the one element a UUID identifies.
+    "identity.duplicate-uuid": _Mapping(CONSISTENCY_VIOLATION),
     # The data description elements: name uniqueness within each layer, role
     # rules over resolved references, and unknown-target rules whose `target`
     # still merges every referrer of one missing element.
@@ -660,7 +667,10 @@ def _swc_identifiers(swc: Mapping[str, Any]) -> list[Violation]:
             (GENERATED_INTERNAL_BEHAVIOR_SUFFIX,) if stated_behaviour is None else ()
         )
         for suffix in suffixes:
-            violations.extend(_generated_name(element, f"SWC '{name}'", name, f"{name}{suffix}"))
+            # `{swc}_Implementation` has no stated twin.
+            stated_field = STATED_BEHAVIOR_NAME if suffix == GENERATED_INTERNAL_BEHAVIOR_SUFFIX else None
+            form = GeneratedForm((name,), f"{name}{suffix}", len(suffix), stated_field)
+            violations.extend(_generated_name(element, f"SWC '{name}'", form))
     if stated_behaviour is not None:
         violations.extend(
             _declared_name(
@@ -698,8 +708,9 @@ def _swc_identifiers(swc: Mapping[str, Any]) -> list[Violation]:
             _generated_name(
                 _member_name_address(element, "runnables", member),
                 f"SWC '{name}' runnable '{runnable_name}'",
-                runnable_name,
-                f"{runnable_name}{GENERATED_BUDGET_SUFFIX}",
+                GeneratedForm(
+                    (runnable_name,), f"{runnable_name}{GENERATED_BUDGET_SUFFIX}", len(GENERATED_BUDGET_SUFFIX)
+                ),
             )
         )
 
@@ -741,8 +752,7 @@ def _swc_identifiers(swc: Mapping[str, Any]) -> list[Violation]:
             _generated_name(
                 _member_name_address(element, "runnables", runnable),
                 f"SWC '{name}' runnable '{runnable.get('name')}'",
-                str(runnable.get("name")),
-                emitted,
+                event_form((str(runnable.get("name")),), emitted),
             )
         )
 
@@ -850,10 +860,7 @@ def _operation_event_identifier(
             ),
         ),
         f"SWC '{swc_name}' runnable '{runnable.get('name')}' operation event '{port_name}'.'{operation}'",
-        port_name,
-        operation,
-        emitted,
-        len(emitted) - len(port_name) - len(operation),
+        event_form((port_name, operation), emitted),
     )
 
 
@@ -869,10 +876,7 @@ def _data_event_identifier(
     return _generated_pair_name(
         _event_address(element, runnable, event),
         f"SWC '{swc_name}' runnable '{runnable.get('name')}' data-received event '{port_name}'.'{data_element}'",
-        port_name,
-        data_element,
-        emitted,
-        len(emitted) - len(port_name) - len(data_element),
+        event_form((port_name, data_element), emitted),
     )
 
 
@@ -888,10 +892,7 @@ def _call_returned_event_identifier(
     return _generated_pair_name(
         _event_address(element, runnable, event),
         f"SWC '{swc_name}' runnable '{runnable.get('name')}' call-returned event '{port_name}'.'{operation}'",
-        port_name,
-        operation,
-        emitted,
-        len(emitted) - len(port_name) - len(operation),
+        event_form((port_name, operation), emitted),
     )
 
 
@@ -956,10 +957,12 @@ def _access_point_identifiers(element: Address, swc_name: str, runnable: Mapping
                         ),
                     ),
                     f"SWC '{swc_name}' runnable '{runnable.get('name')}' {list_name} entry '{port_name}'.'{member}'",
-                    port_name,
-                    member,
-                    access_point_name(prefix, port_name, member),
-                    access_point_added_length(prefix),
+                    GeneratedForm(
+                        (port_name, member),
+                        access_point_name(prefix, port_name, member),
+                        access_point_added_length(prefix),
+                        stated_field=STATED_ENTRY_NAME,
+                    ),
                 )
             )
     violations.extend(_variable_access_identifiers(element, swc_name, runnable))
@@ -1002,7 +1005,8 @@ def _variable_access_identifiers(element: Address, swc_name: str, runnable: Mapp
                 continue
             if check_identifier(variable) is not None:
                 continue  # one root cause, one issue — the variable's own name is the one to fix
-            violations.extend(_generated_name(address, subject, variable, f"{prefix}{variable}"))
+            form = GeneratedForm((variable,), f"{prefix}{variable}", len(prefix), stated_field=STATED_ENTRY_NAME)
+            violations.extend(_generated_name(address, subject, form))
     return violations
 
 
@@ -1049,10 +1053,9 @@ def _interface_identifiers(interface: Mapping[str, Any]) -> list[Violation]:
                 _generated_pair_name(
                     element,
                     f"interface '{name}' data element '{member_name}'",
-                    name,
-                    member_name,
-                    init_constant_name(name, member_name),
-                    INIT_CONSTANT_ADDED_LENGTH,
+                    GeneratedForm(
+                        (name, member_name), init_constant_name(name, member_name), INIT_CONSTANT_ADDED_LENGTH
+                    ),
                 )
             )
     for operation in _members(interface, "operations"):
@@ -1079,27 +1082,23 @@ def _interface_identifiers(interface: Mapping[str, Any]) -> list[Violation]:
     return violations
 
 
-def _generated_pair_name(
-    address: Address, subject: str, first: str, second: str, emitted: str, added_length: int
-) -> tuple[Violation, ...]:
-    """One generated form derived from two conforming declared names.
+def _generated_pair_name(address: Address, subject: str, form: GeneratedForm) -> tuple[Violation, ...]:
+    """One generated form derived from the two conforming declared names of ``form.declared``.
 
-    The message states the budget the two names share, the number the writer's
-    refusal and ``check-model`` state. *added_length* is what the writer adds to the
-    pair, which differs per form.
+    The message ends with ``check-model``'s advice (:func:`identifier_repair`): the
+    budget the two names share, the name to shorten and to what length, an example,
+    and ``form.stated_field`` as the way out.
     """
-    reason = check_identifier(emitted)
+    reason = check_identifier(form.emitted)
     if reason is None:
         return ()
-    budget = MAX_IDENTIFIER_LENGTH - added_length
     return (
         Violation(
             error=INVALID_IDENTIFIER,
             message=(
-                f"{subject} declares two legal names, but the exporter emits '{emitted}' "
-                f"({len(emitted)} characters) and that {reason}. '{first}' and '{second}' get "
-                f"{budget} characters between them: the identifier rule is checked on what is "
-                "emitted, not on what is declared"
+                f"{subject} declares two legal names, but the exporter emits '{form.emitted}' "
+                f"({len(form.emitted)} characters) and that {reason}. The identifier rule is checked on what is "
+                f"emitted, not on what is declared. {identifier_repair(form)}"
             ),
             addresses=(address,),
         ),
@@ -1143,10 +1142,9 @@ def _data_type_identifiers(data_type: Mapping[str, Any], layer: str = "implement
         return list(_declared_name(element, "external data type stub", name, emitted=False))
     violations = list(_declared_name(element, "data type", name))
     if not violations:
-        for suffix in _generated_data_type_suffixes(data_type):
-            violations.extend(_generated_name(element, f"data type '{name}'", name, f"{name}{suffix}"))
-        for suffix in _generated_form_suffixes(data_type):
-            violations.extend(_generated_name(element, f"data type '{name}'", name, f"{name}{suffix}"))
+        for suffix in (*_generated_data_type_suffixes(data_type), *_generated_form_suffixes(data_type)):
+            form = GeneratedForm((name,), f"{name}{suffix}", len(suffix))
+            violations.extend(_generated_name(element, f"data type '{name}'", form))
 
     field = (
         "literals"
@@ -1302,7 +1300,8 @@ def _declared_name(
 
     *emitted* is ``False`` for an external stub, emitted as no ``SHORT-NAME``;
     *reference_segment* is ``True`` for a stub's port, emitted only as the last
-    segment of connector ends. Both change only the message's wording.
+    segment of connector ends. Both change only the message's wording, which ends
+    with ``check-model``'s advice (:func:`identifier_repair`).
     """
     if not isinstance(name, str):  # pragma: no cover - every name field is a validated `str`
         return ()
@@ -1318,24 +1317,29 @@ def _declared_name(
     return (
         Violation(
             error=INVALID_IDENTIFIER,
-            message=f"the {subject} name '{name}' {held} and {reason}",
+            message=f"the {subject} name '{name}' {held} and {reason}. {identifier_repair(name)}",
             addresses=(address,),
         ),
     )
 
 
-def _generated_name(address: Address, subject: str, name: str, emitted: str) -> tuple[Violation, ...]:
-    """One *generated* form of a conforming declared name. Empty when it conforms."""
-    reason = check_identifier(emitted)
+def _generated_name(address: Address, subject: str, form: GeneratedForm) -> tuple[Violation, ...]:
+    """One *generated* form of a conforming declared name. Empty when it conforms.
+
+    The message ends with ``check-model``'s advice (:func:`identifier_repair`).
+    """
+    reason = check_identifier(form.emitted)
     if reason is None:
         return ()
+    (name,) = form.declared
     return (
         Violation(
             error=INVALID_IDENTIFIER,
             message=(
-                f"{subject} declares a legal name, but the exporter emits '{emitted}' "
-                f"({len(emitted) - len(name)} characters more than '{name}') and that {reason}. "
-                "The identifier rule is checked on what is emitted, not on what is declared"
+                f"{subject} declares a legal name, but the exporter emits '{form.emitted}' "
+                f"({form.added_length} characters more than '{name}') and that {reason}. "
+                "The identifier rule is checked on what is emitted, not on what is declared. "
+                f"{identifier_repair(form)}"
             ),
             addresses=(address,),
         ),
@@ -1379,7 +1383,7 @@ def _result_point_identifiers(element: Address, swc_name: str, runnable: Mapping
     """
     violations: list[Violation] = []
     at_runnable = (FieldStep("runnables"), MemberStep(runnable.get("name")))
-    sites: list[tuple[str, Any, Any, Any, tuple[PathStep, ...]]] = []
+    sites: list[tuple[str, Any, Any, Any, tuple[PathStep, ...], str]] = []
     for call in _members(runnable, "calls"):
         if call.get("poll") is not True:
             continue
@@ -1397,6 +1401,7 @@ def _result_point_identifiers(element: Address, swc_name: str, runnable: Mapping
                 call.get("operation"),
                 stated,
                 (*entry, FieldStep("result")) if stated is not None else entry,
+                STATED_CALL_RESULT,
             )
         )
     for event in _members(runnable, "events"):
@@ -1410,9 +1415,10 @@ def _result_point_identifiers(element: Address, swc_name: str, runnable: Mapping
                 event.get("operation"),
                 event.get("result"),
                 (*at_runnable, FieldStep("events"), MemberStep(_event_identity(event))),
+                STATED_EVENT_RESULT,
             )
         )
-    for subject, port_name, operation, stated, path in sites:
+    for subject, port_name, operation, stated, path, stated_field in sites:
         address = Address(layer=element.layer, element=element.element, path=path)
         if stated is not None:
             violations.extend(_declared_name(address, f"{subject}", stated))
@@ -1424,7 +1430,9 @@ def _result_point_identifiers(element: Address, swc_name: str, runnable: Mapping
         emitted = derived_result_point_name(port_name, operation)
         violations.extend(
             _generated_pair_name(
-                address, subject, port_name, operation, emitted, len(emitted) - len(port_name) - len(operation)
+                address,
+                subject,
+                event_form((port_name, operation), emitted, stated_field),
             )
         )
     return violations

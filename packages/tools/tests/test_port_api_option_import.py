@@ -7,7 +7,7 @@ container is ``minOccurs="0"`` in both licensed schemas, and the RTE acts on a f
 is generated at both versions and holds none, and each behaviour's children keep the schema's order.
 
 **The importer** reads each source option's raw facts (``arxml_reader.PortApiOptionInfo``) and the
-mapper judges them once the component's ports are decided (``swc_mapping.report_port_api_options``).
+mapper judges them once the component's ports are decided (``port_mapping.report_port_api_options``).
 Every option is one line keyed at its ``PORT-REF``'s text as written, or at the behaviour's shared key
 when it has no ``PORT-REF``, an option with both features off too: no text of the standard gives an
 absent option a default, so the import may not drop one without a line. That line is descriptive,
@@ -30,11 +30,12 @@ from pathlib import Path
 
 import pytest
 from behaviour_losses_support import MINIMAL_SWC, NS, SWC_PATH, add_xml, snippet
-from conftest import ACCESS_POINTS_MODEL_ROOT, REPO_ROOT
 from fidelity_strip_support import parse, restore_port_api_options, serialize
+from golden_models import ACCESS_POINTS_MODEL_ROOT
 from lxml import etree
 from project_support import init_project
-from swcraft_tools.arxml_import import map_data_types, map_interfaces, map_swcs
+from repo_paths import REPO_ROOT
+from swcraft_tools.arxml_import import ExportDecisions, MappedInterfaces, map_data_types, map_interfaces, map_swcs
 from swcraft_tools.arxml_reader import PortApiOptionInfo, SkipCategory, SkipEntry, SkipLog, StandardRule, read_arxml
 from swcraft_tools.component_exchange import LossyComponentImportError, export_component, import_component
 from swcraft_tools.writer import generate_arxml
@@ -118,8 +119,10 @@ def _map(path: Path) -> tuple[list[SkipEntry], list[SkipEntry]]:
     model = read_arxml(str(path))
     forms: list = []
     data_types, registry, _type_log = map_data_types(model, elements=forms)
-    interfaces, iface_log = map_interfaces(model, registry, data_types, elements=forms)
-    _swcs, swc_log = map_swcs(model, interfaces, iface_skip_log=iface_log, port_inits={}, variable_types={})
+    interfaces, iface_log = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
+    _swcs, swc_log = map_swcs(
+        ExportDecisions(model), MappedInterfaces(interfaces, iface_log), port_inits={}, variable_types={}
+    )
     return list(model.skip_log), list(swc_log)
 
 

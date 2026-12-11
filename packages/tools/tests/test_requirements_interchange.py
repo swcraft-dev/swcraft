@@ -24,9 +24,9 @@ from pathlib import Path
 from typing import Any, get_args
 
 import pytest
-from conftest import REPO_ROOT
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
+from repo_paths import REPO_ROOT
 from swcraft_tools import requirements_interchange as interchange
 from swcraft_tools.requirements_interchange import (
     SPHINX_NEEDS_BOOKKEEPING_KEYS,

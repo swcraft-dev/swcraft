@@ -24,6 +24,7 @@ its files in path order. Both loading paths, :func:`~swcraft_tools.model_state.l
 
 from __future__ import annotations
 
+import errno
 import inspect
 import json
 import re
@@ -33,18 +34,28 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, _root_composition, element_path
-from filesystem_support import case_sensitive_under, listing_refusal_for_a_non_directory
+from engine_model import (
+    commit_on_scaffold,
+    complete_component,
+    create,
+    partition_operations,
+    project_for,
+)
+from engine_refusal import model_tree, refused
+from filesystem_support import case_sensitive_under
+from model_builders import write_root_composition
+from model_files import element_path
 from node_support import requires_node
+from repo_paths import REPO_ROOT
 from swcraft_tools import model_state as ms
 from swcraft_tools.editing import registry as editing_registry
 from swcraft_tools.model_registry import ModelRegistryError, compose_storage_path, production_registry
-from swcraft_tools.model_state import load_layer, load_model_state, scan_layer
+from swcraft_tools.model_state import StorageAddress, load_layer, load_model_state, scan_layer
 from swcraft_tools.reader import read_swc_model_with_placement
-from swcraft_tools.writer import mutations
 from swcraft_tools.writer.arxml_generation import generate_arxml
 from swcraft_tools.writer.diagrams import generate_diagrams
 from swcraft_tools.writer.needs_export import generate_needs
+from symlink_support import symlink_or_skip
 
 HARDWARE_FIXTURE_MODEL = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "hardware" / "model"
 EXAMPLE_MODEL = REPO_ROOT / "examples" / "basic" / "model"
@@ -72,7 +83,10 @@ BASE_DIRECTORY = production_registry().storage("base_types").directory
 
 
 def _free(root: Path, identity: str, **extra: Any) -> ms.FreePath:
-    return ms.free_storage_path(root, "implementation_types", identity, registry=production_registry(), **extra)
+    placement = extra.pop("placement", None)
+    return ms.free_storage_path(
+        StorageAddress(root, "implementation_types", identity, placement), registry=production_registry(), **extra
+    )
 
 
 def _scan_layer_files(model_root: Path) -> list[Path]:
@@ -100,7 +114,9 @@ def test_a_projection_with_no_kernel_registry_is_an_engine_defect_and_raises(tmp
     assert projection.kernel_model is None
 
     with pytest.raises(TypeError, match="kernel"):
-        ms.free_storage_path(tmp_path, "implementation_types", "Speed", registry=projection.kernel_model)
+        ms.free_storage_path(
+            StorageAddress(tmp_path, "implementation_types", "Speed"), registry=projection.kernel_model
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -175,14 +191,16 @@ def test_a_nesting_layer_composes_and_lists_inside_its_placement_directory(tmp_p
     _write_element(element_path(tmp_path, "swc", "Other", group="elsewhere"), {"name": "Foo", "type": "application"})
     _write_element(tmp_path / "swc" / "elsewhere" / "Foo.yaml", {"name": "Bar", "type": "application"})
 
-    assert ms.free_storage_path(tmp_path, "swc", "Foo", {"group": "sensors"}, registry=registry) == ms.FreePath(
-        "swc/sensors/Foo.yaml", suffixed=False, occupied_by_self=False
-    ), "a file in another group's directory occupies nothing here"
+    assert ms.free_storage_path(
+        StorageAddress(tmp_path, "swc", "Foo", {"group": "sensors"}), registry=registry
+    ) == ms.FreePath("swc/sensors/Foo.yaml", suffixed=False, occupied_by_self=False), (
+        "a file in another group's directory occupies nothing here"
+    )
 
     _write_element(tmp_path / "swc" / "sensors" / "foo.yaml", {"name": "foo", "type": "application"})
-    assert ms.free_storage_path(tmp_path, "swc", "Foo", {"group": "sensors"}, registry=registry) == ms.FreePath(
-        "swc/sensors/Foo~1.yaml", suffixed=True, occupied_by_self=False
-    )
+    assert ms.free_storage_path(
+        StorageAddress(tmp_path, "swc", "Foo", {"group": "sensors"}), registry=registry
+    ) == ms.FreePath("swc/sensors/Foo~1.yaml", suffixed=True, occupied_by_self=False)
 
 
 def test_the_plain_path_is_path_joined_so_a_placement_value_that_is_no_segment_drops(tmp_path: Path) -> None:
@@ -194,16 +212,16 @@ def test_the_plain_path_is_path_joined_so_a_placement_value_that_is_no_segment_d
     registry = production_registry()
 
     for group in ("", "."):
-        assert ms.free_storage_path(tmp_path, "swc", "Foo", {"group": group}, registry=registry) == ms.FreePath(
-            "swc/Foo.yaml", suffixed=False, occupied_by_self=False
-        ), group
+        assert ms.free_storage_path(
+            StorageAddress(tmp_path, "swc", "Foo", {"group": group}), registry=registry
+        ) == ms.FreePath("swc/Foo.yaml", suffixed=False, occupied_by_self=False), group
 
     _write_element(tmp_path / "swc" / "Foo.yaml", {"name": "Other", "type": "application"})
 
     for group in ("", "."):
-        assert ms.free_storage_path(tmp_path, "swc", "Foo", {"group": group}, registry=registry) == ms.FreePath(
-            "swc/Foo~1.yaml", suffixed=True, occupied_by_self=False
-        ), group
+        assert ms.free_storage_path(
+            StorageAddress(tmp_path, "swc", "Foo", {"group": group}), registry=registry
+        ) == ms.FreePath("swc/Foo~1.yaml", suffixed=True, occupied_by_self=False), group
 
 
 def test_the_plain_path_is_the_one_function_the_order_key_and_the_free_path_share(tmp_path: Path) -> None:
@@ -307,7 +325,7 @@ def _one_shot(root: Path, layer: str, identities: list[str], placement: dict[str
     for identity in identities:
         reserved.append(
             ms.free_storage_path(
-                root, layer, identity, placement, registry=production_registry(), reserved=reserved
+                StorageAddress(root, layer, identity, placement), registry=production_registry(), reserved=reserved
             ).path
         )
     return reserved
@@ -360,7 +378,9 @@ def test_planned_storage_keeps_one_index_per_directory(tmp_path: Path) -> None:
     reserved: list[str] = []
     for group, identity in sequence:
         reserved.append(
-            ms.free_storage_path(tmp_path, "swc", identity, {"group": group}, registry=registry, reserved=reserved).path
+            ms.free_storage_path(
+                StorageAddress(tmp_path, "swc", identity, {"group": group}), registry=registry, reserved=reserved
+            ).path
         )
     assert (
         answers
@@ -492,79 +512,60 @@ def test_an_occupant_that_declares_nothing_readable_gives_the_first_suffix(tmp_p
 # absolute path the OS was handed.
 
 
-#: The two layer shapes, each with the create that reaches the store for it: a flat layer and a
-#: nesting layer whose directory is composed from a placement value.
+#: The two layer shapes, each with the engine's create that reaches the store for it: a flat layer
+#: and a nesting layer whose directory is composed from a placement value.
 _A_CREATE_PER_LAYER_SHAPE = (
     pytest.param(
         "tasks",
         "tasks",
-        lambda root: mutations.create_task(str(root), "Probe", 0.01, 10, "CORE0"),
+        create("tasks", "Probe", {"name": "Probe", "period": 0.01, "priority": 10, "partition": "P0"}),
         id="flat-layer",
     ),
     pytest.param(
         "swc",
         "swc/sensors",
-        lambda root: mutations.create_swc(str(root), "Probe", "sensors"),
+        create("swc", "Probe", complete_component({"name": "Probe", "group": "sensors", "type": "application"})),
         id="nesting-layer",
     ),
 )
 
 
-@pytest.mark.parametrize(("layer", "storage_name", "create"), _A_CREATE_PER_LAYER_SHAPE)
-def test_a_file_where_a_layer_directory_belongs_refuses_the_create(
-    tmp_path: Path, layer: str, storage_name: str, create: Any
-) -> None:
-    """The create refuses and writes nothing, on every host, however its listing complains.
-
-    Where the host answers ``ENOTDIR`` the store refuses first; elsewhere the writer's ``mkdir``
-    does. Both are ``OSError``.
-    """
-    model_root = tmp_path / "model"
+def _project_with_a_file_at(tmp_path: Path, storage_name: str) -> tuple[Path, Path]:
+    """Return a scaffolded project and the regular file put where *storage_name*'s directory belongs."""
+    model_root = commit_on_scaffold(tmp_path / "model", *partition_operations("P0"))
     occupant = model_root / storage_name
+    if occupant.is_dir():
+        shutil.rmtree(occupant)
     occupant.parent.mkdir(parents=True, exist_ok=True)
     occupant.write_text("a file, not a layer directory\n", encoding="utf-8", newline="\n")
-
-    with pytest.raises(OSError):
-        create(model_root)
-
-    assert occupant.read_text(encoding="utf-8") == "a file, not a layer directory\n"
-    assert occupant.is_file(), "the occupant was neither replaced nor turned into a directory"
+    return project_for(model_root), occupant
 
 
-@pytest.mark.parametrize(("layer", "storage_name", "create"), _A_CREATE_PER_LAYER_SHAPE)
+@pytest.mark.parametrize(("layer", "storage_name", "operation"), _A_CREATE_PER_LAYER_SHAPE)
 def test_a_file_where_a_layer_directory_belongs_is_refused_naming_the_layer_and_the_storage_name(
-    tmp_path: Path, layer: str, storage_name: str, create: Any
+    tmp_path: Path, layer: str, storage_name: str, operation: dict[str, Any]
 ) -> None:
-    """On a host whose listing of a file is ``ENOTDIR``, the refusal names the layer and storage name.
+    """The engine refuses at the layer, naming its storage name, on every host.
 
-    It branches on ``filesystem_support.listing_refusal_for_a_non_directory`` rather than assuming
-    an unmeasured host's error class; elsewhere it skips naming what the host answered. The
-    message carries the model-root-relative storage name and no absolute path.
+    The code is ``consistency-violation``: the request is well formed and the model on disk is not.
+    The model is unchanged, the occupant is still the same file, one rejection is recorded, and the message carries
+    no absolute path.
     """
-    model_root = tmp_path / "model"
-    occupant = model_root / storage_name
-    occupant.parent.mkdir(parents=True, exist_ok=True)
-    occupant.write_text("a file, not a layer directory\n", encoding="utf-8", newline="\n")
-    probed = listing_refusal_for_a_non_directory(tmp_path)
+    project, occupant = _project_with_a_file_at(tmp_path, storage_name)
+    before = model_tree(tmp_path / "model")
 
-    if not isinstance(probed, NotADirectoryError):
-        # A skip that reports what the host answered, so the run says which half went unchecked;
-        # the unconditional twin above carries the platform-independent claim.
-        pytest.skip(
-            "this host answers "
-            + ("no error" if probed is None else type(probed).__name__)
-            + " to a listing of a regular file, not ENOTDIR, so the phrased "
-            "StorageDirectoryRefusal is not this host's claim"
-        )
+    response = refused(project, operation)
 
-    with pytest.raises(ms.StorageDirectoryRefusal) as refused:
-        create(model_root)
+    assert model_tree(tmp_path / "model") == before
+    assert occupant.is_file(), "the occupant was neither replaced nor turned into a directory"
+    assert occupant.read_text(encoding="utf-8") == "a file, not a layer directory\n"
 
-    message = str(refused.value)
-    assert f"'{layer}'" in message
-    assert f"'{storage_name}'" in message
-    assert str(tmp_path) not in message and str(model_root) not in message
-    assert isinstance(refused.value, NotADirectoryError), "the OS's own lineage is kept, so an `except OSError` holds"
+    assert (response["error"], response["failure_class"]) == ("consistency-violation", "invalid")
+    assert response["addresses"] == [{"layer": layer}]
+    message = response["message"]
+    assert message.startswith(f"Layer '{layer}' cannot be stored at '{storage_name}': ")
+    assert "move or remove that file outside the protocol, then re-read the model" in message
+    assert str(tmp_path) not in message and str(tmp_path.resolve()) not in message
 
 
 def test_an_absent_layer_directory_still_holds_nothing_where_a_file_is_refused(tmp_path: Path) -> None:
@@ -578,17 +579,247 @@ def test_an_absent_layer_directory_still_holds_nothing_where_a_file_is_refused(t
         "a file, not a layer directory\n", encoding="utf-8", newline="\n"
     )
 
-    probed = listing_refusal_for_a_non_directory(tmp_path)
-    if not isinstance(probed, NotADirectoryError):
-        # Only the refused half is scoped to ENOTDIR; the skip records the host that could not check it.
-        pytest.skip(
-            "this host answers "
-            + ("no error" if probed is None else type(probed).__name__)
-            + " to a listing of a regular file, not ENOTDIR, so the refused half "
-            "of this pair is not this host's claim"
-        )
     with pytest.raises(ms.StorageDirectoryRefusal):
         _free(tmp_path, "Float32")
+
+
+def test_any_other_listing_failure_propagates_unchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only an absent directory holds nothing and only a non-directory is refused; any other error is the caller's."""
+    failure = OSError(errno.EIO, "the listing failed")
+
+    def _failing_listing(path: Any) -> Any:
+        raise failure
+
+    monkeypatch.setattr(ms.os, "scandir", _failing_listing)
+
+    with pytest.raises(OSError) as raised:
+        _free(tmp_path, "Float32")
+
+    assert raised.value is failure
+
+
+#: What a listing through a regular file may raise: ``ENOTDIR`` on POSIX; on Windows the class
+#: depends on the component and the call, so each is planted on every host.
+_PLATFORM_LISTING_FAILURES = (NotADirectoryError, FileExistsError, PermissionError, FileNotFoundError)
+
+
+def _plant_listing_failure(storage_name: str, failure: OSError, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every listing of a directory spelled *storage_name* raise *failure*.
+
+    ``ms.os`` is the process-wide ``os`` module, so the patch reaches every caller of ``os.scandir`` for the
+    test's lifetime, not ``model_state`` alone.
+    """
+    real_scandir = ms.os.scandir
+
+    def _planted(path: Any) -> Any:
+        # `shutil`'s file-descriptor listings come through here too, and are passed on.
+        if not isinstance(path, int) and Path(path).as_posix().endswith(f"/{storage_name}"):
+            raise failure
+        return real_scandir(path)
+
+    monkeypatch.setattr(ms.os, "scandir", _planted)
+
+
+@pytest.mark.parametrize("failure_class", _PLATFORM_LISTING_FAILURES, ids=lambda cls: cls.__name__)
+@pytest.mark.parametrize(("layer", "storage_name", "operation"), _A_CREATE_PER_LAYER_SHAPE)
+def test_each_platforms_listing_failure_through_a_file_is_the_same_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure_class: type[OSError],
+    layer: str,
+    storage_name: str,
+    operation: dict[str, Any],
+) -> None:
+    """Whatever class the listing raises, a file in the layer directory's place is ``consistency-violation``."""
+    project, occupant = _project_with_a_file_at(tmp_path, storage_name)
+    _plant_listing_failure(storage_name, failure_class(f"planted, naming {occupant}"), monkeypatch)
+
+    response = refused(project, operation)
+
+    assert (response["error"], response["failure_class"]) == ("consistency-violation", "invalid")
+    assert response["addresses"] == [{"layer": layer}]
+    assert response["message"].startswith(f"Layer '{layer}' cannot be stored at '{storage_name}': ")
+    reply = json.dumps(response)
+    assert str(tmp_path) not in reply and str(tmp_path.resolve()) not in reply
+
+
+@pytest.mark.parametrize("failure_class", _PLATFORM_LISTING_FAILURES, ids=lambda cls: cls.__name__)
+def test_a_file_above_the_layer_directory_is_refused_whatever_the_listing_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_class: type[OSError]
+) -> None:
+    """A file at ``data_types`` refuses a listing of ``data_types/implementation``, as one at the name itself does."""
+    (tmp_path / "data_types").write_text("a file, not a directory\n", encoding="utf-8", newline="\n")
+    _plant_listing_failure("data_types/implementation", failure_class("planted"), monkeypatch)
+
+    with pytest.raises(ms.StorageDirectoryRefusal) as raised:
+        _free(tmp_path, "Float32")
+
+    assert (raised.value.layer, raised.value.storage_name) == ("implementation_types", "data_types/implementation")
+
+
+@pytest.mark.parametrize(
+    "failure_class",
+    [cls for cls in _PLATFORM_LISTING_FAILURES if cls is not FileNotFoundError],
+    ids=lambda cls: cls.__name__,
+)
+def test_the_same_failure_with_no_file_in_the_way_is_not_the_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_class: type[OSError]
+) -> None:
+    """A real directory whose listing fails (a permission error, say) propagates the OS's own error unchanged."""
+    (tmp_path / "data_types" / "implementation").mkdir(parents=True)
+    failure = failure_class("planted")
+    _plant_listing_failure("data_types/implementation", failure, monkeypatch)
+
+    with pytest.raises(OSError) as raised:
+        _free(tmp_path, "Float32")
+
+    assert raised.value is failure
+    assert not isinstance(raised.value, ms.StorageDirectoryRefusal)
+
+
+def test_a_dangling_link_where_the_layer_directory_belongs_is_refused(tmp_path: Path) -> None:
+    """A link to nothing is not a directory: it holds the name, so the listing's error is the refusal."""
+    (tmp_path / "data_types").mkdir()
+    symlink_or_skip(tmp_path / "data_types" / "implementation", tmp_path / "nowhere")
+
+    with pytest.raises(ms.StorageDirectoryRefusal) as raised:
+        _free(tmp_path, "Float32")
+
+    assert (raised.value.layer, raised.value.storage_name) == ("implementation_types", "data_types/implementation")
+
+
+def test_a_link_through_a_file_where_the_layer_directory_belongs_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link whose target runs through a regular file can never be a directory, whatever the listing raises."""
+    (tmp_path / "blocker").write_text("a file, not a directory\n", encoding="utf-8", newline="\n")
+    (tmp_path / "data_types").mkdir()
+    symlink_or_skip(tmp_path / "data_types" / "implementation", tmp_path / "blocker" / "child")
+    _plant_listing_failure("data_types/implementation", PermissionError("planted listing failure"), monkeypatch)
+
+    with pytest.raises(ms.StorageDirectoryRefusal) as raised:
+        _free(tmp_path, "Float32")
+
+    assert (raised.value.layer, raised.value.storage_name) == ("implementation_types", "data_types/implementation")
+
+
+def test_a_link_loop_where_the_layer_directory_belongs_is_refused(tmp_path: Path) -> None:
+    """A link that loops can never be a directory: it holds the name, so the listing's error is the refusal."""
+    (tmp_path / "data_types").mkdir()
+    link = tmp_path / "data_types" / "implementation"
+    symlink_or_skip(link, link)
+
+    with pytest.raises(ms.StorageDirectoryRefusal) as raised:
+        _free(tmp_path, "Float32")
+
+    assert (raised.value.layer, raised.value.storage_name) == ("implementation_types", "data_types/implementation")
+
+
+def test_windows_loop_error_where_the_layer_directory_belongs_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Following the entry answers ``ERROR_CANT_RESOLVE_FILENAME`` (an ``EINVAL`` to CPython): a loop, refused."""
+    held = tmp_path / "data_types" / "implementation"
+    held.mkdir(parents=True)
+    _plant_listing_failure("data_types/implementation", PermissionError("planted listing failure"), monkeypatch)
+    loop = OSError(errno.EINVAL, "planted stat failure")
+    loop.winerror = 1921  # type: ignore[attr-defined]  # set by hand: POSIX's constructor sets no winerror
+    real_stat = ms.os.stat
+    followed: list[Path] = []
+
+    def _planted_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if not isinstance(path, int) and Path(path) == held and kwargs.get("follow_symlinks", True):
+            followed.append(held)
+            raise loop
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(ms.os, "stat", _planted_stat)
+
+    with pytest.raises(ms.StorageDirectoryRefusal) as raised:
+        _free(tmp_path, "Float32")
+
+    assert followed, "the planted stat was never reached"
+    assert (raised.value.layer, raised.value.storage_name) == ("implementation_types", "data_types/implementation")
+
+
+def test_a_link_whose_target_cannot_be_read_propagates_the_listing_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link the file system cannot follow is not confirmed a non-directory: the listing's own error stands."""
+    (tmp_path / "data_types").mkdir()
+    link = tmp_path / "data_types" / "implementation"
+    symlink_or_skip(link, tmp_path / "unreadable")
+    failure = PermissionError("planted listing failure")
+    _plant_listing_failure("data_types/implementation", failure, monkeypatch)
+    real_stat = ms.os.stat
+    followed: list[Path] = []
+
+    def _planted_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if not isinstance(path, int) and Path(path) == link and kwargs.get("follow_symlinks", True):
+            followed.append(link)
+            raise PermissionError("planted stat failure")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(ms.os, "stat", _planted_stat)
+
+    with pytest.raises(OSError) as raised:
+        _free(tmp_path, "Float32")
+
+    assert followed, "the planted stat was never reached"
+    assert raised.value is failure
+    assert not isinstance(raised.value, ms.StorageDirectoryRefusal)
+
+
+def test_a_link_to_a_directory_is_listed_as_the_directory(tmp_path: Path) -> None:
+    """A link to a real directory is listed through: its files hold their names."""
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (real / "Float32.yaml").write_text("name: Float32\nkind: value_type\n", encoding="utf-8", newline="\n")
+    (tmp_path / "data_types").mkdir()
+    symlink_or_skip(tmp_path / "data_types" / "implementation", real)
+
+    assert _free(tmp_path, "float32") == ms.FreePath(
+        "data_types/implementation/float32~1.yaml", suffixed=True, occupied_by_self=False
+    )
+
+
+@pytest.mark.parametrize("failure_class", [NotADirectoryError, PermissionError], ids=lambda cls: cls.__name__)
+def test_a_file_above_the_model_root_propagates_the_listing_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_class: type[OSError]
+) -> None:
+    """Only the storage name's own components are asked: a file above the model root confirms no refusal."""
+    (tmp_path / "outside").write_text("a file\n", encoding="utf-8", newline="\n")
+    failure = failure_class("planted")
+    _plant_listing_failure("data_types/implementation", failure, monkeypatch)
+
+    with pytest.raises(OSError) as raised:
+        _free(tmp_path / "outside" / "model", "Float32")
+
+    assert raised.value is failure
+    assert not isinstance(raised.value, ms.StorageDirectoryRefusal)
+
+
+def test_a_file_above_the_model_root_with_a_not_found_listing_holds_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ``FileNotFoundError`` no non-directory inside the model root explains is the empty listing."""
+    (tmp_path / "outside").write_text("a file\n", encoding="utf-8", newline="\n")
+    _plant_listing_failure("data_types/implementation", FileNotFoundError("planted"), monkeypatch)
+
+    assert _free(tmp_path / "outside" / "model", "Float32") == ms.FreePath(
+        "data_types/implementation/Float32.yaml", suffixed=False, occupied_by_self=False
+    )
+
+
+def test_an_absent_directory_whose_listing_is_not_found_still_holds_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``FileNotFoundError`` with nothing in the way is the absent directory, not the refusal."""
+    _plant_listing_failure("data_types/implementation", FileNotFoundError("planted"), monkeypatch)
+
+    assert _free(tmp_path, "Float32") == ms.FreePath(
+        "data_types/implementation/Float32.yaml", suffixed=False, occupied_by_self=False
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -724,7 +955,7 @@ def _prefix_pair_model(model_root: Path) -> None:
                 "satisfies": [f"{requirement}@1"],
             },
         )
-    _root_composition(model_root, ["AaaSWC", "ZzzSWC"])
+    write_root_composition(model_root, ["AaaSWC", "ZzzSWC"])
     for identity in ("REQ-A", "REQ-A-1"):
         _write_element(
             model_root / "requirements" / f"{identity}.yaml",
@@ -809,7 +1040,7 @@ def _flat_beside_grouped_model(model_root: Path, *, placed: bool) -> None:
                 "satisfies": [f"REQ-{name}@1"],
             },
         )
-    _root_composition(model_root, _FLAT_AND_GROUPED_ORDER if placed else [])
+    write_root_composition(model_root, _FLAT_AND_GROUPED_ORDER if placed else [])
     for name in _FLAT_AND_GROUPED_ORDER:
         _write_element(
             model_root / "requirements" / f"REQ-{name}.yaml",

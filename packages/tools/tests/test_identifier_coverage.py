@@ -8,30 +8,35 @@ Every list here is derived from the module that owns it and then proved against 
 * **From the goldens**: the out-of-scope claim is measured: one element of every out-of-scope
   class added to ``examples/basic``'s model leaves the ARXML byte-identical to
   ``basic-4.2.2.arxml``.
-* **From ``arxml_generation.py``**: every module-level string constant is a ``SHORT-NAME`` affix
+* **From the ``arxml_generation`` package**: every module-level string constant of its files is a ``SHORT-NAME`` affix
   (proved by an overflowing model), an affix subsumed by a longer one, a fixed ``SHORT-NAME``
   (proved legal) or not a ``SHORT-NAME`` at all; a constant added or retired fails here.
-* **From ``writer/mutations.py``**: every public mutation is name-writing, with a case proving it
-  refuses a non-conforming name and leaves the tree untouched, or not, with a reason.
+* **From ``writer/write_checks.py``**: every public function is a guard that writes nothing, with a reason.
 * **From ``writer/elements.py`` and the registry**: every public function of ``elements.py`` and
   every top-level element kind the registry declares is classified the same way; the kind list
   comes from ``editing/registry.py``, not from ``elements.py``'s own tables.
 
-The MCP half lives in ``packages/mcp/tests/test_protocol_change_set.py``, whose conftest carries
+The MCP half lives in ``packages/mcp/mcp_tests/test_protocol_change_set.py``, whose conftest carries
 the isolation fixture.
 """
 
 from __future__ import annotations
 
 import ast
+import importlib
 import inspect
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 import pytest
 import yaml
-from conftest import GOLDEN_MODEL_ROOTS, make_empty_model_root, model_element_path, read_golden, write_model_element
+from engine_model import commit_on_scaffold, complete_component, create, float32_types, root_member, sender_receiver
+from engine_refusal import refused as engine_refused
+from golden_models import GOLDEN_MODEL_ROOTS, read_golden
+from model_files import make_empty_model_root, model_element_path, write_model_element
 from pydantic import BaseModel
 from swcraft_tools import schema
 from swcraft_tools.capability_markers import (
@@ -47,7 +52,7 @@ from swcraft_tools.capability_markers import (
     SDG_GID,
 )
 from swcraft_tools.editing.registry import build_registry
-from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH, check_identifier
+from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH, REASON_PATTERN, check_identifier
 from swcraft_tools.reader import (
     read_layer,
     read_requirements,
@@ -55,7 +60,7 @@ from swcraft_tools.reader import (
     read_tasks,
 )
 from swcraft_tools.validator import check_identifier_conformance
-from swcraft_tools.writer import arxml_generation, elements, mutations
+from swcraft_tools.writer import arxml_generation, elements, write_checks
 from swcraft_tools.writer.arxml_generation import (
     BUDGET_SUFFIX,
     CALL_POINT_PREFIX,
@@ -641,16 +646,29 @@ class TestTheOutOfScopeTableIsMeasuredAgainstAGolden:
 
 # Derivation 3: every generated name form the writer defines
 
-_ARXML_GENERATION_PY = Path(inspect.getsourcefile(arxml_generation) or "")
+#: Every file of the ``arxml_generation`` package, the facade included.
+_ARXML_GENERATION_FILES = sorted(
+    Path(inspect.getsourcefile(arxml_generation) or "").parent.glob("*.py"), key=lambda path: path.as_posix()
+)
 
 
 def _module_level_string_constants() -> dict[str, str]:
-    """Return every ``NAME = "literal"`` (or f-string) at ``arxml_generation.py``'s top level.
+    """Return every ``NAME = "literal"`` (or f-string) at the top level of a file of ``arxml_generation``.
 
     An AST scan, not ``vars(module)``, which also holds the constants the module imports. An
-    f-string's value is read from the imported module.
+    f-string's value is read from the module that defines it.
     """
-    tree = ast.parse(_ARXML_GENERATION_PY.read_text(encoding="utf-8"))
+    constants: dict[str, str] = {}
+    for path in _ARXML_GENERATION_FILES:
+        stem = "" if path.stem == "__init__" else f".{path.stem}"
+        module = importlib.import_module(f"{arxml_generation.__name__}{stem}")
+        found = _string_constants_of(ast.parse(path.read_text(encoding="utf-8")), module)
+        assert not found.keys() & constants.keys(), f"{path.name} redefines {sorted(found.keys() & constants.keys())}"
+        constants |= found
+    return constants
+
+
+def _string_constants_of(tree: ast.Module, module: ModuleType) -> dict[str, str]:
     constants: dict[str, str] = {}
     for node in tree.body:
         if isinstance(node, ast.Assign):
@@ -662,7 +680,7 @@ def _module_level_string_constants() -> dict[str, str]:
         if isinstance(value, ast.JoinedStr):
             for target in targets:
                 if isinstance(target, ast.Name):
-                    constants[target.id] = getattr(arxml_generation, target.id)
+                    constants[target.id] = getattr(module, target.id)
             continue
         if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
             continue
@@ -1071,7 +1089,7 @@ class TestEveryGeneratedFormIsAccountedFor:
         )
 
         assert derived == classified, (
-            "arxml_generation.py defines a string constant this guard has no opinion about; "
+            "the arxml_generation package defines a string constant this guard has no opinion about; "
             f"unclassified: {sorted(derived - classified)}, stale: {sorted(classified - derived)}"
         )
 
@@ -1199,111 +1217,26 @@ class TestEveryGeneratedFormIsAccountedFor:
         )
 
 
-# Derivation 4: the write path, from mutations.py's own public surface
+# Derivation 4: the write path's checks, from the public surface of write_checks.py
 
-#: Legal on its own (126 characters), illegal behind either event prefix (``IT_`` is the shorter):
-#: the case ``add_runnable`` cannot predict, so the ``add_*_event`` mutations guard it themselves.
-_LONG_RUNNABLE = "R" * (MAX_IDENTIFIER_LENGTH - 2)
-
-
-def _refusing_create_swc(root: Path) -> Callable[[], object]:
-    return lambda: mutations.create_swc(str(root), "My SWC", "sensors")
-
-
-def _refusing_add_port(root: Path) -> Callable[[], object]:
-    mutations.create_swc(str(root), "A", "sensors")
-    return lambda: mutations.add_port(str(root), "A", "my port", "provide", "ISensor")
-
-
-def _refusing_add_runnable(root: Path) -> Callable[[], object]:
-    mutations.create_swc(str(root), "A", "sensors")
-    return lambda: mutations.add_runnable(str(root), "A", "my run")
-
-
-def _refusing_add_timing_event(root: Path) -> Callable[[], object]:
-    mutations.create_swc(str(root), "A", "sensors")
-    mutations.add_runnable(str(root), "A", _LONG_RUNNABLE)
-    return lambda: mutations.add_timing_event(str(root), "A", _LONG_RUNNABLE, 0.01)
-
-
-def _refusing_add_init_event(root: Path) -> Callable[[], object]:
-    mutations.create_swc(str(root), "A", "sensors")
-    mutations.add_runnable(str(root), "A", _LONG_RUNNABLE)
-    return lambda: mutations.add_init_event(str(root), "A", _LONG_RUNNABLE)
-
-
-def _refusing_create_interface(root: Path) -> Callable[[], object]:
-    return lambda: mutations.create_interface(str(root), "I-Sensor", [{"name": "v", "implementation_type": "float32"}])
-
-
-def _refusing_create_cs_interface(root: Path) -> Callable[[], object]:
-    return lambda: mutations.create_cs_interface(str(root), "I-Ctl", [{"name": "Do", "arguments": []}])
-
-
-def _refusing_create_data_type(root: Path) -> Callable[[], object]:
-    return lambda: mutations.create_data_type(str(root), "float 32", "base_type", size=32, encoding="IEEE754")
-
-
-def _refusing_create_connector(root: Path) -> Callable[[], object]:
-    return lambda: mutations.create_connector(str(root), "My Connector", "A", "pOut", "B", "rIn")
-
-
-def _refusing_create_composition(root: Path) -> Callable[[], object]:
-    return lambda: mutations.create_composition(str(root), "My Composition", "A composition")
-
-
-def _refusing_create_mapping_set(root: Path) -> Callable[[], object]:
-    """A mapping set's name is a ``DATA-TYPE-MAPPING-SET`` ``SHORT-NAME``, so its writer is name-writing."""
-    return lambda: mutations.create_mapping_set(str(root), "My Mapping Set")
-
-
-#: One refusal case per public mutation that writes an AUTOSAR ``SHORT-NAME``. Each entry does its
-#: setup and returns the call, so "wrote nothing" is measured after the setup.
-_NAME_WRITING_MUTATIONS: dict[str, Callable[[Path], Callable[[], object]]] = {
-    "create_swc": _refusing_create_swc,
-    "add_port": _refusing_add_port,
-    "add_runnable": _refusing_add_runnable,
-    "add_timing_event": _refusing_add_timing_event,
-    "add_init_event": _refusing_add_init_event,
-    "create_interface": _refusing_create_interface,
-    "create_cs_interface": _refusing_create_cs_interface,
-    "create_data_type": _refusing_create_data_type,
-    "create_connector": _refusing_create_connector,
-    "create_composition": _refusing_create_composition,
-    "create_mapping_set": _refusing_create_mapping_set,
-}
-
-#: The public mutations that write no ``SHORT-NAME``, with the reason.
-_NOT_NAME_WRITING_MUTATIONS: dict[str, str] = {
-    "create_requirement": "a requirements-layer id — out of scope by decision 2 (RST, never ARXML)",
-    "add_trace_link": "appends an existing SWC name to an existing requirement; writes no new name",
-    "create_task": "the scheduling layer; SWCraft emits no AUTOSAR OS configuration",
-    "create_sequence": "a sequence name, which names its diagram files and keeps schema.py's own, different rule",
-    "create_hardware_element": "the hardware layer; SWCraft emits no ECU Resource Template",
-    "update_resource": "edits an existing hardware element's budget; writes no name",
-    "map_runnable_to_task": "references existing SWC/runnable names; writes no new name",
-    "set_task_wcet": "a scheduling number on an existing task",
-    "set_task_partition": "re-points an existing task to an existing partition; writes no new name",
-    "set_task_priority": "a scheduling number on an existing task",
-    "set_swc_memory_budget": "a byte budget keyed by an existing memory-pool name",
-    "unset_swc_memory_budget": "removes a byte budget; writes no name",
-    "find_runnable_ref": "a lookup, not a mutation — it writes nothing at all",
-    # Public because the importers and the editing engine import them; none writes.
-    "audit": "appends the audit record of a write already made; writes no model name",
-    "check_path_segment": "a guard the mutations call; raises on a path separator, writes nothing",
-    "require_identifier": "a guard the mutations call; raises on an illegal name, writes nothing",
-    "check_generated_identifier": "a guard the mutations call; raises on an illegal generated name, writes nothing",
-    "check_operation_event_identifier": "a guard the mutations call; raises on an illegal OIT_ name, writes nothing",
-    "check_data_event_identifier": "a guard the mutations call; raises on an illegal DRT_ name, writes nothing",
-    "check_call_returned_event_identifier": "a guard; raises on an illegal ASRT_ name, writes nothing",
-    "check_data_type_identifiers": "a guard create_data_type calls; raises on an illegal name, writes nothing",
-    "check_reserved_swc_name": "a guard the mutations call; raises on a reserved SWC name, writes nothing",
-    "check_reserved_data_type_name": "a guard the mutations call; raises on a reserved data type name, writes nothing",
-    "check_port_init_values_writable": "a guard the mutations call; raises on an unwritable port init, writes nothing",
-    "check_variable_init_values_writable": "a guard; raises on an unwritable variable init, writes nothing",
-    "check_interface_init_constants": "a guard the mutations call; raises on an illegal init constant, writes nothing",
-    "check_runnable_access_names": "a guard the mutations call; raises on an illegal access point name, writes nothing",
-}
+#: The public functions of ``writer/write_checks.py``. Each is a guard: it raises on a name or a value the write
+#: path must refuse and writes nothing.
+_WRITE_CHECKS: frozenset[str] = frozenset(
+    {
+        "require_identifier",
+        "check_generated_identifier",
+        "check_operation_event_identifier",
+        "check_data_event_identifier",
+        "check_call_returned_event_identifier",
+        "check_data_type_identifiers",
+        "check_reserved_swc_name",
+        "check_reserved_data_type_name",
+        "check_port_init_values_writable",
+        "check_variable_init_values_writable",
+        "check_interface_init_constants",
+        "check_runnable_access_names",
+    }
+)
 
 
 def _public_functions(module: object) -> set[str]:
@@ -1316,59 +1249,32 @@ def _public_functions(module: object) -> set[str]:
     }
 
 
-def _public_mutations() -> set[str]:
-    """Return every module-level public function ``writer/mutations.py`` defines."""
-    return _public_functions(mutations)
+class TestEveryPublicWriteCheckIsClassified:
+    """Every public function of ``writer/write_checks.py`` is classified, guarding the write path.
 
-
-class TestEveryPublicMutationIsClassified:
-    """Every public mutation of ``writer/mutations.py`` is classified, guarding the write path.
-
-    The write-path cases in ``test_reserved_name_policies.py`` are hand-listed and cannot notice an
-    added mutation.
+    The write-path cases in ``test_reserved_name_policies_forms.py`` are hand-listed and cannot notice an
+    added check.
     """
 
     def test_the_classification_is_exactly_the_derived_set(self) -> None:
-        derived = _public_mutations()
-        classified = set(_NAME_WRITING_MUTATIONS) | set(_NOT_NAME_WRITING_MUTATIONS)
+        derived = _public_functions(write_checks)
 
-        assert derived == classified, (
-            "writer/mutations.py exposes a public function this guard has no opinion about; "
-            f"unclassified: {sorted(derived - classified)}, stale: {sorted(classified - derived)}"
+        assert derived == _WRITE_CHECKS, (
+            "writer/write_checks.py exposes a public function this guard has no opinion about; "
+            f"unclassified: {sorted(derived - set(_WRITE_CHECKS))}, stale: {sorted(set(_WRITE_CHECKS) - derived)}"
         )
-
-    def test_the_two_tables_are_disjoint(self) -> None:
-        assert not (set(_NAME_WRITING_MUTATIONS) & set(_NOT_NAME_WRITING_MUTATIONS))
-
-    @pytest.mark.parametrize("mutation", sorted(_NAME_WRITING_MUTATIONS))
-    def test_each_name_writing_mutation_refuses_and_writes_nothing(self, mutation: str, tmp_path: Path) -> None:
-        root = tmp_path / "model"
-        root.mkdir(parents=True)
-        call = _NAME_WRITING_MUTATIONS[mutation](root)
-        before = sorted((path.relative_to(root) for path in root.rglob("*")), key=lambda path: path.as_posix())
-
-        with pytest.raises(ValueError) as excinfo:
-            call()
-
-        assert (
-            sorted((path.relative_to(root) for path in root.rglob("*")), key=lambda path: path.as_posix()) == before
-        ), "a refused mutation must leave the model tree exactly as it found it"
-        assert "legal AUTOSAR Identifier" in str(excinfo.value), str(excinfo.value)
-
-    @pytest.mark.parametrize("mutation", sorted(_NOT_NAME_WRITING_MUTATIONS))
-    def test_each_non_name_writing_mutation_states_a_reason(self, mutation: str) -> None:
-        assert _NOT_NAME_WRITING_MUTATIONS[mutation].strip()
 
 
 # Derivation 5: the generic element writer, from the registry's own kind list
 
-#: What ``writer/elements.py`` exposes, classified as ``mutations.py``'s functions are.
+#: What ``writer/elements.py`` exposes, classified as the write path's functions are.
 _NAME_WRITING_ELEMENT_WRITERS: dict[str, str] = {
     "write_element": "writes a whole element file, including every nested and generated SHORT-NAME",
 }
 
 _NOT_NAME_WRITING_ELEMENT_WRITERS: dict[str, str] = {
     "remove_element": "deletes one file; it writes no name at all, and it accepts no element",
+    "audit": "appends the audit record of a write already made; writes no model name",
     "edited_text": "computes a text and writes nothing; write_element's guards run on what it computed",
     # Public because editing/staging.py calls them.
     "stands_in_writer_form": "compares a text with the writer's form of an element; reads and writes no file",
@@ -1571,3 +1477,343 @@ class TestTheGenericElementWriterIsClassified:
             assert registry.element_kind(kind).model in elements._NAME_GUARDS, kind
         for kind in _NOT_NAME_WRITING_ELEMENT_KINDS:
             assert issubclass(registry.element_kind(kind).model, elements._NO_EMITTED_SHORT_NAME), kind
+
+
+# The live path: every name-writing kind refused by the editing engine
+
+#: Legal on its own (126 characters), illegal behind either event prefix (``IT_`` is the shorter): the case a
+#: runnable's own name cannot predict, so the event's emitted name is judged when the event is created.
+_LONG_RUNNABLE = "R" * (MAX_IDENTIFIER_LENGTH - 2)
+
+
+def _runnable_path(runnable: str, *steps: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"field": "runnables"}, {"member": runnable}, *steps]
+
+
+def _event_create(event: dict[str, Any]) -> dict[str, Any]:
+    return create("swc", "A", event, _runnable_path(_LONG_RUNNABLE, {"field": "events"}, {"member": event}))
+
+
+#: The component ``A`` every member case is created inside; ``_LONG_RUNNABLE`` is its one runnable.
+_HOLDER = (
+    create("swc", "A", complete_component({"name": "A", "type": "application", "group": "sensors"})),
+    create("swc", "A", {"name": _LONG_RUNNABLE}, _runnable_path(_LONG_RUNNABLE)),
+)
+
+#: The address of the name the engine refuses in a member of ``A``.
+_MEMBER_NAME = {"layer": "swc", "element": "A"}
+
+_SERVER = create("interfaces", "IServer", {"name": "IServer", "kind": "client_server", "operations": [{"name": "Op"}]})
+
+
+def _port(name: str, direction: str, interface: str) -> dict[str, Any]:
+    return create(
+        "swc",
+        "A",
+        {"name": name, "direction": direction, "interface": interface},
+        [{"field": "ports"}, {"member": name}],
+    )
+
+
+#: ``A`` with a provide and a require port on each interface, and ``Root`` placing it as ``a``.
+_PORTS = (
+    *_HOLDER,
+    _SERVER,
+    _port("pIn", "require", "ISensor"),
+    _port("pOut", "provide", "ISensor"),
+    _port("pServer", "provide", "IServer"),
+    _port("rServer", "require", "IServer"),
+)
+_VARIABLE = create(
+    "swc",
+    "A",
+    {"name": "v", "access": "implicit", "implementation_type": "float32", "init": 0.0},
+    [{"field": "variables"}, {"member": "v"}],
+)
+
+
+def _stated(
+    setup: tuple[dict[str, Any], ...], layer: str, element: str, member: Any, value: dict[str, Any], *path: Any
+) -> tuple[tuple[dict[str, Any], ...], dict[str, Any], dict[str, Any], str, str]:
+    """A member create stating the illegal ``name`` in *value*, refused at that member's ``name``.
+
+    A whole-value member, whose identity is its value, is refused at the member itself.
+    """
+    steps = [*path, {"member": member}]
+    named = steps if member == value else [*steps, {"field": "name"}]
+    address = {"layer": layer, "element": element, "path": named}
+    return setup, create(layer, element, value, steps), address, value["name"], REASON_PATTERN
+
+
+def _in_runnable(field: str, member: Any, value: dict[str, Any], *setup: dict[str, Any]) -> Any:
+    return _stated((*_PORTS, *setup), "swc", "A", member, value, *_runnable_path(_LONG_RUNNABLE, {"field": field}))
+
+
+#: One refusal per member kind, by the registry's kind name: the operations committed first, the ``create``
+#: the engine must refuse, the address it names, the refused name and the rule half it fails. Every member kind
+#: of the registry is here or in :data:`_NOT_NAME_WRITING_MEMBER_KINDS`.
+_NAME_WRITING_MEMBER_CREATES: dict[str, tuple[tuple[dict[str, Any], ...], dict[str, Any], dict[str, Any], str, str]] = {
+    "port": (
+        _HOLDER,
+        create(
+            "swc",
+            "A",
+            {"name": "my port", "direction": "provide", "interface": "ISensor"},
+            [{"field": "ports"}, {"member": "my port"}],
+        ),
+        {**_MEMBER_NAME, "path": [{"field": "ports"}, {"member": "my port"}, {"field": "name"}]},
+        "my port",
+        REASON_PATTERN,
+    ),
+    "runnable": (
+        _HOLDER,
+        create("swc", "A", {"name": "my run"}, _runnable_path("my run")),
+        {**_MEMBER_NAME, "path": _runnable_path("my run", {"field": "name"})},
+        "my run",
+        REASON_PATTERN,
+    ),
+    # A derived event name is charged to the runnable's name, which it is derived from.
+    "timing_event": (
+        _HOLDER,
+        _event_create({"type": "timing", "period": 0.01}),
+        {**_MEMBER_NAME, "path": _runnable_path(_LONG_RUNNABLE, {"field": "name"})},
+        f"TMT_{_LONG_RUNNABLE}",
+        f"at most {MAX_IDENTIFIER_LENGTH} characters",
+    ),
+    "init_event": (
+        _HOLDER,
+        _event_create({"type": "init"}),
+        {**_MEMBER_NAME, "path": _runnable_path(_LONG_RUNNABLE, {"field": "name"})},
+        f"IT_{_LONG_RUNNABLE}",
+        f"at most {MAX_IDENTIFIER_LENGTH} characters",
+    ),
+    "variable": _stated(
+        _HOLDER,
+        "swc",
+        "A",
+        "my var",
+        {"name": "my var", "access": "implicit", "implementation_type": "float32"},
+        {"field": "variables"},
+    ),
+    "exclusive_area": _stated(_HOLDER, "swc", "A", "my area", {"name": "my area"}, {"field": "exclusive_areas"}),
+    "operation_event": _in_runnable(
+        "events",
+        event := {"type": "operation", "port": "pServer", "operation": "Op", "name": "my event"},
+        event,
+    ),
+    "data_event": _in_runnable(
+        "events", event := {"type": "data", "port": "pIn", "element": "value", "name": "my event"}, event
+    ),
+    # The polled call gives the setup its result point at 4.2.2; the event is then a second one, and the illegal
+    # name is still what the engine answers first.
+    "call_returned_event": _in_runnable(
+        "events",
+        event := {"type": "call_returned", "port": "rServer", "operation": "Op", "name": "my event"},
+        event,
+        create(
+            "swc",
+            "A",
+            {"port": "rServer", "operation": "Op", "asynchronous": True, "poll": True},
+            _runnable_path(_LONG_RUNNABLE, {"field": "calls"}, {"member": {"port": "rServer", "operation": "Op"}}),
+        ),
+    ),
+    "data_read": _in_runnable(
+        "reads", {"port": "pIn", "element": "value"}, {"port": "pIn", "element": "value", "name": "my read"}
+    ),
+    "data_write": _in_runnable(
+        "writes", {"port": "pOut", "element": "value"}, {"port": "pOut", "element": "value", "name": "my write"}
+    ),
+    "operation_call": _in_runnable(
+        "calls", {"port": "rServer", "operation": "Op"}, {"port": "rServer", "operation": "Op", "name": "my call"}
+    ),
+    "variable_read": _in_runnable("reads_variables", "v", {"variable": "v", "name": "my read"}, _VARIABLE),
+    "variable_write": _in_runnable("writes_variables", "v", {"variable": "v", "name": "my write"}, _VARIABLE),
+    "data_element": _stated(
+        (),
+        "interfaces",
+        "ISensor",
+        "my element",
+        {"name": "my element", "implementation_type": "float32"},
+        {"field": "data_elements"},
+    ),
+    "operation": _stated((_SERVER,), "interfaces", "IServer", "my op", {"name": "my op"}, {"field": "operations"}),
+    "argument": _stated(
+        (_SERVER,),
+        "interfaces",
+        "IServer",
+        "my arg",
+        {"name": "my arg", "direction": "in", "implementation_type": "float32"},
+        {"field": "operations"},
+        {"member": "Op"},
+        {"field": "arguments"},
+    ),
+    "enum_literal": _stated(
+        (
+            create(
+                "application_types",
+                "Gear_T",
+                {"name": "Gear_T", "kind": "enum", "literals": [{"name": "P", "value": 0}]},
+            ),
+        ),
+        "application_types",
+        "Gear_T",
+        "my literal",
+        {"name": "my literal", "value": 1},
+        {"field": "literals"},
+    ),
+    "record_field": _stated(
+        (
+            create("application_types", "Speed", {"name": "Speed", "kind": "application_type"}),
+            create(
+                "application_types",
+                "Pose_T",
+                {"name": "Pose_T", "kind": "record", "fields": [{"name": "x", "type": "Speed"}]},
+            ),
+        ),
+        "application_types",
+        "Pose_T",
+        "my field",
+        {"name": "my field", "type": "Speed"},
+        {"field": "fields"},
+    ),
+    "implementation_element": _stated(
+        (
+            create(
+                "implementation_types",
+                "Pair_T",
+                {"name": "Pair_T", "kind": "implementation_record", "elements": [{"name": "a", "type": "float32"}]},
+            ),
+        ),
+        "implementation_types",
+        "Pair_T",
+        "my element",
+        {"name": "my element", "type": "float32"},
+        {"field": "elements"},
+    ),
+    "table_entry": _stated(
+        (
+            create(
+                "compu_methods",
+                "Mode_CM",
+                {"name": "Mode_CM", "kind": "texttable", "entries": [{"name": "OFF", "value": 0}]},
+            ),
+        ),
+        "compu_methods",
+        "Mode_CM",
+        "my entry",
+        {"name": "my entry", "value": 1},
+        {"field": "entries"},
+    ),
+    "composition_port": _stated(
+        (),
+        "compositions",
+        "Root",
+        "my port",
+        {"name": "my port", "direction": "provide", "interface": "ISensor"},
+        {"field": "ports"},
+    ),
+    "composition_member": _stated(
+        _HOLDER, "compositions", "Root", "my member", {"name": "my member", "type": "A"}, {"field": "members"}
+    ),
+    "delegation": _stated(
+        (
+            *_PORTS,
+            create(
+                "compositions",
+                "Root",
+                {"name": "cOut", "direction": "provide", "interface": "ISensor"},
+                [{"field": "ports"}, {"member": "cOut"}],
+            ),
+            root_member("a", type="A"),
+        ),
+        "compositions",
+        "Root",
+        "my delegation",
+        {"name": "my delegation", "port": "cOut", "member": "a", "member_port": "pOut"},
+        {"field": "delegations"},
+    ),
+}
+
+#: The member kinds whose values the writer emits as no ``SHORT-NAME``, with the reason.
+_NOT_NAME_WRITING_MEMBER_KINDS: dict[str, str] = {
+    "port_com_spec": "names the data element it configures, a reference checked where the element is declared",
+    "can_enter_area": "names an exclusive area of its component, a reference checked where the area is declared",
+    "runs_inside_area": "names an exclusive area of its component, a reference checked where the area is declared",
+    "disabled_mode": "names a port and a mode, references checked where they are declared",
+    "connector_endpoint": "names a component or composition and a port, references checked where they are declared",
+    "conversion": "a factor and an offset, numbers",
+    "range": "a minimum and a maximum, numbers",
+    "conversion_limits": "two bounds, numbers",
+    "conversion_limit_bound": "a number and an interval",
+    "linear_limits": "two bounds, numbers",
+    "linear_limit_bound": "a number and an interval",
+    "map": "names an application and an implementation type, references checked where they are declared",
+    "task_runnable_ref": "the scheduling layer, which SWCraft writes into no AUTOSAR file",
+    "sequence_step": "a sequence, which SWCraft writes into no AUTOSAR file",
+}
+
+
+def _layer_of_kind() -> dict[str, str]:
+    """Return the registry's layer name of every top-level element kind."""
+    return {kind.kind: layer.name for layer in build_registry().layers for kind in layer.top_level_kinds}
+
+
+def _element_create(kind: str) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """Return the ``create`` of :data:`_NAME_WRITING_ELEMENT_KINDS`' element of *kind*, its address and its name."""
+    _, element = _NAME_WRITING_ELEMENT_KINDS[kind]
+    name = element.name  # type: ignore[attr-defined]  # every name-writing kind is identified by its name
+    value = element.model_dump(mode="json", by_alias=True, exclude_defaults=True)
+    if kind == "swc":
+        value = complete_component({**value, "group": "g"})
+    layer = _layer_of_kind()[kind]
+    return create(layer, name, value), {"layer": layer, "element": name}, name
+
+
+class TestEveryNameWritingCreateIsRefusedByTheEngine:
+    """Every element and member whose name is emitted as a ``SHORT-NAME`` is refused through the editing engine.
+
+    The answer is ``invalid-identifier`` naming the refused name, its address and the rule half it fails, the model
+    root left byte-identical and one rejection record appended (``engine_refusal.refused``). The element kinds are
+    :data:`_NAME_WRITING_ELEMENT_KINDS`', which :class:`TestTheGenericElementWriterIsClassified` compares both ways
+    with the registry; the member kinds are :data:`_NAME_WRITING_MEMBER_CREATES`', compared both ways with the
+    registry beside :data:`_NOT_NAME_WRITING_MEMBER_KINDS`.
+    """
+
+    def test_every_registry_member_kind_is_classified(self) -> None:
+        members = {kind.kind for layer in build_registry().layers for kind in layer.element_kinds if kind.member_only}
+        classified = set(_NAME_WRITING_MEMBER_CREATES) | set(_NOT_NAME_WRITING_MEMBER_KINDS)
+
+        assert members == classified, (
+            "the registry declares a member kind this guard has no opinion about; "
+            f"unclassified: {sorted(members - classified)}, stale: {sorted(classified - members)}"
+        )
+        assert not (set(_NAME_WRITING_MEMBER_CREATES) & set(_NOT_NAME_WRITING_MEMBER_KINDS))
+
+    @pytest.mark.parametrize("kind", sorted(_NOT_NAME_WRITING_MEMBER_KINDS))
+    def test_each_member_kind_writing_no_name_declares_none(self, kind: str) -> None:
+        """A kind classified as writing no name has no ``name`` field the writer could emit."""
+        descriptor = build_registry().element_kind(kind)
+        assert "name" not in {field.name for field in descriptor.fields}, kind
+        assert _NOT_NAME_WRITING_MEMBER_KINDS[kind].strip()
+
+    @pytest.mark.parametrize("kind", sorted(_NAME_WRITING_ELEMENT_KINDS))
+    def test_each_name_writing_element_create_is_refused_and_writes_nothing(self, kind: str, tmp_path: Path) -> None:
+        refused_create, address, name = _element_create(kind)
+        commit_on_scaffold(tmp_path / "model", *float32_types(), sender_receiver("ISensor", "value", "float32"))
+
+        response = engine_refused(tmp_path, refused_create)
+
+        assert response["error"] == "invalid-identifier", response
+        assert response["addresses"] == [address]
+        assert f"'{name}'" in response["message"] and REASON_PATTERN in response["message"]
+
+    @pytest.mark.parametrize("kind", sorted(_NAME_WRITING_MEMBER_CREATES))
+    def test_each_name_writing_member_create_is_refused_and_writes_nothing(self, kind: str, tmp_path: Path) -> None:
+        setup, refused_create, address, name, reason = _NAME_WRITING_MEMBER_CREATES[kind]
+        commit_on_scaffold(tmp_path / "model", *float32_types(), sender_receiver("ISensor", "value", "float32"), *setup)
+
+        response = engine_refused(tmp_path, refused_create)
+
+        assert response["error"] == "invalid-identifier", response
+        assert response["addresses"] == [address]
+        assert f"'{name}'" in response["message"] and reason in response["message"]

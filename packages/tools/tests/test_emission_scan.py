@@ -8,7 +8,10 @@ import inspect
 import textwrap
 
 import pytest
-from emission_scan import EmissionScan, Scopes
+from emission_scan import EmissionScan, Scopes, field_layers
+from model_contract_fixtures import load_contract
+from model_registry_support import opened_registry
+from swcraft_tools.model_registry import production_registry
 
 #: The imports the names the scan reads specially resolve to, put before each planted module.
 _IMPORTS = "\n".join(
@@ -129,6 +132,43 @@ def test_the_scan_reads_a_loop_over_the_registrys_declared_layers_as_those_layer
     assert scan.layers(EmissionScan.keyword(call, "subjects")) == frozenset({"swc", "tasks"})
 
 
+#: A finding whose subject layer is the loop variable over the layers declaring the field a module global names.
+_DECLARING_LOOP_SOURCE = """
+FIELD = "uuid"
+
+def records(names):
+    registry = current_registry()
+    out = []
+    for layer in registry.layers_declaring({field}):
+        out.append(Issue(rule="x", subjects=(Subject(layer, names[layer]),)))
+    return out
+"""
+
+
+@pytest.mark.parametrize(
+    ("field", "namespace", "field_layers", "expected"),
+    [
+        ("FIELD", {"FIELD": "uuid"}, {"uuid": frozenset({"swc", "units"})}, frozenset({"swc", "units"})),
+        # Without the contract's answer the shape reads nothing.
+        ("FIELD", {"FIELD": "uuid"}, None, None),
+        # A literal, or a name holding no string, is not the shape.
+        ('"uuid"', {}, {"uuid": frozenset({"swc"})}, None),
+        ("FIELD", {"FIELD": 1}, {"uuid": frozenset({"swc"})}, None),
+    ],
+    ids=["global-string", "no-field-layers", "literal", "non-string-global"],
+)
+def test_the_scan_reads_a_loop_over_the_layers_declaring_a_field(
+    field: str,
+    namespace: dict[str, object],
+    field_layers: dict[str, frozenset[str]] | None,
+    expected: frozenset[str] | None,
+) -> None:
+    """`for layer in registry.layers_declaring(NAME): … Subject(layer, …)` answers the contract's layers for NAME."""
+    scan = EmissionScan(_IMPORTS + _DECLARING_LOOP_SOURCE.format(field=field), namespace, field_layers=field_layers)
+    (call,) = scan.sites()
+    assert scan.layers(EmissionScan.keyword(call, "subjects")) == expected
+
+
 _UNBOUND_LOOP_SOURCES: dict[str, str] = {
     # The loop iterates something the scan cannot tie to the registry.
     "a loop over a parameter": """
@@ -202,6 +242,75 @@ def test_a_scan_that_was_told_no_declared_layers_reads_the_registry_loop_as_unre
     scan = _scan(_REGISTRY_LOOP_SOURCE.format(binding="current_registry()"))
     (call,) = scan.sites()
     assert scan.layers(EmissionScan.keyword(call, "subjects")) is None
+
+
+#: The registry loop of :data:`_REGISTRY_LOOP_SOURCE`, over the layers that can load an undeclared key.
+_OPEN_LOOP_SOURCE = _REGISTRY_LOOP_SOURCE.replace("registry.layer_names", "registry.open_layer_names")
+
+_OPEN = frozenset(production_registry().open_layer_names)
+_DECLARED = frozenset(production_registry().layer_names)
+
+
+def _layers_of_the_one_site(source: str, **options: frozenset[str]) -> frozenset[str] | None:
+    """The layers the one emission site in *source* reports at, scanned with *options*."""
+    scan = _scan(source, **options)
+    (call,) = scan.sites()
+    return scan.layers(EmissionScan.keyword(call, "subjects"))
+
+
+@pytest.mark.parametrize(
+    "binding",
+    ["registry or current_registry()", "current_registry()"],
+    ids=["resolved-or-ambient", "ambient"],
+)
+def test_the_scan_reads_a_loop_over_the_registrys_open_layers_as_those_layers(binding: str) -> None:
+    layers = _layers_of_the_one_site(
+        _OPEN_LOOP_SOURCE.format(binding=binding),
+        declared_layers=frozenset({"swc", "tasks", "units"}),
+        open_layers=frozenset({"swc", "tasks"}),
+    )
+    assert layers == frozenset({"swc", "tasks"})
+
+
+def test_a_scan_that_was_told_no_open_layers_reads_the_open_layer_loop_as_unreadable() -> None:
+    """The declared layers are not a stand-in for the open ones."""
+    source = _OPEN_LOOP_SOURCE.format(binding="current_registry()")
+    assert _layers_of_the_one_site(source, declared_layers=frozenset({"swc", "tasks"})) is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["a loop over another object's layer names", "a loop over a registry from an accessor defined here"],
+)
+def test_a_loop_over_the_open_layers_of_anything_but_the_resolved_registry_is_unreadable(case: str) -> None:
+    source = _UNBOUND_LOOP_SOURCES[case].replace(".layer_names", ".open_layer_names")
+    assert ".open_layer_names" in source
+    assert _layers_of_the_one_site(source, declared_layers=frozenset({"swc"}), open_layers=frozenset({"swc"})) is None
+
+
+def test_the_open_layer_loop_reads_the_shipped_open_layers_and_not_the_declared_ones() -> None:
+    """Planted with the shipped sets: a scan that answered the declared layers here would read them all."""
+    source = _OPEN_LOOP_SOURCE.format(binding="registry or current_registry()")
+    layers = _layers_of_the_one_site(source, declared_layers=_DECLARED, open_layers=_OPEN)
+    assert _OPEN < _DECLARED
+    assert layers == _OPEN
+
+
+def test_the_layer_names_loop_still_reads_the_declared_layers_when_the_open_ones_are_passed() -> None:
+    source = _REGISTRY_LOOP_SOURCE.format(binding="registry or current_registry()")
+    assert _layers_of_the_one_site(source, declared_layers=_DECLARED, open_layers=_OPEN) == _DECLARED
+
+
+def test_a_scan_told_no_open_layer_at_all_reads_the_open_layer_loop_as_unreadable() -> None:
+    source = _OPEN_LOOP_SOURCE.format(binding="registry or current_registry()")
+    assert _layers_of_the_one_site(source, declared_layers=_DECLARED, open_layers=frozenset()) is None
+
+
+def test_the_open_layer_loop_gains_a_closed_layer_its_registry_copy_opens() -> None:
+    opened = frozenset(opened_registry("base_type").open_layer_names)
+    source = _OPEN_LOOP_SOURCE.format(binding="registry or current_registry()")
+    layers = _layers_of_the_one_site(source, declared_layers=_DECLARED, open_layers=opened)
+    assert layers == _OPEN | {"base_types"}
 
 
 def _site_layers(source: str, rule: str = "x") -> frozenset[str] | None:
@@ -628,7 +737,7 @@ def test_the_shipped_sites_read_through_these_shapes_name_their_true_layers(
     module: str, rule: str, layers: set[str]
 ) -> None:
     imported = importlib.import_module(f"swcraft_tools.validator.{module}")
-    scan = EmissionScan(inspect.getsource(imported), vars(imported))
+    scan = EmissionScan(inspect.getsource(imported), vars(imported), field_layers=field_layers(load_contract()))
     observed = [
         scan.layers(EmissionScan.keyword(site, "subjects"))
         for site in scan.sites()

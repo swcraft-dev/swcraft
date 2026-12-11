@@ -20,10 +20,17 @@ from typing import Any
 
 import yaml
 
-from swcraft_tools.arxml_import.report import interface_to_dict, write_yaml
+from swcraft_tools.arxml_import.report import write_yaml
 from swcraft_tools.arxml_version import DEFAULT_ARXML_VERSION, ArxmlVersion
 from swcraft_tools.model_registry import compose_storage_path, current_registry
-from swcraft_tools.model_state import ModelRootNotFoundError, free_storage_path, parse_element, parse_label
+from swcraft_tools.model_state import (
+    ModelRootNotFoundError,
+    StorageAddress,
+    free_storage_path,
+    parse_element,
+    parse_label,
+)
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.rendering import path_free
 from swcraft_tools.schema import ExternalDataType, ExternalInterface, SWComponent
 from swcraft_tools.validator import (
@@ -53,7 +60,6 @@ from swcraft_tools.validator import (
 )
 from swcraft_tools.writer.arxml_generation import generate_component_arxml
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.yaml_documents import data_type_to_dict, swc_to_dict
 from swcraft_tools.yaml_load import load_yaml_document
 
 from .closure import ComponentClosure, ComponentExchangeError, compute_closure
@@ -92,7 +98,7 @@ class ClosureValidationError(ComponentExchangeError):
         self.rules: tuple[str, ...] = tuple(rules)
 
 
-def validate_component_closure(model_root: str, *, version: ArxmlVersion | str = DEFAULT_ARXML_VERSION) -> None:
+def validate_component_closure(model_root: ModelInput, *, version: ArxmlVersion | str = DEFAULT_ARXML_VERSION) -> None:
     """Validate a materialized component closure tree — closure scope only.
 
     A warning refuses nothing, as in ``check-model``.
@@ -116,6 +122,7 @@ def validate_component_closure(model_root: str, *, version: ArxmlVersion | str =
         ClosureValidationError: any composed check reported issues.
     """
     target_version = ArxmlVersion.from_string(version)
+    view = as_view(model_root)
     issues: list[str] = []
     rules: list[str] = []
     for check in (
@@ -142,14 +149,12 @@ def validate_component_closure(model_root: str, *, version: ArxmlVersion | str =
         check_async_calls,
     ):
         # The version-aware member is the one handed the version, as in `check-model`.
-        result = check(model_root, target_version) if check is check_async_calls else check(model_root)
+        result = check(view, target_version) if check is check_async_calls else check(view)
         if not result.consistent:
             issues.extend(result.issues)
             rules.extend(record.rule for record in result.records)
     # Only these rules: the other shapes are the writer twin's to refuse.
-    kept = [
-        record for record in check_name_uniqueness(model_root).records if record.rule in _CLOSURE_NAME_UNIQUENESS_RULES
-    ]
+    kept = [record for record in check_name_uniqueness(view).records if record.rule in _CLOSURE_NAME_UNIQUENESS_RULES]
     issues.extend(record.message for record in kept)
     rules.extend(record.rule for record in kept)
     if issues:
@@ -163,9 +168,9 @@ def validate_component_closure(model_root: str, *, version: ArxmlVersion | str =
 def _materialize_closure(closure: ComponentClosure, root: Path) -> None:
     """Write the closure as a mini YAML model tree under ``root``.
 
-    Uses ``import model``'s dict/write helpers, so files match the writer-pattern dump shape;
-    closure lists are name-sorted, so the tree is deterministic. The SWC's path is composed
-    from the SWC layer's ``storage`` record.
+    Every element is dumped through ``element_to_dict``, the serializer ``import model`` and the editing protocol
+    write through, so one element has one storage form whichever writer produced it; closure lists are
+    name-sorted, so the tree is deterministic. The SWC's path is composed from the SWC layer's ``storage`` record.
 
     The flat layers ask :func:`~swcraft_tools.model_state.free_storage_path`, so two names
     differing only in case (``Float32`` beside ``float32``) become two files here as in the
@@ -176,30 +181,28 @@ def _materialize_closure(closure: ComponentClosure, root: Path) -> None:
     written: list[str] = []
     registry = current_registry()
     for dt in closure.data_types:
-        free = free_storage_path(root, data_type_layer(dt), dt.name, registry=registry)
+        free = free_storage_path(StorageAddress(root, data_type_layer(dt), dt.name), registry=registry)
         target = root / free.path
-        write_yaml(target.parent, target.name, data_type_to_dict(dt), written)
-    # Dumped with the generic `element_to_dict` `import model` uses for the same layer, so one
-    # element has one storage form whichever writer produced it.
+        write_yaml(target.parent, target.name, element_to_dict(dt), written)
     for mapping_set in closure.mapping_sets:
-        free = free_storage_path(root, "mapping_sets", mapping_set.name, registry=registry)
+        free = free_storage_path(StorageAddress(root, "mapping_sets", mapping_set.name), registry=registry)
         target = root / free.path
         write_yaml(target.parent, target.name, element_to_dict(mapping_set), written)
     for element in closure.elements:
-        free = free_storage_path(root, data_type_layer(element), element.name, registry=registry)
+        free = free_storage_path(StorageAddress(root, data_type_layer(element), element.name), registry=registry)
         target = root / free.path
         write_yaml(target.parent, target.name, element_to_dict(element), written)
     for iface in closure.interfaces:
-        free = free_storage_path(root, "interfaces", iface.name, registry=registry)
+        free = free_storage_path(StorageAddress(root, "interfaces", iface.name), registry=registry)
         target = root / free.path
-        write_yaml(target.parent, target.name, interface_to_dict(iface), written)
+        write_yaml(target.parent, target.name, element_to_dict(iface), written)
     record = registry.storage("swc")
     swc_file = root / compose_storage_path(record, closure.swc.name, {record.nesting: _EXPORT_TEMP_SWC_GROUP})
-    write_yaml(swc_file.parent, swc_file.name, swc_to_dict(closure.swc), written)
+    write_yaml(swc_file.parent, swc_file.name, element_to_dict(closure.swc), written)
 
 
 def export_component(
-    model_root: str,
+    model_root: ModelInput,
     swc_name: str,
     output_path: str,
     *,
@@ -241,9 +244,11 @@ def export_component(
     tmp_output = f"{output_path}.tmp"
     with tempfile.TemporaryDirectory(prefix="swcraft-component-export-") as temp_root:
         _materialize_closure(closure, Path(temp_root))
-        validate_component_closure(temp_root, version=target_version)
+        # Built after the tree is written, and nothing writes it before the generation reads it.
+        tree = as_view(temp_root)
+        validate_component_closure(tree, version=target_version)
         try:
-            generate_component_arxml(temp_root, tmp_output, version=target_version)
+            generate_component_arxml(tree, tmp_output, version=target_version)
             os.replace(tmp_output, output_path)
         except BaseException:
             Path(tmp_output).unlink(missing_ok=True)
@@ -297,7 +302,7 @@ def _scan_swc_names(model_root: str) -> tuple[list[str], list[ComponentExportRep
 
 
 def export_all_components(
-    model_root: str,
+    model_root: ModelInput,
     output_dir: str,
     *,
     version: ArxmlVersion | str = DEFAULT_ARXML_VERSION,
@@ -321,16 +326,17 @@ def export_all_components(
         ValueError: an unsupported *version*.
     """
     target_version = ArxmlVersion.from_string(version)
+    view = as_view(model_root)
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    valid_names, scan_failures = _scan_swc_names(model_root)
+    valid_names, scan_failures = _scan_swc_names(view.model_root)
     swc_names = sorted(set(valid_names))
     file_names = _batch_file_names(swc_names)
     reports: list[ComponentExportReport] = list(scan_failures)
     for name in swc_names:
         target = out_dir / file_names[name]
         try:
-            reports.append(export_component(model_root, name, str(target), version=target_version))
+            reports.append(export_component(view, name, str(target), version=target_version))
         # Everything per SWC: YAML, Pydantic, writer and lxml errors can surface inside one
         # SWC's closure, and the batch contract is one report per SWC, never a mid-loop abort.
         except Exception as exc:  # noqa: BLE001 -- batch: one report per SWC, never a mid-loop abort
@@ -339,7 +345,7 @@ def export_all_components(
                     swc=name,
                     output_path=None,
                     status=STATUS_FAILED,
-                    error=path_free(exc, Path(model_root), out_dir),
+                    error=path_free(exc, Path(view.model_root), out_dir),
                 )
             )
     # Scan failures were prepended; re-sort so "sorted by name" holds.

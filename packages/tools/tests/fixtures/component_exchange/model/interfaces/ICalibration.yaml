@@ -6,6 +6,10 @@ operations:
   - name: samples
     direction: in
     application_type: Samples_T
+    uuid: 937799a1-2d1f-47af-9e40-e6e9190281ae
   - name: raw
     direction: out
     implementation_type: uint8
+    uuid: 0e5f6b1a-74de-48d1-acb7-af74572acb0a
+  uuid: cbb3c717-90e4-4616-b44c-0698e0ebe116
+uuid: b10e4c7c-3421-465b-974a-8452fc46b52e

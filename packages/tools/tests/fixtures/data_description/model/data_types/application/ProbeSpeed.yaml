@@ -4,3 +4,4 @@ unit_ref: ProbeUnitSpeed
 compu_method_ref: ProbeLinear
 data_constr_ref: ProbeLimits
 description: Every property stated by reference.
+uuid: 33fc5edc-9d5f-4003-b7d4-ef57b2ab55fd

@@ -14,12 +14,17 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Literal, NamedTuple
 
-from swcraft_tools.arxml_import.swc_mapping import (
+from swcraft_tools.arxml_import.port_mapping import (
     KEPT_INTERFACE,
+    PortOutcome,
+    queued_element,
+    report_refused_combination,
+)
+from swcraft_tools.arxml_import.swc_mapping import (
     RETURNS_EVENT,
+    ComponentScope,
     GeneratedSource,
     HeldStubRecord,
-    PortOutcome,
     UnansweredRecord,
     chain_member_line,
     collapse_line,
@@ -28,10 +33,8 @@ from swcraft_tools.arxml_import.swc_mapping import (
     late_member_miss,
     not_a_member_reason,
     not_a_path_reason,
-    queued_element,
     queued_implicit_read_reason,
     queued_read_by_value_reason,
-    report_refused_combination,
     undeclared_port_reason,
     unlisted_member_clause,
 )
@@ -101,25 +104,36 @@ _SYNCHRONOUS_TIMEOUT = 0.0
 _RESULT_POINT_LINE = "_result_point_call records a line at every result point it carries no call for"
 
 
-def _build_read(member: str, skip_log: SkipLog, *, port: str, by: Literal["value", "implicit"] | None) -> DataReadRef:
+def _build_read(
+    member: str, skip_log: SkipLog, *, port: str, by: Literal["value", "implicit"] | None, uuid: str | None
+) -> DataReadRef:
     """A held read's model entry, built from its listed *member* (:attr:`HeldStubRecord.build`; *skip_log* unused)."""
-    return DataReadRef(port=port, element=member, by=by)
+    return DataReadRef(port=port, element=member, by=by, uuid=uuid)
 
 
-def _build_write(member: str, skip_log: SkipLog, *, port: str, by: Literal["implicit"] | None = None) -> DataWriteRef:
+def _build_write(
+    member: str, skip_log: SkipLog, *, port: str, by: Literal["implicit"] | None = None, uuid: str | None = None
+) -> DataWriteRef:
     """A held write's model entry, built from its listed *member* (*skip_log* unused)."""
-    return DataWriteRef(port=port, element=member, by=by)
+    return DataWriteRef(port=port, element=member, by=by, uuid=uuid)
 
 
-def _build_call(
-    member: str, skip_log: SkipLog, *, port: str, asynchronous: bool = False, timeout: float | None = None
-) -> OperationCallRef:
+class _StatedCall(NamedTuple):
+    """What the source states of a held call beside its port and operation."""
+
+    asynchronous: bool
+    timeout: float | None
+    uuid: str | None
+
+
+def _build_call(member: str, skip_log: SkipLog, *, port: str, stated: _StatedCall) -> OperationCallRef:
     """A held call's model entry, built from its listed *member* (*skip_log* unused).
 
-    A held call is never polled: the result points are bound before the stub
-    decision admits the call.
+    A held call is never polled: the result points are bound before the stub decision admits the call.
     """
-    return OperationCallRef(port=port, operation=member, asynchronous=asynchronous, timeout=timeout)
+    return OperationCallRef(
+        port=port, operation=member, asynchronous=stated.asynchronous, timeout=stated.timeout, uuid=stated.uuid
+    )
 
 
 @dataclass(frozen=True)
@@ -162,6 +176,23 @@ class _MappedAccesses:
 
     def __post_init__(self) -> None:
         self.kept_by_list = {"reads": self.reads, "writes": self.writes, "calls": self.calls}
+
+
+@dataclass(frozen=True)
+class _AccessSite:
+    """One access of a runnable as :func:`_map_access` hands it on, to be held for a stub or kept.
+
+    Attributes:
+        scope: What every access of the runnable shares.
+        mapped: What the runnable's accesses have filled so far (the caller's accumulator).
+        access: The access.
+        list_name: The list its container fills: ``reads``, ``writes`` or ``calls``.
+    """
+
+    scope: _AccessScope
+    mapped: _MappedAccesses
+    access: SwcAccessInfo
+    list_name: str
 
 
 def _kept_access_port(
@@ -216,21 +247,15 @@ def _kept_access_port(
 
 
 def _hold_access_for_stub(
-    scope: _AccessScope,
-    mapped: _MappedAccesses,
-    access: SwcAccessInfo,
-    list_name: str,
-    raw_port: SwcPortInfo,
-    port: Port,
-    interface: str,
-    target_ref: str,
+    site: _AccessSite, raw_port: SwcPortInfo, port: Port, interface: str, target_ref: str
 ) -> None:
     """An access through a kept port whose interface the export declares nowhere: held for the stub decision, or a line.
 
     When the target may still become an external interface stub that lists the
-    member, the entry is appended to ``scope.held``, never to the lists.
+    member, the entry is appended to the *site*'s ``scope.held``, never to the lists.
     Otherwise the line is recorded.
     """
+    scope, mapped, access, list_name = site.scope, site.mapped, site.access, site.list_name
     needed_kind, needed_direction = ACCESS_LIST_NEEDS[list_name]
     kept = mapped.kept_by_list[list_name]
     skip_log = scope.skip_log
@@ -259,16 +284,15 @@ def _hold_access_for_stub(
             unresolved.stage_member(interface, kind=kind, member_ref=target_ref, port_path=raw_port.path)
         build: Callable[[str, SkipLog], DataReadRef | DataWriteRef | OperationCallRef]
         if list_name == "reads":
-            build = partial(_build_read, port=port.name, by=_ACCESS_FORM.get(access.kind))
+            build = partial(_build_read, port=port.name, by=_ACCESS_FORM.get(access.kind), uuid=access.uuid)
         elif list_name == "writes":
-            build = partial(_build_write, port=port.name, by=_WRITE_FORM.get(access.kind))
+            build = partial(_build_write, port=port.name, by=_WRITE_FORM.get(access.kind), uuid=access.uuid)
         else:
             asynchronous = access.tag == _ASYNCHRONOUS_CALL_POINT
             build = partial(
                 _build_call,
                 port=port.name,
-                asynchronous=asynchronous,
-                timeout=_call_timeout(access, skip_log),
+                stated=_StatedCall(asynchronous, _call_timeout(access, skip_log), access.uuid),
             )
             if call_points is not None:
                 call_points[access.path] = CallPoint(
@@ -322,11 +346,12 @@ def _map_access(scope: _AccessScope, mapped: _MappedAccesses, access: SwcAccessI
     kept_port = _kept_access_port(scope, access, list_name)
     if kept_port is None:
         return
+    site = _AccessSite(scope, mapped, access, list_name)
     raw_port, port, target_ref = kept_port
     interface = required(port.interface, KEPT_INTERFACE)
     iface = scope.interface_by_name.get(interface)
     if iface is None:
-        _hold_access_for_stub(scope, mapped, access, list_name, raw_port, port, interface, target_ref)
+        _hold_access_for_stub(site, raw_port, port, interface, target_ref)
         return
     if iface.kind != needed_kind:
         skip_log.record(
@@ -415,34 +440,30 @@ def _map_access(scope: _AccessScope, mapped: _MappedAccesses, access: SwcAccessI
             access.name,
         )
     )
-    _keep_access(scope, mapped, access, list_name, iface, port, member)
+    _keep_access(site, iface, port, member)
 
 
-def _keep_access(
-    scope: _AccessScope,
-    mapped: _MappedAccesses,
-    access: SwcAccessInfo,
-    list_name: str,
-    iface: Interface,
-    port: Port,
-    member: str,
-) -> None:
-    """Append *access* to the list its container fills, with the lines for the combinations ``check-model`` refuses.
+def _keep_access(site: _AccessSite, iface: Interface, port: Port, member: str) -> None:
+    """Append the *site*'s access to the list its container fills, with the lines for the refused combinations.
 
     A read by value of a queued element, an implicit read of one, and an implicit
     read of an element its port's com-spec states ``enable_update`` for each get
-    their line. A call also records its point in *scope*'s ``call_points`` when
-    it has one.
+    their line, the combinations ``check-model`` refuses. A call also records its
+    point in the site's scope's ``call_points`` when it has one.
     """
+    scope, mapped, access, list_name = site.scope, site.mapped, site.access, site.list_name
     skip_log = scope.skip_log
     call_points = scope.call_points
     runnable_name = scope.runnable_name
     if list_name == "reads":
         by = _ACCESS_FORM.get(access.kind)
-        mapped.reads.append(DataReadRef(port=port.name, element=member, by=by))
+        mapped.reads.append(DataReadRef(port=port.name, element=member, by=by, uuid=access.uuid))
         if by == "value" and queued_element(iface, member):
             report_refused_combination(
-                access.path, access.tag, queued_read_by_value_reason(access.tag, member, port.name), skip_log
+                access.path,
+                access.tag,
+                queued_read_by_value_reason(access.tag, member, port.name),
+                skip_log,
             )
         if by == "implicit":
             if queued_element(iface, member):
@@ -454,12 +475,16 @@ def _keep_access(
                     access.path, access.tag, implicit_read_enable_update_reason(member, port.name), skip_log
                 )
     elif list_name == "writes":
-        mapped.writes.append(DataWriteRef(port=port.name, element=member, by=_WRITE_FORM.get(access.kind)))
+        mapped.writes.append(
+            DataWriteRef(port=port.name, element=member, by=_WRITE_FORM.get(access.kind), uuid=access.uuid)
+        )
     else:
         asynchronous = access.tag == _ASYNCHRONOUS_CALL_POINT
         timeout = _call_timeout(access, skip_log)
         mapped.calls.append(
-            OperationCallRef(port=port.name, operation=member, asynchronous=asynchronous, timeout=timeout)
+            OperationCallRef(
+                port=port.name, operation=member, asynchronous=asynchronous, timeout=timeout, uuid=access.uuid
+            )
         )
         mapped.kept_calls[(port.name, member)] = CallPoint(
             runnable_name,
@@ -475,18 +500,10 @@ def _keep_access(
 
 
 def map_runnable_accesses(
-    swc_name: str,
+    scope: ComponentScope,
     runnable_name: str,
     accesses: list[SwcAccessInfo],
     *,
-    port_by_path: dict[str, PortOutcome],
-    interface_by_name: dict[str, Interface],
-    skip_log: SkipLog,
-    swc_path: str,
-    declared: Collection[str],
-    unresolved: UnresolvedReferences | None = None,
-    held: list[HeldStubRecord],
-    misses: list[UnansweredRecord],
     call_points: dict[str, CallPoint] | None = None,
 ) -> tuple[list[DataReadRef], list[DataWriteRef], list[OperationCallRef], list[str], list[GeneratedSource]]:
     """Map one runnable's access points to its three lists.
@@ -505,9 +522,10 @@ def map_runnable_accesses(
     (``[constr_2020]``) and an implicit read of an element whose com-spec states ``enable_update``
     (``[constr_1103]``) are imported as stated, each with its line.
 
-    An access through a kept port whose interface the export declares nowhere is appended to *held*, never to the
-    lists. Under a late-resolving policy (``import component``) an access whose target sits under its port's own
-    interface path and names a member that interface does not declare is appended to *misses* rather than refused.
+    *scope* is the component the runnable belongs to. An access through a kept port whose interface the export
+    declares nowhere is appended to its ``held``, never to the lists. Under a late-resolving policy
+    (``import component``) an access whose target sits under its port's own interface path and names a member that
+    interface does not declare is appended to its ``misses`` rather than refused.
     *call_points*, when given, receives every source call point of the runnable the mapper carried, held or
     collapsed.
 
@@ -515,22 +533,22 @@ def map_runnable_accesses(
         The three lists, the collapse lines, and one `GeneratedSource` per kept entry (the source access's path,
         tag and SHORT-NAME beside its list and index).
     """
-    scope = _AccessScope(
-        swc_name=swc_name,
+    access_scope = _AccessScope(
+        swc_name=scope.swc_name,
         runnable_name=runnable_name,
-        swc_path=swc_path,
-        declared=declared,
-        port_by_path=port_by_path,
-        interface_by_name=interface_by_name,
-        skip_log=skip_log,
-        unresolved=unresolved,
-        held=held,
-        misses=misses,
+        swc_path=scope.swc_path,
+        declared=scope.declared,
+        port_by_path=scope.port_by_path,
+        interface_by_name=scope.interface_by_name,
+        skip_log=scope.skip_log,
+        unresolved=scope.unresolved,
+        held=scope.held,
+        misses=scope.misses,
         call_points=call_points,
     )
     mapped = _MappedAccesses()
     for access in accesses:
-        _map_access(scope, mapped, access)
+        _map_access(access_scope, mapped, access)
     return mapped.reads, mapped.writes, mapped.calls, mapped.collapses, mapped.sources
 
 
@@ -696,18 +714,12 @@ def _bound_through_duplicate(swc_name: str, owner: str, point: SwcResultPointInf
 
 
 def bind_polls(
-    swc_name: str,
+    scope: ReturnsEventScope,
     raw: SwcInfo,
     *,
     kept: Sequence[SwcRunnableInfo],
     runnables_by_name: Mapping[str, Runnable],
-    call_points: Mapping[str, CallPoint],
-    behaviour_path: str,
-    skip_log: SkipLog,
-    reader_log: SkipLog,
-    collapses: list[str],
     sources: list[GeneratedSource],
-    taken: dict[tuple[str, int], _ResultTaker],
 ) -> None:
     """Carry every result point no returns event names as a poll of its own runnable's call.
 
@@ -718,8 +730,8 @@ def bind_polls(
 
     Recorded as a line: a result point of another runnable's call (not
     expressible); a second one of one call, which holds one poll; and one whose
-    call point SWCraft collapsed into a kept call whose result is already *taken*
-    (``rule:swc.call.several-results``). A second result point of the same call
+    call point SWCraft collapsed into a kept call whose result is already taken
+    (the *scope*'s ``binding.taken``, ``rule:swc.call.several-results``). A second result point of the same call
     point is the file's own (``[constr_2006]``); a poll beside an event's is
     carried as stated and named by ``import model``'s finding pass.
     """
@@ -733,12 +745,16 @@ def bind_polls(
             if point.path in named_by_an_event:
                 continue
             call = _result_point_call(
-                point, call_points=call_points, behaviour_path=behaviour_path, skip_log=skip_log, reader_log=reader_log
+                point,
+                call_points=scope.call_points,
+                behaviour_path=scope.behaviour_path,
+                skip_log=scope.skip_log,
+                reader_log=scope.reader_log,
             )
             if call is None:
                 continue
             if call.runnable_name != r.name:
-                skip_log.record(
+                scope.skip_log.record(
                     point.path,
                     point.tag,
                     f"result point of runnable '{r.name}' references a call point of runnable "
@@ -749,9 +765,9 @@ def bind_polls(
                 )
                 continue
             index = call.call_index
-            prior = taken.get((r.name, index))
+            prior = scope.binding.taken.get((r.name, index))
             if prior is not None and prior.call_point_ref != point.call_point_ref:
-                skip_log.record(
+                scope.skip_log.record(
                     point.path,
                     point.tag,
                     _several_results_reason(f"result point '{point.name or '<unnamed>'}'", call, prior),
@@ -760,7 +776,7 @@ def bind_polls(
                 )
                 continue
             if (r.name, index) in polled:
-                skip_log.record(
+                scope.skip_log.record(
                     point.path,
                     point.tag,
                     f"a second result point of the call {call.port_name}.{call.operation_name} on runnable "
@@ -770,7 +786,7 @@ def bind_polls(
                 )
                 continue
             polled.add((r.name, index))
-            taken.setdefault(
+            scope.binding.taken.setdefault(
                 (r.name, index),
                 _ResultTaker(point.call_point_ref, _call_point_name(call), f"the poll of result point '{point.name}'"),
             )
@@ -782,9 +798,10 @@ def bind_polls(
                 poll=True,
                 result=_stated_result(point, call),
                 timeout=call.timeout_value,
+                uuid=runnable.calls[index].uuid,
             )
             if call.duplicate is not None:
-                collapses.append(_bound_through_duplicate(swc_name, r.name, point, call))
+                scope.collapses.append(_bound_through_duplicate(scope.swc_name, r.name, point, call))
             sources.append(GeneratedSource(r.name, "calls.result", index, point.path, point.tag, point.name))
 
 
@@ -793,10 +810,21 @@ _CarriedReturnsEvent = tuple[str, CallReturnedEvent, SwcResultPointInfo]
 
 
 @dataclass(frozen=True)
-class _ReturnsEventScope:
-    """What every step of one returns event shares while :func:`map_returns_event` decides it.
+class ReturnsEventScope:
+    """What one component's returns events and polls share: :func:`map_returns_event` and :func:`bind_polls`.
 
-    The binding is frozen; the containers are the caller's accumulators.
+    Built once per component, before its first returns event is decided. The
+    scope is frozen; the binding and the containers are the caller's accumulators.
+
+    Attributes:
+        swc_name: The component's name.
+        behaviour_path: The full path of the component's behaviour.
+        skipped_runnables: The skip entry of every runnable the mapper skipped, by path.
+        call_points: Every carried call point of the behaviour, by path.
+        binding: The returns events' state over the behaviour; its ``taken`` is the polls' too.
+        skip_log: The log the component's lines go to.
+        reader_log: The reader's log, holding a result point's own entry.
+        collapses: The component's collapse lines.
     """
 
     swc_name: str
@@ -810,7 +838,7 @@ class _ReturnsEventScope:
 
 
 def _refuse_returns_event(
-    scope: _ReturnsEventScope,
+    scope: ReturnsEventScope,
     event: SwcEventInfo,
     target_name: str | None,
     named: tuple[SwcRunnableInfo, SwcResultPointInfo] | None,
@@ -896,7 +924,7 @@ def _refuse_returns_event(
 
 
 def _decide_named_returns_event(
-    scope: _ReturnsEventScope,
+    scope: ReturnsEventScope,
     event: SwcEventInfo,
     target_name: str,
     named: tuple[SwcRunnableInfo, SwcResultPointInfo],
@@ -953,7 +981,7 @@ def _decide_named_returns_event(
 
 
 def _bind_returns_event(
-    scope: _ReturnsEventScope,
+    scope: ReturnsEventScope,
     event: SwcEventInfo,
     target_name: str,
     named: tuple[SwcRunnableInfo, SwcResultPointInfo],
@@ -1024,6 +1052,7 @@ def _bind_returns_event(
             port=call.port_name,
             operation=call.operation_name,
             result=_stated_result(point, call),
+            uuid=event.uuid,
         ),
         point,
     )
@@ -1031,7 +1060,7 @@ def _bind_returns_event(
 
 
 def _chain_failed_result_point(
-    scope: _ReturnsEventScope,
+    scope: ReturnsEventScope,
     event: SwcEventInfo,
     named: tuple[SwcRunnableInfo, SwcResultPointInfo],
     entry: SkipEntry,
@@ -1058,18 +1087,7 @@ def _chain_failed_result_point(
 
 
 def map_returns_event(
-    swc_name: str,
-    event: SwcEventInfo,
-    *,
-    raw: SwcInfo,
-    runnable_name_by_path: Mapping[str, str],
-    skipped_runnables: Mapping[str, SkipEntry],
-    call_points: Mapping[str, CallPoint],
-    binding: ReturnsEventBinding,
-    behaviour_path: str,
-    skip_log: SkipLog,
-    reader_log: SkipLog,
-    collapses: list[str],
+    scope: ReturnsEventScope, event: SwcEventInfo, *, raw: SwcInfo, runnable_name_by_path: Mapping[str, str]
 ) -> tuple[str, CallReturnedEvent, SwcResultPointInfo] | None:
     """One ``ASYNCHRONOUS-SERVER-CALL-RETURNS-EVENT`` as a ``call_returned`` event, or ``None`` with its line.
 
@@ -1091,19 +1109,9 @@ def map_returns_event(
     Returns:
         The started runnable's name, the event and its result point.
     """
-    named = binding.points.get(event.event_source_ref or "")
+    named = scope.binding.points.get(event.event_source_ref or "")
     if named is not None:
-        binding.remaining[named[1].path] -= 1
-    scope = _ReturnsEventScope(
-        swc_name=swc_name,
-        behaviour_path=behaviour_path,
-        skipped_runnables=skipped_runnables,
-        call_points=call_points,
-        binding=binding,
-        skip_log=skip_log,
-        reader_log=reader_log,
-        collapses=collapses,
-    )
+        scope.binding.remaining[named[1].path] -= 1
     carried: _CarriedReturnsEvent | None = None
     target_name = runnable_name_by_path.get(event.runnable_ref) if event.runnable_ref else None
     entry = _refuse_returns_event(scope, event, target_name, named)

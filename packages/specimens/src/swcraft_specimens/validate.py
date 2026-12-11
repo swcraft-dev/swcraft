@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from .architecture import Architecture, validate_architecture
+from .architecture import validate_architecture
 from .contract import validate_contract
 from .emit import (
     MICROSECOND_SUFFIX,
@@ -33,9 +33,9 @@ from .model import (
     validate_project,
 )
 from .passport import PASSPORT_LAYERS, RenderedDocuments
-from .placement import PlacementResult, validate_placement
-from .preset import ASIL, Preset
-from .sidecar import validate_sidecar
+from .placement import validate_placement
+from .preset import ASIL
+from .sidecar import WatersGeneration, validate_sidecar
 from .toolchain import is_exact_release
 
 _MICROSECONDS = re.compile(rf"-?[0-9]+{MICROSECOND_SUFFIX}")
@@ -68,6 +68,28 @@ def validate_file_map(file_map: Mapping[str, bytes], project: Project, *, task_o
     Return the documents this check parsed, per passport layer, each layer's in path order, so
     the passport pass reads them without parsing the tree a second time."""
     paths = list(file_map)
+    _check_paths_and_text(file_map, paths)
+    _check_manifest_and_layers(file_map, paths)
+    expected = _expected_files(project)
+    _check_emitted_layers(paths, expected)
+    parsed = _parse_expected(file_map, project, paths, expected)
+    _check_gitkeeps(paths)
+    # Each component's rendered document by name; ``expected["swc"]`` maps its path to the name.
+    swc_paths = {name: path for path, name in expected["swc"].items()}
+    component_docs = {name: parsed[path] for name, path in swc_paths.items()}
+    _validate_satisfies(expected, parsed)
+    _validate_connectors_and_compositions(project, expected, parsed, swc_paths, component_docs)
+    _validate_partitions_and_tasks(project, expected, parsed, swc_paths, component_docs)
+    if project.emit_runnable_wcet:
+        _validate_runnable_budgets(expected, parsed, swc_paths, component_docs, task_overhead_us)
+    return {
+        layer: [parsed[path] for path in sorted(expected.get(directory, {}))]
+        for layer, directory in PASSPORT_LAYERS.items()
+    }
+
+
+def _check_paths_and_text(file_map: Mapping[str, bytes], paths: list[str]) -> None:
+    """Refuse a path that is not relative POSIX or collides by case, and a file not UTF-8, with CRLF or a YAML alias."""
     folded: dict[str, str] = {}
     for path in paths:
         p = PurePosixPath(path)
@@ -85,6 +107,10 @@ def validate_file_map(file_map: Mapping[str, bytes], project: Project, *, task_o
                 raise GenerationError(f"rendered file has CRLF: {path}")
             if "&id" in text or "*id" in text:
                 raise GenerationError(f"YAML alias is forbidden: {path}")
+
+
+def _check_manifest_and_layers(file_map: Mapping[str, bytes], paths: list[str]) -> None:
+    """Refuse a tree without a valid manifest, off the contract, or missing a storage directory."""
     if "swcraft.yaml" not in file_map:
         raise GenerationError("rendered tree lacks swcraft.yaml")
     validate_contract(file_map)
@@ -100,13 +126,22 @@ def validate_file_map(file_map: Mapping[str, bytes], project: Project, *, task_o
         prefix = f"model/{layer}/"
         if not any(path.startswith(prefix) for path in paths):
             raise GenerationError(f"rendered tree lacks layer {layer}")
-    expected = _expected_files(project)
+
+
+def _check_emitted_layers(paths: list[str], expected: Mapping[str, Mapping[str, str]]) -> None:
+    """Refuse a YAML file under ``model/`` in a layer with no expected element."""
     # Every YAML file under model/ belongs to a layer that has expected elements; a file in an
     # empty storage directory or outside every storage directory is something nothing writes.
     for path in paths:
         if path.startswith("model/") and path.endswith(".yaml"):
             if not any(path.startswith(f"model/{layer}/") for layer in expected):
                 raise GenerationError(f"rendered file outside every emitted layer: {path}")
+
+
+def _parse_expected(
+    file_map: Mapping[str, bytes], project: Project, paths: list[str], expected: Mapping[str, Mapping[str, str]]
+) -> dict[str, dict[str, Any]]:
+    """Parse every expected file, refusing a layer's file map or a file's identity off the expected ones."""
     parsed: dict[str, dict[str, Any]] = {}
     for layer, layer_expected in expected.items():
         actual = {path for path in paths if path.startswith(f"model/{layer}/") and path.endswith(".yaml")}
@@ -124,6 +159,11 @@ def validate_file_map(file_map: Mapping[str, bytes], project: Project, *, task_o
                 and any(key in runnable for runnable in data.get("runnables", []) for key in ("wcet", "wcet_type"))
             ):
                 raise GenerationError(f"runnable wcet emitted while emit_runnable_wcet=false: {path}")
+    return parsed
+
+
+def _check_gitkeeps(paths: list[str]) -> None:
+    """Refuse a ``.gitkeep`` outside a storage directory or in a non-empty one."""
     for path in paths:
         if path.endswith(".gitkeep"):
             # The rule covers every storage directory: a .gitkeep sits only in an empty one.
@@ -132,18 +172,6 @@ def validate_file_map(file_map: Mapping[str, bytes], project: Project, *, task_o
                 raise GenerationError(f"unexpected .gitkeep outside a storage directory: {path}")
             if any(candidate.startswith(f"model/{layer}/") and candidate.endswith(".yaml") for candidate in paths):
                 raise GenerationError(f"unexpected .gitkeep in non-empty layer: {path}")
-    # Each component's rendered document by name; ``expected["swc"]`` maps its path to the name.
-    swc_paths = {name: path for path, name in expected["swc"].items()}
-    component_docs = {name: parsed[path] for name, path in swc_paths.items()}
-    _validate_satisfies(expected, parsed)
-    _validate_connectors_and_compositions(project, expected, parsed, swc_paths, component_docs)
-    _validate_partitions_and_tasks(project, expected, parsed, swc_paths, component_docs)
-    if project.emit_runnable_wcet:
-        _validate_runnable_budgets(expected, parsed, swc_paths, component_docs, task_overhead_us)
-    return {
-        layer: [parsed[path] for path in sorted(expected.get(directory, {}))]
-        for layer, directory in PASSPORT_LAYERS.items()
-    }
 
 
 def _expected_files(project: Project) -> dict[str, dict[str, str]]:
@@ -381,16 +409,13 @@ def _load_yaml(data: bytes, path: str) -> dict[str, Any]:
 
 
 def validate_generation(
-    architecture: Architecture,
-    placement: PlacementResult,
-    project: Project,
-    preset: Preset,
+    generation: WatersGeneration,
     file_map: Mapping[str, bytes],
     sidecar_bytes: bytes,
 ) -> None:
-    validate_architecture(architecture, preset)
-    validate_placement(placement, preset)
-    validate_project(project)
-    build_metrics(architecture, placement, project, preset)
-    documents = validate_file_map(file_map, project, task_overhead_us=preset.task_overhead_us)
-    validate_sidecar(sidecar_bytes, architecture, placement, project, preset, file_map, documents=documents)
+    validate_architecture(generation.architecture, generation.preset)
+    validate_placement(generation.result, generation.preset)
+    validate_project(generation.project)
+    build_metrics(generation)
+    documents = validate_file_map(file_map, generation.project, task_overhead_us=generation.preset.task_overhead_us)
+    validate_sidecar(sidecar_bytes, generation, file_map, documents=documents)

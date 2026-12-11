@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, _write, _write_manifest, element_path
+from model_files import element_path, write_project_manifest, write_yaml_file
+from repo_paths import REPO_ROOT
 from swcraft_tools import implicit_access
 from swcraft_tools import resource_report as resource_report_module
 from swcraft_tools.cli import main
@@ -32,8 +33,10 @@ from swcraft_tools.implicit_access import (
     ImplicitLine,
     implicit_accesses,
 )
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.resource_report import resource_report
 from swcraft_tools.scheduling_identity import PATH_CAP
+from view_reads import count_view_reads, view_members_read
 
 FIXTURE = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "access_forms" / "model"
 
@@ -104,7 +107,7 @@ class _Model:
         self.put("hardware", {"name": "PARTITION0", "kind": "partition", "core": "CORE0"})
 
     def put(self, layer: str, document: dict[str, Any], **placement: str) -> None:
-        _write(element_path(self.root, layer, document["name"], **placement), document)
+        write_yaml_file(element_path(self.root, layer, document["name"], **placement), document)
 
     def reader(self, name: str = "Reader", *, reads: int = 1, writes: int = 0, runnable: str = "Run") -> None:
         """A component whose *runnable* reads ``rSpeed.Speed`` implicitly *reads* times (one port per read)."""
@@ -418,6 +421,23 @@ def test_a_model_with_no_implicit_access_reads_no_other_layer(tmp_path: Path) ->
 
 def test_a_missing_model_root_answers_nothing(tmp_path: Path) -> None:
     assert implicit_accesses(str(tmp_path / "absent")) == ()
+    assert implicit_accesses(ModelView(tmp_path / "absent")) == ()
+
+
+def test_a_view_gives_the_root_s_answer_and_a_second_call_on_it_reads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _Model(tmp_path)
+    model.reader(reads=2, writes=1)
+    model.composition("Vehicle", {"R": "Reader"}, root=True)
+    model.task("Task_10ms", 0.01, _swc("Reader"))
+    view = ModelView(tmp_path)
+    reads = count_view_reads(monkeypatch)
+
+    assert implicit_accesses(view) == implicit_accesses(str(tmp_path)) != ()
+    assert reads == {name: 2 for name in ("read_swc_model", "read_tasks", "read_hardware", "read_compositions")}
+    implicit_accesses(view)
+    assert sum(reads.values()) == 8
 
 
 def test_with_an_implicit_access_the_tasks_are_read_and_the_connectors_never(tmp_path: Path) -> None:
@@ -436,7 +456,7 @@ def test_the_command_reads_the_tasks_once_an_implicit_access_exists_even_with_no
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """``test_cli_resource_report_layer_absent_reads_swc_for_the_arrivals``' twin: exit 1, the file by storage name."""
-    manifest = _write_manifest(tmp_path)
+    manifest = write_project_manifest(tmp_path)
     model_root = tmp_path / "model"
     model = _Model(model_root)
     shutil.rmtree(model_root / "hardware")
@@ -530,7 +550,7 @@ def test_the_findings_line_does_not_count_the_section(tmp_path: Path) -> None:
 def test_the_command_prints_the_section_and_exits_0(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    manifest = _write_manifest(tmp_path)
+    manifest = write_project_manifest(tmp_path)
     shutil.copytree(FIXTURE, tmp_path / "model")
     monkeypatch.setattr("sys.argv", ["swcraft", "resource-report", "--project", str(manifest)])
 
@@ -542,8 +562,8 @@ def test_the_command_prints_the_section_and_exits_0(
 # The leaf
 
 
-def test_the_leaf_imports_the_schema_the_reader_and_the_scheduling_identity_and_nothing_else() -> None:
-    """Neither the validator nor the writer is reached."""
+def test_the_leaf_imports_the_schema_the_model_view_and_the_scheduling_identity_and_nothing_else() -> None:
+    """Neither the validator nor the writer nor a reader is reached: the layers come through the view."""
     tree = ast.parse(Path(implicit_access.__file__).read_text(encoding="utf-8"))
     imported: set[str] = set()
     for node in ast.walk(tree):
@@ -551,4 +571,14 @@ def test_the_leaf_imports_the_schema_the_reader_and_the_scheduling_identity_and_
             imported.add(node.module)
         elif isinstance(node, ast.Import):
             imported |= {alias.name for alias in node.names if alias.name.startswith("swcraft_tools")}
-    assert imported == {"swcraft_tools.schema", "swcraft_tools.reader", "swcraft_tools.scheduling_identity"}
+    assert imported == {
+        "swcraft_tools.schema",
+        "swcraft_tools.model_state",
+        "swcraft_tools.model_view",
+        "swcraft_tools.scheduling_identity",
+    }
+
+
+def test_the_leaf_reads_the_components_the_tasks_and_the_hardware_alone_of_the_view() -> None:
+    """The compositions come through ``identities_for``, handed the same view; ``connectors/`` is never read."""
+    assert view_members_read(Path(implicit_access.__file__)) == {"swcs", "tasks", "hardware"}

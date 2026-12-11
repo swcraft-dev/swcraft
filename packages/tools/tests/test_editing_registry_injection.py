@@ -14,7 +14,9 @@ registry surface on the allow-list; every ambient kernel resolution bound by the
 
 What they do not reach: all six are AST statements and prove no behaviour (the flow itself is
 ``test_synthetic_flow_through.py``'s); a registry a function receives and then ignores; a function taking no
-``registry`` that resolves the context itself; a *required* ``registry`` parameter. Green checks mean no optional
+``registry`` that resolves the context itself; a *required* ``registry`` parameter; a module-level function
+reached through an object other than an imported module of the package (check 4 reads ``x.f()`` on any other
+receiver as another class's method of the same name). Green checks mean no optional
 seam is left unresolved, not that the threading is complete.
 """
 
@@ -25,7 +27,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 
 #: The package every scan below reads. Rebound by the self-tests onto a copy.
 PACKAGE = REPO_ROOT / "packages" / "tools" / "src" / "swcraft_tools" / "editing"
@@ -267,6 +269,45 @@ def _projection_taking_functions() -> set[str]:
     }
 
 
+def _projection_taking_methods() -> set[str]:
+    """The names of the projection-taking functions not defined at a module's top level: methods and closures."""
+    return {
+        function.name
+        for module in _modules()
+        for tree in [_tree(module)]
+        for function in _functions(tree)
+        if _takes_an_optional_projection(function) and function not in tree.body
+    }
+
+
+def _package_module_aliases(tree: ast.Module) -> set[str]:
+    """The names *tree* binds to a package module: ``from swcraft_tools.editing import read as r`` binds ``r``."""
+    stems = {module.stem for module in _modules()}
+    return {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "swcraft_tools.editing"
+        for alias in node.names
+        if alias.name in stems
+    }
+
+
+def _calls_a_projection_taker(call: ast.Call, names: set[str], methods: set[str], aliases: set[str]) -> bool:
+    """*call* reaches a projection-taking function: by bare name, as a method, or through the package's module.
+
+    An attribute call ``x.f()`` with ``f`` a module-level function counts only when ``x`` names a module of the
+    package; on any other object it reaches a method of another class that happens to share the name.
+    """
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id in names
+    if not isinstance(func, ast.Attribute):
+        return False
+    if func.attr in methods:
+        return True
+    return func.attr in names and isinstance(func.value, ast.Name) and func.value.id in aliases
+
+
 def test_no_call_inside_the_package_relies_on_the_fallback() -> None:
     """Every call inside ``editing/`` to a projection-taking function passes the projection.
 
@@ -275,12 +316,14 @@ def test_no_call_inside_the_package_relies_on_the_fallback() -> None:
     """
     names = _projection_taking_functions()
     assert names, "no function accepts the projection; this check is reading nothing"
+    methods = _projection_taking_methods()
     omitting = [
         f"{module.name}:{node.lineno} {ast.unparse(node)[:90]}"
         for module in _modules()
-        for node in ast.walk(_tree(module))
+        for tree in [_tree(module)]
+        for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and _called_name(node) in names
+        and _calls_a_projection_taker(node, names, methods, _package_module_aliases(tree))
         and not any(keyword.arg == "registry" for keyword in node.keywords)
     ]
     assert omitting == [], (
@@ -302,6 +345,22 @@ def test_the_threading_gate_bites_on_a_dropped_argument(tmp_path: Path, monkeypa
 
     monkeypatch.setattr(f"{__name__}.PACKAGE", copied)
     with pytest.raises(AssertionError, match="leave the registry to the fallback"):
+        test_no_call_inside_the_package_relies_on_the_fallback()
+
+
+def test_the_threading_gate_bites_on_a_module_form_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A projection-taking function called through its package module without the argument fails check 4."""
+    copied = _copy_of_the_package(tmp_path)
+    target = copied / "identities.py"
+    target.write_text(
+        target.read_text(encoding="utf-8")
+        + "\n\nfrom swcraft_tools.editing import address as _address\n\n\n"
+        + "def _dropped(found, snapshot):\n    return _address.resolve(found, snapshot)\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(f"{__name__}.PACKAGE", copied)
+    with pytest.raises(AssertionError, match=r"_address\.resolve\(found, snapshot\)"):
         test_no_call_inside_the_package_relies_on_the_fallback()
 
 

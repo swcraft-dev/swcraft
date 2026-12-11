@@ -43,6 +43,7 @@ from exclusive_area_support import (
     area_model,
 )
 from external_stubs_support import change
+from fixed_uuids import without_uuids
 from lxml import etree
 from project_support import init_project
 from swcraft_tools.arxml_reader import read_arxml
@@ -82,7 +83,8 @@ def _export(model_root: Path, arxml: Path) -> Path:
 
 
 def _component(model_root: Path) -> SWComponent:
-    (swc,) = [swc for swc in read_swc_model(str(model_root)) if swc.name == COMPONENT]
+    # The UUIDs an import gives a new part are `test_component_exchange_uuid.py`'s subject, not this module's.
+    (swc,) = [without_uuids(swc) for swc in read_swc_model(str(model_root)) if swc.name == COMPONENT]
     return swc
 
 

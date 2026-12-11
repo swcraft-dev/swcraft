@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import sys
 
-from swcraft_tools import allocation
 from swcraft_tools.cli.messages import error_text
 from swcraft_tools.cli.project_args import guard_project_flag, resolve_project
 from swcraft_tools.cli.report_files import (
@@ -77,6 +76,8 @@ def cmd_experiment(args: argparse.Namespace) -> None:
     if args.kind == "trace":
         _run_trace_experiment(args, project)
         return
+    from swcraft_tools import allocation  # noqa: PLC0415 -- start-up: allocation and the frame stay off the ARXML path
+
     try:
         run = allocation.run_allocation(project, args.config)
     except allocation.ConfigFileUnreadableError as exc:

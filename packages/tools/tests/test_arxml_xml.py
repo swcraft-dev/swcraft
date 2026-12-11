@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import golden_slice, read_golden
+from golden_models import golden_slice, read_golden
 from lxml import etree
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.writer.arxml_xml import (
@@ -41,6 +41,7 @@ from swcraft_tools.writer.arxml_xml import (
     serialize_document,
     serialize_fragment,
     set_short_name,
+    set_uuid,
     short_name_of,
     sub_element,
 )
@@ -128,7 +129,7 @@ class TestReferenceElements:
 
     @pytest.mark.parametrize("dest", [None, ""])
     def test_an_absent_dest_raises_rather_than_emitting_an_unresolvable_reference(self, dest):
-        # arxml_reader.py resolves references by their DEST, so a DEST-less one could not be read back.
+        # arxml_reader resolves references by their DEST, so a DEST-less one could not be read back.
         parent = make_element("SW-DATA-DEF-PROPS-CONDITIONAL")
         with pytest.raises(ValueError, match="DEST"):
             reference_element(parent, "BASE-TYPE-REF", "/DataTypes/float32", dest=dest)
@@ -247,7 +248,7 @@ class TestInitNumberFormatting:
     """``format_init_number`` -- the init-value leaf grammar.
 
     Deliberately different from :func:`format_float`, which prints an integral float without a point: an
-    init value must come back from ``arxml_reader.py`` as the same Python type, and that reader tries
+    init value must come back from ``arxml_reader`` as the same Python type, and that reader tries
     ``_DECIMAL_LITERAL`` before ``_FLOAT_LITERAL``. So every float row must match the float grammar and not
     the decimal one, asserted as an invariant. The expected texts are hand-derived from the grammar.
     """
@@ -370,7 +371,7 @@ class TestAnEmptyStringIsAValueNotAnEmptyElement:
     """``text == ""`` is a model-supplied value; only ``text is None`` is a wrapper.
 
     Guards an expansion that tested falsiness and turned every ``""`` into a whitespace text node, which
-    ``arxml_reader.py`` (``findtext(...) or ""``, no strip) read back as whitespace.
+    ``arxml_reader`` (``findtext(...) or ""``, no strip) read back as whitespace.
     """
 
     def test_an_empty_text_value_is_not_padded_with_whitespace(self):
@@ -582,12 +583,18 @@ class TestDeterminism:
         assert build() == build()
 
 
+#: The UUIDs ``composite-4.2.2``'s model states for the two types its slices below hold.
+FLOAT32_BASE_UUID = "3abbc130-f5cc-4126-a749-838caef8cd2a"
+FLOAT32_UUID = "89b95318-608a-485d-9ab0-c8c3ce512705"
+
+
 class TestFragmentSerialization:
     """The emitters' comparison mechanism: a sub-document against a named golden slice."""
 
     def test_a_hand_built_fragment_matches_a_golden_slice(self):
         node = make_element("SW-BASE-TYPE")
         set_short_name(node, "float32_base")
+        set_uuid(node, FLOAT32_BASE_UUID)
         sub_element(node, "CATEGORY", "FIXED_LENGTH")
         sub_element(node, "BASE-TYPE-SIZE", 32)
         sub_element(node, "BASE-TYPE-ENCODING", "IEEE754")
@@ -599,6 +606,7 @@ class TestFragmentSerialization:
     def test_a_fragment_with_a_reference_matches_a_golden_slice(self):
         node = make_element("IMPLEMENTATION-DATA-TYPE")
         set_short_name(node, "float32")
+        set_uuid(node, FLOAT32_UUID)
         sub_element(node, "CATEGORY", "VALUE")
         props = sub_element(node, "SW-DATA-DEF-PROPS")
         variants = sub_element(props, "SW-DATA-DEF-PROPS-VARIANTS")

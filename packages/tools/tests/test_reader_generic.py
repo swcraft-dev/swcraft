@@ -26,10 +26,11 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path, write_model_element
+from model_files import model_element_path, write_model_element
 from swcraft_tools import reader
 from swcraft_tools.model_registry import ModelRegistry, production_registry, use_registry
 from swcraft_tools.model_state import scan_layer
+from swcraft_tools.yaml_load import load_yaml_document
 from synthetic_support import SyntheticElement, merged_registry
 
 #: layer name -> the wrapper whose output the generic reader must reproduce.
@@ -55,17 +56,6 @@ READ_WRAPPERS = {
 LAYERS_WITHOUT_A_READ_WRAPPER = frozenset(
     {"base_types", "application_types", "units", "compu_methods", "data_constraints"}
 )
-
-#: layer name -> the ``find_*_file`` wrapper for it; the other layers have none.
-FIND_WRAPPERS = {
-    "swc": reader.find_swc_file,
-    "connectors": reader.find_connector_file,
-    "implementation_types": reader.find_data_type_file,
-    "requirements": reader.find_requirement_file,
-    "tasks": reader.find_task_file,
-    "sequences": reader.find_sequence_file,
-    "hardware": reader.find_hardware_file,
-}
 
 #: layer name -> the word a refusal names it by, transcribed rather than
 #: derived: the frozen oracle for the messages.
@@ -109,13 +99,20 @@ INVALID_DOCUMENTS = {
     "hardware": {"name": "R"},
 }
 
-#: layer name -> the identity the ``find_*`` assertions look for in the model
-#: below, under a filename that deliberately disagrees with it.
+#: layer name -> the identity :func:`reader.find_element_file` is asked for in the model below.
 FIND_TARGETS = {
+    "mapping_sets": "SpeedMappings",
     "swc": "SpeedSensor",
+    "interfaces": "ISpeed",
     "connectors": "Speed_to_Flat",
     "implementation_types": "Speed",
+    "base_types": "float32",
+    "application_types": "SpeedMode",
+    "units": "Kmh",
+    "compu_methods": "SpeedMode_Values",
+    "data_constraints": "Speed_Constr",
     "requirements": "REQ_001",
+    "compositions": "Powertrain",
     "tasks": "Task_10ms",
     "sequences": "speed_cycle",
     "hardware": "CORE0",
@@ -126,9 +123,7 @@ def test_the_hand_written_tables_name_every_declared_layer() -> None:
     """The tables' key sets are the registry's layer names, so a new layer cannot go uncovered.
 
     The tables are transcribed on purpose (deriving them would compare the code with
-    itself), and transcription cannot notice a new layer. :data:`FIND_WRAPPERS` and
-    :data:`FIND_TARGETS` cover only the layers with a ``find_*_file`` wrapper, so they
-    are held to each other instead.
+    itself), and transcription cannot notice a new layer.
     """
     declared = {layer.name for layer in production_registry().layers}
 
@@ -136,8 +131,7 @@ def test_the_hand_written_tables_name_every_declared_layer() -> None:
     assert not set(READ_WRAPPERS) & LAYERS_WITHOUT_A_READ_WRAPPER
     assert set(READER_LABELS) == declared
     assert set(INVALID_DOCUMENTS) == declared
-    assert set(FIND_TARGETS) == set(FIND_WRAPPERS)
-    assert set(FIND_WRAPPERS) <= declared
+    assert set(FIND_TARGETS) == declared
 
 
 def _write(path: Path, document: Any) -> None:
@@ -147,7 +141,7 @@ def _write(path: Path, document: Any) -> None:
 
 @pytest.fixture
 def model(tmp_path: Path) -> Path:
-    """A model with an element in each wrapped layer and a grouped, a flat and a nested SWC.
+    """A model with an element in every declared layer and a grouped, a flat and a nested SWC.
 
     No wrapper equality can hold because its layer happened to be empty, and the SWC layer
     carries all three placement shapes the nesting layer distinguishes.
@@ -185,6 +179,18 @@ def model(tmp_path: Path) -> Path:
     write_model_element(root, {"name": "SpeedMode", "kind": "enum", "literals": [{"name": "OFF", "value": 0}]})
     # A filename that disagrees with the declared name, so `find_*` is shown to
     # be a content scan and not a filename match.
+    write_model_element(root, {"name": "Kmh", "display_name": "km/h"}, layer="units")
+    write_model_element(
+        root,
+        {"name": "SpeedMode_Values", "kind": "texttable", "entries": [{"name": "OFF", "value": 0}]},
+        layer="compu_methods",
+    )
+    write_model_element(root, {"name": "Speed_Constr", "min": 0, "max": 300}, layer="data_constraints")
+    write_model_element(
+        root,
+        {"name": "SpeedMappings", "maps": [{"application": "SpeedMode", "implementation": "Speed"}]},
+        layer="mapping_sets",
+    )
     _write(
         model_element_path(root, "renamed", kind="value_type"),
         {"name": "Speed", "kind": "value_type", "base": "float32"},
@@ -246,12 +252,13 @@ def test_every_read_wrapper_returns_exactly_what_the_generic_reader_returns(mode
     assert READ_WRAPPERS[layer](str(model)) == reader.read_layer(str(model), layer)
 
 
-@pytest.mark.parametrize("layer", sorted(FIND_WRAPPERS))
-def test_every_find_wrapper_returns_exactly_what_find_element_file_returns(model: Path, layer: str) -> None:
+@pytest.mark.parametrize("layer", sorted(FIND_TARGETS))
+def test_find_element_file_finds_each_layers_element_by_its_identity(model: Path, layer: str) -> None:
     identity = FIND_TARGETS[layer]
-    found = FIND_WRAPPERS[layer](str(model), identity)
+    found = reader.find_element_file(str(model), layer, identity)
     assert found is not None
-    assert found == reader.find_element_file(str(model), layer, identity)
+    document = load_yaml_document(Path(found).read_text(encoding="utf-8"))
+    assert document[production_registry().layer(layer).identity_field] == identity
 
 
 def test_find_reads_the_layers_declared_identity_field_not_its_filename(model: Path) -> None:
@@ -259,24 +266,25 @@ def test_find_reads_the_layers_declared_identity_field_not_its_filename(model: P
 
     Both files are named otherwise than their identity, so a filename match would answer ``None``.
     """
-    assert reader.find_requirement_file(str(model), "REQ_001") == str(model / "requirements" / "not-the-id.yaml")
-    assert reader.find_data_type_file(str(model), "Speed") == str(
+    find = reader.find_element_file
+    assert find(str(model), "requirements", "REQ_001") == str(model / "requirements" / "not-the-id.yaml")
+    assert find(str(model), "implementation_types", "Speed") == str(
         model_element_path(model, "renamed", kind="value_type")
     )
-    assert reader.find_requirement_file(str(model), "not-the-id") is None
+    assert find(str(model), "requirements", "not-the-id") is None
 
 
-@pytest.mark.parametrize("layer", sorted(FIND_WRAPPERS))
+@pytest.mark.parametrize("layer", sorted(FIND_TARGETS))
 def test_an_absent_layer_directory_finds_nothing_and_reads_empty(tmp_path: Path, layer: str) -> None:
     empty = tmp_path / "model"
     empty.mkdir()
-    assert FIND_WRAPPERS[layer](str(empty), "whatever") is None
+    assert reader.find_element_file(str(empty), layer, "whatever") is None
     assert reader.read_layer(str(empty), layer) == []
 
 
 def test_the_nesting_layer_is_still_searched_recursively(model: Path) -> None:
-    """``find_swc_file`` reaches a component two directories down."""
-    assert reader.find_swc_file(str(model), "Deep") == str(model / "swc" / "a" / "b" / "Deep.yaml")
+    """``find_element_file`` reaches a component two directories down."""
+    assert reader.find_element_file(str(model), "swc", "Deep") == str(model / "swc" / "a" / "b" / "Deep.yaml")
 
 
 # ---------------------------------------------------------------------------
@@ -331,7 +339,7 @@ def test_read_swc_model_with_placement_still_refuses_a_missing_model_root(tmp_pa
         reader.read_swc_model(str(missing))
     # Every other wrapper answers empty rather than raising, exactly as before.
     assert reader.read_interfaces(str(missing)) == []
-    assert reader.find_task_file(str(missing), "T") is None
+    assert reader.find_element_file(str(missing), "tasks", "T") is None
 
 
 def test_placement_is_still_reported_beside_the_element(model: Path) -> None:

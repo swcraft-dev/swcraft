@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import make_empty_model_root, need, needs_document
+from model_builders import need, needs_document
+from model_files import make_empty_model_root
 from swcraft_tools import trace_apply
 from swcraft_tools.requirements_import import apply_requirements_import, plan_requirements_import
 from swcraft_tools.requirements_interchange import parse_needs_text

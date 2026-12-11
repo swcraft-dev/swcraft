@@ -455,7 +455,9 @@ class TestTheReviewBoundary:
 
         assert _one(project, CHANGE_SET_APPROVED)["args"]["safety_decision"] == expected
 
-    @pytest.mark.parametrize("channel", ["elicit", "panel", None], ids=["elicit", "panel", "unnamed"])
+    @pytest.mark.parametrize(
+        "channel", ["elicit", "panel", "cli-uuid", None], ids=["elicit", "panel", "cli-uuid", "unnamed"]
+    )
     def test_the_record_names_the_channel_the_answer_came_through(self, project: Path, channel: str | None) -> None:
         # Recorded as the host gives it; `null` when the host named none.
         loaded = require_project(_manifest(project))
@@ -603,7 +605,7 @@ def _host_record(operation: str) -> dict[str, Any]:
 
 
 def _legacy_writer_record() -> dict[str, Any]:
-    """A `mutations.py` writer entry: a model write from outside the protocol, into the same log."""
+    """A foreign writer entry (an older release's `create_swc`): a model write from outside the protocol."""
     return {
         "timestamp": "2026-08-15T10:22:42Z",
         "operation": "create_swc",
@@ -739,7 +741,7 @@ class TestTheCommitBlock:
 
     def test_a_record_no_declared_party_claims_stays_in_the_block_and_refuses_it(self, project: Path) -> None:
         # Why host records are excluded by name, not as "neither writer nor
-        # lifecycle": a `mutations.py` write in the span is an unaccounted write.
+        # lifecycle": a foreign write in the span is an unaccounted write.
         change_set_id, _ = _commit_through(project, _UPDATE_PRIORITY)
         entries = _spliced(_entries(project), change_set_id, _legacy_writer_record())
 
@@ -1381,3 +1383,42 @@ def test_a_record_that_cannot_be_written_names_no_audit_log_path(
         "the commit-intent record could not be written ([Errno 28] No space left on device); nothing was applied "
         "and the model is byte-identical"
     )
+
+
+class _Rendered:
+    """An address stand-in whose ``to_json`` returns a fixed rendering."""
+
+    def __init__(self, rendered: dict[str, Any]) -> None:
+        self._rendered = rendered
+
+    def to_json(self) -> dict[str, Any]:
+        return self._rendered
+
+
+def _unique_by_equality(addresses: list[_Rendered]) -> list[dict[str, Any]]:
+    """The deduplication by a linear ``==`` scan: the reference the keyed form must equal."""
+    seen: list[dict[str, Any]] = []
+    for address in addresses:
+        if address.to_json() not in seen:
+            seen.append(address.to_json())
+    return seen
+
+
+def test_the_audit_deduplicates_addresses_by_python_equality_in_the_order_found() -> None:
+    renderings = [
+        {"layer": "swc", "name": "A", "path": [{"type": "timing", "period": 1}, "nonesuch"]},
+        {"layer": "swc", "name": "A", "path": [{"type": "timing", "period": 1.0}, "nonesuch"]},
+        {"layer": "swc", "name": "A", "path": [{"period": 1, "type": "timing"}, "nonesuch"]},
+        {"layer": "swc", "name": "A", "path": [{"type": "timing", "period": True}, "nonesuch"]},
+        {"layer": "swc", "name": "A", "path": [{"type": "timing", "period": 2}, "nonesuch"]},
+        {"layer": "swc", "name": "B"},
+        {"layer": "swc", "name": "B", "path": []},
+        {"layer": "swc", "name": "B", "path": {}},
+        {"layer": "swc", "name": "B"},
+    ]
+    addresses = [_Rendered(rendering) for rendering in renderings]
+
+    unique = audit_mod._unique_addresses(addresses)  # type: ignore[arg-type]
+
+    assert unique == _unique_by_equality(addresses)
+    assert [id(item) for item in unique] == [id(renderings[i]) for i in (0, 4, 5, 6, 7)]

@@ -15,7 +15,10 @@ inventory's closed rows inside the generic core. Three checks:
 What the gate does not reach: the retained partial consumers (``validator/``, ``writer/elements.py``,
 ``component_exchange/``) are outside the manifest; checks (b)/(c) are named-site scans, and a row's hand-written
 ``functions``/``module_level`` tuples are not checked to name every migrated function; a layer name assembled at
-run time; an unannotated or ``Any`` receiver in b2; anything outside ``packages/tools/src/swcraft_tools``.
+run time; an unannotated or ``Any`` receiver in b2; anything outside ``packages/tools/src/swcraft_tools``; and
+the modules of the subpackages no partition test enumerates (``arxml_import/``, ``arxml_reader/``,
+``component_exchange/`` and ``writer/`` beyond its named files), which the top-level partition's glob does not
+descend into.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools.model_registry import production_registry
 
 PACKAGE_ROOT = REPO_ROOT / "packages" / "tools" / "src" / "swcraft_tools"
@@ -95,8 +98,7 @@ _NAMED_GENERIC_CORE_FILES = (
     "impact.py",
     "authorization.py",
     "reader.py",
-    "writer/mutations.py",
-    "writer/yaml_documents.py",
+    "writer/write_checks.py",
     "editor_schema.py",
     "listing.py",
     "guide_reference/model.py",
@@ -148,15 +150,16 @@ MANIFEST: tuple[Site, ...] = (
         functions=("swc_placement", "read_swc_model_with_placement"),
         module_level=("_NESTING_LAYER",),
     ),
+    # The two `writer-mutations.*` ids are the legacy baseline's; the inventory records their consumer as `editing`.
     Site(
         row="writer-mutations.filename-from-identity",
-        module="writer/mutations.py",
-        functions=("_target_path",),
+        module="editing/staging.py",
+        functions=("_locate",),
     ),
     Site(
         row="writer-mutations.layer-directories",
-        module="writer/mutations.py",
-        functions=("_target_path",),
+        module="editing/staging.py",
+        functions=("_locate",),
     ),
     Site(
         row="snapshot.layer-attributes",
@@ -983,9 +986,7 @@ _NOT_GENERIC_CORE: dict[str, str] = {
     "_version.py": "the one version string",
     "agent_clients.py": "the chat clients' table reader (templates/clients.json); a stdlib leaf, and names no layer",
     "agents_md.py": "the project AGENTS.md rendered from the agent profile's text; a stdlib leaf, and names no layer",
-    "allocation.py": "a partial consumer, the allocation experiment's row",
     "arxml_elements.py": "the ARXML element walk the two reports share; reads ARXML, imports lxml alone",
-    "arxml_reader.py": "reads ARXML, not the model",
     "arxml_validation.py": "validates ARXML against a schema",
     "arxml_version.py": "the AUTOSAR version vocabulary",
     "auditor.py": "the audit log; names no layer",
@@ -995,10 +996,10 @@ _NOT_GENERIC_CORE: dict[str, str] = {
     "capability_markers.py": "the capability markers the writer mints and the reader admits; a leaf, names no layer",
     "change_report.py": "a partial consumer, the change report's row; reads the model through the engines it calls",
     "change_report_render.py": "renders a change report's documents; handed the report, never a model element",
-    "copilot_guard.py": "the Copilot hook's decision over file paths; reads model_root, names no layer",
     "data_arrival.py": "a partial consumer, the arrivals' row; walks the components, connectors and compositions",
     "data_description.py": "the resolved view of the data description; names the layers it resolves",
     "diagnostics.py": "the diagnostic record type",
+    "element_identity.py": "the uuid field's form and the one mint; a stdlib leaf, and names no layer",
     "entry.py": "the console script's dispatch; reads no model",
     "env.py": "environment lookup",
     "exclusive_create.py": "the exclusive create that follows no link; a stdlib leaf, and names no layer",
@@ -1016,6 +1017,7 @@ _NOT_GENERIC_CORE: dict[str, str] = {
     "metrics.py": "a partial consumer, the architecture metrics' row; reads the model through the engines it calls",
     "metrics_conclusions.py": "the architecture metrics' sentences; handed the report, never a model element",
     "metrics_render.py": "renders the architecture metrics' documents; handed the report, never a model element",
+    "model_view.py": "the read side's view of the model; names the layers it reads",
     "passport.py": "a partial consumer, the model passport's row; counts every layer's elements",
     "project.py": "the manifest; names no layer",
     "rendering.py": "a value or an exception into message text; a leaf, and names no layer",
@@ -1075,8 +1077,8 @@ _VALIDATOR_NOT_GENERIC_CORE: dict[str, str] = {
     "generated_names.py": "the names the writer generates; a module of the validator",
     "hardware.py": "the hardware topology, budget and capability rules; a module of the validator",
     "identifiers.py": "the layers whose names are identifiers; a module of the validator",
+    "identities.py": "the element identity rule, one UUID one holder; a module of the validator",
     "init_values.py": "the init value and com spec rules; a module of the validator",
-    "model_view.py": "the view every check reads the model through; calls the named layer readers",
     "names.py": "the name uniqueness and name space rules; a module of the validator",
     "representable_text.py": "the XML-representable text rule; a module of the validator",
     "results.py": "the result types and the severity of a rule; names no layer",
@@ -1095,6 +1097,39 @@ def test_every_validator_module_is_named_as_not_generic_core() -> None:
     assert scanned == set()
     assert set(_VALIDATOR_NOT_GENERIC_CORE) == on_disk, sorted(on_disk ^ set(_VALIDATOR_NOT_GENERIC_CORE))
     assert all(len(reason) > 10 for reason in _VALIDATOR_NOT_GENERIC_CORE.values())
+
+
+#: The modules of ``allocation/``, a partial consumer (the allocation experiment's row), none generic core.
+_ALLOCATION_NOT_GENERIC_CORE: dict[str, str] = {
+    "__init__.py": "the package's facade; re-exports its modules' names, no code of its own",
+    "config.py": "reads and refuses the experiment configuration; names no layer",
+    "projection.py": "projects the model onto the search's terms; a partial consumer of the layers it reads",
+    "search.py": "the solver and the candidates' check; reads the projection, walks no layer directory",
+    "report.py": "the report and the run; the layer links and the digest come from the experiment frame",
+}
+
+#: The modules of ``copilot_guard/``, the hook's decision over file paths, none generic core.
+_COPILOT_GUARD_NOT_GENERIC_CORE: dict[str, str] = {
+    "__init__.py": "the package's facade; re-exports its modules' names, no code of its own",
+    "shared.py": "the path readings every dialect shares; reads model_root, names no layer",
+    "shell.py": "the Codex patch and shell judge; reads patch and command text, names no layer",
+    "claude.py": "the Claude Code dialect's judges; reads hook payloads, names no layer",
+    "kiro.py": "the Kiro dialect's judges; reads hook payloads, names no layer",
+    "hook.py": "the hook entry, the per-host dispatch and the run; names no layer",
+}
+
+
+@pytest.mark.parametrize(
+    ("package", "excused"),
+    [("allocation", _ALLOCATION_NOT_GENERIC_CORE), ("copilot_guard", _COPILOT_GUARD_NOT_GENERIC_CORE)],
+)
+def test_every_module_of_a_package_outside_the_core_is_named_as_not(package: str, excused: dict[str, str]) -> None:
+    """The partition of a package none of whose modules is generic core: every module on disk is named."""
+    on_disk = {path.name for path in (PACKAGE_ROOT / package).glob("*.py")}
+
+    assert not any(name.startswith(f"{package}/") for name in _NAMED_GENERIC_CORE_FILES)
+    assert set(excused) == on_disk, sorted(on_disk ^ set(excused))
+    assert all(len(reason) > 10 for reason in excused.values())
 
 
 def test_every_guide_reference_module_is_generic_core_or_named_as_not() -> None:
@@ -1341,7 +1376,7 @@ def test_the_registry_names_that_replaced_them_are_reachable() -> None:
 CONVERTED_VIEW_READERS: dict[str, tuple[str, ...]] = {
     "test_session.py": ("_LAYER_DIRECTORIES", "_MODEL_SUBDIRS"),
     "test_session_generic.py": ("_LAYER_DIRECTORIES", "_RECURSIVE_LAYER_DIRECTORIES"),
-    "test_cli.py": ("_MODEL_SUBDIRS",),
+    "test_cli_init.py": ("_MODEL_SUBDIRS",),
     "test_cli_scaffold_generic.py": ("_MODEL_SUBDIRS",),
     "test_reader.py": ("UNGROUPED_SWC_PLACEMENT",),
     "test_reader_generic.py": ("LAYER_GLOBS", "SWC_PLACEMENT_FIELD", "UNGROUPED_SWC_PLACEMENT"),
@@ -1505,16 +1540,16 @@ def _perturbed(tmp_path: Path, name: str, source: str) -> tuple[str, ast.Module]
 
 
 def test_a_literal_injected_into_a_guarded_path_expression_is_reported(tmp_path: Path) -> None:
-    """b1 bites: the join `_target_path` replaced, put back by hand."""
+    """b1 bites: a layer join put back by hand into the create's locator."""
     source = (
         "from pathlib import Path\n"
         "\n"
         "\n"
-        "def _target_path(model_root, identity):\n"
+        "def _locate(model_root, identity):\n"
         '    return Path(model_root) / "swc" / f"{identity}.yaml"\n'
     )
-    module, tree = _perturbed(tmp_path, "mutations_perturbed.py", source)
-    node = _top_level(tree)["_target_path"]
+    module, tree = _perturbed(tmp_path, "staging_perturbed.py", source)
+    node = _top_level(tree)["_locate"]
 
     findings = path_composition_findings(module, node, layer_directories())
 
@@ -1528,14 +1563,14 @@ def test_a_literal_composed_without_the_operator_is_reported(tmp_path: Path) -> 
         "from pathlib import Path\n"
         "\n"
         "\n"
-        "def _target_path(model_root, identity):\n"
+        "def _locate(model_root, identity):\n"
         '    a = Path(model_root, "swc", f"{identity}.yaml")\n'
         '    b = os.path.join(model_root, "interfaces")\n'
         '    label = ", ".join(["tasks", "sequences"])\n'
         "    return a, b, label\n"
     )
-    module, tree = _perturbed(tmp_path, "mutations_composed_perturbed.py", source)
-    node = _top_level(tree)["_target_path"]
+    module, tree = _perturbed(tmp_path, "staging_composed_perturbed.py", source)
+    node = _top_level(tree)["_locate"]
 
     findings = path_composition_findings(module, node, layer_directories())
 

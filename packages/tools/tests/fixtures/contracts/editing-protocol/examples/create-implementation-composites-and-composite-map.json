@@ -189,7 +189,8 @@
             "compu_method_ref": null,
             "data_constr_ref": null,
             "description": "",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "application_types: + WheelSpeed_Kph"
         },
@@ -206,16 +207,19 @@
               {
                 "name": "front",
                 "type": "WheelSpeed_Kph",
-                "description": ""
+                "description": "",
+                "uuid": "00000000-0000-4000-8000-000000000003"
               },
               {
                 "name": "rear",
                 "type": "WheelSpeed_Kph",
-                "description": ""
+                "description": "",
+                "uuid": "00000000-0000-4000-8000-000000000004"
               }
             ],
             "description": "",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "application_types: + WheelSpeeds"
         },
@@ -232,7 +236,8 @@
             "length": 8,
             "element_name": "Sample",
             "description": "",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000008"
           },
           "summary": "implementation_types: + WheelSpeedHistory_T"
         },
@@ -247,7 +252,8 @@
             "kind": "pointer",
             "target": "WheelSpeeds_T",
             "description": "",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000009"
           },
           "summary": "implementation_types: + WheelSpeeds_Ptr"
         },
@@ -264,16 +270,19 @@
               {
                 "name": "front",
                 "type": "uint16",
-                "description": ""
+                "description": "",
+                "uuid": "00000000-0000-4000-8000-000000000006"
               },
               {
                 "name": "rear",
                 "type": "uint16",
-                "description": ""
+                "description": "",
+                "uuid": "00000000-0000-4000-8000-000000000007"
               }
             ],
             "description": "The wheel speeds as the RTE stores them",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000005"
           },
           "summary": "implementation_types: + WheelSpeeds_T"
         },
@@ -296,7 +305,8 @@
               }
             ],
             "description": "",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000010"
           },
           "summary": "mapping_sets: + WheelSpeedMapping"
         }

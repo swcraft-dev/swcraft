@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, dev_module
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_module
 from swcraft_tools import guide_corpus
 from swcraft_tools.guide_corpus import (
     INDEX_ANSWER_RULE,

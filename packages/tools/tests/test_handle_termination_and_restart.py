@@ -36,17 +36,15 @@ from pathlib import Path
 import pytest
 import yaml
 from behaviour_losses_support import BEHAVIOUR, MINIMAL_SWC, NS
-from conftest import (
-    HANDLE_TERMINATION_AND_RESTART_MODEL_ROOT,
-    REPO_ROOT,
-    handle_termination_and_restart_declared_copy,
-)
 from external_stubs_support import change, component_stub_ports_model_root, rules
 from fidelity_strip_support import strip_fidelity
+from fixed_uuids import uuid_kinds_held, uuid_lines_closing_their_blocks, without_uuid_lines
+from golden_models import HANDLE_TERMINATION_AND_RESTART_MODEL_ROOT, handle_termination_and_restart_declared_copy
 from lxml import etree
 from model_contract_fixtures import load_contract
 from project_support import files_of, init_project
 from pydantic import ValidationError
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_import.merge import CONFLICTING, MERGED
 from swcraft_tools.arxml_import.merge_verdict import decide_merges
 from swcraft_tools.arxml_import.pipeline import run_import
@@ -56,8 +54,8 @@ from swcraft_tools.component_exchange import ClosureValidationError, export_comp
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import SWComponent
 from swcraft_tools.writer import generate_arxml
-from swcraft_tools.writer.yaml_documents import swc_to_dict
-from termination_strip_support import TERMINATION_ADDED, strip_added_termination
+from swcraft_tools.writer.elements import element_to_dict
+from termination_strip_support import TERMINATION_ADDED, strip_added_termination, strip_uuids_where_added
 from test_external_stubs_byte_identity import WITHOUT_A_STUB
 
 FIELD = "handle_termination_and_restart"
@@ -163,7 +161,7 @@ class TestTheContractDeclaresTheField:
 
     def test_the_minor_is_the_shipped_version(self) -> None:
         # The contract version this module was checked against; any bump moves it.
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     def test_the_field_is_an_optional_nullable_enum_after_asil(self) -> None:
         fields = self._swc_fields()
@@ -201,13 +199,13 @@ class TestTheYaml:
     def test_an_absent_field_loads_as_none_and_is_written_back_absent(self) -> None:
         swc = SWComponent.model_validate({"name": "C"})
         assert swc.handle_termination_and_restart is None
-        assert FIELD not in swc_to_dict(swc)
+        assert FIELD not in element_to_dict(swc)
 
     @pytest.mark.parametrize("value", VALUES)
     def test_a_declared_value_is_kept_and_written(self, value: str) -> None:
         swc = SWComponent.model_validate({"name": "C", "asil": "B", FIELD: value, "data_type_mappings": ["Set"]})
         assert swc.handle_termination_and_restart == value
-        written = swc_to_dict(swc)
+        written = element_to_dict(swc)
         assert written[FIELD] == value
         keys = list(written)
         assert keys[keys.index("asil") + 1] == FIELD
@@ -545,8 +543,9 @@ def test_every_recorded_tree_declares_the_field_and_strips_to_its_record(tree: s
         return
     output = tmp_path / "model.arxml"
     generate_arxml(str(model_root), str(output), version="4.2.2")
-    # The writer-fidelity changes are mapped back first, as ``strip_recorded`` chains them.
-    stripped = strip_added_termination(strip_fidelity(output.read_bytes()), TERMINATION_ADDED[tree])
+    # The UUIDs, then the writer-fidelity changes are mapped back first, as ``strip_recorded`` chains them.
+    data = strip_fidelity(strip_uuids_where_added(tree, output.read_bytes()))
+    stripped = strip_added_termination(data, TERMINATION_ADDED[tree])
     assert hashlib.sha256(stripped).hexdigest() == recorded
 
 
@@ -564,8 +563,10 @@ class TestTheRoundTrip:
         import_component(str(arxml), str(project / "model"))
 
         (source,) = [swc for swc in read_swc_model(str(FIXTURE_MODEL_ROOT)) if swc.name == name]
-        expected = yaml.safe_dump(swc_to_dict(source), default_flow_style=False, sort_keys=False)
-        assert _swc_file(project / "model", name).read_text(encoding="utf-8") == expected
+        expected = yaml.safe_dump(element_to_dict(source), default_flow_style=False, sort_keys=False)
+        written = _swc_file(project / "model", name).read_text(encoding="utf-8")
+        assert without_uuid_lines(written) == expected
+        assert uuid_lines_closing_their_blocks(written) == uuid_kinds_held(source)
 
     def test_the_whole_model_export_then_import_model_gives_the_same_yaml(self, tmp_path: Path) -> None:
         model_root = handle_termination_and_restart_declared_copy(tmp_path / "model")
@@ -576,8 +577,10 @@ class TestTheRoundTrip:
         run_import(str(arxml), str(project / "swcraft.yaml"), force=True)
 
         for source in read_swc_model(str(model_root)):
-            expected = yaml.safe_dump(swc_to_dict(source), default_flow_style=False, sort_keys=False)
-            assert _swc_file(project / "model", source.name).read_text(encoding="utf-8") == expected, source.name
+            expected = yaml.safe_dump(element_to_dict(source), default_flow_style=False, sort_keys=False)
+            written = _swc_file(project / "model", source.name).read_text(encoding="utf-8")
+            assert without_uuid_lines(written) == expected, source.name
+            assert uuid_lines_closing_their_blocks(written) == uuid_kinds_held(source), source.name
 
 
 # The stub

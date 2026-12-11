@@ -29,22 +29,27 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
+from engine_model import commit, commit_on_scaffold, complete_component, create
+from engine_refusal import refused
 from lxml import etree
+from model_files import rewrite_element
 from project_support import init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.component_exchange import export_component
 from swcraft_tools.reader import read_compositions, read_swc_model
 from swcraft_tools.schema import Runnable, SWComponent
-from swcraft_tools.validator import check_cross_layer_consistency
+from swcraft_tools.validator import NameSpaceMembers, check_cross_layer_consistency
 from swcraft_tools.validator import emits_swc_timing as validator_emits_swc_timing
 from swcraft_tools.writer import generate_arxml
-from swcraft_tools.writer.arxml_generation import _package_placement, emits_swc_timing
+from swcraft_tools.writer.arxml_generation import emits_swc_timing
+from swcraft_tools.writer.arxml_generation.document import _package_placement
 from swcraft_tools.writer.elements import write_element
-from swcraft_tools.writer.mutations import ReservedNameError, create_swc
+from swcraft_tools.writer.write_checks import ReservedNameError
 
 NS = f"{{{NAMESPACE}}}"
 EXCHANGE_MODEL_ROOT = Path(__file__).parent / "fixtures" / "component_exchange" / "model"
@@ -164,6 +169,20 @@ def _short_name(node: etree._Element) -> str | None:
     return node.findtext(f"{NS}SHORT-NAME")
 
 
+def _space(**given: Any) -> NameSpaceMembers:
+    """The name space of *given* layers; every other layer is empty."""
+    layers: dict[str, Any] = {
+        "swcs": [],
+        "interfaces": [],
+        "data_types": [],
+        "compositions": [],
+        "connectors": [],
+        "mapping_sets": [],
+        "elements": [],
+    }
+    return NameSpaceMembers(**{**layers, **given})
+
+
 def _timings(root: etree._Element) -> list[etree._Element]:
     return list(root.iter(f"{NS}SWC-TIMING"))
 
@@ -265,7 +284,10 @@ class TestTheStructure:
             assert _short_name(timing.getparent().getparent()) == package
             assert timing.findtext(f"{NS}BEHAVIOR-REF").startswith(f"{path}/")
         placement = _package_placement(
-            read_swc_model(str(model_root)), [], [], read_compositions(str(model_root)), [], []
+            _space(
+                swcs=read_swc_model(str(model_root)),
+                compositions=read_compositions(str(model_root)),
+            )
         )
         assert placement.package_of("ComponentTypes", "ActuatorSwc_Timing") == PACKAGE
         assert placement.knows("ComponentTypes", "SensorSwc_Timing")
@@ -413,7 +435,12 @@ class TestTheTimingNameIsReservedWhereItIsEmitted:
     def test_the_placement_table_holds_the_entry_only_where_it_is_emitted(self, tmp_path: Path) -> None:
         model_root = timed_model_root(tmp_path)
         swcs = read_swc_model(str(model_root))
-        placement = _package_placement(swcs, [], [], read_compositions(str(model_root)), [], [])
+        placement = _package_placement(
+            _space(
+                swcs=swcs,
+                compositions=read_compositions(str(model_root)),
+            )
+        )
 
         assert placement.knows("ComponentTypes", "ActuatorSwc_Timing")
         assert placement.package_of("ComponentTypes", "ActuatorSwc_Timing") == PACKAGE
@@ -511,22 +538,58 @@ class TestTheRoundTrip:
 
 
 class TestTheWritePathRefusesWhatTheWriterRefuses:
-    """``create_swc`` and ``write_element`` reach ``check_reserved_swc_name`` and the budget charge."""
+    """The editing engine and ``write_element`` reach ``check_reserved_swc_name`` and the budget charge."""
 
-    def test_create_swc_refuses_the_timing_name_beside_a_budgeted_component(self, tmp_path: Path) -> None:
+    @staticmethod
+    def _engine_project(tmp_path: Path, *, budgeted: bool) -> Path:
+        """``ActuatorSwc`` committed through the engine, its one runnable budgeted when *budgeted*."""
+        runnable: dict[str, Any] = {"name": "ActuatorMain", "events": [{"type": "timing", "period": 0.01}]}
+        if budgeted:
+            runnable.update(_budgeted("ActuatorMain"))
+        component = complete_component({"name": "ActuatorSwc", "group": "body", "runnables": [runnable]})
+        commit_on_scaffold(tmp_path / "model", create("swc", "ActuatorSwc", component))
+        return tmp_path
+
+    _TIMING_NAMED = create(
+        "swc", "ActuatorSwc_Timing", complete_component({"name": "ActuatorSwc_Timing", "group": "extra"})
+    )
+
+    def test_the_engine_refuses_the_timing_name_beside_a_budgeted_component(self, tmp_path: Path) -> None:
+        project = self._engine_project(tmp_path, budgeted=True)
+
+        response = refused(project, self._TIMING_NAMED)
+
+        assert response["error"] == "consistency-violation"
+        assert response["addresses"] == [{"layer": "swc", "element": "ActuatorSwc_Timing"}]
+        assert "SWC-TIMING" in response["message"]
+        assert not (project / "model" / "swc" / "extra").exists()
+
+    def test_the_engine_refuses_any_create_beside_a_component_file_that_does_not_load(self, tmp_path: Path) -> None:
+        """The narrow writer let the timing name through beside an unloadable file; the engine reads it first."""
+        project = self._engine_project(tmp_path, budgeted=True)
+        rewrite_element(project / "model", "swc", "ActuatorSwc", lambda document: document.update(type="no-such-type"))
+
+        response = refused(project, self._TIMING_NAMED)
+
+        assert response["error"] == "consistency-violation"
+        assert response["addresses"] == [{"layer": "swc", "element": "ActuatorSwc"}]
+
+    def test_the_engine_commits_it_beside_an_unbudgeted_component(self, tmp_path: Path) -> None:
+        project = self._engine_project(tmp_path, budgeted=False)
+
+        commit(project, self._TIMING_NAMED)
+
+        assert (project / "model" / "swc" / "extra" / "ActuatorSwc_Timing.yaml").is_file()
+
+    def test_write_element_writes_the_timing_name_beside_a_component_file_that_does_not_load(
+        self, tmp_path: Path
+    ) -> None:
+        """``write_checks._emits_timing``'s fallback: a file that does not load as a component emits no timing.
+
+        The engine never reaches it (it refuses a change set over a model it cannot read); ``write_element``, which
+        the engine's staging calls, keeps it.
+        """
         model_root = _plain_model_root(tmp_path)
-        _give_budget(model_root)
-
-        with pytest.raises(ReservedNameError, match="SWC-TIMING"):
-            create_swc(str(model_root), "ActuatorSwc_Timing", "extra")
-        assert not (model_root / "swc" / "extra").exists()
-
-    def test_create_swc_accepts_it_beside_a_component_file_that_does_not_load(self, tmp_path: Path) -> None:
-        """``mutations._emits_timing``'s fallback: a file that does not load as a component emits no timing.
-
-        ``check-model`` reports the broken file first; a file that is no YAML at all the layer scan refuses."""
-        model_root = _plain_model_root(tmp_path)
-        _give_budget(model_root)
         # Valid YAML (the layer scan reads it), budgeted, but no component: `type` names no SWC type.
         _swc_file(model_root, "ActuatorSwc").write_text(
             "name: ActuatorSwc\ntype: no-such-type\nrunnables:\n- name: R\n  wcet: 1us\n  wcet_type: gross\n",
@@ -534,13 +597,8 @@ class TestTheWritePathRefusesWhatTheWriterRefuses:
             newline="\n",
         )
 
-        create_swc(str(model_root), "ActuatorSwc_Timing", "extra")
-        assert (model_root / "swc" / "extra" / "ActuatorSwc_Timing.yaml").is_file()
+        write_element(str(model_root), "swc/extra/ActuatorSwc_Timing.yaml", SWComponent(name="ActuatorSwc_Timing"))
 
-    def test_create_swc_accepts_it_beside_an_unbudgeted_component(self, tmp_path: Path) -> None:
-        model_root = _plain_model_root(tmp_path)
-
-        create_swc(str(model_root), "ActuatorSwc_Timing", "extra")
         assert (model_root / "swc" / "extra" / "ActuatorSwc_Timing.yaml").is_file()
 
     def test_write_element_refuses_a_budgeted_component_beside_its_timing_name(self, tmp_path: Path) -> None:

@@ -6,3 +6,5 @@ wcet: 1ms
 runnables:
 - swc: SpeedEstimator
   runnable: FilterSpeed
+  uuid: c28e4b79-f2e6-4f8b-82cb-58289bbcf44b
+uuid: 0c80d1e7-245f-4708-9bc3-c8af34efd156

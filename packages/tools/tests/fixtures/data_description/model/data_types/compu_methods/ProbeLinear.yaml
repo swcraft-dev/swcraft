@@ -4,3 +4,4 @@ unit: ProbeUnitSpeed
 factor: 0.5
 offset: -10.0
 description: A linear conversion physical = internal * 0.5 - 10.
+uuid: 7e83355d-1ebe-4c43-82a6-54caafb087c7

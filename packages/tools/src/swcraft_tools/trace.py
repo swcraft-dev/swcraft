@@ -25,7 +25,8 @@ id declared once, not a stub, the version current.
 
 It resolves nothing against the model on its own and mints no finding: an undeclared id, a stale version and an
 undeclared element are ``check-model``'s. A **leaf**: it imports :mod:`swcraft_tools.schema`,
-:mod:`swcraft_tools.diagnostics` and the five ``reader.read_*`` of the linkable layers, and nothing else.
+:mod:`swcraft_tools.diagnostics` and the model view (:mod:`swcraft_tools.model_view`), through which it reads the
+five linkable layers, and nothing else.
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from collections.abc import Set as AbstractSet
 from typing import Any, NamedTuple, get_args, get_type_hints
 
 from swcraft_tools.diagnostics import SubjectStep, field_step, member_step
-from swcraft_tools.reader import read_compositions, read_hardware, read_interfaces, read_swc_model, read_tasks
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.schema import (
     Composition,
     Core,
@@ -342,8 +343,11 @@ def allocated_requirement_ids(swcs: Iterable[SWComponent]) -> dict[str, set[str]
     return allocated
 
 
-def satisfying_elements(model_root: str) -> dict[str, tuple[str, ...]]:
-    """Requirement id -> the names of the top-level elements that satisfy it, read from disk.
+def satisfying_elements(model_root: ModelInput) -> dict[str, tuple[str, ...]]:
+    """Requirement id -> the names of the top-level elements that satisfy it, read through the model view.
+
+    Args:
+        model_root: A model view, or the root directory a new view is built over.
 
     Returns:
         The inverse :func:`satisfying_elements_of` computes over the five linkable layers.
@@ -352,12 +356,8 @@ def satisfying_elements(model_root: str) -> dict[str, tuple[str, ...]]:
         ValueError: if a file of one of the five layers is malformed
             (propagated from the reader).
     """
-    swcs = read_swc_model(model_root)
-    interfaces = read_interfaces(model_root)
-    compositions = read_compositions(model_root)
-    tasks = read_tasks(model_root)
-    hardware = read_hardware(model_root)
-    return satisfying_elements_of(swcs, interfaces, compositions, tasks, hardware)
+    view = as_view(model_root)
+    return satisfying_elements_of(view.swcs, view.interfaces, view.compositions, view.tasks, view.hardware)
 
 
 def satisfying_elements_of(

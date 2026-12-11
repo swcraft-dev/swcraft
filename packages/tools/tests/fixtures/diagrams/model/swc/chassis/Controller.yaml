@@ -5,26 +5,35 @@ ports:
   - name: rSpeed
     direction: require
     interface: ISpeed
+    uuid: 962bc7c2-11a4-44a4-a293-56d11e32e001
   - name: rRaw
     direction: require
     interface: ISpeed
+    uuid: 4c90cae3-7012-4c4d-bf39-1733a2898a49
   - name: pLoop
     direction: provide
     interface: ISpeed
+    uuid: 276c3a89-5afd-46f5-82bd-fb070d88d6bc
   - name: rLoop
     direction: require
     interface: ISpeed
+    uuid: 9e0d4393-8dbe-4d61-97ee-ddba21512621
   - name: pSpeedOut
     direction: provide
     interface: ISpeed
+    uuid: 3cb5a3fe-202b-4514-9c16-20537a4159bb
   - name: rDiag
     direction: require
     interface: IDiag
+    uuid: bcde9c6a-4bf5-4ba4-9f01-c61a4cc5ebb3
 runnables:
   - name: ControlRun
     events:
       - type: timing
         period: 0.01
+        uuid: 6e2a87a0-ab23-4fa4-99f8-865ee8badb82
+    uuid: 1a4614ef-c940-438c-8b51-388f742c0abd
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_DIAGRAMS_001@1
+uuid: 3c2b0778-0b03-48f5-b290-50bbe879b887

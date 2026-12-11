@@ -1,9 +1,11 @@
-// Pure logic of the SWCraft entries in the Problems panel and their two quick
+// Pure logic of the SWCraft entries in the Problems panel and their quick
 // fixes: the reading of `swcraft check-model --format json`, the place of each
 // finding in the model's files, and the link edit a trace warning offers.
 //
-// No `vscode` import: it runs under plain `node --test`. The collection, the
-// code-action provider and the run live in commands.ts.
+// No `vscode` import: it runs under plain `node --test`. The run is
+// checkModelFlow.ts's, problemsAdapter.ts turns its entries into diagnostics,
+// the collection lives in commands.ts, and the code-action provider is navigationAdapter.ts's,
+// over navigationFlow.ts's `quickFixRecords()`.
 //
 // The findings are the CLI's, verbatim. The CLI names no file, so each subject
 // is placed lexically with navigation's scanner (`resolveElement`, then
@@ -12,8 +14,9 @@
 // line 0 of a refused element file (`placeSubject()`, `placeFinding()`,
 // `placeRefusals()`) and never changes the message.
 //
-// A quick fix is one replacement of a link member's value (`REQ-12@3` or
-// `REQ-12` → `REQ-12@4`), offered as an edit of the open buffer; this module
+// A link warning's quick fix is one replacement of a link member's value
+// (`REQ-12@3` or `REQ-12` → `REQ-12@4`), offered as an edit of the open buffer;
+// a duplicate UUID's runs `swcraft uuid renew` (uuidHelp.ts). This module
 // writes nothing.
 
 import * as path from "node:path";
@@ -70,6 +73,18 @@ export const CONFIRM_LINK_RULE = "trace.link-needs-confirmation";
 
 /** The warning a bare link raises: the quick fix states the version. */
 export const STATE_VERSION_RULE = "trace.link-version-not-stated";
+
+/**
+ * The error a UUID held twice raises, one entry per holder: the quick fix on each file runs
+ * `swcraft uuid renew --element` for that file's element.
+ */
+export const DUPLICATE_UUID_RULE = "identity.duplicate-uuid";
+
+/**
+ * The warning an element lacking a UUID raises, on that element itself or a member: the quick
+ * fix runs `swcraft uuid assign --element` for the file's element.
+ */
+export const MISSING_UUID_RULE = "identity.missing-uuid";
 
 /** One subject of a finding: the layer, the element (absent for a layer-wide one), the path. */
 export interface CheckSubject {
@@ -639,10 +654,15 @@ export function requirementVersion(
 /** The `source` of every SWCraft entry in the Problems panel, and what a quick fix keys on. */
 export const DIAGNOSTIC_SOURCE = "swcraft";
 
-/** The rules whose entries carry a quick fix: the two link warnings. */
+/**
+ * The rules whose entries carry a quick fix: the two link warnings, an edit of the buffer, and
+ * the duplicate and the missing UUID, each a command run.
+ */
 export const QUICK_FIX_RULES: ReadonlySet<string> = new Set([
   CONFIRM_LINK_RULE,
   STATE_VERSION_RULE,
+  DUPLICATE_UUID_RULE,
+  MISSING_UUID_RULE,
 ]);
 
 /**

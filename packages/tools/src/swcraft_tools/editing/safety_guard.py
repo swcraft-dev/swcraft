@@ -29,11 +29,13 @@ from swcraft_tools.authorization import (
     classify_safety_act,
     classify_trust_act,
 )
+from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import (
     Address,
     FieldStep,
     KeyStep,
     MemberStep,
+    collection_at,
 )
 from swcraft_tools.editing.authorization import (
     DEFAULT_TRUST,
@@ -554,16 +556,13 @@ class _Renames:
         return self.forward.get(("member", layer, element, field_name, member), member)
 
 
-def _member_rename_key(entry: DeltaEntry, value: Any) -> tuple[_Owner, str] | None:
+def _member_rename_key(entry: DeltaEntry, value: Any, registry: reg.Registry) -> tuple[_Owner, str] | None:
     """This entry's member rename shape and the name it carries, or ``None``.
 
     One member of one collection inside an element that is not itself renamed. The
     whole-element shape is :func:`~swcraft_tools.editing.renames.element_rename_pairs`,
-    shared with staging.
+    shared with staging. The content goes without the member's declared ``uuid``.
     """
-    content = identity_stripped(value)
-    if content is None:
-        return None
     address = entry.address
     if address.element is None or len(address.path) != 2:
         return None
@@ -572,15 +571,25 @@ def _member_rename_key(entry: DeltaEntry, value: Any) -> tuple[_Owner, str] | No
         return None
     if not isinstance(member.member, str):
         return None
+    content = identity_stripped(_member_uuid_stripped(value, address.layer, field_step.field, registry))
+    if content is None:
+        return None
     return ("member", address.layer, address.element, field_step.field, content), member.member
 
 
-def _element_triple(entry: DeltaEntry, value: Any) -> tuple[str, str, Any] | None:
+def _member_uuid_stripped(value: Any, layer: str, field_name: str, registry: reg.Registry) -> Any:
+    """*value*, a member of *layer*'s collection *field_name*, without its declared ``uuid``; whole where untold."""
+    collection = collection_at(layer, (FieldStep(field_name),), registry=registry)
+    member_kind = reg.member_kind_of(collection, value, registry) if collection is not None else None
+    return value if member_kind is None else reg.declared_uuid_stripped(value, member_kind, registry)
+
+
+def _element_triple(entry: DeltaEntry, value: Any, registry: reg.Registry) -> tuple[str, str, Any] | None:
     """A whole-element entry as :func:`~swcraft_tools.editing.renames.element_rename_pairs` takes it."""
     address = entry.address
     if address.element is None or address.path:
         return None
-    return address.layer, address.element, value
+    return address.layer, address.element, reg.element_uuid_stripped(value, address.layer, registry)
 
 
 def _detect_renames(delta: Sequence[DeltaEntry]) -> _Renames:
@@ -601,6 +610,7 @@ def _detect_renames(delta: Sequence[DeltaEntry]) -> _Renames:
     the function staging also uses, so the verdict and the carried file text cannot
     disagree about what a rename is; the member half is here, under the same rule.
     """
+    registry = reg.current()
     element_removed: list[tuple[str, str, Any]] = []
     element_created: list[tuple[str, str, Any]] = []
     removed: dict[_Owner, list[str]] = {}
@@ -610,22 +620,22 @@ def _detect_renames(delta: Sequence[DeltaEntry]) -> _Renames:
     first_creation: dict[_Owner, int] = {}
     for entry in delta:
         if entry.operation == "remove":
-            triple = _element_triple(entry, entry.before)
+            triple = _element_triple(entry, entry.before, registry)
             if triple is not None:
                 element_removed.append(triple)
                 continue
-            keyed = _member_rename_key(entry, entry.before)
+            keyed = _member_rename_key(entry, entry.before, registry)
             if keyed is not None:
                 removed.setdefault(keyed[0], []).append(keyed[1])
         elif entry.operation == "create":
-            triple = _element_triple(entry, entry.after)
+            triple = _element_triple(entry, entry.after, registry)
             if triple is not None:
                 element_created.append(triple)
-                content = identity_stripped(entry.after)
+                content = identity_stripped(triple[2])
                 if content is not None:
                     first_creation.setdefault(("element", triple[0], content), len(first_creation))
                 continue
-            keyed = _member_rename_key(entry, entry.after)
+            keyed = _member_rename_key(entry, entry.after, registry)
             if keyed is not None:
                 created.setdefault(keyed[0], []).append(keyed[1])
                 first_creation.setdefault(keyed[0], len(first_creation))
@@ -714,11 +724,12 @@ def _decide(
     external = frozenset(swc.name for swc in staged.swcs if swc.external)
     witnessed: list[str] = []
     if stubs or external:
-        for owner, verdict in _stubbed_sources(baseline, staged, before, stubs, renames, external):
+        reading = _StubReading(baseline=baseline, staged=staged, before=before, stubs=stubs, external=external)
+        for owner, verdict in _stubbed_sources(reading, renames):
             _record_decision(decided, owner, verdict)
         # 6 -- the same loss witnessed by a surviving connection, after family 5
         # and never instead of it: the helper reads `decided` to let family 5 win.
-        for owner, verdict, note in _stubbed_connections(baseline, staged, before, stubs, external, decided):
+        for owner, verdict, note in _stubbed_connections(reading, decided):
             _record_decision(decided, owner, verdict)
             witnessed.append(note)
     _decide_partition_levels(before, after, renames, decided)
@@ -1022,14 +1033,26 @@ def _partition_owners(before: Mapping[str, str], after: Mapping[str, str], renam
     return owners
 
 
-def _stubbed_sources(
-    baseline: ModelSnapshot,
-    staged: ModelSnapshot,
-    before: SafetyReading,
-    stubs: frozenset[str],
-    renames: _Renames,
-    external: frozenset[str],
-) -> Iterator[tuple[_Owner, SafetyVerdict]]:
+@dataclass(frozen=True)
+class _StubReading:
+    """What families 5 and 6 read: the two models, the baseline's safety reading and the staged opaque names.
+
+    Attributes:
+        baseline: the model before the change set.
+        staged: the staged model.
+        before: the safety rules' reading of *baseline*.
+        stubs: the staged model's interface stubs, by name.
+        external: the staged model's ``external`` components, by name.
+    """
+
+    baseline: ModelSnapshot
+    staged: ModelSnapshot
+    before: SafetyReading
+    stubs: frozenset[str]
+    external: frozenset[str]
+
+
+def _stubbed_sources(reading: _StubReading, renames: _Renames) -> Iterator[tuple[_Owner, SafetyVerdict]]:
     """Every rated consumer's port whose rated source became opaque: an interface stub, or none on a stub.
 
     The consumer rule abstains on a stub, so this closes a
@@ -1044,8 +1067,8 @@ def _stubbed_sources(
     surviving connection witnesses it (:func:`_stubbed_connections`). A stub's
     ``external_dest``.
     """
-    for swc in _first_by_name(baseline.swcs).values():
-        level = before.effective.get(swc.name, NO_ASIL)
+    for swc in _first_by_name(reading.baseline.swcs).values():
+        level = reading.before.effective.get(swc.name, NO_ASIL)
         if asil_rank(level) <= 0:
             continue
         component = renames.staged_element("swc", swc.name)
@@ -1056,14 +1079,16 @@ def _stubbed_sources(
             seen.add(port.name)
             if port.direction != "require":
                 continue
-            if not any(element.asil is not None for element in before.elements.get(port.interface, {}).values()):
+            if not any(
+                element.asil is not None for element in reading.before.elements.get(port.interface, {}).values()
+            ):
                 continue
-            after = _port_of(staged, component, renames.staged_member("swc", swc.name, "ports", port.name))
+            after = _port_of(reading.staged, component, renames.staged_member("swc", swc.name, "ports", port.name))
             if after is None or after.direction != "require":
                 continue
-            if after.interface not in stubs and not (after.interface is None and component in external):
+            if after.interface not in reading.stubs and not (after.interface is None and component in reading.external):
                 continue
-            if renames.staged_element("interfaces", port.interface) in stubs:
+            if renames.staged_element("interfaces", port.interface) in reading.stubs:
                 continue
             yield (
                 ("stubbed-source", swc.name, port.name),
@@ -1090,12 +1115,7 @@ class _Witness:
 
 
 def _stubbed_connections(
-    baseline: ModelSnapshot,
-    staged: ModelSnapshot,
-    before: SafetyReading,
-    stubs: frozenset[str],
-    external: frozenset[str],
-    decided: Mapping[_Owner, SafetyChange],
+    reading: _StubReading, decided: Mapping[_Owner, SafetyChange]
 ) -> Iterator[tuple[_Owner, SafetyVerdict, str]]:
     """Every rated consumer port a surviving connection moved off onto an opaque port.
 
@@ -1117,29 +1137,29 @@ def _stubbed_connections(
     """
     # One index per model (first wins, as in `_port_of`): one pass over the
     # ports instead of a walk per connection.
-    ports_before = _first_ports(baseline)
-    ports_after = _first_ports(staged)
+    ports_before = _first_ports(reading.baseline)
+    ports_after = _first_ports(reading.staged)
     losses: dict[tuple[str, str], tuple[str, list[_Witness]]] = {}
 
     def witness(label: str, component: str, was: str, now: str) -> None:
         if ("stubbed-source", component, was) in decided:
             return
-        if asil_rank(before.effective.get(component, NO_ASIL)) <= 0:
+        if asil_rank(reading.before.effective.get(component, NO_ASIL)) <= 0:
             return
         port = ports_before.get((component, was))
-        if port is None or port.direction != "require" or port.interface in stubs:
+        if port is None or port.direction != "require" or port.interface in reading.stubs:
             return
-        if not any(element.asil is not None for element in before.elements.get(port.interface, {}).values()):
+        if not any(element.asil is not None for element in reading.before.elements.get(port.interface, {}).values()):
             return
         after = ports_after.get((component, now))
         if after is None or after.direction != "require":
             return
-        if after.interface not in stubs and not (after.interface is None and component in external):
+        if after.interface not in reading.stubs and not (after.interface is None and component in reading.external):
             return
         losses.setdefault((component, was), (port.interface, []))[1].append(_Witness(label, now, after.interface))
 
-    staged_connectors = _first_by_name(staged.connectors)
-    for connector in _first_by_name(baseline.connectors).values():
+    staged_connectors = _first_by_name(reading.staged.connectors)
+    for connector in _first_by_name(reading.baseline.connectors).values():
         now = staged_connectors.get(connector.name)
         if now is None or now.composition != connector.composition or now.from_ != connector.from_:
             continue
@@ -1147,8 +1167,8 @@ def _stubbed_connections(
             continue
         witness(f"connector {connector.name}", connector.to.swc, connector.to.port, now.to.port)
 
-    staged_compositions = _first_by_name(staged.compositions)
-    for composition in _first_by_name(baseline.compositions).values():
+    staged_compositions = _first_by_name(reading.staged.compositions)
+    for composition in _first_by_name(reading.baseline.compositions).values():
         counterpart = staged_compositions.get(composition.name)
         if counterpart is None:
             continue

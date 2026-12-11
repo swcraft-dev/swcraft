@@ -10,6 +10,11 @@ the exact ``{rule: count}`` multiset ``check-model --format json`` must report: 
 warning, each rule exactly its count, no other rule and no error. Without ``ordered`` no finding at
 all is allowed. ``ordered_findings`` reads a passport's multiset and ``check_commands`` the commands
 that judge it (``--warnings-as-errors`` only where it is empty).
+
+The generator writes a deterministic UUID on every carrier it emits, so the gate runs its checks on the model
+as generated and runs no ``uuid assign`` first: ``check-model`` judges the UUIDs too (a missing one is
+``identity.missing-uuid``). SWCraft's own assign keeps its coverage in one integration test of
+``tests/test_swcraft_gate.py``, on a generated model whose UUIDs were taken out.
 """
 
 from __future__ import annotations
@@ -133,7 +138,7 @@ def assert_swcraft_clean(
     cwd: Path | None = None,
     ordered: Mapping[str, int] | None = None,
 ) -> None:
-    """Run each SWCraft ``command`` on ``project`` and require it clean.
+    """Run each SWCraft ``command`` on ``project``, as generated, and require it clean.
 
     With ``ordered``, a JSON ``check-model`` reports exactly that multiset of warnings.
     """
@@ -143,6 +148,7 @@ def assert_swcraft_clean(
                 f"{command}: a text-format check-model passes on warnings; the oracle needs "
                 "--format json or --warnings-as-errors"
             )
+    for command in commands:
         completed = run_checked([swcraft, *command, "--project", str(project)], cwd, what=str(command))
         if command[0] == "check-model" and _json_format(command):
             findings = json.loads(completed.stdout)["findings"]

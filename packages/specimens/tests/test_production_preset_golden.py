@@ -25,10 +25,15 @@ from swcraft_specimens.placement import (
     placement_fingerprint,
 )
 from swcraft_specimens.preset import Preset, load_preset
-from swcraft_specimens.sidecar import build_generation_document, generation_json_bytes, project_tree_sha256
+from swcraft_specimens.sidecar import (
+    WatersGeneration,
+    build_generation_document,
+    generation_json_bytes,
+    project_tree_sha256,
+)
 from swcraft_specimens.validate import validate_file_map, validate_generation
 from tests.oracle.generator_start import BIN_VARIABLE, generator_command
-from tests.oracle.sidecar_golden import sidecar_golden_sha256
+from tests.oracle.sidecar_golden import sidecar_golden_sha256, tree_sha256_without_uuids
 from tests.oracle.small_placement import exhaustive
 from tests.oracle.swcraft_gate import (
     assert_live_passport_equals_sidecar,
@@ -62,6 +67,12 @@ EXPECTED_PROJECT_TREE_SHA256 = {
     # Update these goldens only after an intentional generator or preset-contract change and a
     # reviewed regeneration. Taken with no SWCraft found (the autouse fixture), so no
     # `toolchain_version` is written.
+    "small": "3ee6219e8a8f5b134ba5ed276d67d4f30fe86cd3d9085fef93b57b1d51cb6a82",
+    "medium": "cbf3be6b4429761251f22de592a2f1b65780ba91cc32b9edae6b7e5ce5fe218e",
+    "large": "41aa220223f562aabfbe4464da41c7484e6401850b69dda320eee9d455405fd1",
+}
+EXPECTED_PROJECT_TREE_SHA256_WITHOUT_UUIDS = {
+    # The trees before the generator wrote UUIDs: with every `uuid` line removed, a tree is still this one.
     "small": "39a8e1e820867f53483b5610d075b54aab90feb15dff4e81905eee13debaffe0",
     "medium": "dbca14196237ad9893a1af1c6f78f81a46ee4d5b22cee5b45723c0eabf65fae3",
     "large": "847a59df481df5fd02813e92e59e4d9fbfaf7b2834cb9d6d12c87a20e446f9b4",
@@ -69,9 +80,9 @@ EXPECTED_PROJECT_TREE_SHA256 = {
 EXPECTED_SIDECAR_SHA256 = {
     # Taken with `generator.version` read back to GOLDEN_GENERATOR_VERSION (tests/oracle/sidecar_golden.py),
     # so a SWCraft version bump moves none of them.
-    "small": "73f7523759e0f6e61417bdcac81b294838a6869c0ab30232a190822cb6f2b772",
-    "medium": "a26c22bf7f0b60468cfa3d783344b89164a47fd47cb34854bcb87ba0e2604967",
-    "large": "9b68949ba6437c787c00f396a65f58818edc7afc7030e360ab08db75ececd3de",
+    "small": "130fd12e655e46ab060d2e04e8a445e230b41d411e4f44dcfe9ce7c40facfba2",
+    "medium": "4689b1b52b7429348d7602b5a561bd1d17577a8de305c50e788fd852dc5cf487",
+    "large": "6803393053ac9be7d9291e70124ceb34e3de745044da0a408b3ff09e738d844f",
 }
 EXPECTED_PLACEMENT_FINGERPRINT = {
     "small": "934372a498ae5e87e9159cdc9a62f3982bd439e7ec873336664f0c2dda60211c",
@@ -97,10 +108,7 @@ def build(preset_path: Path) -> Built:
     documents = validate_file_map(file_map, project, task_overhead_us=preset.task_overhead_us)
     sidecar = generation_json_bytes(
         build_generation_document(
-            architecture,
-            placement,
-            project,
-            preset,
+            WatersGeneration(architecture=architecture, result=placement, project=project, preset=preset),
             digest,
             passport=compute_passport(documents),
         )
@@ -134,15 +142,18 @@ def test_production_preset_is_byte_deterministic_and_golden(preset_path: Path, t
     assert document["project"]["project_tree_sha256"] == EXPECTED_PROJECT_TREE_SHA256[name]
     preset, architecture, placement, project, file_map, sidecar = build(preset_path)
     validate_generation(
-        architecture,
-        placement,
-        project,
-        preset,
+        WatersGeneration(architecture=architecture, result=placement, project=project, preset=preset),
         dict(file_map, **{"generation.json": sidecar}),
         sidecar,
     )
     assert placement_fingerprint(placement) == EXPECTED_PLACEMENT_FINGERPRINT[name]
     assert set(files) == set(_tree(second))
+
+
+@pytest.mark.parametrize("preset_path", PRESETS, ids=lambda p: p.stem)
+def test_without_its_uuid_lines_the_tree_is_the_one_before_uuids(preset_path: Path) -> None:
+    *_, file_map, _ = build(preset_path)
+    assert tree_sha256_without_uuids(file_map) == EXPECTED_PROJECT_TREE_SHA256_WITHOUT_UUIDS[preset_path.stem]
 
 
 @pytest.mark.parametrize("preset_path", PRESETS, ids=lambda p: p.stem)

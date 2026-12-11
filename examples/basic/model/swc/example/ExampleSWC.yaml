@@ -7,6 +7,7 @@ ports:
     direction: provide
     interface: IExample
     description: Example output port providing data
+    uuid: 27fbd23e-083e-4b83-8e7d-1d2f0cbb9c36
 
 runnables:
   - name: ExampleRun
@@ -14,6 +15,8 @@ runnables:
     events:
       - type: timing
         period: 0.01
+        uuid: 783213aa-11d0-4643-a3e7-f16c8f983545
+    uuid: 13180ceb-16cf-4c83-a9a3-1e0961cb2f63
 
 memory:
   RAM0: 2048
@@ -21,3 +24,4 @@ memory:
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_EXAMPLE_001@1
+uuid: 9919fc1b-0a3b-4896-adc0-7c0bbe25bcd0

@@ -11,7 +11,7 @@ byte.
 | `compositions/` | `fixtures/compositions/model` | `Composition fixture` |
 | `diagrams/` | `fixtures/diagrams/model` | `Diagram fixture` |
 
-Written by `python packages/tools/tests/test_diagram_generation.py --freeze` (needs Node), which runs the
+Written by `.venv/bin/python scripts/diagram_goldens.py --freeze` (needs Node), which runs the
 generator itself into these directories, and **never by hand**. The generator removes only files
 of its own naming, so this README survives a re-freeze.
 

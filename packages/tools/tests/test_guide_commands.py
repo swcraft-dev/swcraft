@@ -39,8 +39,11 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, make_git_repository, output_text, parser_subcommand_options, run_captured
 from guide_fixtures import GUIDE_DIR, committed_pages
+from parser_support import parser_subcommand_options
+from process_support import output_text, run_captured
+from repo_paths import REPO_ROOT
+from standalone_project import make_git_repository
 from swcraft_agent import cli as swcraft_agent_cli
 from swcraft_tools.cli.dispatch import build_parser
 from swcraft_tools.guide_reference import cli as guide_reference_cli
@@ -84,6 +87,7 @@ PARSE_ONLY_COMMANDS: dict[str, str] = {
     "guard": "reads a hook payload on stdin; nothing for the executed gate to answer",
     "change-report": "writes its report, the Markdown, the JSON and the overview pictures, under the dist root",
     "passport": "writes the model's passport, to stdout or to the file its --output names",
+    "uuid": "writes uuid values into the model through the editing engine, with no review prompt",
 }
 
 #: A line may state the exit code it expects with a trailing ``# exits N``; without one it is 0. Kept

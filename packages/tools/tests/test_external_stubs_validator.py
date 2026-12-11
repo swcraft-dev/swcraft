@@ -33,7 +33,7 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import external_stubs_support as stubs
 import pytest
-from conftest import model_element_storage_name, write_model_element
+from model_files import model_element_storage_name, write_model_element
 from swcraft_tools import validator
 from swcraft_tools.data_description import read_data_description
 from swcraft_tools.diagnostics import Subject, field_step, member_step

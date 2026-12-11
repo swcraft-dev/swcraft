@@ -7,8 +7,9 @@ segment, ``None`` (the root itself) by default and declared **last** among its k
 * **the contract and the schema**: the fifteen fields, their shape and place, ``rule:identifier.declared``'s
   ``appliesTo``, and none on the external kinds and the member kinds;
 * **the YAML**: each kind loads with and without the key, absent from the file when ``None`` and last when set,
-  through the derived serializer and every hand-written dump;
-* **every calling mutation**: the six that rewrite a component keep its ``package``;
+  through the serializer every write path dumps through;
+* **the editing engine**: an edit of each shape that rewrites a component (a port, a runnable, an event, a memory
+  budget set, changed and removed) keeps its ``package``, and a fresh interface it creates writes no key;
 * **the Identifier judgement**: every illegal value (blank, a separator, a space, a hyphen, 129 characters) is
   ``rule:identifier.declared``'s finding, a refusal of ``generate arxml`` at both versions with no file written,
   and ``invalid-identifier`` for a change set;
@@ -29,15 +30,26 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, _write_manifest, make_empty_model_root, model_element_path, model_element_storage_name
+from component_import_support import write_source_yaml as placement_dump
+from engine_model import (
+    PARTITION_CORE,
+    commit,
+    commit_on_scaffold,
+    complete_component,
+    float32_types,
+    remove,
+    sender_receiver,
+    update,
+)
+from engine_model import create as engine_create
 from external_stubs_support import change, put
 from model_contract_fixtures import load_contract
-from operation_event_support import INTERFACE, SERVER, SERVER_FILE, load, mixed_event_model
+from model_files import make_empty_model_root, model_element_path, model_element_storage_name, write_project_manifest
 from project_support import files_of
 from reference_oracle import path_index, reference_problems
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.reconcile import ROOT_PACKAGE_OF_LAYER, home_package, kept_package
-from swcraft_tools.arxml_import.report import interface_to_dict
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.component_exchange import import_ as component_import_module
 from swcraft_tools.component_exchange import import_component
@@ -70,15 +82,9 @@ from swcraft_tools.schema import (
     ValueDataType,
 )
 from swcraft_tools.validator import check_identifier_conformance
-from swcraft_tools.writer import create_cs_interface, create_interface, generate_arxml, mutations, write_element
+from swcraft_tools.writer import generate_arxml, write_element
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.yaml_documents import (
-    composition_to_dict,
-    data_type_to_dict,
-    mapping_set_to_dict,
-    swc_to_dict,
-)
-from test_component_import import _dump as placement_dump
+from swcraft_tools.yaml_load import load_yaml_document
 from test_editing_validation import _staged
 from test_package_placement_import import _base as placement_base
 from test_package_placement_import import _export as placement_export
@@ -200,19 +206,16 @@ def _field_id(kind_id: str) -> str:
     return f"field:{kind_id.removeprefix('kind:')}.package"
 
 
-def _dump(document: dict[str, Any]) -> str:
-    return yaml.safe_dump(document, default_flow_style=False, sort_keys=False)
-
-
 # ---------------------------------------------------------------------------
 # The contract and the schema
 # ---------------------------------------------------------------------------
 
 
-#: The fields appended after ``package``: an interface's ``is_service`` and the
-#: trace link ``satisfies``. ``package`` stays last in every kind that existed
-#: before them, which is what "last in its kind" asserts below.
-_APPENDED_AFTER_PACKAGE = frozenset({"is_service", "satisfies"})
+#: The fields appended after ``package``: an interface's ``is_service``, the
+#: trace link ``satisfies`` and every kind's AUTOSAR ``uuid``. ``package`` stays
+#: last in every kind that existed before them, which is what "last in its kind"
+#: asserts below.
+_APPENDED_AFTER_PACKAGE = frozenset({"is_service", "satisfies", "uuid"})
 
 
 class TestTheContractDeclaresTheFifteenFields:
@@ -254,7 +257,8 @@ class TestTheContractDeclaresTheFifteenFields:
         }
         assert f"`/{ELEMENT_KINDS[kind_id]}`" in field["description"]
         assert "Identifier" in field["description"]
-        assert _kinds()[kind_id]["fields"][-1]["name"] == "package"
+        last = [field for field in _kinds()[kind_id]["fields"] if field["name"] not in _APPENDED_AFTER_PACKAGE][-1]
+        assert last["name"] == "package"
 
     def test_the_identifier_rule_applies_to_all_fifteen_by_addition(self) -> None:
         (rule,) = [rule for rule in load_contract()["rules"] if rule["id"] == "rule:identifier.declared"]
@@ -345,24 +349,6 @@ def _element(kind_id: str, package: str | None) -> Any:
     return cls.model_validate({**minimal, "package": package})
 
 
-#: Every hand-written dump that writes one of the fifteen kinds, by the kinds it writes.
-HAND_WRITTEN: dict[str, tuple[Any, list[str]]] = {
-    "yaml_documents.swc_to_dict": (swc_to_dict, ["kind:swc.swc"]),
-    "yaml_documents.composition_to_dict": (composition_to_dict, ["kind:compositions.composition"]),
-    "yaml_documents.data_type_to_dict": (
-        data_type_to_dict,
-        [kind_id for kind_id in KINDS if kind_id.startswith(("kind:implementation_types.", "kind:application_types."))],
-    ),
-    "yaml_documents.mapping_set_to_dict": (mapping_set_to_dict, ["kind:mapping_sets.mapping_set"]),
-    "report.interface_to_dict": (
-        interface_to_dict,
-        ["kind:interfaces.sender_receiver", "kind:interfaces.client_server"],
-    ),
-}
-
-_DUMP_CASES = [(dump, kind_id) for dump, (_serializer, kinds) in HAND_WRITTEN.items() for kind_id in kinds]
-
-
 class TestTheDerivedSerializer:
     @pytest.mark.parametrize("kind_id", sorted(KINDS))
     def test_the_key_is_last_when_set_and_absent_when_none(self, kind_id: str) -> None:
@@ -388,95 +374,112 @@ class TestTheDerivedSerializer:
         assert type(element).model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))) == element
 
 
-class TestEveryHandWrittenDump:
-    @pytest.mark.parametrize(("dump", "kind_id"), _DUMP_CASES)
-    def test_it_writes_the_key_last_when_set(self, dump: str, kind_id: str) -> None:
-        serializer = HAND_WRITTEN[dump][0]
-        written = serializer(_element(kind_id, PACKAGE))
-        assert list(written)[-1] == "package"
-        assert written["package"] == PACKAGE
+class TestTheEnginesInterfaceCreatesWriteNoKey:
+    """A fresh interface created through the engine without ``package`` has no key."""
 
-    @pytest.mark.parametrize(("dump", "kind_id"), _DUMP_CASES)
-    def test_it_omits_the_key_when_none(self, dump: str, kind_id: str) -> None:
-        assert "package" not in HAND_WRITTEN[dump][0](_element(kind_id, None))
+    @pytest.mark.parametrize(
+        "value",
+        [
+            {
+                "name": "IFresh",
+                "kind": "sender_receiver",
+                "data_elements": [{"name": "v", "implementation_type": "float32"}],
+            },
+            {"name": "IFresh", "kind": "client_server", "operations": [{"name": "Op"}]},
+        ],
+        ids=["sender_receiver", "client_server"],
+    )
+    def test_it_writes_no_key(self, engine_project: Path, value: dict[str, Any]) -> None:
+        commit(engine_project, engine_create("interfaces", "IFresh", value))
 
-    @pytest.mark.parametrize(("dump", "kind_id"), _DUMP_CASES)
-    def test_it_agrees_with_the_derived_serializer(self, dump: str, kind_id: str) -> None:
-        """Key for key, so a file one path writes and the other rewrites does not move."""
-        for package in (None, PACKAGE):
-            element = _element(kind_id, package)
-            assert _dump(HAND_WRITTEN[dump][0](element)) == _dump(element_to_dict(element)), (dump, kind_id)
-
-    @pytest.mark.parametrize(("dump", "kind_id"), _DUMP_CASES)
-    def test_the_element_reloads_equal(self, dump: str, kind_id: str) -> None:
-        element = _element(kind_id, PACKAGE)
-        assert type(element).model_validate(yaml.safe_load(_dump(HAND_WRITTEN[dump][0](element)))) == element
-
-
-class TestTheCreatingMutationsInlineDicts:
-    """``create_interface`` and ``create_cs_interface`` write a fresh interface, which has no ``package``."""
-
-    def test_create_interface_writes_no_key(self, tmp_path: Path) -> None:
-        path = create_interface(str(tmp_path), "ISpeed", [{"name": "v", "implementation_type": "uint8"}])
-        assert "package" not in yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-
-    def test_create_cs_interface_writes_no_key(self, tmp_path: Path) -> None:
-        path = create_cs_interface(str(tmp_path), "IService", [{"name": "Op"}])
-        assert "package" not in yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        path = model_element_path(engine_project / "model", "IFresh", layer="interfaces")
+        assert "package" not in load_yaml_document(path.read_text(encoding="utf-8"))
 
 
 # ---------------------------------------------------------------------------
-# The calling mutations
+# An engine edit of a component
 # ---------------------------------------------------------------------------
 
 
-RAM0: dict[str, Any] = {
+_ADVISORY_RAM: dict[str, Any] = {
     "name": "RAM0",
     "kind": "memory",
     "type": "RAM",
     "size": 4096,
-    "accessible": ["CORE0"],
+    "accessible": [PARTITION_CORE["name"]],
     "threshold": 0.8,
+    "enforcement": "advisory",
+}
+
+#: The component the edits rewrite, placed in :data:`PACKAGE`.
+_CARRIER: dict[str, Any] = {
+    "name": "Carrier",
+    "type": "application",
+    "group": "body",
+    "ports": [{"name": "pSpeed", "direction": "provide", "interface": "ISpeed"}],
+    "runnables": [{"name": "Run", "events": [{"type": "timing", "period": 0.01}]}],
+    "package": PACKAGE,
 }
 
 
-def _with_other_runnable(model_root: Path) -> None:
-    change(model_root, SERVER_FILE, lambda document: document["runnables"].append({"name": "Other", "events": []}))
+def _other(*steps: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"field": "runnables"}, {"member": "Other"}, *steps]
 
 
-def _with_a_budget(model_root: Path) -> None:
-    put(model_root, "hardware/RAM0.yaml", RAM0)
-    change(model_root, SERVER_FILE, lambda document: document.update({"memory": {"RAM0": 64}}))
+def _other_event(event: dict[str, Any]) -> dict[str, Any]:
+    return engine_create("swc", "Carrier", event, _other({"field": "events"}, {"member": event}))
 
 
-#: Every mutation that rewrites an existing component through `swc_to_dict`
-#: (`grep -n 'swc_to_dict(' writer/mutations.py`): ``(prepare, call)``.
-REWRITING_MUTATIONS: dict[str, tuple[Any, Any]] = {
-    "add_port": (
-        lambda _root: None,
-        lambda root: mutations.add_port(root, SERVER, "pSecond", "provide", INTERFACE),
+_OTHER = engine_create("swc", "Carrier", {"name": "Other"}, _other())
+_BUDGET = engine_create("swc", "Carrier", 64, [{"field": "memory"}, {"key": "RAM0"}])
+
+#: An engine edit of each shape a narrow writer rewrote an existing component in: ``(setup, edit)``, committed
+#: in turn.
+COMPONENT_EDITS: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {
+    "add-port": (
+        [],
+        engine_create(
+            "swc",
+            "Carrier",
+            {"name": "pSecond", "direction": "provide", "interface": "ISpeed"},
+            [{"field": "ports"}, {"member": "pSecond"}],
+        ),
     ),
-    "add_runnable": (lambda _root: None, lambda root: mutations.add_runnable(root, SERVER, "Other")),
-    "add_timing_event": (_with_other_runnable, lambda root: mutations.add_timing_event(root, SERVER, "Other", 0.02)),
-    "add_init_event": (_with_other_runnable, lambda root: mutations.add_init_event(root, SERVER, "Other")),
-    "set_swc_memory_budget": (_with_a_budget, lambda root: mutations.set_swc_memory_budget(root, SERVER, "RAM0", 128)),
-    "unset_swc_memory_budget": (_with_a_budget, lambda root: mutations.unset_swc_memory_budget(root, SERVER, "RAM0")),
+    "add-runnable": ([], _OTHER),
+    "add-timing-event": ([_OTHER], _other_event({"type": "timing", "period": 0.02})),
+    "add-init-event": ([_OTHER], _other_event({"type": "init"})),
+    "set-memory-budget": ([_BUDGET], update("swc", "Carrier", [{"field": "memory"}, {"key": "RAM0"}], 128)),
+    "remove-memory-budget": ([_BUDGET], remove("swc", "Carrier", [{"field": "memory"}, {"key": "RAM0"}])),
 }
 
 
-class TestEveryCallingMutationKeepsThePackage:
-    """The writer rule: a preservation test per calling mutation."""
+@pytest.fixture
+def engine_project(tmp_path: Path) -> Path:
+    """``Carrier`` as :data:`_CARRIER` over ``float32`` and ``ISpeed``, an advisory ``RAM0`` on ``CORE0``."""
+    commit_on_scaffold(
+        tmp_path / "model",
+        *float32_types(),
+        sender_receiver("ISpeed", "speed", "float32"),
+        engine_create("hardware", PARTITION_CORE["name"], dict(PARTITION_CORE)),
+        engine_create("hardware", "RAM0", _ADVISORY_RAM),
+        engine_create("swc", "Carrier", complete_component(_CARRIER)),
+    )
+    return tmp_path
 
-    @pytest.mark.parametrize("mutation", sorted(REWRITING_MUTATIONS))
-    def test_it_keeps_the_value_last(self, tmp_path: Path, mutation: str) -> None:
-        model = mixed_event_model(tmp_path / "model")
-        prepare, call = REWRITING_MUTATIONS[mutation]
-        prepare(model)
-        change(model, SERVER_FILE, lambda document: document.update({"package": PACKAGE}))
 
-        call(str(model))
+class TestAnEngineEditKeepsThePackage:
+    """The writer rule on the live path: an edit of each shape keeps the component's ``package``, last."""
 
-        component = load(model, SERVER_FILE)
+    @pytest.mark.parametrize("edit", sorted(COMPONENT_EDITS))
+    def test_it_keeps_the_value_last(self, engine_project: Path, edit: str) -> None:
+        setup, operation = COMPONENT_EDITS[edit]
+        if setup:
+            commit(engine_project, *setup)
+
+        commit(engine_project, operation)
+
+        path = engine_project / "model" / "swc" / "body" / "Carrier.yaml"
+        component = load_yaml_document(path.read_text(encoding="utf-8"))
         assert component["package"] == PACKAGE
         assert [key for key in component if key not in _APPENDED_AFTER_PACKAGE][-1] == "package"
 
@@ -758,7 +761,7 @@ def _reimported(tmp_path: Path, arxml: Path, name: str = "reimported") -> tuple[
     """``import model`` of *arxml* into a fresh project; returns the model root and the report."""
     project = tmp_path / name
     make_empty_model_root(project)
-    report = run_import(str(arxml), str(_write_manifest(project)))
+    report = run_import(str(arxml), str(write_project_manifest(project)))
     return project / "model", report
 
 

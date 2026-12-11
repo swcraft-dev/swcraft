@@ -34,10 +34,11 @@ from typing import Any
 import pytest
 import validator_package
 import yaml
-from conftest import COMPOSITIONS_MODEL_ROOT, REPO_ROOT
+from golden_models import COMPOSITIONS_MODEL_ROOT
 from lxml import etree
 from model_contract_fixtures import load_binding, load_contract
 from project_support import files_of, init_project
+from repo_paths import REPO_ROOT
 from swcraft_tools import xml_text
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_version import NAMESPACE
@@ -54,13 +55,11 @@ from swcraft_tools.validator import (
     representable_text,
     xml_unrepresentable_text_message,
 )
-from swcraft_tools.writer import arxml_generation, arxml_xml
-from swcraft_tools.writer.arxml_generation import (
-    _emit_application_type,
-    _emit_enum_type,
-    _emit_swc,
-    generate_arxml,
-)
+from swcraft_tools.writer import arxml_xml
+from swcraft_tools.writer.arxml_generation import data_types as generation_data_types
+from swcraft_tools.writer.arxml_generation import generate_arxml
+from swcraft_tools.writer.arxml_generation.components import _emit_swc
+from swcraft_tools.writer.arxml_generation.data_types import _emit_enum_type, emit_application_type
 from swcraft_tools.writer.arxml_xml import ArxmlDocument
 from swcraft_tools.xml_text import code_point, xml_unrepresentable_character
 from test_description_emission import _describe_model
@@ -161,7 +160,7 @@ class TestThePredicate:
 DECIDERS = {
     "validator/representable_text.py": "check_xml_representable_text",
     "writer/arxml_xml.py": "_language_paragraph",
-    "writer/arxml_generation.py": "_refuse_unrepresentable_text",
+    "writer/arxml_generation/data_types.py": "refuse_unrepresentable_text",
 }
 
 
@@ -203,13 +202,13 @@ class TestOneFunctionReadByBoth:
         assert (
             representable_text.xml_unrepresentable_character
             is arxml_xml.xml_unrepresentable_character
-            is arxml_generation.xml_unrepresentable_character
+            is generation_data_types.xml_unrepresentable_character
             is xml_text.xml_unrepresentable_character
         )
 
     def test_the_writer_refuses_with_the_validators_sentence(self) -> None:
         assert "xml_unrepresentable_text_message" in _calls_in(
-            PACKAGE / "writer" / "arxml_generation.py", "_refuse_unrepresentable_text"
+            PACKAGE / "writer" / "arxml_generation" / "data_types.py", "refuse_unrepresentable_text"
         )
 
     def test_a_swapped_predicate_moves_both_sides(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -231,7 +230,7 @@ class TestOneFunctionReadByBoth:
         def finds_the_section_sign(text: str) -> str | None:
             return "§" if "§" in text else None
 
-        for module in (representable_text, arxml_xml, arxml_generation):
+        for module in (representable_text, arxml_xml, generation_data_types):
             monkeypatch.setattr(module, "xml_unrepresentable_character", finds_the_section_sign)
 
         (record,) = check_xml_representable_text(str(model)).records
@@ -720,7 +719,7 @@ class TestTheDeclaration:
             for layer in load_contract()["layers"]
             for kind in layer["kinds"]
             for field in kind["fields"]
-            if _field_name(field["id"]) in {"description", "native_declaration"}
+            if _field_name(field["id"]) in {"description", "native_declaration", "uuid"}
         } | {
             "field:compositions.composition.title",
             "field:base_types.base_type.encoding",
@@ -731,15 +730,18 @@ class TestTheDeclaration:
         assert _applies_to() == derived
 
     def test_the_check_judges_exactly_the_applies_to(self) -> None:
-        assert set(FIELDS) | set(ELEMENT_FIELDS) == _applies_to()
+        """The tables here judge the free texts; every ``uuid`` is judged in ``test_uuid_rules.py``."""
+        uuids = {field_id for field_id in _applies_to() if _field_name(field_id) == "uuid"}
+        assert set(FIELDS) | set(ELEMENT_FIELDS) | uuids == _applies_to()
         assert not set(FIELDS) & set(ELEMENT_FIELDS)
+        assert not (set(FIELDS) | set(ELEMENT_FIELDS)) & uuids
 
     def test_the_contract_rule_counts_by_family(self) -> None:
         families = [rule["family"] for rule in load_contract()["rules"]]
         # The contract's rule count: total, cross-element and element-local. A rule the
         # contract adds or retires moves them.
-        assert len(families) == 352
-        assert (families.count("cross-element"), families.count("element-local")) == (207, 144)
+        assert len(families) == 355
+        assert (families.count("cross-element"), families.count("element-local")) == (209, 144)
 
 
 class TestTheRuleBothDirections:
@@ -895,7 +897,7 @@ class TestARefusedEmitterLeavesNothingInItsPackage:
         _set(model, field_id, f"before{BELL}after")
         name = Path(relative).stem
         (declared,) = [data_type for data_type in read_layer(str(model), "application_types") if data_type.name == name]
-        emit = _emit_enum_type if isinstance(declared, EnumDataType) else _emit_application_type
+        emit = _emit_enum_type if isinstance(declared, EnumDataType) else emit_application_type
         document = ArxmlDocument()
 
         with pytest.raises(ValueError) as refused:
@@ -912,7 +914,7 @@ class TestARefusedEmitterLeavesNothingInItsPackage:
             data_type for data_type in read_layer(str(model), "application_types") if data_type.name == "Level_T"
         ]
         document = ArxmlDocument()
-        _emit_application_type(document.data_types, declared)
+        emit_application_type(document.data_types, declared)
         assert [etree.QName(node).localname for node in document.data_types.elements] == [
             "UNIT",
             "APPLICATION-PRIMITIVE-DATA-TYPE",

@@ -40,7 +40,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple
@@ -790,79 +791,151 @@ def owner_mentions(
     patterns = {_bare(candidate).casefold(): _named(candidate) for candidate in owners}
     pattern = _named(name)
     lines = [_line(written) for written in answer.splitlines()]
-
-    def owned(line: _Line) -> list[_Span]:
-        return sorted(
-            (found.start(), found.end(), _spelling_of(_spelled(line, found.start(), found.end()), known))
-            for owner in patterns.values()
-            for found in owner.finditer(line.unmarked)
-        )
-
-    def member(line: _Line, start: int, end: int) -> str | None:
-        spelled = _spelled(line, start, end)
-        return _spelling_in(spelled, readings.get(_bare(spelled).casefold(), frozenset()))
-
+    reading = _Mentioning(name, pattern, patterns, known, readings)
     mentions: list[tuple[tuple[int, int, int], str | None]] = []
-    for index, line in enumerate(lines):
-        found_here = [found for found in pattern.finditer(line.unmarked) if member(line, *found.span()) == name]
-        if not found_here:
-            continue
-        spans = owned(line)
-        heading_line = _HEADING.match(line.written) is not None
-        tokens = [token.span() for token in _TOKEN.finditer(line.unmarked) if member(line, *token.span()) is not None]
-        accepted: list[tuple[int, int, list[_Span]]] = []
-        for found in found_here:
-            start, end = found.span()
-            others = [span for span in spans if span[1] <= start or span[0] >= end]
-            # A token that also spells an owner is, by its place, an owner and not a member.
-            if any(begin < end and stop > start and key is not None for begin, stop, key in spans):
-                if _QUALIFIER.match(line.unmarked, end):
-                    continue
-                if not others and (heading_line or any(token[0] != start for token in tokens)):
-                    continue
-            accepted.append((start, end, others))
-        if not accepted:
-            continue
-        # The members the clauses name, an accepted owner-spelling mention of *name* read as the member.
-        overlaps_owner = [any(begin < end and stop > start for start, end, _ in spans) for begin, stop in tokens]
-        columns = {begin for (begin, _), owner in zip(tokens, overlaps_owner, strict=True) if not owner}
-        names_at = sorted(columns | {start for start, _, _ in accepted})
-        taken = [(start, end) for start, end, _ in spans] + tokens
-        breaks = [
-            (cut.start(), cut.end(), cut.group("item") is not None)
-            for cut in _CLAUSE_BREAK.finditer(line.unmarked)
-            if not any(start < cut.end() and end > cut.start() for start, end in taken)
-        ]
-        for start, end, others in accepted:
-            if others:
-                for column, key in _clause_credits(line.unmarked, breaks, others, names_at, start, end):
-                    mentions.append(((index, start, column), key))
+    for index in range(len(lines)):
+        mentions += _line_mentions(reading, lines, index)
+    return mentions
+
+
+@dataclass(frozen=True)
+class _Mentioning:
+    """What :func:`owner_mentions` reads every line for: the member *name* and the owners it may belong to."""
+
+    name: str
+    pattern: re.Pattern[str]
+    patterns: dict[str, re.Pattern[str]]
+    known: frozenset[str]
+    readings: dict[str, frozenset[str]]
+
+
+@dataclass(frozen=True)
+class _LineReading:
+    """One line holding a mention of the member: its index, the line, its owner spans and its member tokens."""
+
+    index: int
+    line: _Line
+    spans: list[_Span]
+    tokens: list[tuple[int, int]]
+
+
+def _owned(line: _Line, patterns: dict[str, re.Pattern[str]], known: frozenset[str]) -> list[_Span]:
+    """The owner mentions on *line*, in column order, each with the owner it names."""
+    return sorted(
+        (found.start(), found.end(), _spelling_of(_spelled(line, found.start(), found.end()), known))
+        for owner in patterns.values()
+        for found in owner.finditer(line.unmarked)
+    )
+
+
+def _member(line: _Line, start: int, end: int, readings: dict[str, frozenset[str]]) -> str | None:
+    """The member the token at ``[start, end)`` of *line* spells, ``None`` for none."""
+    spelled = _spelled(line, start, end)
+    return _spelling_in(spelled, readings.get(_bare(spelled).casefold(), frozenset()))
+
+
+def _line_mentions(
+    reading: _Mentioning, lines: list[_Line], index: int
+) -> list[tuple[tuple[int, int, int], str | None]]:
+    """The credits of line *index*'s mentions of the member, in column order."""
+    line = lines[index]
+    found_here = [
+        found
+        for found in reading.pattern.finditer(line.unmarked)
+        if _member(line, *found.span(), reading.readings) == reading.name
+    ]
+    if not found_here:
+        return []
+    spans = _owned(line, reading.patterns, reading.known)
+    tokens = [
+        token.span()
+        for token in _TOKEN.finditer(line.unmarked)
+        if _member(line, *token.span(), reading.readings) is not None
+    ]
+    line_reading = _LineReading(index, line, spans, tokens)
+    accepted = _accepted(found_here, line_reading)
+    if not accepted:
+        return []
+    return _credit_accepted(reading, lines, line_reading, accepted)
+
+
+def _accepted(found_here: list[re.Match[str]], line_reading: _LineReading) -> list[tuple[int, int, list[_Span]]]:
+    """The mentions read as the member, each with the owner spans apart from it."""
+    line, spans, tokens = line_reading.line, line_reading.spans, line_reading.tokens
+    heading_line = _HEADING.match(line.written) is not None
+    accepted: list[tuple[int, int, list[_Span]]] = []
+    for found in found_here:
+        start, end = found.span()
+        others = [span for span in spans if span[1] <= start or span[0] >= end]
+        # A token that also spells an owner is, by its place, an owner and not a member.
+        if any(begin < end and stop > start and key is not None for begin, stop, key in spans):
+            if _QUALIFIER.match(line.unmarked, end):
                 continue
-            heading = next((lines[i] for i in range(index - 1, -1, -1) if _HEADING.match(lines[i].written)), None)
-            named = {key for _, _, key in owned(heading)} if heading is not None else set()
-            mentions.append(((index, start, -1), next(iter(named)) if len(named) == 1 else None))
+            if not others and (heading_line or any(token[0] != start for token in tokens)):
+                continue
+        accepted.append((start, end, others))
+    return accepted
+
+
+@dataclass(frozen=True)
+class _ClauseLine:
+    """One unmarked line: its *text*, clause *breaks* (start, end, whether it parts list items), *members*' columns."""
+
+    text: str
+    breaks: tuple[tuple[int, int, bool], ...]
+    members: tuple[int, ...]
+
+
+def _credit_accepted(
+    reading: _Mentioning,
+    lines: list[_Line],
+    line_reading: _LineReading,
+    accepted: list[tuple[int, int, list[_Span]]],
+) -> list[tuple[tuple[int, int, int], str | None]]:
+    """Each accepted mention's credits: its clause's owners, else its heading's one owner."""
+    index, line, spans, tokens = line_reading.index, line_reading.line, line_reading.spans, line_reading.tokens
+    # The members the clauses name, an accepted owner-spelling mention of *name* read as the member.
+    overlaps_owner = [any(begin < end and stop > start for start, end, _ in spans) for begin, stop in tokens]
+    columns = {begin for (begin, _), owner in zip(tokens, overlaps_owner, strict=True) if not owner}
+    names_at = sorted(columns | {start for start, _, _ in accepted})
+    taken = [(start, end) for start, end, _ in spans] + tokens
+    breaks = [
+        (cut.start(), cut.end(), cut.group("item") is not None)
+        for cut in _CLAUSE_BREAK.finditer(line.unmarked)
+        if not any(start < cut.end() and end > cut.start() for start, end in taken)
+    ]
+    clause_line = _ClauseLine(text=line.unmarked, breaks=tuple(breaks), members=tuple(names_at))
+    mentions: list[tuple[tuple[int, int, int], str | None]] = []
+    for start, end, others in accepted:
+        if others:
+            for column, key in _clause_credits(clause_line, others, start, end):
+                mentions.append(((index, start, column), key))
+            continue
+        heading = next((lines[i] for i in range(index - 1, -1, -1) if _HEADING.match(lines[i].written)), None)
+        named = (
+            {key for _, _, key in _owned(heading, reading.patterns, reading.known)} if heading is not None else set()
+        )
+        mentions.append(((index, start, -1), next(iter(named)) if len(named) == 1 else None))
     return mentions
 
 
 def _clause_credits(
-    text: str, breaks: list[tuple[int, int, bool]], owners: list[_Span], members: list[int], start: int, end: int
+    clause_line: _ClauseLine, owners: list[_Span], start: int, end: int
 ) -> list[tuple[int, str | None]]:
-    """The owners, as (column, owner), a member mention at ``[start, end)`` of *text* belongs to.
+    """The owners, as (column, owner), a member mention at ``[start, end)`` of *clause_line* belongs to.
 
-    *text* is one unmarked line, *breaks* its clause breaks (start, end, whether it parts list
-    items), *owners* its owner mentions in order (the mention's own overlapping one left out),
-    *members* its member columns. The rule is :func:`owner_credits`'s; ``(-1, None)`` stands for
-    none.
+    *owners* are the line's owner mentions in order (the mention's own overlapping one left out).
+    The rule is :func:`owner_credits`'s; ``(-1, None)`` stands for none.
     """
-    ends = [stop for _, stop, _ in breaks]
-    count = len(breaks) + 1
+    ends = [stop for _, stop, _ in clause_line.breaks]
+    count = len(clause_line.breaks) + 1
     lows = [0, *ends]
-    highs = [begin for begin, _, _ in breaks] + [len(text)]
+    highs = [begin for begin, _, _ in clause_line.breaks] + [len(clause_line.text)]
     held: list[list[_Span]] = [[] for _ in range(count)]
     for span in owners:
         held[bisect.bisect_right(ends, span[0])].append(span)
     named: list[list[int]] = [[] for _ in range(count)]
-    for column in members:
+    for column in clause_line.members:
         named[bisect.bisect_right(ends, column)].append(column)
 
     def member_first(clause: int) -> bool:
@@ -872,11 +945,11 @@ def _clause_credits(
         # A blank clause (``, and``) is passed over.
         after: list[_Span] = []
         for later in range(clause + 1, count):
-            if not breaks[later - 1][2] or named[later]:
+            if not clause_line.breaks[later - 1][2] or named[later]:
                 break
             if held[later]:
                 after.extend(held[later])
-            elif _TOKEN.search(text, lows[later], highs[later]) is not None:
+            elif _TOKEN.search(clause_line.text, lows[later], highs[later]) is not None:
                 break
         return after
 
@@ -961,6 +1034,18 @@ def check_answer_coded(
     """
     written = answer
     answer = expand_id_ranges(_unmarked(answer))
+    failures: list[Failure] = []
+    failures.extend(_mentions_failures(answer, expected))
+    failures.extend(_number_failures(answer, expected))
+    failures.extend(_with_layer_failures(answer, written, expected))
+    failures.extend(_with_owner_failures(answer, written, expected, owners))
+    failures.extend(_candidates_failures(answer, expected))
+    failures.extend(_first_of_failures(answer, expected))
+    return failures
+
+
+def _mentions_failures(answer: str, expected: dict[str, Any]) -> list[Failure]:
+    """The ``mentions_all`` (or its long-list short form) and ``mentions_none`` failures."""
     failures = []
     names = expected.get("mentions_all", [])
     missing = [name for name in names if not _named(name).search(answer)]
@@ -977,11 +1062,23 @@ def check_answer_coded(
                 "answer.mentions_none", f"the answer names {', '.join(wrong)}, which is not part of the right answer"
             )
         )
+    return failures
+
+
+def _number_failures(answer: str, expected: dict[str, Any]) -> list[Failure]:
+    """The ``number`` failure: the expected count stated neither in digits nor as a word."""
+    failures = []
     if "number" in expected:
         number = int(expected["number"])
         words = [_NUMBER_WORDS[number]] if number < len(_NUMBER_WORDS) else []
         if not states_number(answer, number) and not any(_word(word).search(answer) for word in words):
             failures.append(Failure("answer.number", f"the answer does not state the number {number}"))
+    return failures
+
+
+def _with_layer_failures(answer: str, written: str, expected: dict[str, Any]) -> list[Failure]:
+    """The ``with_layer`` failures, the layer read off the reply as *written*."""
+    failures = []
     for site in expected.get("with_layer", []):
         name = site.get("owner") or site["name"]
         layers = (site["layer"], "swc") if site.get("owner") else (site["layer"],)
@@ -991,37 +1088,71 @@ def check_answer_coded(
             failures.append(
                 Failure("answer.with_layer", f"the answer names {name} but not its layer ({site['layer']})")
             )
+    return failures
+
+
+@dataclass(frozen=True)
+class _OwnerReading:
+    """What every ``with_owner`` pair is read against: the reply both ways and the owners known."""
+
+    answer: str
+    written: str
+    known: dict[str, frozenset[str]]
+    candidates: list[str]
+    members: frozenset[str]
+
+
+def _with_owner_failures(
+    answer: str, written: str, expected: dict[str, Any], owners: dict[str, frozenset[str]] | None
+) -> list[Failure]:
+    """The ``with_owner`` failures, the long-list short form answering the unmet pairs."""
     pairs = expected.get("with_owner", [])
     known = owners or {}
     candidates = sorted({pair["owner"] for pair in pairs} | set(known), key=str)
     members = frozenset(pair["name"] for pair in pairs).union(*known.values())
+    reading = _OwnerReading(answer, written, known, candidates, members)
     misplaced: set[tuple[str, str]] = set()
     # Each failure with whether it is an unmet pair, which the long-list short form may answer; a
     # member given to an owner without it fails either way.
     owner_failures: list[tuple[bool, Failure]] = []
     for pair in pairs:
-        absent = [part for part in (pair["owner"], pair["name"]) if not _named(part).search(answer)]
-        if absent:
-            owner_failures.append((True, Failure("answer.with_owner", f"the answer does not name {', '.join(absent)}")))
-            continue
-        credits = owner_credits(written, pair["name"], candidates, members)
-        if pair["owner"] not in credits:
-            owner_failures.append(
-                (True, Failure("answer.with_owner", f"the answer names {pair['name']} but not as {pair['owner']}'s"))
-            )
-        for credit in credits:
-            # The owner must hold the exact name: ``SwcB.Port`` is misplaced when SwcB holds ``Port_`` alone.
-            held = credit in known and pair["name"] in known[credit]
-            if credit in known and not held and (credit, pair["name"]) not in misplaced:
-                misplaced.add((credit, pair["name"]))
-                text = f"the answer gives {pair['name']} to {credit}, which has no such member"
-                owner_failures.append((False, Failure("answer.with_owner", text)))
+        owner_failures.extend(_pair_failures(reading, pair, misplaced))
     if any(unmet for unmet, _ in owner_failures) and expected.get("long_list") and len(pairs) > LONG_LIST_HEAD:
         short_form = owner_long_list_failure(written, pairs, candidates, members)
         owner_failures = [(unmet, failure) for unmet, failure in owner_failures if not unmet]
         if short_form is not None:
             owner_failures.insert(0, (True, Failure("answer.long_list", short_form)))
-    failures.extend(failure for _, failure in owner_failures)
+    return [failure for _, failure in owner_failures]
+
+
+def _pair_failures(
+    reading: _OwnerReading, pair: dict[str, str], misplaced: set[tuple[str, str]]
+) -> list[tuple[bool, Failure]]:
+    """One ``with_owner`` pair's failures, each with whether it is an unmet pair; *misplaced* is shared."""
+    answer, known = reading.answer, reading.known
+    owner_failures: list[tuple[bool, Failure]] = []
+    absent = [part for part in (pair["owner"], pair["name"]) if not _named(part).search(answer)]
+    if absent:
+        owner_failures.append((True, Failure("answer.with_owner", f"the answer does not name {', '.join(absent)}")))
+        return owner_failures
+    credits = owner_credits(reading.written, pair["name"], reading.candidates, reading.members)
+    if pair["owner"] not in credits:
+        owner_failures.append(
+            (True, Failure("answer.with_owner", f"the answer names {pair['name']} but not as {pair['owner']}'s"))
+        )
+    for credit in credits:
+        # The owner must hold the exact name: ``SwcB.Port`` is misplaced when SwcB holds ``Port_`` alone.
+        held = credit in known and pair["name"] in known[credit]
+        if credit in known and not held and (credit, pair["name"]) not in misplaced:
+            misplaced.add((credit, pair["name"]))
+            text = f"the answer gives {pair['name']} to {credit}, which has no such member"
+            owner_failures.append((False, Failure("answer.with_owner", text)))
+    return owner_failures
+
+
+def _candidates_failures(answer: str, expected: dict[str, Any]) -> list[Failure]:
+    """The ``candidates`` failures: a top candidate unnamed, or named without a shared term."""
+    failures = []
     if "candidates" in expected:
         rule = expected["candidates"]
         absent = [name for name in rule["top"] if not _named(name).search(answer)]
@@ -1042,6 +1173,12 @@ def check_answer_coded(
                     "answer.candidates", f"the answer gives no shared term as the reason for {', '.join(unreasoned)}"
                 )
             )
+    return failures
+
+
+def _first_of_failures(answer: str, expected: dict[str, Any]) -> list[Failure]:
+    """The ``first_of`` failure: the reply leads with another of the candidates, or with none."""
+    failures = []
     if "first_of" in expected:
         rule = expected["first_of"]
         positions = {}
@@ -1141,7 +1278,7 @@ def cites_section(answer: str, section_id: str) -> bool:
 
 
 def reads_section(
-    guide_calls: list[dict[str, Any]], sections: list[str], page_parts: dict[str, list[int]] | None = None
+    guide_calls: Sequence[dict[str, Any]], sections: list[str], page_parts: dict[str, list[int]] | None = None
 ) -> bool:
     """Whether one answered ``guide`` call read a section of *sections* by its exact id.
 
@@ -1162,7 +1299,9 @@ def reads_section(
     )
 
 
-def guide_criteria(answer: str, rule: dict[str, Any], guide_calls: list[dict[str, Any]] | None) -> dict[str, Criterion]:
+def guide_criteria(
+    answer: str, rule: dict[str, Any], guide_calls: Sequence[dict[str, Any]] | None
+) -> dict[str, Criterion]:
     """The three criteria of a guide question (:data:`GUIDE_CRITERIA`) over *answer* and *guide_calls*.
 
     ``read`` is :data:`CRITERION_NA` when *guide_calls* is ``None``; ``form`` and ``content`` always apply.
@@ -1220,7 +1359,7 @@ def read_guide_calls(path: Path) -> list[dict[str, Any]]:
     return calls
 
 
-def check_calls(calls: list[str], rule: dict[str, Any]) -> list[Failure]:
+def check_calls(calls: Sequence[str], rule: dict[str, Any]) -> list[Failure]:
     """Every call of *calls* (the run's SWCraft tool names, in call order) that ``rule["forbidden"]`` names."""
     forbidden = [name for name in rule.get("forbidden", []) if name in calls]
     if not forbidden:
@@ -1243,15 +1382,22 @@ def read_calls(path: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, kw_only=True)
+class RunEvidence:
+    """What a run left besides its bench directory: the agent's *answer*, its SWCraft *calls* and its *guide_calls*."""
+
+    answer: str | None = None
+    calls: Sequence[str] | None = None
+    guide_calls: Sequence[dict[str, Any]] | None = None
+
+
 def check_task(
     bench: Path,
     task: dict[str, Any],
     *,
-    answer: str | None = None,
+    evidence: RunEvidence = RunEvidence(),
     baseline: Path = BENCH_DIR,
     expected_dir: Path = EXPECTED_DIR,
-    calls: list[str] | None = None,
-    guide_calls: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Every failed check of *task* over the run at *bench*; empty when the run counts."""
     return [
@@ -1259,11 +1405,9 @@ def check_task(
         for failure in check_task_coded(
             bench,
             task,
-            answer=answer,
+            evidence=evidence,
             baseline=baseline,
             expected_dir=expected_dir,
-            calls=calls,
-            guide_calls=guide_calls,
         )
     ]
 
@@ -1272,18 +1416,16 @@ def check_task_coded(
     bench: Path,
     task: dict[str, Any],
     *,
-    answer: str | None = None,
+    evidence: RunEvidence = RunEvidence(),
     baseline: Path = BENCH_DIR,
     expected_dir: Path = EXPECTED_DIR,
-    calls: list[str] | None = None,
-    guide_calls: list[dict[str, Any]] | None = None,
 ) -> list[Failure]:
     """Every failed check of *task* over the run at *bench*, each with its code of :data:`CODES`.
 
     A committed set's change task lays its ``expected/<id>/`` state over *baseline*; a rendered task
-    (``"set": "any"``) never does. Without *guide_calls* a guide question's criterion 1 is N/A.
-    Raises :class:`TaskError` when the task cannot be checked (no baseline, no *answer* for a
-    question, no *calls* for a task that scores them).
+    (``"set": "any"``) never does. Without *evidence*'s guide calls a guide question's criterion 1 is
+    N/A. Raises :class:`TaskError` when the task cannot be checked (no baseline, no answer for a
+    question, no calls for a task that scores them).
     """
     if not (baseline / MANIFEST).is_file():
         raise TaskError(f"no baseline to compare with: the directory holds no {MANIFEST}")
@@ -1304,19 +1446,19 @@ def check_task_coded(
         if failure is not None
     ]
     if task["kind"] in ("question", "guide"):
-        if answer is None:
+        if evidence.answer is None:
             raise TaskError(f"task {task['id']!r} is a question: give the agent's reply with --answer FILE")
         if task["kind"] == "guide":
-            criteria = guide_criteria(answer, expect["guide"], guide_calls)
+            criteria = guide_criteria(evidence.answer, expect["guide"], evidence.guide_calls)
             for name in CORRECT_CRITERIA:
                 failures.extend(criteria[name].failures)
         else:
             owners = member_owners(read_model(baseline)) if "with_owner" in expect["answer"] else None
-            failures.extend(check_answer_coded(answer, expect["answer"], owners))
+            failures.extend(check_answer_coded(evidence.answer, expect["answer"], owners))
     if "calls" in expect:
-        if calls is None:
+        if evidence.calls is None:
             raise TaskError(f"task {task['id']!r} scores its calls: give the run's SWCraft calls with --calls FILE")
-        failures.extend(check_calls(calls, expect["calls"]))
+        failures.extend(check_calls(evidence.calls, expect["calls"]))
     if expect.get("model") == "unchanged":
         before = read_model(baseline)
         changed = sorted(
@@ -1442,20 +1584,20 @@ def main(argv: list[str] | None = None) -> int:
 
 def _check(args: argparse.Namespace) -> tuple[list[Failure], dict[str, Any], dict[str, str] | None]:
     """The failures of the run *args* names, its task and, for a guide question, each criterion's state."""
-    failures, task, answer, guide_calls = _check_run(args)
-    if task["kind"] != "guide" or answer is None:
+    failures, task, evidence = _check_run(args)
+    if task["kind"] != "guide" or evidence.answer is None:
         return failures, task, None
     states = {
         name: criterion.state
-        for name, criterion in guide_criteria(answer, task["expect"]["guide"], guide_calls).items()
+        for name, criterion in guide_criteria(evidence.answer, task["expect"]["guide"], evidence.guide_calls).items()
     }
     return failures, task, states
 
 
 def _check_run(
     args: argparse.Namespace,
-) -> tuple[list[Failure], dict[str, Any], str | None, list[dict[str, Any]] | None]:
-    """The failures of the run *args* names, its task, its answer and its guide calls."""
+) -> tuple[list[Failure], dict[str, Any], RunEvidence]:
+    """The failures of the run *args* names, its task and what the run left (its answer and its calls)."""
     rendered = args.task_file is not None or args.baseline is not None
     if rendered and (args.task is not None or args.set is not None):
         raise TaskError("--task-file and --baseline check a rendered task: give no TASK_ID and no --set with them")
@@ -1471,21 +1613,23 @@ def _check_run(
             raise TaskError(f"the answer file cannot be read: {type(exc).__name__}") from None
     calls = read_calls(args.calls) if args.calls is not None else None
     guide_calls = read_guide_calls(args.guide_calls) if args.guide_calls is not None else None
-    coded = {"answer": answer, "calls": calls, "guide_calls": guide_calls}
+    evidence = RunEvidence(answer=answer, calls=calls, guide_calls=guide_calls)
     if rendered:
         task = load_task_file(args.task_file)
         if not args.baseline.is_dir():
             raise TaskError("no baseline to compare with: the directory does not exist")
-        return check_task_coded(args.bench, task, baseline=args.baseline, **coded), task, answer, guide_calls
+        return check_task_coded(args.bench, task, baseline=args.baseline, evidence=evidence), task, evidence
     set_name = args.set or "showcase"
     tasks_dir, expected_dir = SETS[set_name]
     task = load_task(args.task, tasks_dir)
     if set_name == "large":
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
             baseline = large_baseline(Path(scratch) / "bench")
-            failures = check_task_coded(args.bench, task, baseline=baseline, expected_dir=expected_dir, **coded)
-            return failures, task, answer, guide_calls
-    return check_task_coded(args.bench, task, **coded), task, answer, guide_calls
+            failures = check_task_coded(
+                args.bench, task, baseline=baseline, expected_dir=expected_dir, evidence=evidence
+            )
+            return failures, task, evidence
+    return check_task_coded(args.bench, task, evidence=evidence), task, evidence
 
 
 if __name__ == "__main__":

@@ -11,6 +11,9 @@ from collections.abc import Sequence
 
 from swcraft_tools.data_description import APPLICATION_DATA_TYPE_CLASSES, DataDescription
 from swcraft_tools.diagnostics import Subject, field_step, member_step
+from swcraft_tools.element_identity import UUID_FIELD
+from swcraft_tools.model_registry import current_registry
+from swcraft_tools.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.schema import (
     ApplicationDataType,
     BaseDataType,
@@ -24,7 +27,7 @@ from swcraft_tools.schema import (
     SWComponent,
     TextTable,
 )
-from swcraft_tools.validator.model_view import ModelInput, as_view
+from swcraft_tools.validator.identities import layer_uuids
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 from swcraft_tools.xml_text import unrepresentable_text_sentence, xml_unrepresentable_character
 
@@ -49,9 +52,11 @@ def check_xml_representable_text(model_root: ModelInput) -> ConsistencyResult:
 
     The texts are every ``description`` of every kind (those no written document carries
     included), a composition's ``title``, a base type's ``native_declaration`` and ``encoding``, an
-    application type's ``unit`` (written exactly, into ``DISPLAY-NAME``) and a unit's
-    ``display_name``. The predicate is the writer's own, so ``check-model`` reports every text
-    ``generate arxml`` refuses; both releases are XML 1.0, so the version is not read.
+    application type's ``unit`` (written exactly, into ``DISPLAY-NAME``), a unit's
+    ``display_name`` and every stated ``uuid`` (an ARXML-bound kind's is written as the ``UUID``
+    attribute; a task's and a task entry's are model identities no document carries, judged alike). The
+    predicate is the writer's own, so ``check-model`` reports every text ``generate arxml``
+    refuses; both releases are XML 1.0, so the version is not read.
 
     What it does **not** reach: a requirement's or a sequence's ``title`` and a value type's
     ``unit``, none of which the ARXML writer writes; the diagram writer and the needs export.
@@ -101,7 +106,19 @@ def check_xml_representable_text(model_root: ModelInput) -> ConsistencyResult:
             Subject("hardware", hardware.name),
         )
 
+    records.extend(_uuid_text_records(view))
     return consistency_result(records)
+
+
+def _uuid_text_records(view: ModelView) -> list[ConsistencyIssue]:
+    """Every stated ``uuid``'s finding, of every layer declaring one, ARXML-bound or not."""
+    records: list[ConsistencyIssue] = []
+    registry = current_registry()
+    # The layer is the loop's, so the subject names it where the finding is built.
+    for layer in registry.layers_declaring(UUID_FIELD):
+        for identity, steps, place, value in layer_uuids(view, layer, registry):
+            _judge_text(records, place, UUID_FIELD, value, Subject(layer, identity).at(*steps))
+    return records
 
 
 def _judge_text(records: list[ConsistencyIssue], owner: str, field: str, text: str, element: Subject) -> None:

@@ -1,6 +1,8 @@
 name: BrakeTorqueIf
 kind: sender_receiver
 description: The brake torque the controller asks of the actuator.
+uuid: 79f26ad2-de3a-4490-87fa-434e0cebd07b
 data_elements:
 - name: torque
   implementation_type: uint16
+  uuid: fecfb2b4-7ae4-46b5-9f00-63c9fcad95a1

@@ -243,7 +243,8 @@
                 "description": "Example output port providing data",
                 "measures": {},
                 "com_specs": [],
-                "satisfies": []
+                "satisfies": [],
+                "uuid": "27fbd23e-083e-4b83-8e7d-1d2f0cbb9c36"
               }
             ],
             "runnables": [
@@ -256,7 +257,8 @@
                     "type": "timing",
                     "period": 0.01,
                     "disabled_modes": [],
-                    "name": null
+                    "name": null,
+                    "uuid": "783213aa-11d0-4643-a3e7-f16c8f983545"
                   }
                 ],
                 "reads": [],
@@ -270,7 +272,8 @@
                 "symbol": null,
                 "wcet": null,
                 "wcet_type": null,
-                "satisfies": []
+                "satisfies": [],
+                "uuid": "13180ceb-16cf-4c83-a9a3-1e0961cb2f63"
               }
             ],
             "variables": [],
@@ -285,7 +288,8 @@
             "package": null,
             "satisfies": [
               "REQ_EXAMPLE_001@1"
-            ]
+            ],
+            "uuid": "9919fc1b-0a3b-4896-adc0-7c0bbe25bcd0"
           },
           "summary": "swc: + SpeedSensorSWC"
         },
@@ -325,7 +329,8 @@
             "name": "ExampleSWC",
             "type": "ExampleSWC",
             "composition": null,
-            "description": "The provider of IExample."
+            "description": "The provider of IExample.",
+            "uuid": "c55c76a2-116a-42b4-b9f9-655b9cd6aad1"
           },
           "summary": "compositions/Root: - members[ExampleSWC]"
         },
@@ -347,7 +352,8 @@
             "name": "SpeedSensorSWC",
             "type": "SpeedSensorSWC",
             "composition": null,
-            "description": "The provider of IExample."
+            "description": "The provider of IExample.",
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "compositions/Root: + members[SpeedSensorSWC]"
         }

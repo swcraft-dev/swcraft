@@ -509,14 +509,19 @@ class _Versions(NamedTuple):
         return parent if version is None else f"{parent}@{version}"
 
 
-def _versions(
-    incoming: list[Need],
-    status_of: dict[str, str],
-    complete: _CompleteSet,
-    held_one: dict[str, _Held],
-    named: dict[str, int],
-    baseline: str,
-) -> _Versions:
+@dataclass(frozen=True)
+class _Delivery:
+    """What steps 6 and 7 read of the delivery: its needs, its removals by status, the model's copies, its version."""
+
+    incoming: list[Need]
+    #: Each id the file removes by status -> that status, in file order.
+    status_of: dict[str, str]
+    #: Each held requirement id -> its first file.
+    held_one: dict[str, _Held]
+    baseline: str
+
+
+def _versions(delivery: _Delivery, complete: _CompleteSet, named: dict[str, int]) -> _Versions:
     """Step 6: each incoming need's own version, then each parent at its post-import version.
 
     A new id -- a need the model does not hold, or a new stub -- is written at the
@@ -531,15 +536,15 @@ def _versions(
     # A new id written at one would leave that link unwritten and read as confirmed against a text it
     # was not made against; skipping these versions makes the member differ, so the need is rewritten.
     kept_at: dict[str, set[int]] = {}
-    for need in incoming:
-        entry = held_one.get(need.id)
+    for need in delivery.incoming:
+        entry = delivery.held_one.get(need.id)
         if entry is None:
             continue  # a new id: its version is chosen below, once every kept link is known
         if entry.requirement.stub:
             own[need.id] = entry.requirement.version + 1
             continue
         probe = _requirement_from_need(
-            need, version=entry.requirement.version, derived_from=list(need.derived_from), baseline=baseline
+            need, version=entry.requirement.version, derived_from=list(need.derived_from), baseline=delivery.baseline
         )
         moved[need.id] = _moved_compared(entry.requirement, probe)
         own[need.id] = entry.requirement.version + (1 if moved[need.id] else 0)
@@ -555,17 +560,19 @@ def _versions(
             version += 1
         return version
 
-    for need in incoming:
-        if need.id not in held_one:
+    for need in delivery.incoming:
+        if need.id not in delivery.held_one:
             own[need.id] = first_free(need.id)
 
     stub_children: dict[str, list[str]] = {}
-    for need in incoming:
+    for need in delivery.incoming:
         for parent in need.derived_from:
-            if parent not in own and parent not in held_one and parent not in status_of:
+            if parent not in own and parent not in delivery.held_one and parent not in delivery.status_of:
                 stub_children.setdefault(parent, []).append(need.id)
 
-    before: dict[str, int] = {requirement_id: entry.requirement.version for requirement_id, entry in held_one.items()}
+    before: dict[str, int] = {
+        requirement_id: entry.requirement.version for requirement_id, entry in delivery.held_one.items()
+    }
     after: dict[str, int] = dict(before)
     after.update(own)
     after.update({parent: first_free(parent) for parent in stub_children})
@@ -691,22 +698,17 @@ def _begin_staging(root: Path, registry: ModelRegistry) -> _Staging:
     return _Staging([], writes, storage, [], [], [], [], [], set(), registry.storage(_LAYER), [])
 
 
-def _stage_incoming(
-    staged: _Staging,
-    incoming: list[Need],
-    status_of: dict[str, str],
-    held_one: dict[str, _Held],
-    versions: _Versions,
-    baseline: str,
-) -> None:
+def _stage_incoming(staged: _Staging, delivery: _Delivery, versions: _Versions) -> None:
     """Step 7, the file's needs: stage each new or changed one and record how it differs from the model."""
-    for need in incoming:
+    for need in delivery.incoming:
         members = [versions.parent_member(parent) for parent in need.derived_from]
         for parent, member in zip(need.derived_from, members, strict=True):
-            if parent in status_of:
+            if parent in delivery.status_of:
                 staged.dangling_children.append((need.id, _derived_from_site(need.id, member)))
-        candidate = _requirement_from_need(need, version=versions.own[need.id], derived_from=members, baseline=baseline)
-        entry = held_one.get(need.id)
+        candidate = _requirement_from_need(
+            need, version=versions.own[need.id], derived_from=members, baseline=delivery.baseline
+        )
+        entry = delivery.held_one.get(need.id)
         if entry is None:
             staged.stage(staged.allocate(need.id), candidate, need=True)
             staged.added.append((need.id, candidate.version))
@@ -744,12 +746,10 @@ def _stage_new_stubs(staged: _Staging, versions: _Versions) -> None:
         staged.stubs.append(Stub(parent, stub.version, tuple(sorted(set(children)))))
 
 
-def _stage_dropped_as_stubs(
-    staged: _Staging, complete: _CompleteSet, held_one: dict[str, _Held], versions: _Versions
-) -> None:
+def _stage_dropped_as_stubs(staged: _Staging, complete: _CompleteSet, delivery: _Delivery, versions: _Versions) -> None:
     """Step 7, the complete set's second case: a dropped held requirement a survivor still derives from."""
     for requirement_id, (reason, survivors) in complete.stubbed.items():
-        entry = held_one[requirement_id]
+        entry = delivery.held_one[requirement_id]
         stub = _stub_requirement(requirement_id, survivors, version=versions.after[requirement_id])
         staged.stage(entry.target, stub, need=False)
         staged.changed.append(
@@ -820,16 +820,17 @@ def plan_requirements_import(
 
     # Step 6: every version, worked out once, and none written past what YAML text can carry.
     held_one = {requirement_id: files[0] for requirement_id, files in model.held.items()}
-    versions = _versions(incoming, status_of, complete, held_one, named, version.text)
+    delivery = _Delivery(incoming=incoming, status_of=status_of, held_one=held_one, baseline=version.text)
+    versions = _versions(delivery, complete, named)
     problems.extend(_version_digit_problems(versions))
     if problems:
         raise RequirementsImportRefusal(problems)
 
     # Step 7: every candidate, validated, read back and classified.
     staged = _begin_staging(root, registry)
-    _stage_incoming(staged, incoming, status_of, held_one, versions, version.text)
+    _stage_incoming(staged, delivery, versions)
     _stage_new_stubs(staged, versions)
-    _stage_dropped_as_stubs(staged, complete, held_one, versions)
+    _stage_dropped_as_stubs(staged, complete, delivery, versions)
     if staged.problems:
         raise RequirementsImportRefusal(staged.problems)
 

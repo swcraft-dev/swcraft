@@ -131,6 +131,29 @@ generates nothing, exactly as on an error. A pipeline that must not let a known 
 its gate with the flag; a developer's build without it. Every other command refuses the flag as
 an option it does not have.
 
+**An element without its UUID is a warning.** The check `identity.missing-uuid` reports, once per
+element, every element that — itself, or one of its ports, runnables, events or other list entries —
+lacks the `uuid` its kind carries ([An element's UUID](model.md#an-elements-uuid)). The line names the
+element, counts what is missing and names the command that adds it, `swcraft uuid assign --element`
+with the element's layer and name:
+
+```text
+  WARNING: Element 'BrakeCtrl' of layer `swc` is missing 5 UUIDs (the element itself and 4 of its members): a rename cannot keep its identity, and `swcraft generate test-tables` refuses a model whose rows need one. Run `swcraft uuid assign --element swc:BrakeCtrl` or the editor's Assign UUIDs; it gives each a fresh UUID and changes nothing else.
+```
+
+Without the flag it refuses nothing, and the AUTOSAR file is written exactly as it would be without
+the check. With `--warnings-as-errors` it refuses like every warning, so a gate run with the flag
+refuses a model whose elements have no UUIDs until `swcraft uuid assign` has run once. An external
+component stub and its ports are judged like any other element: an import gives them UUIDs, and a
+stub that holds none, written by hand or by an earlier release, is reported until `swcraft uuid
+assign` has run. A task and each entry of its list of runnables carry one too, though no AUTOSAR element
+does, and are judged like any other element. Not judged, because none of them carries
+a UUID: the requirements, sequences and hardware; the interface and type stubs; a list entry that is no element of the
+AUTOSAR file in its own right, such as a text table's entry; and the parts SWCraft generates into
+the AUTOSAR file that are no element of the model, such as the packages. The message counts what is
+missing; [`swcraft change-report`](change-report.md) compares findings by the place they are about, so an
+element still missing UUIDs, but fewer of them, is the warning it already had.
+
 For a program, `check-model --format json` prints the same findings as one document on standard
 output — each finding's check, whether it is an error or a warning, its message and the elements it
 names — and nothing else there: no success line, so a run whose only findings are warnings prints
@@ -248,7 +271,9 @@ command cannot reach opposite verdicts on one model, and a project that is only 
 a `model/` needs no build tooling for it. Its answer is `{"success", "errors", "warnings",
 "output"}`: `warnings` holds every finding whose check is a warning, on every answer the run
 produced, a refused model and a rejected ARXML included, and `[]` when there is none or when the
-answer is built from an error the run raised. Setting `SWCRAFT_MCP_VALIDATE_COMMAND` in the server's
+answer is built from an error the run raised. Of the missing-UUID warnings it lists the first 20; the
+rest are one entry counting them and naming `swcraft uuid assign`, so a model written before UUIDs
+does not answer one entry per element. Setting `SWCRAFT_MCP_VALIDATE_COMMAND` in the server's
 environment runs the project's own validation command instead (`moon run :build` in a scaffolded
 project); its text is then the `output`, and `warnings` is `[]`. The ARXML version is the
 manifest's, with no override per call.
@@ -718,8 +743,8 @@ swcraft generate test-tables --project swcraft.yaml
 Four outputs from one model, one `swcraft generate` each: the AUTOSAR file for the toolchain, the diagrams
 ([Diagrams](diagrams.md) is about reading them), the architecture requirements and their trace
 as a Sphinx-Needs file for the requirements team
-([below](#publishing-the-architecture-to-the-requirements-team)), and the tables of component
-placement and runnable scheduling for the test team, which `generate test-tables` writes into
+([below](#publishing-the-architecture-to-the-requirements-team)), and the tables of components and
+task scheduling for the test team, which `generate test-tables` writes into
 `dist/test-tables/` and joins with the test team's own columns when `--annotations` names their folder
 ([Test tables](test-tables.md) is about the files, the round trip and the refusals; it refuses a model
 `swcraft check-model` refuses, and writes nothing then). `--annotations` belongs to `generate
@@ -761,19 +786,28 @@ satisfy it. Nobody runs Sphinx on your side, and the team installs nothing of SW
   content, and `asil` when it declares a level other than `QM`;
 - every **architecture element** that satisfies a requirement or that an architecture requirement is
   derived from, as a need of type `arch_element` with its kind in `tags` (`swc`, `port`, `runnable`,
-  `interface`, `composition`, `task`, `processor`, `core`, `memory`, `partition`). Its id is its
-  kind and its name joined by `-` — `SWC-BrakeController`, `PORT-BrakeController-pWheelTemp`,
-  `RUN-BrakeController-Run10ms`, `IF-IBrakeTemperature`, `COMP-Vehicle`, `TASK-Task10ms`, and `HW-`
-  for every hardware element. A linked port or runnable is a need of its own, titled
-  `<component>.<member>`; its component is written only when it carries a link itself or an
-  architecture requirement names it. An element nothing links is not written;
+  `interface`, `composition`, `task`, `processor`, `core`, `memory`, `partition`). Its id is built
+  from its kind and its UUID when it holds one ([below](#where-each-need-id-comes-from)) —
+  `SWC-2eb833c9-26d0-4118-9c85-429e7af60c9c` — else from its kind and its name joined by `-` —
+  `SWC-BrakeController`, `PORT-BrakeController-pWheelTemp`, `RUN-BrakeController-Run10ms`,
+  `IF-IBrakeTemperature`, `COMP-Vehicle`, `TASK-Task10ms`, and `HW-` for every hardware element. A
+  linked port or runnable is a need of its own, titled `<component>.<member>`; its component is
+  written only when it carries a link itself or an architecture requirement names it. An element
+  nothing links is not written;
 - the **links**, each by the id your model holds: an element's `satisfies` and an architecture
   requirement's `derived_from`. A `derived_from` naming an element (`swc:BrakeController`) names that
-  element's need, and is published as unconfirmed when your model holds no such element;
+  element's need, and is published as unconfirmed when your model holds no such element — unless the
+  id it would link to is another need's (`swc:2eb833c9-…` naming no component, while a component
+  holds that UUID and so has the id `SWC-2eb833c9-…`), which is refused, naming both, because the
+  link would resolve to that unrelated need;
 - on every need, **`swcraft_path`**: the file in your model that declares it, relative to the model
   root and written with `/` — `requirements/AR_001.yaml`, `swc/brake/BrakeCtrl.yaml`. A port or a
   runnable is declared in its component's file, so its `swcraft_path` is that file. It is never an
-  absolute path: the team joins it to wherever the architecture project can be opened (below).
+  absolute path: the team joins it to wherever the architecture project can be opened (below);
+- on every element need whose element holds a `uuid`, **`uuid`**: the value exactly as your model
+  holds it, a value that is no UUID text included ([An element's UUID](model.md#an-elements-uuid)).
+  A task, a hardware element, an external interface stub and a requirement hold none, so their needs
+  carry no `uuid`.
 
 **An incoming requirement is never written.** The requirements the team delivered stay theirs: they
 appear in the file only as the ids your links name. No id is rewritten — a requirement's id goes
@@ -806,7 +840,7 @@ Two needs of such a file, an architecture requirement and a port, from a file of
         "AR_001": {
           "asil": "B",
           "content": "BrakeCtrl shall forward a brake request to the actuator within 10 ms.",
-          "derived_from": ["SYS_001", "SWC-BrakeCtrl"],
+          "derived_from": ["SYS_001", "SWC-2eb833c9-26d0-4118-9c85-429e7af60c9c"],
           "derived_from_unconfirmed": ["SYS_002", "CUST_001"],
           "id": "AR_001",
           "swcraft_path": "requirements/AR_001.yaml",
@@ -814,14 +848,15 @@ Two needs of such a file, an architecture requirement and a port, from a file of
           "title": "Brake request handling",
           "type": "arch_req"
         },
-        "PORT-BrakeCtrl-pBrakeReq": {
+        "PORT-29611c91-d25b-4a22-a58b-381659692185": {
           "content": "The brake request to the actuator.",
-          "id": "PORT-BrakeCtrl-pBrakeReq",
+          "id": "PORT-29611c91-d25b-4a22-a58b-381659692185",
           "satisfies": ["SYS_001", "AR_001"],
           "swcraft_path": "swc/brake/BrakeCtrl.yaml",
           "tags": ["port"],
           "title": "BrakeCtrl.pBrakeReq",
-          "type": "arch_element"
+          "type": "arch_element",
+          "uuid": "29611c91-d25b-4a22-a58b-381659692185"
         }
       },
       "needs_amount": 7
@@ -837,7 +872,8 @@ same model always gives the same bytes.
 and removes an earlier one (below), when:
 
 - two needs would take one id — an architecture requirement `SWC-Brake` beside a component `Brake`,
-  or one id declared by two architecture requirement files;
+  one id declared by two architecture requirement files, or two elements whose UUIDs differ only in
+  case or in a `DCE:` prefix (the line names both);
 - a need's id is the id of an incoming requirement your model holds: the team's own need would
   replace it in their build;
 - a title or a description holds `[[` once its backslashes, spaces and non-printing characters are
@@ -851,7 +887,10 @@ and removes an earlier one (below), when:
   warns about such a link first. A need's own id holding `.` is written as it is, and an id holding `[`
   is published as it is (below, `parse_conditions`);
 - an element it would write is declared by more than one file (which `check-model` reports as an
-  error too): its `swcraft_path` could not name the one file that holds it.
+  error too): its `swcraft_path` could not name the one file that holds it;
+- a `derived_from` naming an element your model does not hold would link to an id another need
+  takes — `swc:2eb833c9-…` when a component holds that UUID, or the id of an incoming requirement —
+  so the unconfirmed link would land on that unrelated need (the line names the link and the need).
 
 `outputs.needs` names a file of its own: one equal to the ARXML file `outputs.arxml` names, to the
 previous ARXML kept beside it (`model_old.arxml`), to `dist/audit.jsonl`, to the build report
@@ -873,7 +912,7 @@ not be handed over, and the file stays. A write that fails leaves the earlier fi
 a successful build left.** How it reaches them is yours to choose; the team commits it at the path its
 `needs_external_needs` entry names.
 
-**What the requirements team adds to its `conf.py`.** Three need types, two fields, four link types
+**What the requirements team adds to its `conf.py`.** Three need types, three fields, four link types
 and one `needs_external_needs` entry:
 
 ```python
@@ -888,6 +927,10 @@ needs_fields = {
     "asil": {"description": "The safety integrity level allocated to the requirement.", "nullable": True},
     "swcraft_path": {
         "description": "The file in the SWCraft model that declares the need.", "nullable": True,
+        "parse_dynamic_functions": False,
+    },
+    "uuid": {
+        "description": "The UUID of the SWCraft element the need stands for, as the model holds it.", "nullable": True,
         "parse_dynamic_functions": False,
     },
 }
@@ -926,10 +969,10 @@ releases were not tried. Each line is needed:
   `needs_types` at all replaces Sphinx-Needs' default types, so a project on the defaults lists them
   where the comment stands. The architecture requirements have types of their own, so the team's own
   `req` and `spec` counts do not include them.
-- **`asil` and `swcraft_path` undeclared are dropped** with a warning, which fails a `-W` build.
-- **`swcraft_path` is read as text** (`"parse_dynamic_functions": False`): Sphinx-Needs otherwise reads
-  `[[…]]` in a field as a dynamic function, so a group folder or a file name holding `[[` would drop
-  the need with a warning.
+- **`asil`, `swcraft_path` and `uuid` undeclared are dropped** with a warning, which fails a `-W` build.
+- **`swcraft_path` and `uuid` are read as text** (`"parse_dynamic_functions": False`): Sphinx-Needs
+  otherwise reads `[[…]]` in a field as a dynamic function, so a group folder, a file name or a UUID
+  holding `[[` would drop the need with a warning.
 - **The four link types read an id whole** (`"parse_conditions": False` and
   `"parse_dynamic_functions": False`): without the first, Sphinx-Needs reads `[…]` in a link as a
   condition, so a link to a requirement whose id holds `[` would name another need or none; without
@@ -970,9 +1013,9 @@ releases were not tried. Each line is needed:
   A fixed address with no `{{…}}` sends every SWCraft need to that one page. **`json_path`** is where
   the team commits your file, relative to its `conf.py`. No version is selected: the entry reads the
   file's `current_version`.
-- A team that already declares `satisfies`, `derived_from` or `asil` with a meaning of its own shares
-  that name with SWCraft's file; an `id_prefix` does not separate them, because the names are link
-  types and a field, not ids.
+- A team that already declares `satisfies`, `derived_from`, `asil` or `uuid` with a meaning of its
+  own shares that name with SWCraft's file; an `id_prefix` does not separate them, because the names
+  are link types and fields, not ids.
 
 **What the team sees:** on each of its own requirements, *satisfied by* and *satisfied by
 (unconfirmed)* elements, and *derives* and *derives (unconfirmed)* architecture requirements; and
@@ -989,31 +1032,73 @@ container of its linked ports and runnables, and every element has one type, so 
 them alike.
 
 **The team's next delivery to you.** The declarations above put the four link types, their `_back`
-lists, `asil` and `swcraft_path` on every need of the team's own, so its next `needs.json` carries them, and
+lists, `asil`, `swcraft_path` and `uuid` on every need of the team's own, so its next `needs.json` carries them, and
 `swcraft import requirements` refuses a key it neither reads nor is told to ignore. The mapping the
 import reads with `--mapping` lists the keys it does not read. With SWCraft's own names (the team's
 parents in `derived_from`, its level in `asil`):
 
 ```yaml
-ignore: [satisfies, satisfies_unconfirmed, derived_from_unconfirmed, swcraft_path]
+ignore: [satisfies, satisfies_unconfirmed, derived_from_unconfirmed, swcraft_path, uuid]
 ```
 
 A team whose type is `sysreq`, whose parents are a `parent` link and whose level is a `safety` field
-ignores all six:
+ignores all seven, and its test cases, of type `test`, as a type:
 
 ```yaml
 types:
   sysreq: req
+  test: ignore
 fields:
   derived_from: parent
   asil: safety
-ignore: [satisfies, satisfies_unconfirmed, derived_from, derived_from_unconfirmed, asil, swcraft_path]
+ignore: [satisfies, satisfies_unconfirmed, derived_from, derived_from_unconfirmed, asil, swcraft_path, uuid]
 ```
 
 **`needimport` is the other way in, and not the recommended one.** It creates SWCraft's needs in the
 team's own documents, so the team's `needs.json` carries them back to you; its mapping then also
 ignores SWCraft's three types — `arch_req: ignore`, `arch_spec: ignore` and `arch_element: ignore`
 under `types` — beside the same `ignore` line.
+
+### Where each need id comes from { #where-each-need-id-comes-from }
+
+<!-- purpose: Which need ids SWCraft builds from a UUID, which come from Sphinx-Needs, and the one-time change -->
+
+| Need | Its id |
+|---|---|
+| a component, an interface or a composition (`SWC-`, `IF-`, `COMP-`) | SWCraft builds it: `<PREFIX>-<uuid>` when the element holds a UUID, else `<PREFIX>-<name>` |
+| a port or a runnable (`PORT-`, `RUN-`) | SWCraft builds it: `PORT-<uuid>` or `RUN-<uuid>` when the port or the runnable holds a UUID, else `PORT-<component>-<port>` or `RUN-<component>-<runnable>` |
+| a task or a hardware element (`TASK-`, `HW-`) | SWCraft builds it from the name: `TASK-<name>`, `HW-<name>`; neither holds a UUID |
+| an incoming requirement, named by a link | the team's own id, as your import read it from their `needs.json`; never replaced |
+| an architecture requirement | its `id`, as you wrote it; a requirement holds no UUID |
+| a link in `satisfies` or naming a requirement in `derived_from` | the requirement's id, from either row above |
+| a `derived_from` naming an element (`swc:BrakeController`) | the id of that element's need, from the first rows |
+
+An imported element still gets an id SWCraft builds: an import gives elements names and UUIDs,
+never need ids.
+
+The UUID goes into the id only when it is UUID text: 32 hexadecimal digits in the groups 8-4-4-4-12,
+in either case, with or without a `DCE:` prefix. The id carries the 36 characters in lowercase, so
+`DCE:2EB833C9-…` and `2eb833c9-…` give one id. Any other value — free text, a value holding a `.` or
+a space — keeps the kind-and-name id, because a link list cannot carry it safely; the need still
+carries the value in its `uuid` field.
+
+Two elements holding two spellings of one UUID hold one UUID, as the standard reads it: `check-model`
+reports them as a duplicate, and `generate needs` refuses the model, since they would publish two
+needs under one id. Run the command the refusal names, `swcraft uuid renew --element <layer>:<name>`,
+which gives that element a fresh value.
+
+**Why a UUID.** A name changes when you rename the element; its UUID does not. So the team's links
+to a UUID-form id — a test case's link to a runnable, say — still resolve after a rename on your
+side, where a kind-and-name id would have named a need that no longer exists.
+
+**The id changes once.** The first `needs.json` built after an element gained its UUID — or after
+SWCraft began building ids from UUIDs — names that element's need by its UUID-form id, so a link the
+team wrote to its kind-and-name id stops resolving once. The old id can be read off the need
+itself: it is the kind's prefix, a `-`, and the need's title with its `.` replaced by `-` —
+`SWC-BrakeCtrl` for the title `BrakeCtrl`, `PORT-BrakeCtrl-pBrakeReq` for `BrakeCtrl.pBrakeReq` —
+and the kind is in its `tags` (`swc` is `SWC-`, `port` is `PORT-`, `runnable` is `RUN-`,
+`interface` is `IF-`, `composition` is `COMP-`). The team points each such link at the new id once;
+from then on a rename keeps it. Their own requirement ids, and every link naming one, do not move.
 
 ## Starting a project { #starting-a-project }
 
@@ -1024,7 +1109,10 @@ swcraft init my-arch
 ```
 
 Scaffolds the manifest, the layer directories and the editor's configuration.
-[Getting started](getting-started.md) walks through what appears and what to put in it.
+[Getting started](getting-started.md) walks through what appears and what to put in it. The root
+composition it scaffolds, `model/compositions/Root.yaml`, ends with a `uuid` line holding a new
+value of its own, so no two projects share it and the model check has no missing UUID to report; a
+`Root.yaml` already there is kept as it is and gets none.
 
 `init` never overwrites a file, nor writes through a link: a file, or a folder on the way to one,
 that is a link — even one pointing nowhere — is left as it is and reported as *Skipped*. So a
@@ -1149,6 +1237,23 @@ the same way, at either version, under *ASYNCHRONOUS CALL FINDINGS*, each line t
 project's own asynchronous calls and `call_returned` events, and that can leave one: a call the file adds
 beside a call kept asynchronous (`swc.call.mixed-synchrony`), or a `call_returned` event kept for a call the
 file no longer makes (`swc.call-returned-event.unknown-call`).
+
+Both modes keep each element's AUTOSAR `UUID`. A component, an interface, a data type, a connector, a
+composition, and every port, runnable, event, access, data element, operation and other part SWCraft
+writes as an element of its own, carry it in their file as `uuid`, exactly as the export states it,
+and `swcraft generate arxml` writes it back unchanged — so a tool that recognises elements by their
+UUID still recognises them after the round trip. An element the export gives no `UUID` gets a new one,
+made once and kept from then on; two imports of the same file therefore differ in those values, and in
+nothing else. An external component stub `import model` writes for a component the export does not
+declare gets one in the same way, and so does each of its ports. A `UUID` the export gives two
+elements stays with the first, and the other gets a new one, listed under *UUIDs not kept* with both names, and so does an element the export gives a `UUID`
+one the import leaves in place already holds. `import model --force` keeps the `UUID` each
+element already had in the model it replaces, where the export states none. `import component` keeps
+the project's own `UUID` on a component, interface or type the project already has and lists the
+file's differing value under *UUIDs not taken from the file*; a differing `UUID` is never a conflict.
+A `UUID` on something SWCraft does not keep — a package, a generated part, an empty one — is a line
+under *Not supported by SWCraft*. What a rename does with it: [Rename an
+element](how-to/rename-an-element.md#the-element-keeps-its-uuid).
 
 Both modes also read what each
 runnable touches — the data it receives and sends and the operations it calls — into the runnable's

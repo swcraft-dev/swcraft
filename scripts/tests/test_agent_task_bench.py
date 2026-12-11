@@ -1,7 +1,8 @@
 """The agent task benchmark's large bench is the ``large-bench`` specimen, pinned by the pin file (fast).
 
-Held here: a built bench meets ``LARGE_DIGEST``; the digest reads the model alone; and task 10's
-export through the binder is byte-equal to a plain scratch copy's export. The tests over the large
+Held here: a built bench meets ``LARGE_DIGEST``; the digest reads the model alone; task 10's
+export through the binder is byte-equal to a plain scratch copy's export; and every ``uuid`` an
+expected overlay holds at an address the bench holds is the bench's. The tests over the large
 task set are in ``test_agent_task_bench_large.py`` (``slow``).
 
 The ``specimen`` command, on stub generators: a built project carries SWCraft's manifest and the
@@ -23,8 +24,11 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, load_repo_script, specimen_generator_module, take_specimen
+from repo_paths import REPO_ROOT
+from repo_scripts import load_repo_script, specimen_generator_module
+from specimen_cache import take_specimen
 from stub_generator import stub_command, write_stub
+from swcraft_tools.yaml_load import load_yaml_document
 
 BENCH_MODULE = load_repo_script("agent_task_bench", "scripts/agent_task_bench.py")
 GENERATOR = specimen_generator_module()
@@ -108,6 +112,83 @@ def test_write_import_through_the_binder_leaves_the_export_byte_equal(large: Pat
     (tmp_path / "before").mkdir()
     assert target.read_bytes() == _export_as_before(large, tmp_path / "before")
     assert BENCH_MODULE.digest(bench) == BENCH_MODULE.LARGE_DIGEST, "the export leaves the model as it was"
+
+
+def _list_item_key(item: object, index: int) -> tuple[object, ...]:
+    """A list item's address part.
+
+    Its name or id, an access's port and element, a call's port and operation, else its index.
+    """
+    if isinstance(item, dict):
+        for key in ("name", "id"):
+            if isinstance(item.get(key), str):
+                return (key, item[key])
+        for member in ("element", "operation"):
+            if isinstance(item.get("port"), str) and isinstance(item.get(member), str):
+                return (member, item["port"], item[member])
+    return ("index", index)
+
+
+def _uuids_by_address(document: object, path: tuple[object, ...] = ()) -> dict[tuple[object, ...], object]:
+    """Every ``uuid`` *document* holds, by the address of the mapping that carries it; no address repeats."""
+    found: dict[tuple[object, ...], object] = {}
+
+    def add(more: dict[tuple[object, ...], object]) -> None:
+        repeated = found.keys() & more.keys()
+        assert not repeated, f"two uuids share an address: {sorted(map(str, repeated))}"
+        found.update(more)
+
+    if isinstance(document, dict):
+        if "uuid" in document:
+            found[path] = document["uuid"]
+        for key, value in document.items():
+            add(_uuids_by_address(value, (*path, key)))
+    elif isinstance(document, list):
+        for index, item in enumerate(document):
+            add(_uuids_by_address(item, (*path, _list_item_key(item, index))))
+    return found
+
+
+def test_two_accesses_of_one_port_and_element_are_refused_one_address() -> None:
+    runnable = {"reads": [{"port": "P", "element": "e", "uuid": "a"}, {"port": "P", "element": "e", "uuid": "b"}]}
+    with pytest.raises(AssertionError, match="two uuids share an address"):
+        _uuids_by_address(runnable)
+    calls = {"calls": [{"port": "P", "operation": "f", "uuid": "a"}, {"port": "P", "operation": "g", "uuid": "b"}]}
+    assert _uuids_by_address(calls) == {
+        ("calls", ("operation", "P", "f")): "a",
+        ("calls", ("operation", "P", "g")): "b",
+    }
+
+
+def test_every_overlay_uuid_is_the_benchs_at_its_address_or_moved_with_its_carrier(large: Path) -> None:
+    """The large set's expected overlays carry the bench's UUIDs.
+
+    A uuid at an address the bench holds is the bench's there; one at an address the bench lacks is a carrier the
+    task moved or renamed, so it is the value the bench's file holds at an address the overlay no longer has. No
+    overlay holds a value the bench lacks: no task mints one, and a value left from an earlier bench would be one.
+    """
+    expected = BENCH_MODULE.SET_DIR / "large" / "expected"
+    compared = 0
+    findings: list[str] = []
+    for overlay in sorted(expected.glob("*/model/**/*.yaml"), key=lambda path: path.as_posix()):
+        bench_file = large.joinpath(*overlay.relative_to(expected).parts[1:])
+        held = (
+            _uuids_by_address(load_yaml_document(bench_file.read_text(encoding="utf-8")))
+            if bench_file.is_file()
+            else {}
+        )
+        written = _uuids_by_address(load_yaml_document(overlay.read_text(encoding="utf-8")))
+        left = {value: address for address, value in held.items() if address not in written}
+        for address, value in written.items():
+            where = f"{overlay.relative_to(expected).as_posix()} {address}"
+            if address in held:
+                compared += 1
+                if value != held[address]:
+                    findings.append(f"{where}: not the bench's value there")
+            elif value not in left:
+                findings.append(f"{where}: no carrier the bench's file holds at a vacated address has it")
+    assert compared > 0
+    assert findings == []
 
 
 # ---------------------------------------------------------------------------

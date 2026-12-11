@@ -1,8 +1,8 @@
 """The wide model, built once and read by two test projects.
 
-``packages/tools/tests/conftest.py`` wraps it as the ``wide_model`` fixture, which
-``test_validator_scale.py``, ``test_editing_budget.py`` and ``test_editing_read.py``
-take. ``packages/mcp/tests/test_response_budget.py`` needs the **same** model to
+``tools_plugin.py`` wraps it as the ``wide_model`` fixture, which
+``test_validator_scale.py``, ``test_editing_budget.py`` and ``test_editing_read_members_derived.py``
+take. ``packages/mcp/mcp_tests/test_response_budget.py`` needs the **same** model to
 prove that the budget the engine enforces internally is the budget a host actually
 sees, and a pytest fixture cannot cross a project boundary — so the builder lives
 in a plain module that both sides import (``packages/mcp/pyproject.toml`` declares
@@ -57,7 +57,7 @@ def build_wide_model(model_root: Path) -> Path:
             "data_elements": [{"name": "value", "implementation_type": "uint8"}],
         },
     )
-    from conftest import model_element_path
+    from model_files import model_element_path
 
     _write(
         model_element_path(model_root, "uint8", kind="base_type"),

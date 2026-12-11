@@ -6,7 +6,7 @@ answers of ``packages/tools/tests/fixtures/agent-bench/large/tasks/<id>.json`` -
 recorded wire sizes. It also holds questions 09 and 17 as the MCP ``resource_report`` tool answers
 them, task 05's ``with_dependents`` reply as the server sends it, the requirements layer's computed
 values against the trace rules' findings, and task 24 as one ``change_set`` with ``confirm_links``.
-The bench is ``conftest.py``'s session ``large_bench``, shared with ``test_agent_task_bench_large.py``
+The bench is ``tools_plugin.py``'s session ``large_bench``, shared with ``test_agent_task_bench_large.py``
 so ``test-slow`` generates it once; generating it is why the module is ``slow``.
 
 What this does not reach: whether the large bench resembles a real project beyond its counts, and
@@ -31,7 +31,7 @@ from benchmark_question_support import (
     trace_agreement,
     with_layer,
 )
-from conftest import AGENT_BENCH
+from repo_scripts import AGENT_BENCH
 from swcraft_tools.editing.delta import summarize_response
 from swcraft_tools.editing.engine import handle_request
 from swcraft_tools.editing.read import measure
@@ -193,8 +193,15 @@ def test_17_the_largest_consumer_of_a_memory_is_the_first_row_of_one_bounded_ans
 #: removed element whole, and the same answer as the server sends it. Its seventeen entries' addresses,
 #: summaries and ``origin`` flags alone are about 4 KB, so the elision halves the reply and no more.
 #: A field added to a removed element's kind, or a change to the bench, moves them.
-TASK_05_ENGINE_WIRE_BYTES = 10_746
-TASK_05_SENT_WIRE_BYTES = 4_805
+#:
+#: The bench's elements and members carry a ``uuid``: one key is ``,"uuid":"<36 characters>"``, 46 compact
+#: characters whose four quotes are escaped, so 50 wire bytes. The engine's answer holds 44 of them, 2 200 bytes:
+#: the 15 entries removed whole (the component, its 13 connectors and its composition member), the task entry that
+#: maps the component's runnable, and 28 members of the component (13 ports, 1 runnable, its 1 event, 6 reads,
+#: 7 writes). Sent, a summary carries no ``uuid``, so only the composition member's and the task entry's, entries
+#: under a path and never summarised, stay: 100 bytes.
+TASK_05_ENGINE_WIRE_BYTES = 12_946
+TASK_05_SENT_WIRE_BYTES = 4_905
 
 
 def test_05_the_with_dependents_reply_as_sent_carries_each_whole_element_as_its_summary(bench: Path) -> None:
@@ -334,7 +341,7 @@ def test_24_committed_it_passes_the_large_benchs_task_24(bench: Path, tmp_path: 
     """On a copy of the session bench, committed: the checker's nothing-else-moved rule over the large set."""
     import shutil
 
-    from conftest import agent_task_check_module
+    from repo_scripts import agent_task_check_module
     from swcraft_tools.editing.authorization import ApprovalDecision
 
     run = tmp_path / "run"

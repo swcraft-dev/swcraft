@@ -15,7 +15,16 @@ import pathlib
 from fractions import Fraction
 
 import pytest
-from conftest import _codes, _core, _memory, _processor, _root_composition, _swc, _task
+from model_builders import (
+    finding_codes,
+    write_core,
+    write_memory,
+    write_processor,
+    write_root_composition,
+    write_swc,
+    write_task,
+)
+from swcraft_tools import model_view
 from swcraft_tools.resource_analysis import (
     FINDING_MISSING_BUDGET,
     FINDING_RATE_MONOTONIC_VIOLATION,
@@ -26,7 +35,7 @@ from swcraft_tools.resource_analysis import (
     format_bytes,
     format_percent,
 )
-from swcraft_tools.validator import check_cross_layer_consistency, check_resource_budgets, model_view
+from swcraft_tools.validator import check_cross_layer_consistency, check_resource_budgets
 
 #: The multi-core, multi-memory acceptance fixture model.
 _FIXTURE_MODEL = str(pathlib.Path(__file__).parent / "fixtures" / "hardware" / "model")
@@ -47,10 +56,10 @@ class TestCpuUtilization:
     @staticmethod
     def _roadmap_example(model_root, first_wcet: str, threshold: float = 0.7) -> None:
         """400us/1ms + 900us/5ms + 1500us/10ms = 73% against a 70% threshold."""
-        _core(model_root, "CORE0", threshold=threshold)
-        _task(model_root, "Task_1ms", period=0.001, priority=30, partition="PARTITION0", wcet=first_wcet)
-        _task(model_root, "Task_5ms", period=0.005, priority=20, partition="PARTITION0", wcet="900us")
-        _task(model_root, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="1500us")
+        write_core(model_root, "CORE0", threshold=threshold)
+        write_task(model_root, "Task_1ms", period=0.001, priority=30, partition="PARTITION0", wcet=first_wcet)
+        write_task(model_root, "Task_5ms", period=0.005, priority=20, partition="PARTITION0", wcet="900us")
+        write_task(model_root, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="1500us")
 
     def test_worked_roadmap_example_breaches_the_threshold(self, tmp_path):
         self._roadmap_example(tmp_path, first_wcet="400us")
@@ -58,7 +67,7 @@ class TestCpuUtilization:
         usage = _usage(tmp_path, "CORE0")
 
         assert usage.consumption == pytest.approx(0.73)
-        assert _codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
         assert usage.findings[0].severity == SEVERITY_ERROR
         assert "CPU core 'CORE0'" in usage.findings[0].message
         assert "73.00%" in usage.findings[0].message
@@ -78,18 +87,18 @@ class TestCpuUtilization:
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
     def test_utilization_is_summed_per_core_independently(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _core(tmp_path, "CORE1", threshold=0.7)
-        _task(tmp_path, "Task_a", period=0.01, priority=10, partition="PARTITION0", wcet="6000us")
-        _task(tmp_path, "Task_b", period=0.01, priority=10, partition="PARTITION1", wcet="8000us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_core(tmp_path, "CORE1", threshold=0.7)
+        write_task(tmp_path, "Task_a", period=0.01, priority=10, partition="PARTITION0", wcet="6000us")
+        write_task(tmp_path, "Task_b", period=0.01, priority=10, partition="PARTITION1", wcet="8000us")
 
         core0, core1 = analyze_resource_budgets(str(tmp_path)).resources
 
         assert core0.findings == []
-        assert _codes(core1.findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(core1.findings) == [FINDING_THRESHOLD_BREACH]
 
     def test_a_core_with_no_tasks_never_breaches(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
+        write_core(tmp_path, "CORE0", threshold=0.7)
 
         usage = _usage(tmp_path, "CORE0")
 
@@ -104,14 +113,14 @@ class TestCpuUtilization:
 
 class TestMemoryConsumption:
     def test_consumption_over_size_times_threshold_is_a_breach(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1000, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 500})
-        _swc(tmp_path, "Beta", memory={"RAM": 301})
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 500})
+        write_swc(tmp_path, "Beta", memory={"RAM": 301})
 
         usage = _usage(tmp_path, "RAM")
 
         assert usage.consumption == pytest.approx(801.0)
-        assert _codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
         assert usage.findings[0].severity == SEVERITY_ERROR
         assert "801 bytes" in usage.findings[0].message
         assert "800 bytes" in usage.findings[0].message
@@ -119,15 +128,15 @@ class TestMemoryConsumption:
         assert check_resource_budgets(str(tmp_path)).issues == [usage.findings[0].message]
 
     def test_consumption_under_the_budget_passes(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1000, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 500})
-        _swc(tmp_path, "Beta", memory={"RAM": 299})
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 500})
+        write_swc(tmp_path, "Beta", memory={"RAM": 299})
 
         assert _usage(tmp_path, "RAM").findings == []
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
     def test_pool_with_no_consumers_at_all_never_breaches(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1000, threshold=0.8)
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.8)
 
         usage = _usage(tmp_path, "RAM")
 
@@ -137,8 +146,8 @@ class TestMemoryConsumption:
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
     def test_threshold_one_allows_the_full_size(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1000, threshold=1.0)
-        _swc(tmp_path, "Alpha", memory={"RAM": 1000})
+        write_memory(tmp_path, "RAM", size=1000, threshold=1.0)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 1000})
 
         assert _usage(tmp_path, "RAM").findings == []
 
@@ -153,17 +162,17 @@ class TestExactRationalBoundaries:
         # `100 * 0.29` is 28.999999999999996 in binary floats, so a naive
         # comparison would report this 29-byte consumption as over budget.
         assert 100 * 0.29 < 29  # guards the premise of this test
-        _memory(tmp_path, "RAM", size=100, threshold=0.29)
-        _swc(tmp_path, "Alpha", memory={"RAM": 29})
+        write_memory(tmp_path, "RAM", size=100, threshold=0.29)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 29})
 
         assert _usage(tmp_path, "RAM").findings == []
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
     def test_memory_one_byte_over_that_same_boundary_is_a_breach(self, tmp_path):
-        _memory(tmp_path, "RAM", size=100, threshold=0.29)
-        _swc(tmp_path, "Alpha", memory={"RAM": 30})
+        write_memory(tmp_path, "RAM", size=100, threshold=0.29)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 30})
 
-        assert _codes(_usage(tmp_path, "RAM").findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(_usage(tmp_path, "RAM").findings) == [FINDING_THRESHOLD_BREACH]
 
     def test_a_fractional_megabyte_budget_is_never_rendered_rounded_up(self, tmp_path):
         """A 1 MiB pool at 0.8 has an exact budget of 838860.8 bytes.
@@ -171,8 +180,8 @@ class TestExactRationalBoundaries:
         Six significant digits would render it `838861`, so a consumption of exactly
         838861 bytes would "exceed its budget of 838861 bytes".
         """
-        _memory(tmp_path, "RAM", size=1024 * 1024, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 838861})
+        write_memory(tmp_path, "RAM", size=1024 * 1024, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 838861})
 
         message = _usage(tmp_path, "RAM").findings[0].message
 
@@ -180,8 +189,8 @@ class TestExactRationalBoundaries:
         assert "838861 bytes exceeds its budget of 838861" not in message
 
     def test_a_multi_megabyte_budget_is_never_rendered_in_exponential_notation(self, tmp_path):
-        _memory(tmp_path, "RAM", size=2 * 1024 * 1024, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 2 * 1024 * 1024})
+        write_memory(tmp_path, "RAM", size=2 * 1024 * 1024, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 2 * 1024 * 1024})
 
         message = _usage(tmp_path, "RAM").findings[0].message
 
@@ -192,17 +201,17 @@ class TestExactRationalBoundaries:
         # 2350us / 5ms is 0.47000000000000003 in binary floats, a false breach
         # of a 0.47 threshold.
         assert 2350 * 1e-6 / 0.005 > 0.47  # guards the premise of this test
-        _core(tmp_path, "CORE0", threshold=0.47)
-        _task(tmp_path, "Task_5ms", period=0.005, priority=20, partition="PARTITION0", wcet="2350us")
+        write_core(tmp_path, "CORE0", threshold=0.47)
+        write_task(tmp_path, "Task_5ms", period=0.005, priority=20, partition="PARTITION0", wcet="2350us")
 
         assert _usage(tmp_path, "CORE0").findings == []
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
     def test_cpu_one_microsecond_over_that_same_boundary_is_a_breach(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.47)
-        _task(tmp_path, "Task_5ms", period=0.005, priority=20, partition="PARTITION0", wcet="2351us")
+        write_core(tmp_path, "CORE0", threshold=0.47)
+        write_task(tmp_path, "Task_5ms", period=0.005, priority=20, partition="PARTITION0", wcet="2351us")
 
-        assert _codes(_usage(tmp_path, "CORE0").findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(_usage(tmp_path, "CORE0").findings) == [FINDING_THRESHOLD_BREACH]
 
     def test_usage_figures_are_exact_fractions_all_the_way_to_the_renderer(self, tmp_path):
         """`ResourceUsage` carries exact `Fraction`s, never floats.
@@ -210,8 +219,8 @@ class TestExactRationalBoundaries:
         The printed figures must be the numbers the exact verdict used; a float on the
         way out reopens the gap the comparison closes.
         """
-        _memory(tmp_path, "RAM", size=2**54, threshold=1.0)
-        _swc(tmp_path, "Alpha", memory={"RAM": 2**53 + 1})
+        write_memory(tmp_path, "RAM", size=2**54, threshold=1.0)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 2**53 + 1})
 
         usage = _usage(tmp_path, "RAM")
 
@@ -231,20 +240,20 @@ class TestExactRationalBoundaries:
         `usage.consumption`; a float field would claim a flat `70.00%`, the very threshold
         it is reported as exceeding.
         """
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_1ms", period=0.001, priority=30, partition="PARTITION0", wcet="700us")
-        _task(tmp_path, "Task_slow", period=1e11, priority=10, partition="PARTITION0", wcet="1us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_1ms", period=0.001, priority=30, partition="PARTITION0", wcet="700us")
+        write_task(tmp_path, "Task_slow", period=1e11, priority=10, partition="PARTITION0", wcet="1us")
 
         usage = _usage(tmp_path, "CORE0")
 
         assert float(usage.consumption) == 0.7  # guards the premise of this test
-        assert _codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
         assert format_percent(usage.consumption) == "~70.00%"
         assert f"utilization {format_percent(usage.consumption)} exceeds" in usage.findings[0].message
 
     def test_cpu_threshold_one_allows_a_fully_loaded_core(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=1.0)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="10000us")
+        write_core(tmp_path, "CORE0", threshold=1.0)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="10000us")
 
         assert _usage(tmp_path, "CORE0").findings == []
 
@@ -253,24 +262,24 @@ class TestSubMicrosecondPeriods:
     def test_fractional_microsecond_period_is_not_rounded(self, tmp_path):
         # 1us / 1.5us is exactly 2/3. Quantizing the period to 2us would yield
         # 0.5 and hide this breach of a 0.6 threshold.
-        _core(tmp_path, "CORE0", threshold=0.6)
-        _task(tmp_path, "Task_fast", period=1.5e-06, priority=40, partition="PARTITION0", wcet="1us")
+        write_core(tmp_path, "CORE0", threshold=0.6)
+        write_task(tmp_path, "Task_fast", period=1.5e-06, priority=40, partition="PARTITION0", wcet="1us")
 
         usage = _usage(tmp_path, "CORE0")
 
         assert usage.consumers[0].amount == pytest.approx(2 / 3)
         assert usage.consumption == pytest.approx(2 / 3)
-        assert _codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
 
     def test_sub_microsecond_period_does_not_divide_by_zero(self, tmp_path):
         # Quantizing a 0.5us period to integer microseconds would give 0.
-        _core(tmp_path, "CORE0", threshold=1.0)
-        _task(tmp_path, "Task_fast", period=5e-07, priority=40, partition="PARTITION0", wcet="1us")
+        write_core(tmp_path, "CORE0", threshold=1.0)
+        write_task(tmp_path, "Task_fast", period=5e-07, priority=40, partition="PARTITION0", wcet="1us")
 
         usage = _usage(tmp_path, "CORE0")
 
         assert usage.consumption == pytest.approx(2.0)
-        assert _codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
         assert "200.00%" in usage.findings[0].message
 
 
@@ -281,13 +290,13 @@ class TestSubMicrosecondPeriods:
 
 class TestRateMonotonicConformance:
     def test_shorter_period_with_lower_priority_is_a_violation(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
 
         usage = _usage(tmp_path, "CORE0")
 
-        assert _codes(usage.findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
+        assert finding_codes(usage.findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
         finding = usage.findings[0]
         assert finding.severity == SEVERITY_ERROR
         # The core is named, not numbered: `Task.core` references the core's identity.
@@ -298,31 +307,31 @@ class TestRateMonotonicConformance:
         assert check_resource_budgets(str(tmp_path)).issues == [finding.message]
 
     def test_rate_monotonic_assignment_produces_no_finding(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=20, partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_100ms", period=0.1, priority=5, partition="PARTITION0", wcet="1000us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=20, partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_100ms", period=0.1, priority=5, partition="PARTITION0", wcet="1000us")
 
         assert _usage(tmp_path, "CORE0").findings == []
 
     def test_equal_priorities_on_different_periods_violate_the_strict_ordering(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_100ms", period=0.1, priority=10, partition="PARTITION0", wcet="1000us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_100ms", period=0.1, priority=10, partition="PARTITION0", wcet="1000us")
 
-        assert _codes(_usage(tmp_path, "CORE0").findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
+        assert finding_codes(_usage(tmp_path, "CORE0").findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
 
     def test_equal_periods_impose_no_ordering(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _task(tmp_path, "Task_a", period=0.01, priority=10, partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_b", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_task(tmp_path, "Task_a", period=0.01, priority=10, partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_b", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
 
         assert _usage(tmp_path, "CORE0").findings == []
 
     def test_tasks_on_different_cores_are_compared_independently(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _core(tmp_path, "CORE1", threshold=0.9)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION1", wcet="1000us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_core(tmp_path, "CORE1", threshold=0.9)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION1", wcet="1000us")
 
         core0, core1 = analyze_resource_budgets(str(tmp_path)).resources
 
@@ -330,8 +339,8 @@ class TestRateMonotonicConformance:
         assert core1.findings == []
 
     def test_a_single_task_core_is_vacuously_conformant(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
 
         assert _usage(tmp_path, "CORE0").findings == []
 
@@ -342,15 +351,15 @@ class TestRateMonotonicConformance:
         other issue. Adjacent pairs are complete — if every boundary holds, the ordering
         is transitively rate-monotonic — and report each inversion once.
         """
-        _core(tmp_path, "CORE0", threshold=1.0)
-        _task(tmp_path, "Task_1ms", period=0.001, priority=1, partition="PARTITION0", wcet="1us")
-        _task(tmp_path, "Task_2ms", period=0.002, priority=2, partition="PARTITION0", wcet="1us")
-        _task(tmp_path, "Task_4ms", period=0.004, priority=3, partition="PARTITION0", wcet="1us")
-        _task(tmp_path, "Task_8ms", period=0.008, priority=4, partition="PARTITION0", wcet="1us")
+        write_core(tmp_path, "CORE0", threshold=1.0)
+        write_task(tmp_path, "Task_1ms", period=0.001, priority=1, partition="PARTITION0", wcet="1us")
+        write_task(tmp_path, "Task_2ms", period=0.002, priority=2, partition="PARTITION0", wcet="1us")
+        write_task(tmp_path, "Task_4ms", period=0.004, priority=3, partition="PARTITION0", wcet="1us")
+        write_task(tmp_path, "Task_8ms", period=0.008, priority=4, partition="PARTITION0", wcet="1us")
 
         findings = _usage(tmp_path, "CORE0").findings
 
-        assert _codes(findings) == [FINDING_RATE_MONOTONIC_VIOLATION] * 3
+        assert finding_codes(findings) == [FINDING_RATE_MONOTONIC_VIOLATION] * 3
         assert [(f.message.split("'")[1], f.message.split("'")[3]) for f in findings] == [
             ("Task_1ms", "Task_2ms"),
             ("Task_2ms", "Task_4ms"),
@@ -360,11 +369,11 @@ class TestRateMonotonicConformance:
     def test_one_misplaced_task_among_conformant_ones_is_reported_once(self, tmp_path):
         # Task_2ms is the only task out of order; the 1ms/4ms/8ms tasks are
         # rate-monotonic among themselves.
-        _core(tmp_path, "CORE0", threshold=1.0)
-        _task(tmp_path, "Task_1ms", period=0.001, priority=40, partition="PARTITION0", wcet="1us")
-        _task(tmp_path, "Task_2ms", period=0.002, priority=5, partition="PARTITION0", wcet="1us")
-        _task(tmp_path, "Task_4ms", period=0.004, priority=20, partition="PARTITION0", wcet="1us")
-        _task(tmp_path, "Task_8ms", period=0.008, priority=10, partition="PARTITION0", wcet="1us")
+        write_core(tmp_path, "CORE0", threshold=1.0)
+        write_task(tmp_path, "Task_1ms", period=0.001, priority=40, partition="PARTITION0", wcet="1us")
+        write_task(tmp_path, "Task_2ms", period=0.002, priority=5, partition="PARTITION0", wcet="1us")
+        write_task(tmp_path, "Task_4ms", period=0.004, priority=20, partition="PARTITION0", wcet="1us")
+        write_task(tmp_path, "Task_8ms", period=0.008, priority=10, partition="PARTITION0", wcet="1us")
 
         findings = _usage(tmp_path, "CORE0").findings
 
@@ -374,11 +383,11 @@ class TestRateMonotonicConformance:
 
     def test_equal_period_groups_are_compared_at_their_boundaries_only(self, tmp_path):
         """Within a period group priority is free; across groups the extremes decide."""
-        _core(tmp_path, "CORE0", threshold=1.0)
-        _task(tmp_path, "Task_fast_a", period=0.001, priority=30, partition="PARTITION0", wcet="1us")
-        _task(tmp_path, "Task_fast_b", period=0.001, priority=10, partition="PARTITION0", wcet="1us")
-        _task(tmp_path, "Task_slow_a", period=0.01, priority=20, partition="PARTITION0", wcet="1us")
-        _task(tmp_path, "Task_slow_b", period=0.01, priority=5, partition="PARTITION0", wcet="1us")
+        write_core(tmp_path, "CORE0", threshold=1.0)
+        write_task(tmp_path, "Task_fast_a", period=0.001, priority=30, partition="PARTITION0", wcet="1us")
+        write_task(tmp_path, "Task_fast_b", period=0.001, priority=10, partition="PARTITION0", wcet="1us")
+        write_task(tmp_path, "Task_slow_a", period=0.01, priority=20, partition="PARTITION0", wcet="1us")
+        write_task(tmp_path, "Task_slow_b", period=0.01, priority=5, partition="PARTITION0", wcet="1us")
 
         findings = _usage(tmp_path, "CORE0").findings
 
@@ -389,20 +398,20 @@ class TestRateMonotonicConformance:
         assert "'Task_slow_a'" in findings[0].message
 
     def test_a_conformant_multi_task_core_reports_nothing(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=1.0)
+        write_core(tmp_path, "CORE0", threshold=1.0)
         for index, period in enumerate([0.001, 0.002, 0.004, 0.008, 0.016]):
-            _task(
+            write_task(
                 tmp_path, f"Task_{index}", period=period, priority=50 - index * 10, partition="PARTITION0", wcet="1us"
             )
 
         assert _usage(tmp_path, "CORE0").findings == []
 
     def test_a_task_without_wcet_still_takes_part_in_the_ordering_check(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9, enforcement="advisory")
-        _task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        _task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
+        write_core(tmp_path, "CORE0", threshold=0.9, enforcement="advisory")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
+        write_task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
 
-        assert _codes(_usage(tmp_path, "CORE0").findings) == [
+        assert finding_codes(_usage(tmp_path, "CORE0").findings) == [
             FINDING_MISSING_BUDGET,
             FINDING_RATE_MONOTONIC_VIOLATION,
         ]
@@ -415,19 +424,19 @@ class TestRateMonotonicConformance:
 
 class TestAdvisoryEnforcement:
     def test_advisory_cpu_breach_is_info_and_never_an_issue(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.5, enforcement="advisory")
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
+        write_core(tmp_path, "CORE0", threshold=0.5, enforcement="advisory")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
 
         usage = _usage(tmp_path, "CORE0")
 
-        assert _codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usage.findings) == [FINDING_THRESHOLD_BREACH]
         assert usage.findings[0].severity == SEVERITY_INFO
         assert check_resource_budgets(str(tmp_path)).consistent is True
         assert check_resource_budgets(str(tmp_path)).issues == []
 
     def test_advisory_memory_breach_is_info_and_never_an_issue(self, tmp_path):
-        _memory(tmp_path, "RAM", size=100, threshold=0.5, enforcement="advisory")
-        _swc(tmp_path, "Alpha", memory={"RAM": 90})
+        write_memory(tmp_path, "RAM", size=100, threshold=0.5, enforcement="advisory")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 90})
 
         usage = _usage(tmp_path, "RAM")
 
@@ -435,19 +444,19 @@ class TestAdvisoryEnforcement:
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
     def test_advisory_rate_monotonic_violation_is_info_and_never_an_issue(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.9, enforcement="advisory")
-        _task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
+        write_core(tmp_path, "CORE0", threshold=0.9, enforcement="advisory")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
 
         usage = _usage(tmp_path, "CORE0")
 
-        assert _codes(usage.findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
+        assert finding_codes(usage.findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
         assert usage.findings[0].severity == SEVERITY_INFO
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
     def test_advisory_missing_budget_is_info_and_never_an_issue(self, tmp_path):
-        _core(tmp_path, "CORE0", enforcement="advisory")
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0")
+        write_core(tmp_path, "CORE0", enforcement="advisory")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0")
 
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
@@ -459,8 +468,8 @@ class TestAdvisoryEnforcement:
 
 class TestCheckResourceBudgets:
     def test_hardware_with_no_budget_is_always_consistent(self, tmp_path):
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION7", wcet="10us")
-        _swc(tmp_path, "Alpha", memory={"NoSuchMemory": 128})
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION7", wcet="10us")
+        write_swc(tmp_path, "Alpha", memory={"NoSuchMemory": 128})
 
         result = check_resource_budgets(str(tmp_path))
 
@@ -474,9 +483,9 @@ class TestCheckResourceBudgets:
         ``check_cross_layer_consistency``, so the model still fails ``check-model`` while
         ``check_resource_budgets`` is silent.
         """
-        _core(tmp_path, "CORE0", threshold=1.0)
-        _task(tmp_path, "Task_declared", period=0.01, priority=10, partition="PARTITION0", wcet="10us")
-        _task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="10us")
+        write_core(tmp_path, "CORE0", threshold=1.0)
+        write_task(tmp_path, "Task_declared", period=0.01, priority=10, partition="PARTITION0", wcet="10us")
+        write_task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="10us")
 
         analysis = analyze_resource_budgets(str(tmp_path))
         assert analysis.all_findings() == []
@@ -486,10 +495,10 @@ class TestCheckResourceBudgets:
 
     def test_every_resources_findings_are_drained_in_order(self, tmp_path):
         """The drain walks the resources in reader order, concatenating each one's findings."""
-        _core(tmp_path, "CORE0", threshold=0.5)
-        _memory(tmp_path, "RAM", size=16, threshold=0.5)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
-        _swc(tmp_path, "Alpha", memory={"RAM": 4096})
+        write_core(tmp_path, "CORE0", threshold=0.5)
+        write_memory(tmp_path, "RAM", size=16, threshold=0.5)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 4096})
 
         result = check_resource_budgets(str(tmp_path))
 
@@ -505,8 +514,8 @@ class TestCheckResourceBudgets:
 
 class TestCrossLayerWiring:
     def test_a_budget_breach_surfaces_in_the_aggregate_check(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.5)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
+        write_core(tmp_path, "CORE0", threshold=0.5)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
 
         result = check_cross_layer_consistency(str(tmp_path))
 
@@ -518,10 +527,10 @@ class TestCrossLayerWiring:
         # `hardware.no-processor` and `composition.no-root` are both part of the
         # aggregate: without them the model fails for a reason that has nothing
         # to do with the claim under test.
-        _processor(tmp_path)
-        _root_composition(tmp_path)
-        _core(tmp_path, "CORE0", threshold=0.5, enforcement="advisory")
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
+        write_processor(tmp_path)
+        write_root_composition(tmp_path)
+        write_core(tmp_path, "CORE0", threshold=0.5, enforcement="advisory")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
 
         result = check_cross_layer_consistency(str(tmp_path))
 
@@ -532,7 +541,7 @@ class TestCrossLayerWiring:
         # `check_cross_layer_consistency` still refuses the model — `hardware/`
         # is mandatory and this one has no processor — so the claim asserted
         # here is the budget check's own verdict, not the aggregate's.
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0")
 
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
@@ -562,21 +571,21 @@ class TestAcceptanceFixture:
         usages = {u.name: u for u in analyze_resource_budgets(_FIXTURE_MODEL).resources}
 
         assert usages["CORE1"].consumption == pytest.approx(0.73)
-        assert _codes(usages["CORE1"].findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usages["CORE1"].findings) == [FINDING_THRESHOLD_BREACH]
         assert usages["CORE1"].findings[0].severity == SEVERITY_ERROR
 
-        assert _codes(usages["CORE2"].findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
+        assert finding_codes(usages["CORE2"].findings) == [FINDING_RATE_MONOTONIC_VIOLATION]
         assert usages["CORE2"].findings[0].severity == SEVERITY_ERROR
 
         assert usages["ROM"].consumption == pytest.approx(1000.0)
-        assert _codes(usages["ROM"].findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usages["ROM"].findings) == [FINDING_THRESHOLD_BREACH]
         assert usages["ROM"].findings[0].severity == SEVERITY_ERROR
 
     def test_the_advisory_core_breaches_as_info_only(self):
         usages = {u.name: u for u in analyze_resource_budgets(_FIXTURE_MODEL).resources}
 
         assert usages["CORE3"].consumption == pytest.approx(0.8)
-        assert _codes(usages["CORE3"].findings) == [FINDING_THRESHOLD_BREACH]
+        assert finding_codes(usages["CORE3"].findings) == [FINDING_THRESHOLD_BREACH]
         assert usages["CORE3"].findings[0].severity == SEVERITY_INFO
 
     def test_check_resource_budgets_reports_exactly_the_three_strict_breaches(self):
@@ -614,14 +623,14 @@ class TestTheLayersTheCheckReads:
     def test_no_budget_means_the_task_and_swc_layers_are_never_read(self, tmp_path, monkeypatch):
         self._count(monkeypatch, "read_tasks", refuse=True)
         self._count(monkeypatch, "read_swc_model", refuse=True)
-        _processor(tmp_path)
+        write_processor(tmp_path)
 
         assert check_resource_budgets(str(tmp_path)).consistent is True
 
     def test_a_budgeted_resource_reads_each_layer_once(self, tmp_path, monkeypatch):
         tasks = self._count(monkeypatch, "read_tasks")
         swcs = self._count(monkeypatch, "read_swc_model")
-        _core(tmp_path, "CORE0")
+        write_core(tmp_path, "CORE0")
 
         check_resource_budgets(str(tmp_path))
 

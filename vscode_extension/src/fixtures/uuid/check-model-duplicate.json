@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "findings": [
+    {
+      "rule": "identity.duplicate-uuid",
+      "severity": "error",
+      "message": "Element 'uint8_base' of layer `base_types` holds the UUID '531c4536-62e0-4aa7-8f55-56e251cd24b7', which Element 'uint8_copy_base' of layer `base_types` also holds: a UUID identifies one element, so two holders identify neither, and no ARXML is written. Keep it on one holder: `swcraft uuid renew` gives every other holder a fresh one; or, on each other one, delete the `uuid` line, or clear it with a change set (an `update` of `uuid` to null), which gives that holder a fresh one.",
+      "subjects": [
+        {
+          "layer": "base_types",
+          "element": "uint8_base"
+        }
+      ],
+      "target": null
+    },
+    {
+      "rule": "identity.duplicate-uuid",
+      "severity": "error",
+      "message": "Element 'uint8_copy_base' of layer `base_types` holds the UUID '531c4536-62e0-4aa7-8f55-56e251cd24b7', which Element 'uint8_base' of layer `base_types` also holds: a UUID identifies one element, so two holders identify neither, and no ARXML is written. Keep it on one holder: `swcraft uuid renew` gives every other holder a fresh one; or, on each other one, delete the `uuid` line, or clear it with a change set (an `update` of `uuid` to null), which gives that holder a fresh one.",
+      "subjects": [
+        {
+          "layer": "base_types",
+          "element": "uint8_copy_base"
+        }
+      ],
+      "target": null
+    }
+  ]
+}

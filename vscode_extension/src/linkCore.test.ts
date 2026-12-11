@@ -6,11 +6,9 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import {
-  COMPONENT_REPORT_HEADER,
   type DiscoveredLink,
   descriptionLinks,
   MAX_DOCUMENT_LINKS,
-  MODEL_REPORT_HEADER,
   type ModelScan,
   reportKind,
   reportLinks,
@@ -19,7 +17,7 @@ import {
   storageNameMatches,
 } from "./linkCore";
 import { loadReferences, type Reader, type References } from "./navigationCore";
-import { readSource, SCHEMAS_DIR } from "./testSupport";
+import { SCHEMAS_DIR } from "./testSupport";
 
 const MODEL_ROOT = path.resolve("/projects/vc/model");
 
@@ -274,28 +272,6 @@ test("reportKind reads the two --report headers only", () => {
   assert.equal(reportKind("Component import report: a.arxml"), "component");
   assert.equal(reportKind("import report: a.arxml"), undefined);
   assert.equal(reportKind("name: X"), undefined);
-});
-
-test("the two report headers transcribe the first line each --report renderer writes", () => {
-  // Duplicated across the language boundary: the first line is the only thing that makes a
-  // document a report, so a renamed header must fail here. The component report's first line is
-  // its \`title\` property (the module's IMPORT_REPORT_TITLE and the source).
-  const firstLine = (module: string): string | undefined =>
-    /(?:lines = \[|return )f"([^"{]*)\{self\.source\}"/.exec(readSource(module))?.[1];
-  assert.equal(
-    firstLine("../packages/tools/src/swcraft_tools/arxml_import/report.py"),
-    MODEL_REPORT_HEADER,
-  );
-  const component = readSource("../packages/tools/src/swcraft_tools/component_exchange/report.py");
-  assert.equal(/^IMPORT_REPORT_TITLE = "([^"]*)"$/m.exec(component)?.[1], COMPONENT_REPORT_HEADER);
-  assert.match(
-    component,
-    /def title\(self\) -> str:\n(?:\s+"""[^\n]*\n)?\s+return IMPORT_REPORT_TITLE \+ self\.source\n/,
-  );
-  assert.match(
-    component,
-    /lines = \[f"# \{heading_text\(IMPORT_REPORT_TITLE \+ self\.source_name\)\}"\]/,
-  );
 });
 
 test("a model report links its storage names and its quoted element names", () => {

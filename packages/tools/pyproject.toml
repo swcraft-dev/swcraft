@@ -18,7 +18,10 @@ dependencies = [
     "scipy>=1.17.1",
     "python-dotenv>=1.0",
     "pydantic>=2.0",
-    "pyyaml>=6.0",
+    # Capped below 6.0.4: its bundled libyaml 0.2.6 changed merge keys, so with two `<<` sources the
+    # value loaded for a shared key depends on string interning (a silent value change), and its nesting
+    # and flow-pair behaviour differs from what `yaml_load.py` reads; the cap goes once both are adapted.
+    "pyyaml>=6.0,<6.0.4",
     # `schema.py` imports `TypeAliasType` from it to spell the recursive `InitValue` alias: PEP 695's
     # `type` statement needs Python 3.12 and the floor above is 3.11. The floor is the release that
     # introduced `TypeAliasType`.
@@ -45,12 +48,11 @@ dev = [
     # python-markdown, imported directly by tests/test_guide_reference_rules.py to render guide pages
     # with mkdocs.yml's extension list; the floor is the one mkdocs 1.6 requires.
     "markdown>=3.3.6",
-    # Below 9.2: pytest 9.2.0 dropped `Node._nodeid`, which pytest-benchmark 5.3.0's fixture still
-    # reads (`BenchmarkFixture.__init__`), so every test taking `benchmark` errors at setup.
-    # Lifted when a pytest-benchmark release reads `nodeid`.
-    "pytest>=8.0,<9.2",
+    "pytest>=8.0",
     "pytest-cov>=5.0",
-    "pytest-benchmark>=4.0",
+    # 5.3.1 is the first release whose fixture reads `nodeid`; pytest 9.2.0 dropped `Node._nodeid`,
+    # which an older one reads, so every test taking `benchmark` would error at setup.
+    "pytest-benchmark>=5.3.1",
     # The fast gate's parallel runner (`dev.py test` passes `-n auto --dist loadgroup`), declared
     # directly by each project that runs under it. `--dist loadgroup` and the `xdist_group` mark
     # date from 2.5.0; the floor is the first release after pytest 8.0. The marker-gated stages
@@ -63,8 +65,9 @@ dev = [
     "ruff>=0.6",
     # `lint`'s import-graph gate (`lint-imports` in packages/tools/, the [tool.importlinter]
     # contracts below): no import cycle between sibling modules of `swcraft_tools`, and
-    # no `guide_reference`, `query` or `cli` submodule taking a name from its own package. The
-    # floor is the release whose TOML keys the contracts use (2.16, with grimp 3.20).
+    # no `guide_reference`, `query`, `cli`, `arxml_reader`, `copilot_guard`, `allocation` or
+    # `writer.arxml_generation` submodule taking a name from its own package. The floor is the release whose
+    # TOML keys the contracts use (2.16, with grimp 3.20).
     "import-linter>=2.16",
     # `lint`'s quality ratchet (scripts/quality_ratchet.py): each function's length and
     # cyclomatic complexity, read with radon's `cc_visit`.
@@ -185,6 +188,115 @@ source_modules = [
 forbidden_modules = ["swcraft_tools.query"]
 as_packages = false
 
+# The same shape for the arxml_reader package: its `__init__` is the facade that re-exports the names the
+# reader's callers read, so a submodule imports its siblings by module path and never the package.
+# test_import_leaves.py holds `source_modules` to the package's files.
+[[tool.importlinter.contracts]]
+name = "arxml_reader submodules import their siblings, never the package"
+type = "forbidden"
+source_modules = [
+    "swcraft_tools.arxml_reader.component_readers",
+    "swcraft_tools.arxml_reader.model",
+    "swcraft_tools.arxml_reader.number_grammar",
+    "swcraft_tools.arxml_reader.reporting",
+    "swcraft_tools.arxml_reader.type_readers",
+    "swcraft_tools.arxml_reader.walk",
+]
+forbidden_modules = ["swcraft_tools.arxml_reader"]
+as_packages = false
+
+# The arxml_reader package's layer order, the one its `__init__` docstring lists: a module imports only the
+# ones below it here. test_import_leaves.py holds `layers` to the package's files and plants an upward import.
+[[tool.importlinter.contracts]]
+name = "arxml_reader modules import only the layers below them"
+type = "layers"
+containers = ["swcraft_tools.arxml_reader"]
+layers = ["walk", "component_readers", "type_readers", "reporting", "model", "number_grammar"]
+
+# The same shape for the writer's arxml_generation package: its `__init__` is the facade that re-exports the
+# names the generator's callers read, so a submodule imports its siblings by module path and never the
+# package. test_import_leaves.py holds `source_modules` to the package's files.
+[[tool.importlinter.contracts]]
+name = "arxml_generation submodules import their siblings, never the package"
+type = "forbidden"
+source_modules = [
+    "swcraft_tools.writer.arxml_generation.components",
+    "swcraft_tools.writer.arxml_generation.compositions",
+    "swcraft_tools.writer.arxml_generation.data_types",
+    "swcraft_tools.writer.arxml_generation.document",
+    "swcraft_tools.writer.arxml_generation.init_values",
+    "swcraft_tools.writer.arxml_generation.interfaces",
+    "swcraft_tools.writer.arxml_generation.model_checks",
+    "swcraft_tools.writer.arxml_generation.naming",
+]
+forbidden_modules = ["swcraft_tools.writer.arxml_generation"]
+as_packages = false
+
+# The arxml_generation package's layer order, the one its `__init__` docstring lists: a module imports only
+# the ones below it here. test_import_leaves.py holds `layers` to the package's files and plants an upward
+# import.
+[[tool.importlinter.contracts]]
+name = "arxml_generation modules import only the layers below them"
+type = "layers"
+containers = ["swcraft_tools.writer.arxml_generation"]
+layers = [
+    "document",
+    "compositions",
+    "model_checks",
+    "components",
+    "interfaces",
+    "init_values",
+    "data_types",
+    "naming",
+]
+
+# The same shape for the copilot_guard package: its `__init__` is the facade that serves the hook's names, so a
+# submodule imports its siblings by module path and never the package. test_import_leaves.py holds
+# `source_modules` to the package's files.
+[[tool.importlinter.contracts]]
+name = "copilot_guard submodules import their siblings, never the package"
+type = "forbidden"
+source_modules = [
+    "swcraft_tools.copilot_guard.claude",
+    "swcraft_tools.copilot_guard.hook",
+    "swcraft_tools.copilot_guard.kiro",
+    "swcraft_tools.copilot_guard.shared",
+    "swcraft_tools.copilot_guard.shell",
+]
+forbidden_modules = ["swcraft_tools.copilot_guard"]
+as_packages = false
+
+# The copilot_guard package's layer order, the one its `__init__` docstring lists: a module imports only the
+# ones below it here. test_import_leaves.py holds `layers` to the package's files and plants an upward import.
+[[tool.importlinter.contracts]]
+name = "copilot_guard modules import only the layers below them"
+type = "layers"
+containers = ["swcraft_tools.copilot_guard"]
+layers = ["hook", "kiro", "claude", "shell", "shared"]
+
+# The same shape for the allocation package: its `__init__` is the facade that serves the experiment's names, so
+# a submodule imports its siblings by module path and never the package. test_import_leaves.py holds
+# `source_modules` to the package's files.
+[[tool.importlinter.contracts]]
+name = "allocation submodules import their siblings, never the package"
+type = "forbidden"
+source_modules = [
+    "swcraft_tools.allocation.config",
+    "swcraft_tools.allocation.projection",
+    "swcraft_tools.allocation.report",
+    "swcraft_tools.allocation.search",
+]
+forbidden_modules = ["swcraft_tools.allocation"]
+as_packages = false
+
+# The allocation package's layer order, the one its `__init__` docstring lists: a module imports only the ones
+# below it here. test_import_leaves.py holds `layers` to the package's files and plants an upward import.
+[[tool.importlinter.contracts]]
+name = "allocation modules import only the layers below them"
+type = "layers"
+containers = ["swcraft_tools.allocation"]
+layers = ["report", "search", "projection", "config"]
+
 # The same shape for the cli package: its `__init__` is the facade, and `__main__` runs `cli.dispatch.main`,
 # so a submodule imports its siblings by module path and never the package. test_import_leaves.py holds
 # `source_modules` to the package's files.
@@ -207,6 +319,7 @@ source_modules = [
     "swcraft_tools.cli.query_command",
     "swcraft_tools.cli.read_commands",
     "swcraft_tools.cli.report_files",
+    "swcraft_tools.cli.uuid_command",
 ]
 forbidden_modules = ["swcraft_tools.cli"]
 as_packages = false

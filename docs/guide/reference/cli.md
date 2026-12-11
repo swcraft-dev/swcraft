@@ -31,6 +31,7 @@ Everything SWCraft does to a project is one `swcraft` command. Most of them are 
 | [`swcraft change-report`](#swcraft-change-report) | Report what a change does to the architecture -- what changed, requirement links, the findings it introduced, resources, interface consumers, ARXML elements and the overviews before and after -- into &lt;dist_root>/change-report/ (git-diff-like revision arguments; writes nothing into the model) |
 | [`swcraft passport`](#swcraft-passport) | Write the model's passport -- counts, distributions and lengths, with no name, no value and no text of the model -- as JSON to stdout or to --output, to send instead of a model that cannot be shared (writes nothing into the model) |
 | [`swcraft metrics`](#swcraft-metrics) | Print the architecture metrics -- size, coupling, cohesion, coverage and integrity, each explained, and how they moved since a revision (read-only without --report; always exits 0 -- 'swcraft validate' is the gate) |
+| [`swcraft uuid`](#swcraft-uuid) | Give elements and members their UUIDs through the editing engine, without a review prompt: 'assign' gives one to each that holds none, 'renew' gives a fresh one to all but one holder of a UUID held twice; it writes uuid values and nothing else |
 
 ## Options that come before the command { #options-that-come-before-the-command }
 
@@ -73,7 +74,7 @@ Generate output files from the YAML model
 | `--output` | `PATH` | — | Output path for --component (default: &lt;dist_root>/components/&lt;NAME>.arxml) |
 | `--output-dir` | `PATH` | — | Output directory for --all-components (required with it) |
 | `--arxml-version` | one of `4.2.2`, `4.3.0` | — | Target AUTOSAR version for this run (arxml format only); overrides the manifest's arxml_version without rewriting it (default: the manifest value, itself defaulting to 4.2.2) |
-| `--annotations` | `DIR` | — | The test side's directory of annotated tables to join by row_id (test-tables format only); read, never written |
+| `--annotations` | `DIR` | — | The test side's directory of annotated tables to join by row_uuid alone (test-tables format only); read, never written |
 
 `--component` and `--all-components` cannot be given together.
 
@@ -351,3 +352,19 @@ Without `--report` this command writes no file. With it, it also writes `<dist_r
 | `--report` | nothing — the option is a switch | off | Also write the report as Markdown to &lt;dist_root>/metrics/metrics.md |
 
 `--since` and `--since-head` cannot be given together.
+
+## `swcraft uuid` { #swcraft-uuid }
+
+<!-- purpose: Running `swcraft uuid`: what it does, each option, and what it does when left out -->
+
+Give elements and members their UUIDs through the editing engine, without a review prompt: 'assign' gives one to each that holds none, 'renew' gives a fresh one to all but one holder of a UUID held twice; it writes uuid values and nothing else
+
+This command writes `uuid` values into the model, one change set through the editing engine and with no review prompt, and nothing else: `assign` a fresh value wherever an element, a member or an event of a kind that carries one holds none, never replacing a value; `renew` a fresh value on all but one holder of each UUID the model holds more than once, the holder `--element` names yielding, else every holder but the first in model order. Each value is minted by SWCraft, never chosen. It succeeds when it committed and when there was nothing to do; `--dry-run` writes nothing. It fails, and writes nothing, on a project or a model file it could not read, a project pinned to another SWCraft release, an `--element` naming no layer or no element, a model that changed while it ran, `assign` on a model holding a UUID twice (it names the holders and `swcraft uuid renew`), a change set the engine refuses, and a change that would reach beyond `uuid` values of the elements it names, write a file whole or change a safety check. Its messages name elements by layer and name, never a path. What this does not reach: which holder keeps a duplicated UUID beyond that rule, and a usage error, which exits 2 before the command runs.
+
+| Option or argument | Accepted values | Default | What it is |
+|---|---|---|---|
+| `-h, --help` | nothing — the option is a switch | — | show this help message and exit |
+| `ACTION` | one of `assign`, `renew` | required | 'assign' (where none is held; never replaces a value) or 'renew' (repairs every duplicated UUID) |
+| `--element` | `LAYER:IDENTITY` | — | The one element to work on, by its layer and its name (a requirement's id); for 'renew' its addresses yield, and every other duplicate is repaired too; default: the whole model |
+| `--dry-run` | nothing — the option is a switch | off | Print how many values in how many elements it would write, and write nothing |
+| `--project` | `PATH` | — | Path to swcraft.yaml manifest (required) |

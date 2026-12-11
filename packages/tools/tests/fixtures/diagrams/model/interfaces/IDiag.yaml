@@ -6,3 +6,6 @@ operations:
       - name: status
         direction: out
         implementation_type: uint8
+        uuid: 8b3b7a9a-9fdb-413d-83c2-b6453d254443
+    uuid: 26725c6e-908c-4d66-a3aa-1209b989064f
+uuid: d4a93ddb-09db-48d3-bb05-3dde5f8c2008

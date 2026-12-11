@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT_TASK_BENCH
+from repo_scripts import AGENT_TASK_BENCH
 from swcraft_tools import query
 from swcraft_tools.model_state import load_model_state
 

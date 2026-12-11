@@ -104,6 +104,7 @@ def _value_type(impl: ImplDataTypeInfo, name: str, base: str, ctx: ImplResolutio
         value_max=impl.value_max,
         compu_method_ref=_implementation_compu_method(impl, ctx),
         description=impl.description,
+        uuid=impl.uuid,
     )
 
 
@@ -387,6 +388,7 @@ def _resolve_reference_impl(impl: ImplDataTypeInfo, ctx: ImplResolution, visitin
             base=target_name,
             compu_method_ref=_implementation_compu_method(impl, ctx),
             description=impl.description,
+            uuid=impl.uuid,
         )
     )
     if ctx.unresolved is not None:
@@ -644,7 +646,9 @@ def _composite_data_type(impl: ImplDataTypeInfo, name: str, members: list[str]) 
     source's own, never invented.
     """
     if impl.category == "DATA_REFERENCE":
-        return PointerDataType(name=name, kind="pointer", target=members[0], description=impl.description)
+        return PointerDataType(
+            name=name, kind="pointer", target=members[0], description=impl.description, uuid=impl.uuid
+        )
     if impl.category == "ARRAY":
         (element,) = impl.sub_elements
         assert element.array_size is not None  # `_unsupported_shape` refused every other case
@@ -655,13 +659,15 @@ def _composite_data_type(impl: ImplDataTypeInfo, name: str, members: list[str]) 
             length=element.array_size,
             element_name=element.name,
             description=impl.description,
+            uuid=impl.uuid,
         )
     return ImplementationRecordDataType(
         name=name,
         kind="implementation_record",
         elements=[
-            ImplementationElement(name=element.name, type=member, description=element.description)
+            ImplementationElement(name=element.name, type=member, description=element.description, uuid=element.uuid)
             for element, member in zip(impl.sub_elements, members, strict=True)
         ],
         description=impl.description,
+        uuid=impl.uuid,
     )

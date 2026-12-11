@@ -9,3 +9,4 @@ description: >-
   The root's one assembly connector, between two composition-typed endpoints.
   It names no composition of its own, so it belongs to the root -- resolved
   where the model is in hand, never written into the file.
+uuid: eb5399e1-7968-4351-b4bf-17faf139e665

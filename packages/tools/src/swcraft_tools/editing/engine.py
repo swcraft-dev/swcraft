@@ -12,11 +12,13 @@ boundary; commit or abandon. Violations are reported in pass order and, within
 a pass, in operation order: the first is the primary, the rest ``additional``.
 
 A client can neither commit nor approve: the review boundary is an injected
-:data:`ReviewBoundary`, and this engine never prompts. Terminal states: ``staged``
-(no boundary; the request's baseline, no ``audit_ref``), ``abandoned`` (the
-boundary declined the delta or the safety change; the request's baseline) and
-``committed`` (the post-commit baseline; ``audit_ref`` is withheld when the
-audit trail is incomplete).
+:data:`ReviewBoundary`, and this engine never prompts. The hosts inject a person's
+answer (``elicit``, ``panel``); ``swcraft uuid`` alone injects one of its own
+(``cli-uuid``), which approves ``uuid`` values of the elements it names and
+nothing else. Terminal states: ``staged`` (no boundary; the request's baseline,
+no ``audit_ref``), ``abandoned`` (the boundary declined the delta or the safety
+change; the request's baseline) and ``committed`` (the post-commit baseline;
+``audit_ref`` is withheld when the audit trail is incomplete).
 
 :class:`~swcraft_tools.session.UnexplainedChangeError` and
 :class:`~swcraft_tools.session.AuditReplayError` are faults with no protocol
@@ -61,6 +63,7 @@ from swcraft_tools.editing.delta import project_delta
 from swcraft_tools.editing.dependents import DependentsNotApplicable, dependent_removals
 from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, emitted_identifier_violations, subject_address
 from swcraft_tools.editing.discovery import LayerNotDeclaredError, discover
+from swcraft_tools.editing.identities import settle_identities
 from swcraft_tools.editing.link_confirmation import LinkConfirmationNotApplicable, link_confirmations
 from swcraft_tools.editing.passes import (
     BROKEN_REFERENCE,
@@ -83,6 +86,7 @@ from swcraft_tools.editing.passes import (
     placement_violation,
     reserved_name_violation,
     retired_storage_violation,
+    storage_directory_violation,
     summary_not_derivable_violation,
     target_occupied_violation,
     target_vanished_violation,
@@ -148,6 +152,7 @@ from swcraft_tools.editing.staging import (
     PlacementRefusal,
     RewrittenFile,
     StagedChangeSet,
+    StagedText,
     StaleBaselineError,
     TargetOccupied,
     TargetVanished,
@@ -160,13 +165,13 @@ from swcraft_tools.editing.trace_candidates import (
     RequirementNotFound,
     candidates_for,
 )
-from swcraft_tools.model_state import RetiredStorageError, refuse_retired_storage
+from swcraft_tools.model_state import RetiredStorageError, StorageDirectoryRefusal, refuse_retired_storage
 from swcraft_tools.project import SwcraftProject, require_project
 from swcraft_tools.reader import ElementParseError
 from swcraft_tools.session import CommitLogError, UnexplainedChangeError, commit_lock
 from swcraft_tools.snapshot import ModelSnapshot, load_snapshot
 from swcraft_tools.validator import APPLICATION_TYPE_UNMAPPED, ConsistencyIssue, unmapped_type_repairs
-from swcraft_tools.writer.mutations import ReservedNameError
+from swcraft_tools.writer.write_checks import ReservedNameError
 from swcraft_tools.yaml_load import clear_parse_cache
 
 __all__ = ["ChangeSetProposal", "NoteSink", "ReviewBoundary", "handle_request"]
@@ -188,7 +193,9 @@ class ChangeSetProposal:
 
     :attr:`safety` is a second, independent question, answered with
     ``safety_approved``; empty ``changes`` means there is none. :attr:`rewritten`
-    lists the files this change set writes whole, which no delta entry can show.
+    lists the files this change set writes whole, which no delta entry can show;
+    :attr:`texts` holds every file it writes or removes, its text before and after,
+    for a boundary that judges the text itself. The review prompts do not render it.
     """
 
     change_set_id: str
@@ -197,6 +204,7 @@ class ChangeSetProposal:
     delta: tuple[DeltaEntry, ...]
     safety: SafetyVerdict = SafetyVerdict("change_set")
     rewritten: tuple[RewrittenFile, ...] = ()
+    texts: tuple[StagedText, ...] = ()
 
 
 #: The host's review boundary. ``None`` means no boundary was offered, and the
@@ -283,18 +291,18 @@ def handle_request(
             scope = _approved_scope(approved_scope)
             auditor = auditor_for(loaded, change_set_id, scope_id)
             dependents = _dependents(loaded, parsed, scope, registry)
+            run = _ChangeSetRun(
+                project=loaded,
+                manifest=manifest,
+                request=parsed,
+                scope=scope,
+                auditor=auditor,
+                review=review,
+                notes=notes,
+                registry=registry,
+            )
             try:
-                return _change_set(
-                    loaded,
-                    manifest,
-                    parsed,
-                    scope,
-                    auditor,
-                    review=review,
-                    notes=notes,
-                    registry=registry,
-                    dependents=dependents,
-                )
+                return _change_set(run, dependents=dependents)
             except _CompletionFound as found:
                 # `complete: true` and pass D's findings are repairable: rerun with
                 # the server's repairs after the client's operations, through every
@@ -302,18 +310,7 @@ def handle_request(
                 # the first run's refusal (the client is owed its own finding),
                 # except `stale-baseline`, which no completion caused.
                 try:
-                    return _change_set(
-                        loaded,
-                        manifest,
-                        parsed,
-                        scope,
-                        auditor,
-                        review=review,
-                        notes=notes,
-                        registry=registry,
-                        dependents=dependents,
-                        completion=found.operations,
-                    )
+                    return _change_set(run, dependents=dependents, completion=found.operations)
                 except ProtocolError as second:
                     if second.result.error == STALE_BASELINE:
                         raise
@@ -823,16 +820,36 @@ def _record_rejection(
     )
 
 
+@dataclass(frozen=True)
+class _ChangeSetRun:
+    """One change set's request, project and session options, passed together through its passes.
+
+    Attributes:
+        project: the loaded project.
+        manifest: the manifest path the change set stages from.
+        request: the parsed change-set request; the passes read it with every operation reduced and
+            the server's operations appended.
+        scope: the approved scope, reduced against *registry* before the passes read it; ``None``
+            for an unscoped run.
+        auditor: the change set's lifecycle auditor; the passes read it bound to the real audit log.
+        review: the host's review boundary; ``None`` stops at ``staged``.
+        notes: where a host-level note goes.
+        registry: the model projection the request is served with.
+    """
+
+    project: SwcraftProject
+    manifest: str
+    request: ChangeSetRequest
+    scope: tuple[ScopeEntry, ...] | None
+    auditor: ChangeSetAuditor
+    review: ReviewBoundary | None
+    notes: NoteSink | None
+    registry: reg.Registry
+
+
 def _change_set(
-    project: SwcraftProject,
-    manifest: str,
-    request: ChangeSetRequest,
-    scope: tuple[ScopeEntry, ...] | None,
-    auditor: ChangeSetAuditor,
+    run: _ChangeSetRun,
     *,
-    review: ReviewBoundary | None,
-    notes: NoteSink | None,
-    registry: reg.Registry,
     dependents: tuple[ChangeOperation, ...] = (),
     completion: tuple[ChangeOperation, ...] | None = None,
 ) -> dict[str, Any]:
@@ -858,70 +875,72 @@ def _change_set(
     # Every address is reduced against this request's registry before anything
     # reads it, so gate 1, the apply, the identity checks and gate 2 compare
     # whole-value member steps in one form.
-    client_operations = _reduced(request.operations, registry)
-    server_operations = _reduced((*dependents, *(completion or ())), registry)
-    request = replace(request, operations=(*client_operations, *server_operations))
-    scope = _reduced_scope(scope, registry)
-    unauthorized = gate_requested_operations(request.operations, scope)
+    client_operations = _reduced(run.request.operations, run.registry)
+    server_operations = _reduced((*dependents, *(completion or ())), run.registry)
+    run = replace(
+        run,
+        request=replace(run.request, operations=(*client_operations, *server_operations)),
+        scope=_reduced_scope(run.scope, run.registry),
+    )
+    unauthorized = gate_requested_operations(run.request.operations, run.scope)
     if unauthorized is not None:
         raise ProtocolError(ErrorResult(primary=unauthorized))
 
     # `stage` reads the baseline from the copy; an unparseable file is refused by
     # `{layer, element}`, never by the reader's message, which names a shadow path.
     try:
-        staged = stage(manifest)
+        staged = stage(run.manifest)
     except ElementParseError as unparseable:
-        raise _unparseable_model(unparseable, registry) from unparseable
+        raise _unparseable_model(unparseable, run.registry) from unparseable
 
     with staged as staging:
         # Rebound onto the session's own real audit log: a `dist_root` retargeted
         # between the two manifest reads would otherwise split this commit's block
         # across two files.
-        auditor = auditor.for_log(staging.session.real_audit_log)
-        _refuse_a_stale_or_ambiguous_baseline(staging, request, registry)
-        _apply_the_operations(staging, request, registry)
-        _validate_the_staged_result(staging, project, request, completion, client_operations, registry)
-        model_diff, delta, safety = _judge_the_delta(
-            staging, scope, auditor, server_operations, client_operations, registry
-        )
+        run = replace(run, auditor=run.auditor.for_log(staging.session.real_audit_log))
+        _refuse_a_stale_or_ambiguous_baseline(staging, run.request, run.registry)
+        _apply_the_operations(staging, run.request, run.registry)
+        _validate_the_staged_result(run, staging, completion, client_operations)
+        model_diff, delta, safety = _judge_the_delta(run, staging, server_operations, client_operations)
 
-        auditor.staged(
-            baseline=request.baseline,
-            intent=request.intent,
+        run.auditor.staged(
+            baseline=run.request.baseline,
+            intent=run.request.intent,
             operations=client_operations,
             server_operations=server_operations,
-            complete=request.complete,
+            complete=run.request.complete,
             delta=delta,
         )
-        if review is None:
+        if run.review is None:
             # No `audit_ref`: there is no commit request for a client to name it in.
-            return ChangeSetResponse(status="staged", baseline=request.baseline, delta=tuple(delta)).to_json()
+            return ChangeSetResponse(status="staged", baseline=run.request.baseline, delta=tuple(delta)).to_json()
 
-        decision = review(
+        decision = run.review(
             ChangeSetProposal(
-                change_set_id=auditor.change_set_id,
-                baseline=request.baseline,
-                intent=request.intent,
+                change_set_id=run.auditor.change_set_id,
+                baseline=run.request.baseline,
+                intent=run.request.intent,
                 delta=tuple(delta),
                 safety=safety,
                 rewritten=staging.rewritten,
+                texts=staging.texts,
             )
         )
-        auditor.approved(decision, scope, baseline=request.baseline, weakening=bool(safety.changes))
+        run.auditor.approved(decision, run.scope, baseline=run.request.baseline, weakening=bool(safety.changes))
         if not decision.approved:
-            auditor.abandoned(_DECLINED_REASON)
-            return ChangeSetResponse(status="abandoned", baseline=request.baseline, delta=tuple(delta)).to_json()
+            run.auditor.abandoned(_DECLINED_REASON)
+            return ChangeSetResponse(status="abandoned", baseline=run.request.baseline, delta=tuple(delta)).to_json()
 
         declined = _safety_decline_reason(safety, decision)
         if declined is not None:
             # `abandoned` alone cannot say which question was answered no, so the
             # reason goes to the record and to the host.
-            auditor.abandoned(declined)
-            if notes is not None:
-                notes(declined)
-            return ChangeSetResponse(status="abandoned", baseline=request.baseline, delta=tuple(delta)).to_json()
+            run.auditor.abandoned(declined)
+            if run.notes is not None:
+                run.notes(declined)
+            return ChangeSetResponse(status="abandoned", baseline=run.request.baseline, delta=tuple(delta)).to_json()
 
-        return _commit(staging, request, auditor, model_diff, delta, notes)
+        return _commit(run, staging, model_diff, delta)
 
 
 def _refuse_a_stale_or_ambiguous_baseline(
@@ -958,15 +977,18 @@ def _apply_the_operations(
     request: ChangeSetRequest,
     registry: reg.Registry,
 ) -> None:
-    """The request's operations bound and applied in memory, then the touched elements materialized.
+    """The request's operations applied in memory, their UUIDs settled, then the touched elements materialized.
 
     Pass B and pass C both run, and their violations are reported together in pass
-    order, then operation order. The writers record into the shadow audit log,
+    order, then operation order. The identity pass
+    (:func:`~swcraft_tools.editing.identities.settle_identities`) runs only over an
+    applicable change set. The writers record into the shadow audit log,
     which the commit rebases between this change set's delimiters. ``dist/`` is
     left untouched.
 
     Raises:
-        ProtocolError: pass B or pass C refused at least one operation.
+        ProtocolError: pass B, pass C or the identity pass refused, a writer refused a value
+            (:func:`_materialization_refusal`), or a file holds a layer's storage directory.
         ValueError: a writer refused a name pass D's identifier rule does not explain.
     """
     outcome = pass_b(request.operations, staging.snapshot, registry=registry)
@@ -978,20 +1000,23 @@ def _apply_the_operations(
     )
     if violations:
         raise ProtocolError(ErrorResult(primary=violations[0], additional=violations[1:]))
+    unsettled, touched = settle_identities(outcome.staged, request.operations, outcome.touched)
+    if unsettled:
+        raise ProtocolError(ErrorResult(primary=unsettled[0], additional=unsettled[1:]))
 
     try:
-        staging.materialize(outcome.touched, registry=registry, auditor=staging.session.shadow_audit_log)
+        staging.materialize(touched, registry=registry, auditor=staging.session.shadow_audit_log)
+    except StorageDirectoryRefusal as held:
+        raise ProtocolError(ErrorResult(primary=storage_directory_violation(held.layer, str(held)))) from held
     except ValueError as refused:
         raise _materialization_refusal(refused, outcome.staged) from refused
 
 
 def _validate_the_staged_result(
+    run: _ChangeSetRun,
     staging: StagedChangeSet,
-    project: SwcraftProject,
-    request: ChangeSetRequest,
     completion: tuple[ChangeOperation, ...] | None,
     client_operations: tuple[ChangeOperation, ...],
-    registry: reg.Registry,
 ) -> None:
     """Pass D: validate the whole staged result and waive nothing.
 
@@ -1012,14 +1037,14 @@ def _validate_the_staged_result(
     # door check, gets the door's answer rather than a fault with no record.
     try:
         # The manifest's ARXML version, which `[constr_2006]` is judged at.
-        invalid, findings = pass_d_findings(staging.model_root, project.resolved_arxml_version)
+        invalid, findings = pass_d_findings(staging.model_root, run.project.resolved_arxml_version)
     except ElementParseError as unparseable:
-        raise _unparseable_model(unparseable, registry) from unparseable
+        raise _unparseable_model(unparseable, run.registry) from unparseable
     except RetiredStorageError as retired:
         raise _retired_refusal(retired) from retired
     if invalid:
         refusal = ProtocolError(ErrorResult(primary=invalid[0], additional=invalid[1:]))
-        if request.complete and completion is None:
+        if run.request.complete and completion is None:
             repairs = _completion_operations(findings, client_operations, staging.model_root)
             if repairs:
                 raise _CompletionFound(repairs, refusal)
@@ -1027,12 +1052,10 @@ def _validate_the_staged_result(
 
 
 def _judge_the_delta(
+    run: _ChangeSetRun,
     staging: StagedChangeSet,
-    scope: tuple[ScopeEntry, ...] | None,
-    auditor: ChangeSetAuditor,
     server_operations: tuple[ChangeOperation, ...],
     client_operations: tuple[ChangeOperation, ...],
-    registry: reg.Registry,
 ) -> tuple[ModelDiff, list[DeltaEntry], SafetyVerdict]:
     """The delta projected, held to the approved scope, and put to the safety guard.
 
@@ -1053,21 +1076,21 @@ def _judge_the_delta(
     # as an abandonment and propagates. The commit stays outside this guard, since
     # after the intent record "nothing was applied" may no longer be true.
     try:
-        model_diff, delta, after = _delta(staging, registry)
-        delta = _mark_server_entries(delta, server_operations, registry, client_operations)
-        uncovered = gate_delta(delta, scope)
+        model_diff, delta, after = _delta(staging, run.registry)
+        delta = _mark_server_entries(delta, server_operations, run.registry, client_operations)
+        uncovered = gate_delta(delta, run.scope)
         if uncovered is not None:
             raise ProtocolError(ErrorResult(primary=uncovered))
 
         # Judged on the outcome, against the baseline and the staged model, so a
         # weakening bundled with other edits is still asked and a rename asks nothing.
-        safety = safety_verdict(delta, staging.snapshot, staged=after, change_set_id=auditor.change_set_id)
+        safety = safety_verdict(delta, staging.snapshot, staged=after, change_set_id=run.auditor.change_set_id)
     except ProtocolError:
         raise  # a rejection; `handle_request` writes its `change_set_rejected`
     except Exception as fault:
         # The class name only: a fault's message may name a path — the
         # reader's does — and this record goes to the real project's log.
-        auditor.abandoned(
+        run.auditor.abandoned(
             f"an internal fault ({type(fault).__name__}) ended this change set before it was staged; "
             "nothing was applied and the model is byte-identical"
         )
@@ -1278,12 +1301,10 @@ def _safety_decline_reason(safety: SafetyVerdict, decision: ApprovalDecision) ->
 
 
 def _commit(
+    run: _ChangeSetRun,
     staging: StagedChangeSet,
-    request: ChangeSetRequest,
-    auditor: ChangeSetAuditor,
     model_diff: ModelDiff,
     delta: list[DeltaEntry],
-    notes: NoteSink | None,
 ) -> dict[str, Any]:
     """The approved change set applied, and the answer carrying the token the commit produced.
 
@@ -1295,29 +1316,29 @@ def _commit(
     Runs under :func:`~swcraft_tools.session.commit_lock` (the fingerprint check is a
     check-then-act), never across the review; the lock bounds this process only.
     """
-    before = request.baseline
+    before = run.request.baseline
     # The tree the apply writes, and therefore the only root worth locking,
     # fingerprinting or tokenizing here.
     real_model_root = staging.session.real_model_root
     with commit_lock(real_model_root):
         try:
             applied = staging.commit(
-                model_diff, before_apply=lambda: auditor.commit_intent(baseline=before, delta=delta)
+                model_diff, before_apply=lambda: run.auditor.commit_intent(baseline=before, delta=delta)
             )
         except StaleBaselineError as stale:
             raise ProtocolError.single(STALE_BASELINE, str(stale)) from stale
         except UnexplainedChangeError as unexplained:
-            return _abandoned_unexplained(request, auditor, delta, unexplained, notes)
+            return _abandoned_unexplained(run.request, run.auditor, delta, unexplained, run.notes)
         except CommitLogError as log_failure:
-            return _committed_without_trail(real_model_root, before, delta, log_failure, notes)
+            return _committed_without_trail(real_model_root, delta, log_failure, run.notes)
 
         after = baseline_token(real_model_root)
         try:
-            auditor.committed(baseline_before=before, baseline_after=after, delta=delta, files=applied)
+            run.auditor.committed(baseline_before=before, baseline_after=after, delta=delta, files=applied)
         except CommitLogError as log_failure:
-            return _committed_without_trail(real_model_root, before, delta, log_failure, notes, after=after)
+            return _committed_without_trail(real_model_root, delta, log_failure, run.notes, after=after)
     return ChangeSetResponse(
-        status="committed", baseline=after, delta=tuple(delta), audit_ref=auditor.change_set_id
+        status="committed", baseline=after, delta=tuple(delta), audit_ref=run.auditor.change_set_id
     ).to_json()
 
 
@@ -1342,7 +1363,6 @@ def _abandoned_unexplained(
 
 def _committed_without_trail(
     real_model_root: str,
-    before: str,
     delta: list[DeltaEntry],
     failure: CommitLogError,
     notes: NoteSink | None,

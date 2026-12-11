@@ -75,10 +75,13 @@ change removes an element, remove or repoint everything that names it in the sam
 <!-- explains: identity-conflict -->
 
 **What it means.** A `create` names an element, member or entry that already exists, or one
-change removes and creates the same name. A `create` never quietly overwrites.
+change removes and creates the same name. A `create` never quietly overwrites. The same code
+refuses a change that states a `uuid` another element or member already holds; the message names
+that holder.
 
 **What to do.** To change an element that exists, `update` it; to add a new one, choose a free
-name. A rename removes the old name and creates the new one, so it never takes a name twice.
+name. A rename removes the old name and creates the new one, so it never takes a name twice. Leave
+`uuid` out of a new element: SWCraft gives it one, and a renamed element keeps its own.
 
 ## immutable-field { #immutable-field }
 
@@ -87,12 +90,14 @@ name. A rename removes the old name and creates the new one, so it never takes a
 <!-- explains: immutable-field -->
 
 **What it means.** The `update` targets a field that never changes in place: an element's or a
-member's name, a component's `group`, the `kind` of a hardware element, or a field that is part of a
-list entry's identity.
+member's name, a component's `group`, the `kind` of a hardware element, a field that is part of a
+list entry's identity, or an element's or a member's `uuid` once it holds one.
 
 **What to do.** A new name is a `remove` of the old element and a `create` of the new one in one
 change, with every reference repointed in the same change. A changed identity field of a list entry
-is the same: that entry removed and one created at the new identity, in one change.
+is the same: that entry removed and one created at the new identity, in one change. A `uuid`
+changes only to repair one that two elements share: clear it (`null`) on all but one of them, and
+the change gives each a new one.
 
 **What it means, for one entry of a list.** The `update` is at one entry of a list — a runnable's
 `read`, a port — and sends only the field that changes. An `update` at an entry's address replaces
@@ -158,7 +163,8 @@ change leaves breaks a rule between elements: a connector whose two ports speak 
 interfaces, the same pair of ports connected twice, a component with no budget for a strictly
 checked memory or with no `handle_termination_and_restart`, a component speaking an application
 type none of its mapping sets maps. A key in a model file that no field declares
-(`model.unknown-key`) refuses every change until it is renamed or deleted by hand.
+(`model.unknown-key`) refuses every change until it is renamed or deleted by hand, and so does a
+`uuid` two elements share (`identity.duplicate-uuid`) until a change or a hand edit repairs it.
 
 **What to do.** Read the reason and change the model so the rule holds. One case the server
 repairs itself when the change carries `complete: true`: naming the one mapping set that maps the

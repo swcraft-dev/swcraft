@@ -24,20 +24,9 @@ import re
 from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from math import ceil
-from typing import Any
+from typing import Any, NamedTuple
 
-from swcraft_tools.model_registry import current_registry
-from swcraft_tools.model_state import stored_storage_names
-from swcraft_tools.reader import (
-    read_compositions,
-    read_connectors,
-    read_hardware,
-    read_interfaces,
-    read_requirements,
-    read_sequences,
-    read_swc_model,
-    read_tasks,
-)
+from swcraft_tools.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.safety import NO_ASIL, parse_asil
 from swcraft_tools.scheduling_identity import SchedulingIdentities, identities_from, written_selector
 from swcraft_tools.schema import (
@@ -420,7 +409,7 @@ def _label(text: str, font_size: int) -> dict[str, Any]:
     }
 
 
-def _interface_kinds(model_root: str) -> tuple[dict[str, tuple[str | None, str]], dict[str, Interface]]:
+def _interface_kinds(view: ModelView) -> tuple[dict[str, tuple[str | None, str]], dict[str, Interface]]:
     """From one read of the layer: interface name -> ``(glyph kind, word)``, and name -> interface.
 
     A glyph only for a declared type: a declared interface draws its own kind's glyph; an
@@ -431,7 +420,7 @@ def _interface_kinds(model_root: str) -> tuple[dict[str, tuple[str | None, str]]
     twice takes its glyph, judgement and member lines from the same file.
     """
     by_name: dict[str, Interface] = {}
-    for interface in read_interfaces(model_root):
+    for interface in view.interfaces:
         by_name.setdefault(interface.name, interface)
     kinds = {
         name: (GLYPH_BY_DEST.get(interface.external_dest), EXTERNAL_WORD)
@@ -577,15 +566,15 @@ def _frame_node(
 class _Model:
     """The layers the generator reads, each read once and indexed by identity."""
 
-    def __init__(self, model_root: str) -> None:
-        self.compositions: list[Composition] = read_compositions(model_root)
-        self.components: list[SWComponent] = read_swc_model(model_root)
-        self.connectors: list[Connector] = read_connectors(model_root)
-        self.tasks: list[Task] = read_tasks(model_root)
-        self.sequences: list[Sequence] = read_sequences(model_root)
-        self.hardware: list[Hardware] = read_hardware(model_root)
-        self.requirements: list[Requirement] = read_requirements(model_root)
-        self.interface_kinds, self.interfaces = _interface_kinds(model_root)
+    def __init__(self, view: ModelView) -> None:
+        self.compositions: list[Composition] = view.compositions
+        self.components: list[SWComponent] = view.swcs
+        self.connectors: list[Connector] = view.connectors
+        self.tasks: list[Task] = view.tasks
+        self.sequences: list[Sequence] = view.sequences
+        self.hardware: list[Hardware] = view.hardware
+        self.requirements: list[Requirement] = view.requirements
+        self.interface_kinds, self.interfaces = _interface_kinds(view)
         self.composition_by_name: dict[str, Composition] = {}
         for composition in self.compositions:
             self.composition_by_name.setdefault(composition.name, composition)
@@ -598,7 +587,7 @@ class _Model:
         #: Which occurrence a task entry or a sequence step names: the validator's resolver.
         self.identities: SchedulingIdentities = identities_from(self.compositions)
         #: Which file declares each drawn element, for what a click on it opens.
-        self.stored = _StorageNames(model_root)
+        self.stored = _StorageNames(view)
 
     def is_external(self, member: CompositionMember) -> bool:
         """Whether *member* places an external component stub, whose ports are drawn as bare squares."""
@@ -617,19 +606,19 @@ class _Model:
 class _StorageNames:
     """The storage names of the layers a drawn element opens, each layer listed once, when first asked.
 
-    The spelling is ``model_state.stored_storage_names``', shared with ``needs.json``.
+    The spelling is the view's :meth:`~swcraft_tools.model_view.ModelView.storage_names`, shared with ``needs.json``.
     :meth:`opens` answers one element's file and member, or the refusal ``several-files`` (an
     identity two files declare) or ``no-file`` (one no file declares).
     """
 
-    def __init__(self, model_root: str) -> None:
-        self._root = model_root
+    def __init__(self, view: ModelView) -> None:
+        self._view = view
         self._names: dict[str, dict[str, list[str]]] = {}
 
     def opens(self, layer: str, identity: str, member: str | None = None) -> ModelEntry:
         names = self._names.get(layer)
         if names is None:
-            names = self._names[layer] = stored_storage_names(self._root, layer, registry=current_registry())
+            names = self._names[layer] = self._view.storage_names(layer)
         files = names.get(identity, [])
         if len(files) > 1:
             return {"refused": "several-files"}
@@ -1057,6 +1046,34 @@ def _step_label(step: SequenceStep) -> str:
     return step.runnable + (f"{NOTE_SEPARATOR}{step.note}" if step.note else "")
 
 
+class _DrawnStep(NamedTuple):
+    """One drawn step: the step, its lifeline's key, the selector as written and the resolved type."""
+
+    step: SequenceStep
+    key: Hashable
+    label: str
+    type_name: str | None
+
+
+class _Sender(NamedTuple):
+    """The lifeline a drawn step's data messages leave: its key, its label and the step's resolved type."""
+
+    key: Hashable
+    label: str
+    type_name: str
+
+
+@dataclass(frozen=True)
+class _StepContext:
+    """What every step of one sequence reads and the two lists its messages pass appends to."""
+
+    model: _Model
+    view: str
+    lifelines: dict[Hashable, tuple[str, str | None]]
+    not_drawn: list[NotDrawn]
+    messages: list[SequenceMessage]
+
+
 def _sequence(sequence: Sequence, stem: str, model: _Model, not_drawn: list[NotDrawn]) -> SequenceView:
     """One scenario's lifelines and messages.
 
@@ -1069,87 +1086,15 @@ def _sequence(sequence: Sequence, stem: str, model: _Model, not_drawn: list[NotD
     if task is None:
         not_drawn.append(NotDrawn(view, "task-not-declared", sequence.task, f"no task {sequence.task}"))
     task_key: Hashable = ("task", sequence.task)
-    # A lifeline whose label is the task's name would read as the task's own line, so such a
-    # step is not drawn -- for a ``swc`` and an ``instance`` selector alike.
-    steps: list[tuple[SequenceStep, Hashable, str, str | None]] = []
-    for step in sequence.steps:
-        label = written_selector(step.swc, step.instance)
-        if label == sequence.task:
-            not_drawn.append(
-                NotDrawn(
-                    view,
-                    "lifeline-shared-with-task",
-                    f"{label}.{step.runnable}",
-                    f"the component {label} has the task's name, and one lifeline cannot be both",
-                )
-            )
-            continue
-        resolution = model.identities.resolve(step.swc, step.instance)
-        steps.append((step, ("component", *resolution.identity), label, resolution.type))
+    steps = _drawn_steps(sequence, view, model, not_drawn)
     # Each component lifeline's key -> (label, resolved type), in the order steps first name it.
     lifelines: dict[Hashable, tuple[str, str | None]] = {}
-    for _, key, label, type_name in steps:
-        lifelines.setdefault(key, (label, type_name))
-    messages = []
-    for step, key, label, type_name in steps:
-        messages.append(
-            SequenceMessage("activation", task_key, key, _step_label(step), opens=_step_opens(model, type_name, step))
-        )
-        if type_name is None:
-            not_drawn.append(
-                NotDrawn(view, "instance-not-resolved", f"{label}.{step.runnable}", _unresolved_reason(model, label))
-            )
-            continue
-        component = model.component_by_name.get(type_name)
-        runnable = _find_runnable(component, step.runnable)
-        if component is None or runnable is None:
-            not_drawn.append(
-                NotDrawn(
-                    view,
-                    "runnable-not-declared",
-                    f"{label}.{step.runnable}",
-                    f"{type_name} declares no runnable {step.runnable}",
-                )
-            )
-            continue
-        written = {write.port for write in runnable.writes}
-        ports_by_name = {port.name: port for port in component.ports}
-        for connector in model.connectors:
-            for source, target in ((connector.from_, connector.to), (connector.to, connector.from_)):
-                if source.swc != type_name or target.swc is None:
-                    continue
-                receivers = [other for other, (_label, other_type) in lifelines.items() if other_type == target.swc]
-                if not receivers:
-                    continue
-                port = ports_by_name.get(source.port)
-                if port is None or port.direction != "provide":
-                    continue
-                if written and source.port not in written:
-                    continue
-                text = f"{source.port} -> {target.port}"
-                # A port that declares no interface says so by saying none, never ``None``.
-                text = f"{text} : {port.interface}" if port.interface else text
-                if len(receivers) > 1:
-                    not_drawn.append(
-                        NotDrawn(
-                            view,
-                            "receiver-ambiguous",
-                            f"{label}: {text}",
-                            f"{target.swc} stands on {len(receivers)} lifelines: "
-                            + ", ".join(lifelines[other][0] for other in receivers),
-                        )
-                    )
-                    continue
-                messages.append(
-                    SequenceMessage(
-                        "data",
-                        key,
-                        receivers[0],
-                        text,
-                        port.interface or "",
-                        model.stored.opens("swc", type_name, f"ports/{source.port}"),
-                    )
-                )
+    for drawn_step in steps:
+        lifelines.setdefault(drawn_step.key, (drawn_step.label, drawn_step.type_name))
+    messages: list[SequenceMessage] = []
+    ctx = _StepContext(model, view, lifelines, not_drawn, messages)
+    for drawn in steps:
+        _step_messages(ctx, task_key, drawn)
     return SequenceView(
         name=sequence.name,
         title=sequence.title,
@@ -1167,6 +1112,101 @@ def _sequence(sequence: Sequence, stem: str, model: _Model, not_drawn: list[NotD
             ),
         ),
     )
+
+
+def _drawn_steps(sequence: Sequence, view: str, model: _Model, not_drawn: list[NotDrawn]) -> list[_DrawnStep]:
+    """Return the steps drawn on a lifeline, each with its key, label and resolved type, in the sequence's order."""
+    # A lifeline whose label is the task's name would read as the task's own line, so such a
+    # step is not drawn -- for a ``swc`` and an ``instance`` selector alike.
+    steps: list[_DrawnStep] = []
+    for step in sequence.steps:
+        label = written_selector(step.swc, step.instance)
+        if label == sequence.task:
+            not_drawn.append(
+                NotDrawn(
+                    view,
+                    "lifeline-shared-with-task",
+                    f"{label}.{step.runnable}",
+                    f"the component {label} has the task's name, and one lifeline cannot be both",
+                )
+            )
+            continue
+        resolution = model.identities.resolve(step.swc, step.instance)
+        steps.append(
+            _DrawnStep(step=step, key=("component", *resolution.identity), label=label, type_name=resolution.type)
+        )
+    return steps
+
+
+def _step_messages(ctx: _StepContext, task_key: Hashable, drawn: _DrawnStep) -> None:
+    """Append one step's activation and its data messages, or record why its messages are not drawn."""
+    step, key, label, type_name = drawn
+    ctx.messages.append(
+        SequenceMessage("activation", task_key, key, _step_label(step), opens=_step_opens(ctx.model, type_name, step))
+    )
+    if type_name is None:
+        ctx.not_drawn.append(
+            NotDrawn(
+                ctx.view, "instance-not-resolved", f"{label}.{step.runnable}", _unresolved_reason(ctx.model, label)
+            )
+        )
+        return
+    component = ctx.model.component_by_name.get(type_name)
+    runnable = _find_runnable(component, step.runnable)
+    if component is None or runnable is None:
+        ctx.not_drawn.append(
+            NotDrawn(
+                ctx.view,
+                "runnable-not-declared",
+                f"{label}.{step.runnable}",
+                f"{type_name} declares no runnable {step.runnable}",
+            )
+        )
+        return
+    _data_messages(ctx, _Sender(key, label, type_name), component, runnable)
+
+
+def _data_messages(ctx: _StepContext, sender: _Sender, component: SWComponent, runnable: Runnable) -> None:
+    """Append the data messages of one drawn step, leaving *sender*."""
+    key, label, type_name = sender.key, sender.label, sender.type_name
+    written = {write.port for write in runnable.writes}
+    ports_by_name = {port.name: port for port in component.ports}
+    for connector in ctx.model.connectors:
+        for source, target in ((connector.from_, connector.to), (connector.to, connector.from_)):
+            if source.swc != type_name or target.swc is None:
+                continue
+            receivers = [other for other, (_label, other_type) in ctx.lifelines.items() if other_type == target.swc]
+            if not receivers:
+                continue
+            port = ports_by_name.get(source.port)
+            if port is None or port.direction != "provide":
+                continue
+            if written and source.port not in written:
+                continue
+            text = f"{source.port} -> {target.port}"
+            # A port that declares no interface says so by saying none, never ``None``.
+            text = f"{text} : {port.interface}" if port.interface else text
+            if len(receivers) > 1:
+                ctx.not_drawn.append(
+                    NotDrawn(
+                        ctx.view,
+                        "receiver-ambiguous",
+                        f"{label}: {text}",
+                        f"{target.swc} stands on {len(receivers)} lifelines: "
+                        + ", ".join(ctx.lifelines[other][0] for other in receivers),
+                    )
+                )
+                continue
+            ctx.messages.append(
+                SequenceMessage(
+                    "data",
+                    key,
+                    receivers[0],
+                    text,
+                    port.interface or "",
+                    ctx.model.stored.opens("swc", type_name, f"ports/{source.port}"),
+                )
+            )
 
 
 def _step_opens(model: _Model, type_name: str | None, step: SequenceStep) -> ModelEntry | None:
@@ -1414,9 +1454,9 @@ def _placements(model: _Model) -> dict[str, tuple[tuple[str, str], ...]]:
 # ---------------------------------------------------------------------------
 
 
-def build_graphs(model_root: str) -> DiagramGraphs:
-    """Every view's structure, built from one read of the model under *model_root*."""
-    model = _Model(model_root)
+def build_graphs(model_root: ModelInput) -> DiagramGraphs:
+    """Every view's structure, built from one read of the model under *model_root* (a root or a view)."""
+    model = _Model(as_view(model_root))
     not_drawn: list[NotDrawn] = []
     by_composition: dict[str, list[Connector]] = {}
     for connector in model.connectors:

@@ -2,7 +2,7 @@
 
 The shell judge's quoting, words, parameters, globs, braces, ``sed``, nested shells and budget; the guard inputs,
 the builds of the guarded manifest, the deadline, the project and the command. The helpers the dialects share are
-``copilot_guard_support``'s, their project fixtures ``conftest.py``'s.
+``copilot_guard_support``'s, their project fixtures ``tools_plugin.py``'s.
 
 What this does not reach: whether Codex honours the answer; no host runs here. Every case that makes a link goes
 through ``symlink_or_skip``, so on a Windows runner without the symbolic-link privilege those cases skip and prove
@@ -14,12 +14,14 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
+import package_patch
 import pytest
-from conftest import _write_manifest
 from copilot_guard_support import (
     BY_HAND,
     CODEX_UNDECIDED_DENY,
@@ -37,13 +39,14 @@ from copilot_guard_support import (
     write_unreadable_manifest,
 )
 from filesystem_support import accepts_path_segment
+from model_files import write_project_manifest
 from resolution_clock import TICKS_TO_THE_DEADLINE, resolution_clocks
 from swcraft_tools import copilot_guard, entry
 from symlink_support import symlink_or_skip
 
 #: The deadline as the module ships it, captured at import, before :func:`_judge_has_no_wall_clock_deadline`
 #: replaces it: the tests about that value read this one.
-_SHIPPED_JUDGE_SECONDS = copilot_guard._JUDGE_SECONDS
+_SHIPPED_JUDGE_SECONDS = copilot_guard.shell._JUDGE_SECONDS
 
 
 _PATCH_REASON = (
@@ -53,6 +56,30 @@ _PATCH_REASON = (
 
 
 _BUDGET_MARK = "too long, or names too many paths"
+
+
+def _judge_of_four_inputs(root: Path) -> copilot_guard.shell._ShellJudge:
+    """A shell judge of *root* guarding three Kiro files and one hook, so six folders hold its inputs."""
+    names = (".kiro/hooks/a.json", ".kiro/settings/b.json", ".kiro/steering/c.md", ".github/hooks/d.json")
+    protected = tuple(str(root / name) for name in names)
+    return copilot_guard.shell._ShellJudge(root, str(root / "model"), protected, str(root))
+
+
+#: One judgement of a command over :func:`_judge_of_four_inputs`'s project, in a process of its own: its verdict and
+#: its readings on one line.
+_HASH_SEED_JUDGE = """
+import sys
+from pathlib import Path
+
+from swcraft_tools import copilot_guard
+
+root = Path(sys.argv[1])
+names = (".kiro/hooks/a.json", ".kiro/settings/b.json", ".kiro/steering/c.md", ".github/hooks/d.json")
+protected = tuple(str(root / name) for name in names)
+judge = copilot_guard.shell._ShellJudge(root, str(root / "model"), protected, str(root))
+verdict = judge.command(sys.argv[2])
+print(verdict, judge.readings)
+"""
 
 
 class TestCodexPatches:
@@ -161,14 +188,14 @@ class TestCodexPatches:
     def test_a_patch_with_more_headers_than_the_cap_is_denied_by_the_budget(self, codex_dir: Path, monkeypatch) -> None:
         """Past :data:`_MAX_PATCH_HEADERS` headers the patch is denied before any of its paths is resolved."""
         resolved: list[str] = []
-        resolve = copilot_guard._codex_resolve
+        resolve = copilot_guard.shell._codex_resolve
 
         def recording(base: Path, written: str, deadline: Any) -> str | None:
             resolved.append(written)
             return resolve(base, written, deadline)
 
-        monkeypatch.setattr(copilot_guard, "_codex_resolve", recording)
-        limit = copilot_guard._MAX_PATCH_HEADERS
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_codex_resolve", recording)
+        limit = copilot_guard.shell._MAX_PATCH_HEADERS
         allowed = codex_patch(*(f"*** Add File: notes/f{index}.txt" for index in range(limit)))
         assert decide_codex_tool("apply_patch", codex_dir, command=allowed).allow
         assert len(resolved) == limit  # every path at the cap is resolved: the count is on the path
@@ -180,7 +207,7 @@ class TestCodexPatches:
 
     def test_a_patch_whose_paths_pass_the_reading_budget_is_denied_by_it(self, codex_dir: Path) -> None:
         """Resolving a header path costs one status read per component, charged to the shell judge's budget."""
-        deep = "/".join(["a"] * (copilot_guard._MAX_SHELL_READINGS + 1))
+        deep = "/".join(["a"] * (copilot_guard.shell._MAX_SHELL_READINGS + 1))
         decision = decide_codex_tool("apply_patch", codex_dir, command=codex_patch(f"*** Add File: notes/{deep}"))
         assert not decision.allow and decision.reason is not None and _BUDGET_MARK in decision.reason
 
@@ -419,7 +446,7 @@ class TestCodexShellQuoting:
         """Octal and hexadecimal escapes are bytes, the body's bytes then decoded as UTF-8 (bash in a UTF-8 locale).
 
         A Unicode escape is its character's UTF-8 bytes."""
-        assert copilot_guard._ansi_c(body, 0) == (value, len(body))
+        assert copilot_guard.shell._ansi_c(body, 0) == (value, len(body))
 
     @pytest.mark.parametrize("command", ["cat $'\\xff'", "cat $'\\303'/x", "rm $'\\200notes'", "cat $'\\ud800'"])
     def test_an_ansi_c_body_that_is_no_utf8_is_denied_unjudged(self, codex_dir: Path, command: str) -> None:
@@ -500,7 +527,7 @@ class TestCodexShellQuoting:
         ],
     )
     def test_ansi_c_decoding_stops_the_value_at_a_nul(self, body: str, value: str) -> None:
-        assert copilot_guard._ansi_c(body, 0) == (value, len(body))
+        assert copilot_guard.shell._ansi_c(body, 0) == (value, len(body))
 
     @pytest.mark.parametrize(
         "command",
@@ -544,14 +571,14 @@ class TestCodexShellWords:
         Where ``//host/x`` is a UNC path it can alias any directory, so it is denied; on POSIX it is read as
         ``/host/x`` and judged; ``C:x`` is split at its colon, and where shell words have drives (Windows) the whole
         word is drive-relative, which no resolution can judge, so it is denied."""
-        monkeypatch.setattr(copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", True)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", True)
         assert not decide_codex_shell(codex_dir, "echo //server/share").allow
-        monkeypatch.setattr(copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", False)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", False)
         assert decide_codex_shell(codex_dir, "echo //server/share").allow
         assert not decide_codex_shell(codex_dir, f"cat /{codex_dir.resolve() / 'model' / 'swc' / 'Engine.yaml'}").allow
-        monkeypatch.setattr(copilot_guard, "_SHELL_WORDS_HAVE_DRIVES", False)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "SHELL_WORDS_HAVE_DRIVES", False)
         assert decide_codex_shell(codex_dir, "echo C:x").allow
-        monkeypatch.setattr(copilot_guard, "_SHELL_WORDS_HAVE_DRIVES", True)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "SHELL_WORDS_HAVE_DRIVES", True)
         decision = decide_codex_shell(codex_dir, "echo C:x")
         assert not decision.allow and decision.reason is not None and UNJUDGED_MARK in decision.reason
         assert decide_codex_shell(codex_dir, "grep -rn '// TODO' notes").allow
@@ -566,16 +593,16 @@ class TestCodexShellWords:
         """On POSIX a leading ``//`` resolves as ``/``, so the word is judged as that path.
 
         Where ``os.name == "nt"`` it may be a UNC path, which aliases anything, so it stays denied."""
-        monkeypatch.setattr(copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", False)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", False)
         assert decide_codex_shell(codex_dir, command).allow
-        monkeypatch.setattr(copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", True)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", True)
         decision = decide_codex_shell(codex_dir, command)
         assert not decision.allow and decision.reason is not None and UNJUDGED_MARK in decision.reason
 
     def test_two_leading_separators_into_the_model_or_the_guards_inputs_are_denied_on_posix(
         self, codex_dir: Path, monkeypatch
     ) -> None:
-        monkeypatch.setattr(copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", False)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_DOUBLE_SEPARATOR_IS_UNC", False)
         root = codex_dir.resolve()
         assert decide_codex_shell(codex_dir, f"cat //{root / 'model' / 'swc' / 'x'}") == copilot_guard.Decision(
             allow=False, reason=SHELL_REASON
@@ -591,7 +618,7 @@ class TestCodexShellWords:
         """Where a backslash is a separator the text is judged a second time with each one a ``/``.
 
         On POSIX bash reads it as an escape, ``modelswcEngine.yaml``."""
-        monkeypatch.setattr(copilot_guard, "_BACKSLASH_SEPARATES", separates)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_BACKSLASH_SEPARATES", separates)
         assert decide_codex_shell(codex_dir, "type model\\swc\\Engine.yaml").allow is allowed
 
 
@@ -613,7 +640,7 @@ class TestCodexShellParameters:
         ],
     )
     def test_a_parameter_word_is_read_as_bash_may_expand_it(self, word: str, read: str) -> None:
-        assert copilot_guard._parameter_words(word) == read
+        assert copilot_guard.shell._parameter_words(word) == read
 
     def test_a_parameter_default_naming_the_model_is_still_denied(self, codex_dir: Path) -> None:
         assert decide_codex_shell(codex_dir, "echo ${x:-model}/a") == copilot_guard.Decision(
@@ -754,7 +781,7 @@ class TestCodexShellGlobs:
         self, pattern: list[str], below: list[str], reaches: bool
     ) -> None:
         """As bash without ``dotglob``: ``*``, ``?`` and a bracket expression never match a leading ``.``."""
-        assert copilot_guard._could_reach(pattern, below) is reaches
+        assert copilot_guard.shell._could_reach(pattern, below) is reaches
 
     @pytest.mark.parametrize(
         "command",
@@ -800,7 +827,7 @@ class TestCodexShellGlobs:
         ],
     )
     def test_the_extglob_reading(self, text: str, read: str | None) -> None:
-        assert copilot_guard._extglob_read(text) == read
+        assert copilot_guard.shell._extglob_read(text) == read
 
     def test_a_command_of_globstar_words_is_decided(self, codex_dir: Path) -> None:
         word = "notes/../" + "**/" * 1300 + "x"
@@ -871,7 +898,7 @@ class TestCodexShellGlobs:
         ],
     )
     def test_a_component_matches_as_bash_brackets_do(self, name: str, component: str, matches: bool) -> None:
-        assert copilot_guard._matches_component(name, component) is matches
+        assert copilot_guard.shell._matches_component(name, component) is matches
 
     @pytest.mark.parametrize(
         "command",
@@ -928,7 +955,7 @@ class TestCodexShellGlobs:
         It is denied with the budget's reason, although nothing it matches is the model -- a false denial, recorded."""
         crowded = codex_dir / "notes" / "crowded"
         crowded.mkdir()
-        for index in range(copilot_guard._MAX_GLOB_ENTRIES + 1):
+        for index in range(copilot_guard.shell._MAX_GLOB_ENTRIES + 1):
             (crowded / f"f{index}.txt").touch()
         decision = decide_codex_shell(codex_dir, "cat notes/crowded/*.txt")
         assert not decision.allow and decision.reason is not None and _BUDGET_MARK in decision.reason
@@ -997,23 +1024,23 @@ class TestCodexShellBraces:
         ],
     )
     def test_a_sequence_gives_bashs_terms(self, glob: str, terms: list[str]) -> None:
-        assert sorted(copilot_guard._brace_expansions(glob, sequences=True) or []) == sorted(terms)
+        assert sorted(copilot_guard.shared.brace_expansions(glob, sequences=True) or []) == sorted(terms)
 
     @pytest.mark.parametrize("command", ["echo {1..3}", "touch f{1..3}.txt", "touch notes/f{01..10}.txt"])
     def test_a_sequence_naming_nothing_is_allowed(self, codex_dir: Path, command: str) -> None:
         assert decide_codex_shell(codex_dir, command).allow
 
     def test_unbalanced_braces_are_no_groups(self) -> None:
-        assert copilot_guard._brace_group_count("}" * 100 + "{" * 100) == 0
-        assert copilot_guard._brace_group_count("{a,{b}}{") == 2
+        assert copilot_guard.shared.brace_group_count("}" * 100 + "{" * 100) == 0
+        assert copilot_guard.shared.brace_group_count("{a,{b}}{") == 2
 
     def test_only_the_shell_judge_expands_a_sequence(self) -> None:
-        assert copilot_guard._brace_expansions("f{1..3}") == ["f1..3"]
-        assert sorted(copilot_guard._brace_expansions("f{1..3}", sequences=True) or []) == ["f1", "f2", "f3"]
+        assert copilot_guard.shared.brace_expansions("f{1..3}") == ["f1..3"]
+        assert sorted(copilot_guard.shared.brace_expansions("f{1..3}", sequences=True) or []) == ["f1", "f2", "f3"]
 
     def test_copilot_globs_keep_their_brace_reading(self) -> None:
         """The group bound and the charge are the shell judge's alone: a Copilot glob expands as before."""
-        assert copilot_guard._brace_expansions("{a}" * 100) == ["a" * 100]
+        assert copilot_guard.shared.brace_expansions("{a}" * 100) == ["a" * 100]
 
     @pytest.mark.parametrize(("tool", "arguments", "allowed"), _COPILOT_AS_BEFORE)
     def test_copilot_decides_as_before_the_codex_dialect(
@@ -1121,8 +1148,63 @@ class TestCodexShellSed:
         ],
     )
     def test_a_wrapper_is_unwrapped_to_the_command_it_runs(self, words: list[str], command: list[str] | None) -> None:
-        unwrapped = copilot_guard._unwrapped(words)
+        unwrapped = copilot_guard.shell._unwrapped(words)
         assert (unwrapped[0] if unwrapped is not None else None) == command
+
+    @pytest.mark.parametrize(
+        ("words", "unwrapped"),
+        [
+            (["env", "-", "sed"], (["sed"], False)),
+            (["nice", "-5", "sed"], (["sed"], False)),
+            (["nice", "--5", "sed"], (["sed"], False)),
+            (["env", "--ignore-signal", "sed"], (["sed"], False)),
+            (["env", "--ignore-signal=INT", "sed"], (["sed"], False)),
+            (["env", "-u"], None),
+            (["nice", "--adjustment"], None),
+        ],
+    )
+    def test_a_wrappers_rarer_option_forms(self, words: list[str], unwrapped: tuple[list[str], bool] | None) -> None:
+        """A wrapper's rarer options are skipped, and a valued option with no value left refuses the unwrapping.
+
+        The rarer ones: ``env -``, an old-style ``nice`` adjustment and ``env``'s optional-value signals.
+        """
+        assert copilot_guard.shell._unwrapped(words) == unwrapped
+
+    @pytest.mark.parametrize(
+        ("words", "refused", "asked", "build"),
+        [
+            (["SWCRAFT_MANIFEST=a", "swcraft", "validate", "--project", "b", "--project=c"], set(), list("abc"), True),
+            (["SWCRAFT_MANIFEST=a", "swcraft", "validate", "--project", "b", "--project=c"], {"b"}, list("ab"), False),
+            (["SWCRAFT_MANIFEST=a", "B=1", "swcraft", "validate", "--project", "b"], set(), ["a"], False),
+            (["SWCRAFT_MANIFEST=a", "swcraft", "validate", "--project", "b"], {"a"}, ["a"], False),
+            (["swcraft", "generate", "arxml", "--project", "b", "--component", "x/y"], set(), ["b"], False),
+            (["swcraft", "generate", "--project", "b", "needs", "--arxml-version", "4.3.0"], set(), ["b"], True),
+            (["swcraft", "generate", "arxml", "--project", "b", "--arxml-version", "x"], set(), ["b"], False),
+            (["swcraft", "validate", "--warnings-as-errors", "--project"], set(), [], False),
+            (["swcraft", "validate", "--unknown", "--project", "b"], set(), [], False),
+            (["swcraft", "check-model", "--project", "b"], set(), [], False),
+            (["swcraft", "generate", "--project", "b"], set(), ["b"], False),
+            (["env", "X=1", "swcraft", "validate", "--project", "b"], set(), [], False),
+            (["SWCRAFT_MANIFEST=a", "swcraft", "validate", "--project", "$(b)"], set(), [], False),
+            (["SWCRAFT_MANIFEST=a", "swcraft", "validate", "--project", "`b`"], set(), [], False),
+            (["SWCRAFT_MANIFEST=a", "swcraft", "validate", "--project", "<(b)"], set(), [], False),
+            (["!", "SWCRAFT_MANIFEST=a", "swcraft", "validate", "--project", "b"], set(), ["a", "b"], True),
+            (["nice", "swcraft", "validate", "--project", "b"], set(), ["b"], True),
+            (["nice", "SWCRAFT_MANIFEST=a", "swcraft", "validate", "--project", "b"], set(), [], False),
+        ],
+    )
+    def test_a_build_asks_the_manifest_judge_in_word_order_and_stops_at_the_first_refusal(
+        self, words: list[str], refused: set[str], asked: list[str], build: bool
+    ) -> None:
+        """The judge is asked about each manifest word in order, and the first refused one ends the walk."""
+        seen: list[str] = []
+
+        def names_the_manifest(value: str) -> bool:
+            seen.append(value)
+            return value not in refused
+
+        assert copilot_guard.shell._builds_from(words, names_the_manifest) is build
+        assert seen == asked
 
     def test_a_wrapped_sed_keeps_its_words_inert(self, codex_dir: Path) -> None:
         """The unwrapped ``sed`` hands no shell its script, so ``s/show */x/`` is no ``*/x/`` glob."""
@@ -1134,7 +1216,7 @@ class TestCodexShellSed:
         """``sed`` opens the name as written, so only that literal path is judged.
 
         As a glob each of these could name the model, as written none does."""
-        assert copilot_guard._sed_reading(["sed", "-n", f"w {target}", "src/a.py"])[0] == [target]
+        assert copilot_guard.shell._sed_reading(["sed", "-n", f"w {target}", "src/a.py"])[0] == [target]
         assert decide_codex_shell(codex_dir, f"sed -n 'w {target}' src/a.py").allow
 
     def test_a_sed_write_file_cut_by_a_nul_is_the_name_bash_hands_sed(self, codex_dir: Path) -> None:
@@ -1142,8 +1224,8 @@ class TestCodexShellSed:
         assert decide_codex_shell(codex_dir, "sed -n $'w mod\\x00' notes.md").allow
 
     def test_an_unresolvable_sed_write_file_is_denied_unjudged(self, codex_dir: Path) -> None:
-        judge = copilot_guard._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
-        assert judge._literal("notes/x\x00") == copilot_guard._UNJUDGED
+        judge = copilot_guard.shell._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
+        assert judge._literal("notes/x\x00") == copilot_guard.shell._UNJUDGED
 
     @pytest.mark.parametrize(
         ("command", "reason"),
@@ -1179,12 +1261,12 @@ class TestCodexShellNestedShells:
 
     def test_past_the_depth_even_a_harmless_command_is_denied(self, codex_dir: Path) -> None:
         command = "ls notes"
-        for _ in range(copilot_guard._MAX_SHELL_DEPTH + 2):
+        for _ in range(copilot_guard.shell._MAX_SHELL_DEPTH + 2):
             command = f"bash -c {shlex.quote(command)}"
         decision = decide_codex_shell(codex_dir, command)
         assert not decision.allow and decision.reason is not None and UNJUDGED_MARK in decision.reason
         shallow = "ls notes"
-        for _ in range(copilot_guard._MAX_SHELL_DEPTH):
+        for _ in range(copilot_guard.shell._MAX_SHELL_DEPTH):
             shallow = f"bash -c {shlex.quote(shallow)}"
         assert decide_codex_shell(codex_dir, shallow).allow
 
@@ -1252,7 +1334,7 @@ class TestCodexShellBudget:
         ids=["braces-model", "braces-codex", "long-model", "long-codex", "long-harmless"],
     )
     def test_a_part_past_either_glob_limit_is_denied_by_the_budget(self, codex_dir: Path, command: str) -> None:
-        """Past :data:`_MAX_EXPANSIONS` or :data:`_MAX_GLOB_LENGTH` a word gets no name check: it is denied."""
+        """Past :data:`_MAX_EXPANSIONS` or :data:`MAX_GLOB_LENGTH` a word gets no name check: it is denied."""
         decision = decide_codex_shell(codex_dir, command)
         assert not decision.allow
         assert decision.reason is not None and _BUDGET_MARK in decision.reason
@@ -1265,50 +1347,79 @@ class TestCodexShellBudget:
 
         Its readings past :data:`_MAX_SHELL_READINGS`, or :data:`_JUDGE_SECONDS` on a slow host; both platforms' words.
         """
-        for flag in ("_BACKSLASH_SEPARATES", "_SHELL_WORDS_HAVE_DRIVES", "_DOUBLE_SEPARATOR_IS_UNC"):
-            monkeypatch.setattr(copilot_guard, flag, windows)
+        for flag in ("_BACKSLASH_SEPARATES", "SHELL_WORDS_HAVE_DRIVES", "_DOUBLE_SEPARATOR_IS_UNC"):
+            package_patch.patch_everywhere(monkeypatch, copilot_guard, flag, windows)
         command = " ".join(["{a,b}" * 8 + "/x"] * 300)
         decision = decide_codex_shell(codex_dir, command)
         assert not decision.allow
         assert decision.reason is not None and _BUDGET_MARK in decision.reason
 
-        def judged() -> copilot_guard._ShellJudge:
-            judge = copilot_guard._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
-            assert judge.command(command) == copilot_guard._OVER_BUDGET
+        def judged() -> copilot_guard.shell._ShellJudge:
+            judge = copilot_guard.shell._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
+            assert judge.command(command) == copilot_guard.shell._OVER_BUDGET
             return judge
 
         # No deadline to reach, the fixture's: the reading counter alone stops it.
-        assert judged().readings > copilot_guard._MAX_SHELL_READINGS
+        assert judged().readings > copilot_guard.shell._MAX_SHELL_READINGS
         # The real deadline: the counter that stopped it is named -- the readings, or the deadline passed.
-        monkeypatch.setattr(copilot_guard, "_JUDGE_SECONDS", _SHIPPED_JUDGE_SECONDS)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_JUDGE_SECONDS", _SHIPPED_JUDGE_SECONDS)
         judge = judged()
-        assert judge.readings > copilot_guard._MAX_SHELL_READINGS or time.monotonic() > judge.deadline.end
+        assert judge.readings > copilot_guard.shell._MAX_SHELL_READINGS or time.monotonic() > judge.deadline.end
         # The deadline first, as on a slow host: the budget's verdict below the reading cap.
         # A deadline already past, so a coarse clock (Windows' monotonic ticks in 15.6 ms on Python 3.11)
         # cannot let the counter win the race.
-        monkeypatch.setattr(copilot_guard, "_JUDGE_SECONDS", -1.0)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_JUDGE_SECONDS", -1.0)
         judge = judged()
-        assert judge.readings <= copilot_guard._MAX_SHELL_READINGS and time.monotonic() > judge.deadline.end
+        assert judge.readings <= copilot_guard.shell._MAX_SHELL_READINGS and time.monotonic() > judge.deadline.end
 
     def test_a_text_past_the_length_cap_is_denied(self, codex_dir: Path) -> None:
-        decision = decide_codex_shell(codex_dir, "echo " + "x" * copilot_guard._MAX_SHELL_TEXT)
+        decision = decide_codex_shell(codex_dir, "echo " + "x" * copilot_guard.shell._MAX_SHELL_TEXT)
         assert not decision.allow and decision.reason is not None and _BUDGET_MARK in decision.reason
 
     def test_a_normal_command_is_far_below_the_budget(self, codex_dir: Path) -> None:
-        judge = copilot_guard._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
+        judge = copilot_guard.shell._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
         command = "cd notes && sed -n '1,80p' readme.md | grep -n 'x' && ls notes/*.md {notes,dist}/x"
         assert judge.command(command) is None
-        assert judge.readings < copilot_guard._MAX_SHELL_READINGS // 100
+        assert judge.readings < copilot_guard.shell._MAX_SHELL_READINGS // 100
+
+    def test_the_charge_for_folders_holding_inputs_is_the_same_under_every_hash_seed(self, tmp_path: Path) -> None:
+        """A glob that could name several folders holding guard inputs is charged the same in every process.
+
+        The folders are a set, iterated in the process's string-hash order: stopping at the first one named charged
+        ``rm -rf .k*`` here between 32 and 41 readings by ``PYTHONHASHSEED`` (seeds 0 to 7). Every folder is matched
+        now, the most any order could charge, so each seed's count is this process's. What this does not reach: the
+        model's folders (``model_folders``), which take the same helper, are not set up here.
+        """
+        for folder in (".kiro/hooks", ".kiro/settings", ".kiro/steering", ".github/hooks", "model"):
+            (tmp_path / folder).mkdir(parents=True)
+        root = tmp_path.resolve()
+        command = "rm -rf .k*"
+        judge = _judge_of_four_inputs(root)
+        assert judge.command(command) == copilot_guard.shell._GUARD_INPUT
+        assert len(judge.ancestors) > 2
+        source = Path(copilot_guard.__file__).resolve().parent.parent.parent
+        counts = set()
+        for seed in ("0", "1", "2", "3", "4", "5", "6", "7"):
+            completed = subprocess.run(
+                [sys.executable, "-c", _HASH_SEED_JUDGE, str(root), command],
+                env={**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(source)},
+                capture_output=True,
+                check=True,
+            )
+            counts.add(completed.stdout.decode("utf-8").strip())
+        assert counts == {f"{copilot_guard.shell._GUARD_INPUT} {judge.readings}"}
 
     def test_a_sequence_past_the_expansion_bound_is_denied_by_the_budget(self, codex_dir: Path) -> None:
         """Only the first terms past the bound are made, never the whole sequence: the work is bounded."""
-        assert len(copilot_guard._brace_sequence("1..100000000") or []) == copilot_guard._MAX_EXPANSIONS + 1
+        assert (
+            len(copilot_guard.shared._brace_sequence("1..100000000") or []) == copilot_guard.shared._MAX_EXPANSIONS + 1
+        )
         decision = decide_codex_shell(codex_dir, "touch f{1..100000000}.txt")
         assert not decision.allow
         assert decision.reason is not None and _BUDGET_MARK in decision.reason
 
     def test_a_part_with_more_brace_groups_than_the_bound_is_denied_by_the_budget(self, codex_dir: Path) -> None:
-        limit = copilot_guard._MAX_BRACE_GROUPS
+        limit = copilot_guard.shared.MAX_BRACE_GROUPS
         assert decide_codex_shell(codex_dir, "ls notes/" + "{a}" * limit).allow
         decision = decide_codex_shell(codex_dir, "ls notes/" + "{a}" * (limit + 1))
         assert not decision.allow and decision.reason is not None and _BUDGET_MARK in decision.reason
@@ -1325,7 +1436,7 @@ class TestCodexShellBudget:
         ids=["glued-equals", "glued", "plain", "wide-then-chained", "chained-long"],
     )
     def test_brace_work_is_denied_by_the_budget(self, codex_dir: Path, command: str) -> None:
-        """A part holding more than :data:`_MAX_BRACE_GROUPS` brace groups is refused outright.
+        """A part holding more than :data:`MAX_BRACE_GROUPS` brace groups is refused outright.
 
         Expanding a part's brace groups rescans it once per group, and every scan is charged to the budget (the
         counts: ``test_copilot_guard_scaling.py``)."""
@@ -1353,7 +1464,7 @@ class TestCodexShellBudget:
         """The first ``w`` takes the rest of the script as its file.
 
         After ``y/a/a/`` the next ``a`` is sed's append command, which takes the rest of the line."""
-        assert copilot_guard._sed_reading(["sed", script]) == (written, frozenset({script}))
+        assert copilot_guard.shell._sed_reading(["sed", script]) == (written, frozenset({script}))
 
     def test_matching_against_deep_link_targets_is_charged(self, codex_dir: Path) -> None:
         """Matching deep ``.codex`` link targets is charged: the reading counter, not the deadline, stops it.
@@ -1366,11 +1477,11 @@ class TestCodexShellBudget:
         command = "touch notes/" + "[a]/" * 199 + "z"
         decision = decide_codex_shell(codex_dir, command)
         assert not decision.allow and decision.reason is not None and _BUDGET_MARK in decision.reason
-        protected = copilot_guard._guard_inputs(codex_dir / "swcraft.yaml")
+        protected = copilot_guard.shell.guard_inputs(codex_dir / "swcraft.yaml")
         assert protected is not None
-        judge = copilot_guard._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), protected)
-        assert judge.command(command) == copilot_guard._OVER_BUDGET
-        assert judge.readings > copilot_guard._MAX_SHELL_READINGS
+        judge = copilot_guard.shell._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), protected)
+        assert judge.command(command) == copilot_guard.shell._OVER_BUDGET
+        assert judge.readings > copilot_guard.shell._MAX_SHELL_READINGS
 
     def test_a_shallow_glob_is_far_below_the_budget_with_links_in_the_codex_folder(self, codex_dir: Path) -> None:
         for index in range(20):
@@ -1398,7 +1509,7 @@ class TestCodexShellBudget:
         ],
     )
     def test_bracket_expressions_are_translated_as_bash_reads_them(self, component: str, translated: str) -> None:
-        assert copilot_guard._bash_brackets(component) == translated
+        assert copilot_guard.shell._bash_brackets(component) == translated
 
 
 #: Commands naming the guard's own inputs that are no reader: each can write a file or run a program.
@@ -1630,7 +1741,7 @@ class TestCodexGuardInputs:
         """Past :data:`_MAX_GUARD_FOLDER_ENTRIES` entries every patch and shell command is denied.
 
         The links in ``.codex`` are not all read, so what the hook depends on cannot be said."""
-        for index in range(copilot_guard._MAX_GUARD_FOLDER_ENTRIES + 1):
+        for index in range(copilot_guard.shell._MAX_GUARD_FOLDER_ENTRIES + 1):
             (codex_dir / ".codex" / f"f{index}").touch()
         for decision in (
             decide_codex_shell(codex_dir, "ls notes"),
@@ -1656,7 +1767,7 @@ def _codex_manifest(root: Path, **changes: Any) -> None:
     outputs = changes.pop("outputs", {})
     data.update(changes)
     data["outputs"].update(outputs)
-    _write_manifest(root, data)
+    write_project_manifest(root, data)
 
 
 #: The builds of the guarded manifest, each in a spelling the CLI reads it by: allowed while every output the
@@ -1738,7 +1849,7 @@ class TestCodexBuildsOfTheGuardedManifest:
         from swcraft_tools.writer.arxml_xml import previous_arxml_path
 
         for name in ("dist/model.arxml", "out/a.b.arxml", "x"):
-            assert copilot_guard._previous_arxml(name) == str(previous_arxml_path(name))
+            assert copilot_guard.shell._previous_arxml(name) == str(previous_arxml_path(name))
 
     def test_a_build_whose_output_is_in_the_model_is_denied_as_an_unreadable_manifest(self, codex_dir: Path) -> None:
         """The loader refuses an output inside the model, so the manifest cannot be read and the build is denied."""
@@ -1808,7 +1919,7 @@ class TestCodexDeadline:
 
     def test_a_test_runs_with_no_deadline_it_can_reach(self, codex_dir: Path) -> None:
         """The module's fixture is in force, and a judgement's deadline is taken from it."""
-        judge = copilot_guard._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
+        judge = copilot_guard.shell._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
         assert judge.deadline.end > time.monotonic() + _SHIPPED_JUDGE_SECONDS
 
     @pytest.mark.parametrize("posix_words", [True, False], ids=["posix-words", "windows-words"])
@@ -1817,15 +1928,15 @@ class TestCodexDeadline:
 
         It stops with the budget's reason. A brace word's expansions are resolved one after another after one charge
         to the reading budget, and a patch's headers with no charge between them, so only that read can stop them."""
-        monkeypatch.setattr(copilot_guard, "_SHELL_WORDS_HAVE_DRIVES", not posix_words)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "SHELL_WORDS_HAVE_DRIVES", not posix_words)
         clocks = resolution_clocks(monkeypatch)
         command = "cat notes/{" + ",".join(f"x{index}" for index in range(50)) + "}"
         decision = decide_codex_shell(codex_dir, command)
         assert clocks[-1].ticks == TICKS_TO_THE_DEADLINE
         assert not decision.allow and decision.reason is not None and _BUDGET_MARK in decision.reason
-        judge = copilot_guard._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
-        assert judge.command(command) == copilot_guard._OVER_BUDGET and clocks[-1].ticks == TICKS_TO_THE_DEADLINE
-        assert judge.readings < copilot_guard._MAX_SHELL_READINGS  # the deadline stopped it, not the readings
+        judge = copilot_guard.shell._ShellJudge(codex_dir, str(codex_dir.resolve() / "model"), ())
+        assert judge.command(command) == copilot_guard.shell._OVER_BUDGET and clocks[-1].ticks == TICKS_TO_THE_DEADLINE
+        assert judge.readings < copilot_guard.shell._MAX_SHELL_READINGS  # the deadline stopped it, not the readings
         decision = decide_codex_tool(
             "apply_patch", codex_dir, command=codex_patch(*[f"*** Add File: notes/x{n}" for n in range(200)])
         )
@@ -1840,7 +1951,7 @@ class TestCodexDeadline:
         links.mkdir()
         for index in range(100):
             symlink_or_skip(links / f"x{index}", Path("..") / "c" / head)
-        monkeypatch.setattr(copilot_guard, "_JUDGE_SECONDS", 0.01)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "_JUDGE_SECONDS", 0.01)
         decision = decide_codex_shell(codex_dir, "ls notes/links/*/q")
         assert not decision.allow and decision.reason is not None and _BUDGET_MARK in decision.reason
 
@@ -1948,7 +2059,7 @@ class TestCodexProject:
     def test_a_nested_manifest_without_the_hook_file_is_passed_over(self, codex_dir: Path) -> None:
         """An enclosing project is never unguarded by a nested one that has no Codex hook."""
         nested = codex_dir / "notes" / "inner"
-        _write_manifest(nested)
+        write_project_manifest(nested)
         assert not decide_codex_shell(nested, "cat ../../model/swc/Engine.yaml").allow
 
     def test_copilot_never_walks_upward(self, codex_dir: Path) -> None:
@@ -2088,7 +2199,7 @@ class TestCodexCommand:
         def fail(*_: object) -> copilot_guard.Decision:
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(copilot_guard, "decide", fail)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "decide", fail)
         stdin = json.dumps(guard_payload(tool, codex_dir / "notes", command="ls")).encode("utf-8")
         out, err = run_guard(stdin, monkeypatch, capsys, codex_dir, entry.main, ("guard", "--host", "codex"))
         if allowed:

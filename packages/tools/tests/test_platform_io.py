@@ -50,8 +50,8 @@ PRODUCT_TREES = (
 #: :func:`tree_modules` reads each of its modules under the test tree alone.
 TEST_TREES = (
     "packages/tools/tests",
-    "packages/mcp/tests",
-    "packages/agent/tests",
+    "packages/mcp/mcp_tests",
+    "packages/agent/agent_tests",
     "packages/specimens/tests",
     "scripts/tests",
 )
@@ -898,7 +898,7 @@ class _UnixOnlyVisitor(ast.NodeVisitor):
 
     def visit_Try(self, node: ast.Try) -> None:
         # `try: import resource / except ImportError:` is the capability probe
-        # itself -- `packages/agent/tests/test_mcp_client.py`'s descriptor census answers
+        # itself -- `packages/agent/agent_tests/test_mcp_client.py`'s descriptor census answers
         # "can this host be counted?" by importing and letting the answer be
         # `None`. Only the guarded *body* is exempt; the handlers and the
         # `finally` are read like anything else.
@@ -1085,8 +1085,8 @@ class TestTheSortScanIsNotBlind:
             "packages/tools/src",
             "scripts",
             "packages/tools/tests",
-            "packages/mcp/tests",
-            "packages/agent/tests",
+            "packages/mcp/mcp_tests",
+            "packages/agent/agent_tests",
         }, "a tree that carried path sorts stopped producing any"
 
 
@@ -1180,8 +1180,8 @@ class TestThePathScanIsNotBlind:
             "packages/tools/src",
             "scripts",
             "packages/tools/tests",
-            "packages/mcp/tests",
-            "packages/agent/tests",
+            "packages/mcp/mcp_tests",
+            "packages/agent/agent_tests",
         }, "a tree that carried relative_to calls stopped producing any"
         modules = {site.module for site in sites}
         assert modules >= {
@@ -1315,7 +1315,7 @@ class TestTheScanIsNotBlind:
         assert modules >= {
             "packages/tools/src/swcraft_tools/reader.py",
             "packages/tools/src/swcraft_tools/model_state.py",
-            "packages/tools/src/swcraft_tools/writer/mutations.py",
+            "packages/tools/src/swcraft_tools/writer/elements.py",
             "packages/tools/src/swcraft_tools/writer/arxml_xml.py",
             "scripts/build_artifacts.py",
             # Runs on Windows by design; `scripts/` is in PRODUCT_TREES, so it is

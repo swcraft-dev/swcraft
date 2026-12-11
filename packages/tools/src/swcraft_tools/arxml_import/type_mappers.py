@@ -48,10 +48,14 @@ from swcraft_tools.arxml_import.registry import (
 from swcraft_tools.arxml_import.type_mapping import (
     CS_DIRECTION_MAP,
     UNNAMED_MEMBER,
+    FormMapping,
     FormReference,
     Forms,
     HeldUnreadInit,
+    InitTables,
+    InitTarget,
     SourceTypes,
+    UnreadInitScope,
     argument_policy_meaning,
     carried_value_lines,
     data_element_properties,
@@ -82,6 +86,7 @@ from swcraft_tools.arxml_import.type_mapping import (
     value_label_losses,
 )
 from swcraft_tools.arxml_import.unresolved import (
+    ExportDecisions,
     UnresolvedReferences,
     UnresolvedReferrer,
 )
@@ -215,7 +220,9 @@ def map_data_types(
     """
     acc = _TypeAccumulator()
     ctx = _type_context(model, merges, unresolved, kept_pairs, acc)
-    forms = map_forms(model, acc.registry, partial(_verdict, ctx, acc), unresolved, ctx.inline, acc.skip_log)
+    forms = map_forms(
+        model, FormMapping(acc.registry, partial(_verdict, ctx, acc), unresolved, ctx.inline, acc.skip_log)
+    )
     elements.extend(forms.elements)
     _map_base_types(ctx, acc)
     resolution = _resolve_implementation_types(ctx, acc)
@@ -395,6 +402,7 @@ def _map_base_types(ctx: _TypeContext, acc: _TypeAccumulator) -> None:
                 encoding=base.encoding,
                 native_declaration=base.native_declaration,
                 description=base.description,
+                uuid=base.uuid,
             )
         )
 
@@ -521,7 +529,9 @@ def _map_enum_naming_table(ctx: _TypeContext, acc: _TypeAccumulator, app: AppPri
     if table.named is not None:
         name = registry.register(app.path, app.name, LAYER_APPLICATION_TYPES)
         acc.data_types.append(
-            EnumDataType(name=name, kind="enum", compu_method_ref=table.named, description=app.description)
+            EnumDataType(
+                name=name, kind="enum", compu_method_ref=table.named, description=app.description, uuid=app.uuid
+            )
         )
         if ctx.unresolved is not None:
             ctx.unresolved.commit(app.path)
@@ -546,6 +556,7 @@ def _map_enum_with_literals(acc: _TypeAccumulator, app: AppPrimitiveDataTypeInfo
             kind="enum",
             literals=[EnumLiteral(name=s.literal, value=s.value, description=s.description) for s in compu.scales],
             description=app.description,
+            uuid=app.uuid,
         )
     )
     acc.consumed_compu_paths.add(compu.path)
@@ -622,6 +633,7 @@ def _map_application_type(
             compu_method_ref=compu_form.named,
             data_constr_ref=constr_form.named,
             description=app.description,
+            uuid=app.uuid,
         )
     )
     if ctx.unresolved is not None:
@@ -757,7 +769,9 @@ def _map_record(ctx: _TypeContext, acc: _TypeAccumulator, rec: AppRecordDataType
                     StandardRule.REFERENCE_DESTINATION_TYPE,
                 )
                 break
-            fields.append(RecordField(name=element.name, type=target_name, description=element.description))
+            fields.append(
+                RecordField(name=element.name, type=target_name, description=element.description, uuid=element.uuid)
+            )
     if chain_reason is not None and chain_cause is not None:
         # A chain behind the skipped field type inherits that type's entry.
         record_chained_to(
@@ -783,7 +797,9 @@ def _map_record(ctx: _TypeContext, acc: _TypeAccumulator, rec: AppRecordDataType
         )
         return
     name = acc.registry.register(rec.path, rec.name, LAYER_APPLICATION_TYPES)
-    acc.data_types.append(RecordDataType(name=name, kind="record", fields=fields, description=rec.description))
+    acc.data_types.append(
+        RecordDataType(name=name, kind="record", fields=fields, description=rec.description, uuid=rec.uuid)
+    )
     # Committed only now: a later field could still have abandoned the record.
     if ctx.unresolved is not None:
         ctx.unresolved.commit(rec.path)
@@ -896,6 +912,7 @@ def _map_array(ctx: _TypeContext, acc: _TypeAccumulator, arr: AppArrayDataTypeIn
             element_type=target_name,
             length=arr.max_number_of_elements,
             description=arr.description,
+            uuid=arr.uuid,
         )
     )
     # Committed only now: the checks above could still have abandoned the array.
@@ -1069,16 +1086,14 @@ class _InterfaceAccumulator:
 
 
 def map_interfaces(
-    model: ImportModel,
+    decisions: ExportDecisions,
     registry: PathRegistry,
     data_types: list[DataType],
     *,
-    merges: MergeDecisions | None = None,
-    unresolved: UnresolvedReferences | None = None,
     elements: Sequence[DataDescriptionElement],
     held_unread_inits: list[HeldUnreadInit] | None = None,
 ) -> tuple[list[Interface], SkipLog]:
-    """Map every SENDER-RECEIVER- and CLIENT-SERVER-INTERFACE of *model* onto the ``interfaces/`` layer.
+    """Map every SENDER-RECEIVER- and CLIENT-SERVER-INTERFACE of the export onto the ``interfaces/`` layer.
 
     A data element's or an argument's TYPE-TREF resolves through *registry*, so it takes exactly the name
     :func:`map_data_types` assigned the type. A type that resolves to a base type skips the interface
@@ -1089,12 +1104,11 @@ def map_interfaces(
     mapped.
 
     Args:
-        model: The export, as the reader extracted it.
+        decisions: The export as the reader extracted it (``model``), the verdict on same-name declarations across
+            packages (``merges``) and the unresolved-reference policy (``unresolved``); ``None`` decides nothing.
         registry: The ``PathRegistry`` :func:`map_data_types` returned for this model; mutated in place (radix
             lines, port inits, interface source paths).
         data_types: :func:`map_data_types`' list.
-        merges: The verdict on same-name declarations across packages, or ``None``.
-        unresolved: The unresolved-reference policy, or ``None`` to keep no reference.
         elements: The data description elements :func:`map_data_types` created.
         held_unread_inits: ``import component``'s list: an unread port com-spec init whose interface the file
             declares nowhere is held there for the late pass rather than recorded. ``None`` records every line.
@@ -1107,20 +1121,22 @@ def map_interfaces(
         pydantic.ValidationError: a mapped element fails ``schema.py`` validation.
     """
     acc = _InterfaceAccumulator(skip_log=SkipLog())
-    ctx = _interface_context(model, registry, data_types, merges, unresolved, elements, acc)
-    for sr in model.sr_interfaces:
+    ctx = _interface_context(decisions, registry, data_types, elements, acc)
+    for sr in decisions.model.sr_interfaces:
         _map_sender_receiver_interface(ctx, acc, sr)
-    for cs in model.cs_interfaces:
+    for cs in decisions.model.cs_interfaces:
         _map_client_server_interface(ctx, acc, cs)
 
     report_unread_port_com_spec_inits(
         ctx.port_inits_by_element,
         acc.read_element_paths,
-        acc.skip_log,
-        unresolved,
-        declared=ctx.declared,
-        mapped_interface_paths=frozenset(acc.committed_interface_paths),
-        merges=merges,
+        UnreadInitScope(
+            skip_log=acc.skip_log,
+            unresolved=decisions.unresolved,
+            declared=ctx.declared,
+            mapped_interface_paths=frozenset(acc.committed_interface_paths),
+            merges=decisions.merges,
+        ),
         held=held_unread_inits,
     )
     # Every name claimed, conflicting groups included, for the write order and
@@ -1131,27 +1147,25 @@ def map_interfaces(
 
 
 def _interface_context(
-    model: ImportModel,
+    decisions: ExportDecisions,
     registry: PathRegistry,
     data_types: list[DataType],
-    merges: MergeDecisions | None,
-    unresolved: UnresolvedReferences | None,
     elements: Sequence[DataDescriptionElement],
     acc: _InterfaceAccumulator,
 ) -> _InterfaceContext:
     """Build the lookups the interfaces are mapped against, once; reading the port inits records into the log."""
-    declared = declared_paths(model)
+    declared = declared_paths(decisions.model)
     data_types_by_name = DataDescription.last_declared([*data_types, *elements])
 
     # Built once per call: an export may carry a great many constants and port inits.
-    constants_by_path: dict[str, ConstantSpecInfo] = {c.path: c for c in model.constant_specs}
-    source_types = SourceTypes(model)
-    port_inits_by_element = port_com_spec_inits(model, acc.skip_log)
+    constants_by_path: dict[str, ConstantSpecInfo] = {c.path: c for c in decisions.model.constant_specs}
+    source_types = SourceTypes(decisions.model)
+    port_inits_by_element = port_com_spec_inits(decisions.model, acc.skip_log)
     return _InterfaceContext(
-        model=model,
+        model=decisions.model,
         registry=registry,
-        merges=merges,
-        unresolved=unresolved,
+        merges=decisions.merges,
+        unresolved=decisions.unresolved,
         declared=declared,
         data_types_by_name=data_types_by_name,
         constants_by_path=constants_by_path,
@@ -1226,9 +1240,10 @@ def _map_sender_receiver_interface(ctx: _InterfaceContext, acc: _InterfaceAccumu
     # Held until the interface is committed: a later element can still abandon it.
     radix_normalizations: list[tuple[str, list[str]]] = []
     port_init_outcomes: list[tuple[PortInitKey, PortInitOutcome]] = []
+    held = _HeldElementLists(radix_normalizations, port_init_outcomes)
     chain: SkipReason | None = None
     for de in sr.data_elements:
-        mapped = _map_data_element(ctx, acc, sr, de, radix_normalizations, port_init_outcomes)
+        mapped = _map_data_element(ctx, acc, sr, de, held)
         if isinstance(mapped, SkipReason):
             chain = mapped
             break
@@ -1250,6 +1265,7 @@ def _map_sender_receiver_interface(ctx: _InterfaceContext, acc: _InterfaceAccumu
             description=sr.description,
             # An absent `IS-SERVICE` is `false`, the value the writer writes.
             is_service=parse_xsd_boolean(sr.is_service) is True,
+            uuid=sr.uuid,
         )
     )
     # Each line carries the interface's name: `--packages` may still drop whole
@@ -1264,19 +1280,49 @@ def _map_sender_receiver_interface(ctx: _InterfaceContext, acc: _InterfaceAccumu
         ctx.unresolved.commit(sr.path)
 
 
+@dataclass(frozen=True)
+class _HeldElementLists:
+    """The two lists one interface's data elements append to, held until the interface is committed.
+
+    Attributes:
+        radix_normalizations: each element path and the radix spellings its init re-spelled in decimal.
+        port_init_outcomes: each port com-spec init decided against an element, with its key.
+    """
+
+    radix_normalizations: list[tuple[str, list[str]]]
+    port_init_outcomes: list[tuple[PortInitKey, PortInitOutcome]]
+
+
+@dataclass(frozen=True)
+class _ElementInit:
+    """What :func:`_map_data_element` decided for one data element, read by both of its init steps.
+
+    Attributes:
+        de: the data element as the reader extracted it.
+        element_path: the data element's path.
+        target: what its init values are judged against: the SWCraft type name the element's ``TYPE-TREF``
+            resolved to, that reference, and whether the type is an application data type.
+        init: the element's own init value as shaped, or ``None``.
+    """
+
+    de: SRDataElementInfo
+    element_path: str
+    target: InitTarget
+    init: object | None
+
+
 def _map_data_element(
     ctx: _InterfaceContext,
     acc: _InterfaceAccumulator,
     sr: SRInterfaceInfo,
     de: SRDataElementInfo,
-    radix_normalizations: list[tuple[str, list[str]]],
-    port_init_outcomes: list[tuple[PortInitKey, PortInitOutcome]],
+    held: _HeldElementLists,
 ) -> DataElement | SkipReason:
     """One data element of *sr*, or why the whole interface is abandoned.
 
     A blank name is decided before the type is asked about, so no unresolved
     reference is staged for an element that keeps nothing. The radix lines and the
-    port inits are appended to the interface's held lists.
+    port inits are appended to the interface's held lists (*held*).
     """
     unresolved = ctx.unresolved
     if not de.name or not de.name.strip():
@@ -1303,17 +1349,19 @@ def _map_data_element(
     element_path = f"{sr.path}/{de.name}"
     acc.read_element_paths.add(element_path)
     application = _emitted_application(ctx.registry, de.type_ref)
+    target = InitTarget(type_name=emitted, source_type_ref=de.type_ref, application=application)
     init, init_reason = init_value_for_element(
         de.init_ref,
-        emitted,
-        ctx.constants_by_path,
-        ctx.data_types_by_name,
-        application=application,
-        source_type_ref=de.type_ref,
-        source_types=ctx.source_types,
+        target,
+        InitTables(
+            data_types_by_name=ctx.data_types_by_name,
+            source_types=ctx.source_types,
+            constants_by_path=ctx.constants_by_path,
+        ),
     )
-    _record_element_init(ctx, acc, de, element_path, emitted, application, init, init_reason, radix_normalizations)
-    _decide_port_inits(ctx, de, element_path, emitted, application, init, port_init_outcomes)
+    element = _ElementInit(de=de, element_path=element_path, target=target, init=init)
+    _record_element_init(ctx, acc, element, init_reason, held.radix_normalizations)
+    _decide_port_inits(ctx, element, held.port_init_outcomes)
     sw_impl_policy, sw_calibration_access = data_element_properties(de.sw_impl_policy, de.sw_calibration_access)
     return DataElement(
         name=de.name,
@@ -1324,17 +1372,14 @@ def _map_data_element(
         description=de.description,
         sw_impl_policy=sw_impl_policy,
         sw_calibration_access=sw_calibration_access,
+        uuid=de.uuid,
     )
 
 
 def _record_element_init(
     ctx: _InterfaceContext,
     acc: _InterfaceAccumulator,
-    de: SRDataElementInfo,
-    element_path: str,
-    emitted: str,
-    application: bool,
-    init: object | None,
+    element: _ElementInit,
     init_reason: SkipReason | None,
     radix_normalizations: list[tuple[str, list[str]]],
 ) -> None:
@@ -1349,22 +1394,24 @@ def _record_element_init(
     unresolved = ctx.unresolved
     skip_log = acc.skip_log
     constants_by_path = ctx.constants_by_path
-    if init_reason is not None and unresolved is not None and emitted == de.type_ref:
+    if init_reason is not None and unresolved is not None and element.target.type_name == element.de.type_ref:
         # No init can be shaped against an unresolved type path; it may become an
         # external type stub (`rule:interface.init-on-external-type`).
-        missing = undeclared_type_reason(emitted)
+        missing = undeclared_type_reason(element.target.type_name)
         init_text = init_reason.text
 
         # A named function rather than a lambda, so the deferred line's type is stated.
-        def once_stubbed(stub: str, init_text: str = init_text, missing: str = missing, path: str = de.type_ref) -> str:
+        def once_stubbed(
+            stub: str, init_text: str = init_text, missing: str = missing, path: str = element.de.type_ref
+        ) -> str:
             return stub_typed_init_reason(init_text, missing, stub, path)
 
         unresolved.chain_skip(
             skip_log,
-            element_path,
+            element.element_path,
             "INIT-VALUE",
             init_reason.text,
-            target=de.type_ref,
+            target=element.de.type_ref,
             layer=LAYER_IMPLEMENTATION_TYPES,
             once_stubbed=once_stubbed,
             effect="abort",
@@ -1372,57 +1419,62 @@ def _record_element_init(
     elif init_reason is not None:
         # The element lands without its init: the field is optional, a wrong
         # init is not.
-        skip_log.record_reason(element_path, "INIT-VALUE", init_reason, effect="abort")
-    elif de.init_ref is not None:
-        source = constants_by_path.get(de.init_ref)
-        if source is not None and source.value is not None and de.init_ref not in acc.labelled_constants:
-            acc.labelled_constants.add(de.init_ref)
+        skip_log.record_reason(element.element_path, "INIT-VALUE", init_reason, effect="abort")
+    elif element.de.init_ref is not None:
+        source = constants_by_path.get(element.de.init_ref)
+        if source is not None and source.value is not None and element.de.init_ref not in acc.labelled_constants:
+            acc.labelled_constants.add(element.de.init_ref)
             for _label in range(
-                value_label_losses(source.value, emitted, ctx.data_types_by_name, application=application)
+                value_label_losses(
+                    source.value,
+                    element.target.type_name,
+                    ctx.data_types_by_name,
+                    application=element.target.application,
+                )
             ):
-                report_value_label(de.init_ref, skip_log)
-            for line in carried_value_lines(source.value, de.type_ref, ctx.source_types, application=application):
-                report_value_line(de.init_ref, "VALUE-SPEC", line, skip_log)
-        spellings = radix_spellings(source.value, init) if source is not None and source.value is not None else []
+                report_value_label(element.de.init_ref, skip_log)
+            for line in carried_value_lines(
+                source.value, element.de.type_ref, ctx.source_types, application=element.target.application
+            ):
+                report_value_line(element.de.init_ref, "VALUE-SPEC", line, skip_log)
+        spellings = (
+            radix_spellings(source.value, element.init) if source is not None and source.value is not None else []
+        )
         if spellings:
-            radix_normalizations.append((element_path, spellings))
+            radix_normalizations.append((element.element_path, spellings))
 
 
 def _decide_port_inits(
-    ctx: _InterfaceContext,
-    de: SRDataElementInfo,
-    element_path: str,
-    emitted: str,
-    application: bool,
-    init: object | None,
-    port_init_outcomes: list[tuple[PortInitKey, PortInitOutcome]],
+    ctx: _InterfaceContext, element: _ElementInit, port_init_outcomes: list[tuple[PortInitKey, PortInitOutcome]]
 ) -> None:
-    """Decide every port com-spec that initializes *de* with a value of its own, appending to *port_init_outcomes*.
+    """Decide every port com-spec that initializes *element* with a value of its own, appending to *port_init_outcomes*.
 
     Each is decided against the element's type and its own value; whether it is
     carried or a line is the component mapper's, which knows whether the port is kept.
     """
-    kept_unresolved = ctx.unresolved is not None and emitted == de.type_ref
-    for com_spec in port_init_overrides(de.init_ref, ctx.port_inits_by_element.get(element_path, [])):
+    kept_unresolved = ctx.unresolved is not None and element.target.type_name == element.de.type_ref
+    for com_spec in port_init_overrides(element.de.init_ref, ctx.port_inits_by_element.get(element.element_path, [])):
         outcome = port_init_outcome(
             com_spec,
-            init,
-            emitted,
-            ctx.constants_by_path,
-            ctx.data_types_by_name,
-            application=application,
-            source_type_ref=de.type_ref,
-            source_types=ctx.source_types,
+            element.init,
+            element.target,
+            InitTables(
+                data_types_by_name=ctx.data_types_by_name,
+                source_types=ctx.source_types,
+                constants_by_path=ctx.constants_by_path,
+            ),
         )
         if kept_unresolved and outcome.reason is not None:
-            missing = undeclared_type_reason(emitted)
+            missing = undeclared_type_reason(element.target.type_name)
             text = outcome.reason.text
 
             # A named function rather than a lambda, so the deferred line's type is stated.
-            def once_stubbed(stub: str, text: str = text, missing: str = missing, path: str = de.type_ref) -> str:
+            def once_stubbed(
+                stub: str, text: str = text, missing: str = missing, path: str = element.de.type_ref
+            ) -> str:
                 return stub_typed_init_reason(text, missing, stub, path)
 
-            outcome = replace(outcome, type_target=de.type_ref, once_stubbed=once_stubbed)
+            outcome = replace(outcome, type_target=element.de.type_ref, once_stubbed=once_stubbed)
         port_init_outcomes.append((PortInitKey.of_init(com_spec), outcome))
 
 
@@ -1482,6 +1534,7 @@ def _map_client_server_interface(ctx: _InterfaceContext, acc: _InterfaceAccumula
             operations=operations,
             description=cs.description,
             is_service=parse_xsd_boolean(cs.is_service) is True,
+            uuid=cs.uuid,
         )
     )
     # Committed once for all operations, so a dropped operation must stage nothing.
@@ -1560,6 +1613,7 @@ def _map_operation(
                 application_type=emitted if application else None,
                 implementation_type=None if application else emitted,
                 description=arg.description,
+                uuid=arg.uuid,
             )
         )
         array = argument_policy_meaning(emitted, ctx.data_types_by_name, application=application)
@@ -1567,4 +1621,4 @@ def _map_operation(
             report_server_argument_policy(
                 f"{cs.path}/{op.name}/{arg.name}", arg.server_argument_impl_policy or "", array, skip_log
             )
-    return CSOperation(name=op.name, arguments=arguments, description=op.description)
+    return CSOperation(name=op.name, arguments=arguments, description=op.description, uuid=op.uuid)

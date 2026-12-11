@@ -6,15 +6,18 @@ ports:
   interface: IBrakeRequest
   satisfies:
   - REQ_SHOWCASE_BASELINE_001@1
+  uuid: a7db0ced-3165-4bee-a025-254809b0e267
 - name: rPermittedBrakeAction
   satisfies:
   - SWR-BRK-003@1
   - SWR-BRK-013@1
+  uuid: 23703497-2382-4694-a7b2-db32266044a5
   direction: require
   interface: IPermittedBrakeAction
 - name: rRearBrakeTemperature
   satisfies:
   - SWR-BRK-004@1
+  uuid: 66b01114-086d-40be-946f-ef455a052890
   direction: require
   interface: IBrakeTemperature
   description: The rear brake temperature, from the second occurrence of the sensor type on the chassis.
@@ -24,17 +27,22 @@ runnables:
 - name: ProcessBrakeRequest
   satisfies:
   - SWR-BRK-001@1
+  uuid: 043a6e38-a80e-4ef5-a39e-831b868675bf
   events:
   - type: timing
     period: 0.05
+    uuid: b7f9a66e-03d0-4c40-873e-8cf440e5baf2
   reads:
   - port: rPermittedBrakeAction
     element: permittedAction
+    uuid: 2c59b7b2-dcc2-4bb8-b36d-157a9be8401a
   - port: rRearBrakeTemperature
     element: temperature
+    uuid: e842cf5d-ca2a-40b8-87c5-c09bfbdb399a
   writes:
   - port: pBrakeRequest
     element: request
+    uuid: 0cbd2072-f3cc-4438-8d8c-b2ff95df81e7
 memory:
   RAM: 3072
 handle_termination_and_restart: no_support
@@ -46,3 +54,4 @@ satisfies:
 - SWR-BRK-008@1
 - SWR-BRK-009@1
 - SWR-BRK-010@1
+uuid: 08b692cf-b26e-4df8-8390-d1fdaf52a40e

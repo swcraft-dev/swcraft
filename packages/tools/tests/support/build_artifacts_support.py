@@ -14,9 +14,11 @@ import zipfile
 from collections.abc import Iterable
 from pathlib import Path
 
-from conftest import build_artifacts_module
+from repo_scripts import artifact_base_module, build_artifacts_module, runtime_payloads_module
 
 ARTIFACTS = build_artifacts_module()
+RUNTIME = runtime_payloads_module()
+BASE = artifact_base_module()
 
 VERSION = "9.9.9"
 
@@ -44,11 +46,11 @@ def make_source_repo(tmp_path: Path, version: str = VERSION, *, guide: bool = Tr
     version_module = repo_root / ARTIFACTS.VERSION_MODULE
     version_module.parent.mkdir(parents=True)
     version_module.write_text(f'__version__ = "{version}"\n', encoding="utf-8", newline="\n")
-    (repo_root / ARTIFACTS.VSCODE_PROJECT).mkdir(parents=True)
+    (repo_root / BASE.VSCODE_PROJECT).mkdir(parents=True)
     for name in ARTIFACTS.LICENCE_FILENAMES:
         (repo_root / name).write_text(f"{name} text\n", encoding="utf-8", newline="\n")
     for project in ARTIFACTS.PYTHON_PROJECTS:
-        (repo_root / ARTIFACTS.PACKAGES_DIR / project).mkdir(parents=True, exist_ok=True)
+        (repo_root / BASE.PACKAGES_DIR / project).mkdir(parents=True, exist_ok=True)
     if guide:
         (repo_root / ARTIFACTS.MKDOCS_CONFIG_FILENAME).write_text(
             "site_name: SWCraft Guide\n", encoding="utf-8", newline="\n"
@@ -127,7 +129,7 @@ class FakeRunner:
         if self.package_effect is not None:
             self.package_effect()
             return
-        project_root = self.repo_root / ARTIFACTS.VSCODE_PROJECT
+        project_root = self.repo_root / BASE.VSCODE_PROJECT
         (project_root / f"swcraft-vscode-{self.version}.vsix").write_text("vsix", encoding="utf-8", newline="\n")
 
     @property
@@ -153,7 +155,7 @@ FIXTURE_WHEEL_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 #: The archive's three platform tokens, derived from the token mapping itself (one tag
 #: each, from the parametrisation above) rather than restated as a list.
 ARCHIVE_TOKENS = sorted(
-    {ARTIFACTS.workstation_platform_token(tag) for tag in ("win-amd64", "macosx-11.0-arm64", "linux-x86_64")}
+    {BASE.workstation_platform_token(tag) for tag in ("win-amd64", "macosx-11.0-arm64", "linux-x86_64")}
 )
 
 
@@ -168,7 +170,7 @@ def fixture_node_body(token: str) -> bytes:
     npm's text into Node's notice. Every timestamp is pinned, so the bytes -- and the
     synthetic digest pinned for them -- never vary between calls or hosts.
     """
-    row = ARTIFACTS.RUNTIME_PLATFORMS[token]
+    row = RUNTIME.RUNTIME_PLATFORMS[token]
     root = f"node-v{FIXTURE_NODE_VERSION}-{row['node_token']}"
     nested = "node_modules/npm/LICENSE" if row["node_extension"] == ".zip" else "lib/node_modules/npm/LICENSE"
     members = (
@@ -216,8 +218,8 @@ FIXTURE_EXTENSIONS = (
 def fixture_target(ident: str, token: str) -> str:
     """The Marketplace build the synthetic pins take for *ident* on *token*."""
     if ident == "example.universal-ext":
-        return ARTIFACTS.UNIVERSAL_TARGET
-    return ARTIFACTS.RUNTIME_PLATFORMS[token]["vscode_target"]
+        return RUNTIME.UNIVERSAL_TARGET
+    return RUNTIME.RUNTIME_PLATFORMS[token]["vscode_target"]
 
 
 @functools.cache
@@ -281,8 +283,8 @@ def fixture_elkjs_body(version: str = FIXTURE_ELKJS_VERSION, licence: str = FIXT
 
 def stage_fixture_elkjs_payload(repo_root: Path, version: str = FIXTURE_ELKJS_VERSION) -> Path:
     """What ``install_elkjs_payload`` leaves, written directly: the five files at *version*."""
-    tree = repo_root / ARTIFACTS.PACKAGE_ELKJS_DIR
-    for relative in ARTIFACTS.ELKJS_PAYLOAD_FILES:
+    tree = repo_root / RUNTIME.PACKAGE_ELKJS_DIR
+    for relative in RUNTIME.ELKJS_PAYLOAD_FILES:
         target = tree.joinpath(*relative.split("/"))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"payload\n")
@@ -308,7 +310,7 @@ def fixture_python_body(token: str) -> bytes:
     gzip's and tar's timestamps are pinned, so the bytes -- and the synthetic digest pinned
     for them -- never vary between calls or hosts.
     """
-    row = ARTIFACTS.RUNTIME_PLATFORMS[token]
+    row = RUNTIME.RUNTIME_PLATFORMS[token]
     minor = ".".join(FIXTURE_PYTHON_VERSION.split(".")[:2])
     files = (
         (row["python_executable"], f"the interpreter for {token}\n".encode(), 0o755),
@@ -388,6 +390,6 @@ def write_pin_files(repo_root: Path, *, node_version: str = FIXTURE_NODE_VERSION
 
 
 def write_runtime_pins(repo_root: Path, pins: dict) -> None:
-    path = repo_root / ARTIFACTS.RUNTIME_PINS_FILE
+    path = repo_root / RUNTIME.RUNTIME_PINS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8", newline="\n")

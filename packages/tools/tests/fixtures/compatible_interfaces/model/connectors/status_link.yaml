@@ -9,3 +9,4 @@ description: >-
   The sender-receiver pair: two ports naming two different interfaces, joined
   because each of `IStatusBasic`'s two elements has a compatible counterpart of
   the same name in `IStatusFull` (`[constr_1069]` 1(a)).
+uuid: 7c5d9be6-b496-4ede-8662-a26ceedf608b

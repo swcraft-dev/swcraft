@@ -30,8 +30,9 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
+from model_registry_support import base_type_with_a_stray_key, opened_registry
 from pydantic import TypeAdapter
+from repo_paths import REPO_ROOT
 from scratch_git import quiet_maintenance
 from swcraft_tools import cli
 from swcraft_tools.diagnostics import Subject, field_step, key_step, member_step
@@ -428,6 +429,19 @@ def test_the_binding_callable_reads_no_disk() -> None:
     (record,) = unknown_key_records({"requirements": [(element, text)]})
 
     assert record.subjects == (Subject("requirements", "REQ_A", (key_step("derived___from"),)),)
+
+
+def test_a_file_of_a_layer_the_registry_does_not_open_gives_no_finding() -> None:
+    """The shipped registry refuses the key at load, so a closed layer's entry is never read."""
+    assert unknown_key_records({"base_types": [base_type_with_a_stray_key()]}) == []
+
+
+def test_a_layer_a_registry_copy_opens_gives_its_finding() -> None:
+    (record,) = unknown_key_records(
+        {"base_types": [base_type_with_a_stray_key()]}, registry=opened_registry("base_type")
+    )
+    assert [subject.layer for subject in record.subjects] == ["base_types"]
+    assert record.subjects[0].path[-1] == key_step("zz_undeclared")
 
 
 # ---------------------------------------------------------------------------

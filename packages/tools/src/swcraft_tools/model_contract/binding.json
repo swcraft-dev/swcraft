@@ -418,35 +418,35 @@
     },
     "rule:interface.init-shape-mismatch": {
       "module": "swcraft_tools.validator.init_values",
-      "callable": "check_init_conformance"
+      "callable": "_init_site_records"
     },
     "rule:interface.init-unknown-enum-literal": {
       "module": "swcraft_tools.validator.init_values",
-      "callable": "check_init_conformance"
+      "callable": "_init_site_records"
     },
     "rule:interface.init-record-field-mismatch": {
       "module": "swcraft_tools.validator.init_values",
-      "callable": "check_init_conformance"
+      "callable": "_init_site_records"
     },
     "rule:interface.init-array-length-mismatch": {
       "module": "swcraft_tools.validator.init_values",
-      "callable": "check_init_conformance"
+      "callable": "_init_site_records"
     },
     "rule:interface.init-out-of-range": {
       "module": "swcraft_tools.validator.init_values",
-      "callable": "check_init_conformance"
+      "callable": "_init_site_records"
     },
     "rule:interface.init-string-scalar": {
       "module": "swcraft_tools.validator.init_values",
-      "callable": "check_init_conformance"
+      "callable": "_init_site_records"
     },
     "rule:interface.init-unwritable-integer": {
       "module": "swcraft_tools.validator.init_values",
-      "callable": "check_init_conformance"
+      "callable": "_init_site_records"
     },
     "rule:interface.init-on-external-type": {
       "module": "swcraft_tools.validator.init_values",
-      "callable": "check_init_conformance"
+      "callable": "_init_site_records"
     },
     "rule:data-type.value-type-undeclared-base": {
       "module": "swcraft_tools.validator.data_types",
@@ -1212,6 +1212,11 @@
       "class": "ModelElement",
       "configKey": "allow_inf_nan"
     },
+    "rule:model.number-not-bool": {
+      "module": "swcraft_tools.schema",
+      "class": "ModelElement",
+      "validator": "a_bool_is_not_a_number"
+    },
     "rule:composition.no-root": {
       "module": "swcraft_tools.validator.compositions",
       "callable": "_composition_identity_records"
@@ -1416,6 +1421,14 @@
     "rule:text.xml-unrepresentable-character": {
       "module": "swcraft_tools.validator.representable_text",
       "callable": "_judge_text"
+    },
+    "rule:identity.duplicate-uuid": {
+      "module": "swcraft_tools.validator.identities",
+      "callable": "duplicate_uuid_records"
+    },
+    "rule:identity.missing-uuid": {
+      "module": "swcraft_tools.validator.identities",
+      "callable": "missing_uuid_records"
     },
     "rule:swc.runnable.symbol-not-c-identifier": {
       "module": "swcraft_tools.validator.behaviour",

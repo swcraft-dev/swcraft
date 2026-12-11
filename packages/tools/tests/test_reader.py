@@ -8,16 +8,14 @@ import shutil
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, model_element_path, read_golden, write_model_element
+from golden_models import read_golden
+from model_files import model_element_path, write_model_element
 from node_support import requires_node
+from repo_paths import REPO_ROOT
 from swcraft_tools.component_exchange.export import export_component
 from swcraft_tools.model_registry import production_registry
 from swcraft_tools.reader import (
-    find_connector_file,
-    find_data_type_file,
     find_element_file,
-    find_requirement_file,
-    find_swc_file,
     read_compositions,
     read_connectors,
     read_data_types,
@@ -147,20 +145,20 @@ class TestReadSwcModel:
 
 
 # ---------------------------------------------------------------------------
-# find_swc_file
+# find_element_file over swc
 # ---------------------------------------------------------------------------
 
 
-class TestFindSwcFile:
+class TestFindElementFileSwc:
     def test_finds_existing_swc_returns_path(self, tmp_path):
         _write_yaml(tmp_path / "swc" / "example" / "FooSWC.yaml", VALID_SWC)
-        result = find_swc_file(str(tmp_path), "FooSWC")
+        result = find_element_file(str(tmp_path), "swc", "FooSWC")
         assert result is not None
         assert "FooSWC.yaml" in result
 
     def test_nonexistent_swc_returns_none(self, tmp_path):
         (tmp_path / "swc").mkdir()
-        result = find_swc_file(str(tmp_path), "NonExistent")
+        result = find_element_file(str(tmp_path), "swc", "NonExistent")
         assert result is None
 
 
@@ -244,20 +242,20 @@ class TestReadRequirements:
 
 
 # ---------------------------------------------------------------------------
-# find_requirement_file
+# find_element_file over requirements
 # ---------------------------------------------------------------------------
 
 
-class TestFindRequirementFile:
+class TestFindElementFileRequirements:
     def test_finds_existing_requirement_returns_path(self, tmp_path):
         _write_yaml(tmp_path / "requirements" / "REQ_001.yaml", VALID_REQUIREMENT)
-        result = find_requirement_file(str(tmp_path), "REQ_001")
+        result = find_element_file(str(tmp_path), "requirements", "REQ_001")
         assert result is not None
         assert "REQ_001.yaml" in result
 
     def test_nonexistent_requirement_returns_none(self, tmp_path):
         (tmp_path / "requirements").mkdir()
-        result = find_requirement_file(str(tmp_path), "REQ_999")
+        result = find_element_file(str(tmp_path), "requirements", "REQ_999")
         assert result is None
 
 
@@ -317,20 +315,20 @@ class TestReadConnectors:
 
 
 # ---------------------------------------------------------------------------
-# find_connector_file
+# find_element_file over connectors
 # ---------------------------------------------------------------------------
 
 
-class TestFindConnectorFile:
+class TestFindElementFileConnectors:
     def test_finds_existing_connector_returns_path(self, tmp_path):
         _write_yaml(tmp_path / "connectors" / "Foo_to_Bar.yaml", VALID_CONNECTOR)
-        result = find_connector_file(str(tmp_path), "Foo_to_Bar")
+        result = find_element_file(str(tmp_path), "connectors", "Foo_to_Bar")
         assert result is not None
         assert "Foo_to_Bar.yaml" in result
 
     def test_nonexistent_connector_returns_none(self, tmp_path):
         (tmp_path / "connectors").mkdir()
-        result = find_connector_file(str(tmp_path), "Missing")
+        result = find_element_file(str(tmp_path), "connectors", "Missing")
         assert result is None
 
 
@@ -452,11 +450,11 @@ class TestReadDataTypes:
 
 
 # ---------------------------------------------------------------------------
-# find_data_type_file
+# find_element_file over the data type layers
 # ---------------------------------------------------------------------------
 
 
-class TestFindDataTypeFile:
+class TestFindElementFileDataTypes:
     def test_finds_existing_data_type_returns_path(self, tmp_path):
         _write_yaml(model_element_path(tmp_path, "float32", kind="base_type"), VALID_PRIMITIVE)
         result = find_element_file(str(tmp_path), "base_types", "float32")
@@ -465,11 +463,11 @@ class TestFindDataTypeFile:
 
     def test_nonexistent_data_type_returns_none(self, tmp_path):
         (tmp_path / "data_types" / "implementation").mkdir(parents=True)
-        result = find_data_type_file(str(tmp_path), "nonexistent")
+        result = find_element_file(str(tmp_path), "implementation_types", "nonexistent")
         assert result is None
 
     def test_missing_data_types_dir_returns_none(self, tmp_path):
-        result = find_data_type_file(str(tmp_path), "float32")
+        result = find_element_file(str(tmp_path), "implementation_types", "float32")
         assert result is None
 
     def test_content_scan_finds_by_name_field_not_filename(self, tmp_path):
@@ -507,7 +505,7 @@ class TestTheReadersOrderIsIdentityNotFileName:
         _write_yaml(tmp_path / "data_types" / "implementation" / "b.yaml", {**VALID_ALIAS, "name": "Again"})
         _write_yaml(tmp_path / "data_types" / "implementation" / "a.yaml", {**VALID_ALIAS, "name": "Again"})
 
-        assert find_data_type_file(str(tmp_path), "Again").endswith("a.yaml")
+        assert find_element_file(str(tmp_path), "implementation_types", "Again").endswith("a.yaml")
 
     def test_read_hardware_answers_the_fixture_in_identity_order(self):
         model_root = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "hardware" / "model"
@@ -604,7 +602,7 @@ class TestSwcPlacementMetadata:
     def test_a_flat_component_reports_the_documented_default(self, tmp_path):
         """``swc/FooSWC.yaml`` has no group directory, so the group is the empty string.
 
-        ``create_swc`` refuses an empty group, but the reader reports what is on disk
+        The editing protocol refuses an empty group, but the reader reports what is on disk
         instead of inventing a name.
         """
         _write_yaml(tmp_path / "swc" / "FooSWC.yaml", VALID_SWC)

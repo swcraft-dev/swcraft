@@ -1,4 +1,4 @@
-"""Tests for arxml_reader.py's SWCraft markers: the ADMIN-DATA groups read as its own, and what is reported."""
+"""Tests for arxml_reader's SWCraft markers: the ADMIN-DATA groups read as its own, and what is reported."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
-from conftest import ACCESS_POINTS_MODEL_ROOT
+from golden_models import ACCESS_POINTS_MODEL_ROOT
 from swcraft_tools.arxml_reader import ImportModel, SwcInfo, read_arxml
 from swcraft_tools.writer import generate_arxml
 
@@ -18,7 +18,7 @@ def _admin_data_document(tmp_path: Path, name: str, admin_data: str, *, on_behav
 
     Hand-built so that no writer output can be mistaken for a control. *on_behavior* puts the block
     on the component's ``SWC-INTERNAL-BEHAVIOR``, where the writer puts the marker and the only
-    element ``_read_swc`` reads markers off; the default puts it on the component, where a vendor
+    element ``read_application_swc`` reads markers off; the default puts it on the component, where a vendor
     block may stand.
     """
     body = (
@@ -191,7 +191,7 @@ def _interface_admin_data_document(tmp_path: Path, name: str, admin_data: str) -
 class TestTheExemptionIsScopedToTheBehavioursOwnMarker:
     """What the narrowing to SWCraft's own marker may **not** swallow.
 
-    It is scoped to the element (``SWC-INTERNAL-BEHAVIOR``, the only place ``_read_swc`` reads a
+    It is scoped to the element (``SWC-INTERNAL-BEHAVIOR``, the only place ``read_application_swc`` reads a
     marker off) and the shape (``SDG GID="SWCRAFT"`` holding ``SD GID="ACCESS-POINTS"``). A
     ``SWCRAFT`` group anywhere else, or of another shape, keeps its skip line, which aborts a
     component import instead of losing the payload in silence.
@@ -262,13 +262,15 @@ class TestTheExemptionIsScopedToTheBehavioursOwnMarker:
         """The reader and the writer both take the ``GID``s from the leaf ``capability_markers``.
 
         ``arxml_reader`` may not import the writer, and neither side holds a copy of its own."""
-        from swcraft_tools import arxml_reader, capability_markers
-        from swcraft_tools.writer import arxml_generation
+        from swcraft_tools import capability_markers
+        from swcraft_tools.arxml_reader import component_readers
+        from swcraft_tools.writer.arxml_generation import components as generation_components
+        from swcraft_tools.writer.arxml_generation import document as generation_document
 
-        assert arxml_reader.SDG_GID is capability_markers.SDG_GID
-        assert arxml_generation.SDG_GID is capability_markers.SDG_GID
-        assert arxml_reader._OWN_MARKER_GIDS == {marker.sd_gid for marker in capability_markers.OWN_MARKERS}
-        assert arxml_generation.COMPONENT_EXPORT_MARKERS is capability_markers.COMPONENT_EXPORT_MARKERS
+        assert component_readers.SDG_GID is capability_markers.SDG_GID
+        assert generation_components.SDG_GID is capability_markers.SDG_GID
+        assert component_readers._OWN_MARKER_GIDS == {marker.sd_gid for marker in capability_markers.OWN_MARKERS}
+        assert generation_document.COMPONENT_EXPORT_MARKERS is capability_markers.COMPONENT_EXPORT_MARKERS
 
 
 # The reader over the WRITER's own access points
@@ -810,13 +812,14 @@ class TestAnElementsAdminDataIsAdmittedOnlyAsTheWritersOneBlock:
 
         The naming helper's docstring claims a token for every way the rule refuses; this holds it
         to that over the table, so a suffix can never read ``(foreign SDG ; ...)``."""
-        from swcraft_tools.arxml_reader import AR_NS, _foreign_admin_data, _is_the_writers_own_admin_data
+        from swcraft_tools.arxml_reader import AR_NS
+        from swcraft_tools.arxml_reader.component_readers import foreign_admin_data, is_the_writers_own_admin_data
 
         tag = "SWC-INTERNAL-BEHAVIOR" if on_behavior else "APPLICATION-SW-COMPONENT-TYPE"
         element = ET.fromstring(f'<{tag} xmlns="{AR_NS}"><SHORT-NAME>E</SHORT-NAME>{admin_data}</{tag}>')
 
-        assert not _is_the_writers_own_admin_data(element)
-        assert _foreign_admin_data(element)
+        assert not is_the_writers_own_admin_data(element)
+        assert foreign_admin_data(element)
 
 
 # An element outside the AUTOSAR namespace is reported and not walked

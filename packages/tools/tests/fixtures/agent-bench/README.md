@@ -164,6 +164,6 @@ placeholders are filled by `scripts/agent_placeholders.py`. Ties are broken by n
   `scripts/agent_task_bind.py`, the binder, which binds the any-model set to one model; and
   `scripts/agent_task_bench.py`, which builds the large bench.
 - The product tests that use the tasks and the bench as data: under `packages/tools/tests/`
-  (through the `AGENT_BENCH` path of its `conftest.py`), `packages/mcp/tests/` and `scripts/tests/`.
+  (through the `AGENT_BENCH` path of its `support/repo_scripts.py`), `packages/mcp/mcp_tests/` and `scripts/tests/`.
 - The benchmark runner, which gives an agent each task on a fresh copy of the bench and records what
   the run took.

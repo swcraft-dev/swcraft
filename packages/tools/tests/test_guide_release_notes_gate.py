@@ -27,7 +27,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, build_artifacts_module
+from repo_paths import REPO_ROOT
+from repo_scripts import build_artifacts_module
 from swcraft_tools import guide_corpus, guide_search
 from swcraft_tools.guide_corpus import build_corpus
 from swcraft_tools.guide_search import GuideIndex, GuideRefusal, SearchIndex, rank

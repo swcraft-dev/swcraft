@@ -6,8 +6,8 @@
 // the run.
 //
 // No `vscode` import, so it runs under plain `node --test`. It spawns and writes
-// only through the injected `GuideSpawner` and `GuideChannel`; the adapter
-// (commands.ts) notifies and opens the browser.
+// only through the injected `GuideSpawner` and `GuideChannel`; extensionLinks.ts's
+// `ExtensionLinks`, through its host, notifies and opens the browser.
 
 import { SWCRAFT_COMMAND_NAME } from "./toolchain";
 
@@ -23,7 +23,7 @@ export const GUIDE_ANNOUNCE_TIMEOUT_MS = 20_000;
 
 /**
  * The address `cmd_docs` announces, matched on the accumulated stdout. Relies on
- * three properties `test_cli.py` pins: the host is always `127.0.0.1` (a general
+ * three properties `test_cli_docs.py` pins: the host is always `127.0.0.1` (a general
  * URL pattern could be steered into opening something else), the port is the
  * bound one, and the line reaches the pipe while the child serves. The trailing
  * slash (printed last) is required, so a port split across chunks never matches.

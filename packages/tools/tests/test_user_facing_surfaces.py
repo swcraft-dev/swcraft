@@ -9,12 +9,14 @@ reaches a user; four surfaces are not files: the CLI's help, the MCP tool descri
 
 **What this gate does not reach:**
 
-* repository-internal prose (comments, docstrings, records, tests, the agent guide, ``README.md``);
+* repository-internal prose (comments, docstrings, records, tests, the agent guide);
+* the shop-window files ``README.md`` and ``CONTRIBUTING.md``, which only the whole-tree scans read;
 * release notes older than :data:`OLDEST_SCANNED_RELEASE` that the guide does not carry;
 * the showcase repository, the wheel's own metadata and the generated ``dist/`` payloads;
 * the truth of the reworded prose;
 * an overridden ``SWCRAFT_AGENT_SYSTEM_PROMPT`` (only the shipped prompt is read);
-* a message a command prints at run time.
+* a message a command prints at run time;
+* a binary file beyond a PNG's text chunks (``public_snapshot.scanned_text``, :func:`file_offenders`).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from conftest import build_artifacts_module
+from repo_scripts import build_artifacts_module, public_snapshot_module
 from swcraft_tools.cli.dispatch import build_parser
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -119,6 +121,12 @@ def offenders_in_text(text: str, label: str) -> Iterator[str]:
                 break
 
 
+def file_offenders(path: Path, label: str) -> list[str]:
+    """Every match in the file *path*, read as ``public_snapshot.scanned_text`` reads it; none in a binary file."""
+    text = public_snapshot_module().scanned_text(path.read_bytes())
+    return [] if text is None else list(offenders_in_text(text, label))
+
+
 def _iter_strings(node: object, path: str) -> Iterator[tuple[str, str]]:
     """Every string in a JSON tree, with the dotted path that reaches it."""
     if isinstance(node, dict):
@@ -170,7 +178,7 @@ class TestUserFacingFiles:
         offenders: list[str] = []
         for path in scanned_files():
             label = path.relative_to(REPO_ROOT).as_posix()
-            offenders.extend(offenders_in_text(path.read_text(encoding="utf-8"), label))
+            offenders.extend(file_offenders(path, label))
         assert offenders == [], (
             "these user-reaching files name the development roadmap "
             "(a phase number, or a path into docs/plans/ or docs/checklists/); "

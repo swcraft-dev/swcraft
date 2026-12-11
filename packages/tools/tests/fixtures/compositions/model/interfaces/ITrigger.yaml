@@ -1,6 +1,8 @@
 name: ITrigger
 kind: sender_receiver
 description: The interface the inner assembly connector and one delegation carry.
+uuid: a624289b-3106-42af-893f-73be9a225235
 data_elements:
   - name: trigger
     implementation_type: uint8
+    uuid: 91047c28-d7b1-4ef3-8845-0bea945bf542

@@ -15,7 +15,7 @@ git that switches off the global and system files. ``-c`` arguments would reach 
 someone else's checkout: the commands the test runs carry the arguments instead.
 
 This module serves the ``tools``, ``mcp``, ``scripts`` and closed test trees;
-``packages/agent/tests/support/scratch_git.py`` is the copy for the ``agent`` tree. What it does not reach: a
+``packages/agent/agent_tests/support/scratch_git.py`` is the copy for the ``agent`` tree. What it does not reach: a
 repository product code creates and commits in one call, with no moment between the two for a test to quiet it.
 """
 

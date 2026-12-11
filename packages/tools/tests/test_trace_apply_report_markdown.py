@@ -22,7 +22,6 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from swcraft_tools import cli, trace_apply
 from swcraft_tools.trace_apply import render_report, render_report_markdown, run_apply, run_time_text
 from test_import_report_markdown import _literal
@@ -192,20 +191,6 @@ class TestTheTwoFormsCarryTheSameFacts:
         run = run_apply(project.project, project.proposals, dry_run=False)
         assert run.markdown is None
         assert run.written
-
-
-def test_the_extensions_heading_constant_is_the_reports_own_title_prefix(project: ApplyProject) -> None:
-    """The extension's heading constant is the report's own title prefix.
-
-    The tab cuts ``TRACE_APPLY_MARKDOWN_HEADING`` off the CLI's file (``tabReportMarkdown``) and tells a Markdown report
-    by it (``isMarkdownImportReport``); a title changed on this side alone would make the tab fall back to the fenced
-    text with both suites green. The constant is read from ``commandCore.ts`` and held to the rendered title."""
-    source = (REPO_ROOT / "vscode_extension" / "src" / "commandCore.ts").read_text(encoding="utf-8")
-    declared = re.search(r'^export const TRACE_APPLY_MARKDOWN_HEADING = "([^"]*)";$', source, re.M)
-    assert declared is not None, "commandCore.ts declares no TRACE_APPLY_MARKDOWN_HEADING"
-    for dry_run in (True, False):
-        markdown = render_report_markdown(project.plan(), dry_run=dry_run, now=NOW)
-        assert markdown.startswith(declared.group(1)), markdown.splitlines()[0]
 
 
 class TestTheRunsClock:

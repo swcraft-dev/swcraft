@@ -24,8 +24,8 @@ from typing import Any
 import pytest
 import yaml
 from cli_runner import run_swcraft
-from conftest import AGENT_TASK_BENCH
-from conftest import AGENT_TASK_BENCH_MANIFEST as BENCH_MANIFEST
+from repo_scripts import AGENT_TASK_BENCH
+from repo_scripts import AGENT_TASK_BENCH_MANIFEST as BENCH_MANIFEST
 from swcraft_tools.editing import engine
 from swcraft_tools.model_registry import current_registry
 from swcraft_tools.model_state import load_model_state

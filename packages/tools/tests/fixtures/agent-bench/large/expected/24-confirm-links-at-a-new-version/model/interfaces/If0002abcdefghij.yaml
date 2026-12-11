@@ -3,5 +3,7 @@ kind: sender_receiver
 data_elements:
 - name: D1
   implementation_type: Vt002abcde
+  uuid: be9597b0-5946-4c01-a74a-53e307f62a5e
 satisfies:
 - Rq02abcdef@2
+uuid: 9a545ae6-b254-42e6-8ff0-0a9c8b38a889

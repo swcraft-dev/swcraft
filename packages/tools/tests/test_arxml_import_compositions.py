@@ -12,7 +12,9 @@ import pytest
 from arxml_import_shapes_support import raw_element
 from swcraft_tools.arxml_import import (
     EXTERNAL_STUB_GROUP,
+    ExportDecisions,
     ImportedSwc,
+    MappedInterfaces,
     PathRegistry,
     derive_root,
     map_compositions,
@@ -62,12 +64,21 @@ def _map_full(model: ImportModel, *, verdict: bool = False):
     merges = decide_merges(model) if verdict else None
     forms: list = []
     data_types, registry, _type_skips = map_data_types(model, merges=merges, elements=forms)
-    interfaces, iface_skips = map_interfaces(model, registry, data_types, merges=merges, elements=forms)
+    interfaces, iface_skips = map_interfaces(
+        ExportDecisions(model, merges=merges), registry, data_types, elements=forms
+    )
     swcs, swc_skips = map_swcs(
-        model, interfaces, iface_skip_log=iface_skips, merges=merges, port_inits={}, variable_types={}
+        ExportDecisions(model, merges=merges),
+        MappedInterfaces(interfaces, iface_skips),
+        port_inits={},
+        variable_types={},
     )
     mapped, skip_log = map_compositions(
-        model, swcs, interfaces, iface_skips, registry, merges=merges, swc_skip_log=swc_skips
+        ExportDecisions(model, merges=merges),
+        swcs,
+        MappedInterfaces(interfaces, iface_skips),
+        registry,
+        swc_skip_log=swc_skips,
     )
     return mapped, skip_log, registry, swcs
 

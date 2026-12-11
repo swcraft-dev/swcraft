@@ -6,3 +6,4 @@ maps:
   implementation: float32
 - application: Mode_T
   implementation: uint8
+uuid: 9a14c08e-9f4c-47f2-865f-3407b64f7fe7

@@ -14,9 +14,11 @@ from __future__ import annotations
 import copy
 import inspect
 import json
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1587,3 +1589,70 @@ class TestTheStarSizeBound:
             assert isinstance(shape, Shape), (seed, n)
             bound = star_size_total(stated)
             assert bound is None or bound <= sum(shape.counts), (seed, n)
+
+
+# --- the identifier refusals' derivation ----------------------------------------------------------
+
+_LENGTH_REFUSAL = Refusal("identifiers.connectors.max_length", "identifiers", "states 4")
+
+
+def _passport_small_shaped_as(monkeypatch: pytest.MonkeyPatch, change: Callable[[Shape], Shape]) -> Shape:
+    """passport-small's own shape, with the feasibility check seeing *change* of it and one identifier refusal."""
+    shape = specimen_shape(stated_leaves(_passport_small()))
+    assert isinstance(shape, Shape)
+    monkeypatch.setattr(feasibility, "specimen_shape", lambda stated: change(shape))
+    monkeypatch.setattr(feasibility, "identifier_refusals", lambda *arguments, **keywords: [_LENGTH_REFUSAL])
+    return shape
+
+
+class TestTheIdentifierRefusalsDerivation:
+    def test_with_the_names_unmet_and_no_total_derived_the_refusal_keeps_its_class(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _passport_small_shaped_as(monkeypatch, lambda shape: replace(shape, names_unmet=True, derived=()))
+        assert check_feasibility(_passport_small()) == [_LENGTH_REFUSAL]
+
+    def test_a_refusal_another_count_avoids_is_the_construction_s_choice(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        shape = _passport_small_shaped_as(monkeypatch, lambda shape: shape)
+        names = SimpleNamespace(avoidable=lambda refusal: refusal == _LENGTH_REFUSAL)
+        monkeypatch.setattr(feasibility, "construction_spec", lambda stated: SimpleNamespace(names=names))
+        [refusal] = check_feasibility(_passport_small())
+        assert (refusal.leaf, refusal.refusal_class) == (_LENGTH_REFUSAL.leaf, DERIVED)
+        assert f"connectors.assembly derived as {shape.connectors}" in refusal.sentence
+
+
+@pytest.mark.parametrize(
+    ("assembly", "delegations", "expected"),
+    [
+        pytest.param(
+            10,
+            25,
+            [
+                ("connectors.assembly", "connectors", r"between 13 and 47 .*\b12$"),
+                ("connectors.delegation", DELEGATIONS, r"^states 25;.*\bat most 20$"),
+                ("connectors.links", "links", r"\b10 connectors .*\b3 pair"),
+            ],
+            id="above-the-bound",
+        ),
+        pytest.param(
+            10,
+            15,
+            [
+                ("connectors.assembly", "connectors", r"between 13 and 37 .*\b12$"),
+                ("connectors.links", "links", r"\b10 connectors .*\b3 pair"),
+            ],
+            id="within-the-bound",
+        ),
+    ],
+)
+def test_with_no_reached_port_above_the_count_the_delegation_bound_restates_the_range(
+    assembly: int, delegations: int, expected: list[tuple[str, str, str]]
+) -> None:
+    passport = _delegated(delegations)
+    passport["connectors"]["assembly"] = assembly
+    passport["layers"]["connectors"] = assembly
+    stated = stated_leaves(passport)
+    refusals = shape_module._stated_refusals(stated, port_spec(stated))
+    assert [(r.leaf, r.refusal_class) for r in refusals] == [(leaf, kind) for leaf, kind, _ in expected]
+    for refusal, (_, _, figures) in zip(refusals, expected, strict=True):
+        assert re.search(figures, refusal.sentence), (refusal.sentence, figures)

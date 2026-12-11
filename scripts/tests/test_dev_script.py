@@ -27,8 +27,11 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import (
-    REPO_ROOT,
+from fixture_regeneration import OPTION as REGENERATE_OPTION
+from no_shell_scan import parse_modules, shell_escape_hatch_offenders, shell_keyword_offenders
+from repo_paths import REPO_ROOT
+from repo_scripts import (
+    artifact_base_module,
     build_artifacts_module,
     dev_context,
     dev_module,
@@ -193,26 +196,15 @@ class TestVenvRequiredByEveryCommandButInstall:
 class TestNoShellUsage:
     """Every runner script builds a list argv and runs it without a shell: PowerShell 5.x has no ``&&``."""
 
-    def _tree(self) -> ast.Module:
-        return ast.parse(_SCRIPT_PATH.read_text(encoding="utf-8"), filename=str(_SCRIPT_PATH))
+    def _trees(self) -> list[tuple[str, ast.Module]]:
+        return parse_modules([_SCRIPT_PATH], REPO_ROOT)
 
     def test_no_call_passes_shell_true(self):
-        offenders = [
-            node.lineno
-            for node in ast.walk(self._tree())
-            if isinstance(node, ast.Call)
-            for keyword in node.keywords
-            if keyword.arg == "shell" and not (isinstance(keyword.value, ast.Constant) and keyword.value.value is False)
-        ]
+        offenders = [line for _, line in shell_keyword_offenders(self._trees(), strict=False)]
         assert offenders == [], f"shell=True at line(s) {offenders} in {_SCRIPT_PATH}"
 
     def test_no_shell_escape_hatches(self):
-        forbidden = {"system", "popen", "getoutput", "getstatusoutput"}
-        offenders = [
-            f"{node.func.attr} (line {node.lineno})"
-            for node in ast.walk(self._tree())
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in forbidden
-        ]
+        offenders = [f"{attr} (line {line})" for _, line, attr in shell_escape_hatch_offenders(self._trees())]
         assert offenders == [], f"shell escape hatches in {_SCRIPT_PATH}: {offenders}"
 
     def test_no_step_argv_contains_a_shell_operator(self, tmp_path):
@@ -273,6 +265,22 @@ class TestNetworkPolicy:
                 argv = list(step.argv)
                 if "install" in argv and "pip" in argv:
                     assert "--no-index" in argv, f"{name} installs from an index: {argv}"
+
+    def test_no_planned_step_passes_the_regenerate_option(self, tmp_path):
+        """No command rewrites committed fixtures: no planned argv part or environment value names the option.
+
+        What this does not reach: a hand-typed run, which the option's own failing exit covers.
+        """
+        _plannable_everywhere(tmp_path)
+        plans = [(name, command.plan(dev_context(tmp_path))) for name, command in _DEV.COMMANDS.items()]
+        plans.append(("test --skip-node", _DEV.plan_test(dev_context(tmp_path, npm=None, skip_node=True))))
+        offenders = [
+            f"{name}: {step.label}"
+            for name, steps in plans
+            for step in steps
+            if any(REGENERATE_OPTION in part for part in (*step.argv, *(value for _, value in step.env)))
+        ]
+        assert offenders == []
 
     def test_an_aggregate_inherits_its_stages_network_use(self):
         """`verify` declares nothing itself but runs `install`, `runtime` and `wheelhouse`, so it inherits."""
@@ -637,7 +645,7 @@ class TestTestPlan:
         """``--skip-node`` reaches the ``tools`` and ``scripts`` steps only.
 
         The diagram layout tests FAIL without Node unless the run said ``--skip-node``, an option of the
-        ``tools`` conftest (which ``scripts`` loads); handing it to ``mcp`` or ``agent`` would be an
+        ``tools`` plugin (which ``scripts`` loads); handing it to ``mcp`` or ``agent`` would be an
         argparse error.
         """
         steps = _DEV.plan_test(
@@ -663,8 +671,8 @@ class TestTheScriptsTestProject:
     """``scripts``: the tests whose subject is a repository script, a test project that installs nothing.
 
     It runs in the fast gate and in the marker stages it owns, from its own folder, whose
-    ``pytest.ini`` gives it the ``tools`` project's conftest. What this does not reach: whether a
-    module under ``packages/*/tests`` has a script as its subject and should be here (the rule is
+    ``pytest.ini`` and conftest give it the ``tools`` project's plugin. What this does not reach: whether a
+    module of a project test tree under ``packages/`` has a script as its subject and should be here (the rule is
     applied by hand).
     """
 
@@ -918,7 +926,8 @@ class TestThePerTestTimeout:
         offenders = []
         for project in _DEV.TEST_PROJECTS:
             for path in sorted(
-                (_DEV.project_test_dir(REPO_ROOT, project) / "tests").rglob("*.py"), key=lambda item: item.as_posix()
+                (_DEV.project_test_dir(REPO_ROOT, project) / _DEV.TEST_DIRECTORIES[project]).rglob("*.py"),
+                key=lambda item: item.as_posix(),
             ):
                 tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
                 offenders.extend(
@@ -1342,9 +1351,11 @@ class TestTheExportFlags:
 
     @pytest.mark.parametrize("flag", _FLAG_NAMES)
     def test_the_option_is_registered_by_no_open_conftest(self, flag):
-        """No open project registers the option, so no open stage could hand it over."""
+        """No open project's conftest, nor the ``tools`` plugin they load, registers the option."""
+        plugin = REPO_ROOT / "packages" / "tools" / "tests" / "support" / "tools_plugin.py"
+        assert flag not in plugin.read_text(encoding="utf-8")
         for project in _DEV.TEST_PROJECTS:
-            conftest = _DEV.project_test_dir(REPO_ROOT, project) / "tests" / "conftest.py"
+            conftest = _DEV.project_test_dir(REPO_ROOT, project) / _DEV.TEST_DIRECTORIES[project] / "conftest.py"
             assert flag not in conftest.read_text(encoding="utf-8"), project
 
     @pytest.mark.parametrize("flag", _FLAG_NAMES)
@@ -1437,6 +1448,75 @@ class TestTheMaxfailFlag:
         assert f"--maxfail N applies to `{_DEV.MAXFAIL_COMMAND}` alone" in usage
 
 
+class TestTheKeepGoingFlag:
+    """`--keep-going`: every project of the fast gate runs to its end, and the exit is still a failure."""
+
+    def test_every_step_runs_after_a_failing_one_and_the_exit_is_the_first_failures(self, tmp_path, capsys):
+        codes = {"b": 7, "c": 9}
+        calls: list[str] = []
+
+        def runner(argv, cwd, stdin=None, env=()):
+            calls.append(argv[0])
+            return codes.get(argv[0], 0)
+
+        steps = [_DEV.Step(label=name, argv=(name,), cwd=tmp_path) for name in ("a", "b", "c", "d")]
+        assert _DEV.run_steps(steps, run=runner, keep_going=True) == 7
+        assert calls == ["a", "b", "c", "d"]
+        err = capsys.readouterr().err
+        assert "Error: stage `b` failed (exit 7)" in err
+        assert "Error: stage `c` failed (exit 9)" in err
+
+    def test_without_the_flag_the_plan_still_stops_at_the_first_failure(self, tmp_path):
+        runner = RecordingRunner(fail_on=lambda argv: argv == ["b"], returncode=7)
+        steps = [_DEV.Step(label=name, argv=(name,), cwd=tmp_path) for name in ("a", "b", "c")]
+        assert _DEV.run_steps(steps, run=runner) == 7
+        assert [argv for argv, _ in runner.calls] == [["a"], ["b"]]
+
+    def test_main_runs_every_project_and_exits_non_zero(self, tmp_path):
+        make_venv_marker(tmp_path)
+        runner = RecordingRunner(fail_on=lambda argv: True, returncode=4)
+        assert _DEV.main(["--repo-root", str(tmp_path), "--skip-node", "--keep-going", "test"], run=runner) == 4
+        assert len(runner.calls) == len(_DEV.TEST_PROJECTS)
+        assert not any("--maxfail" in part for call in runner.calls for part in call[0])
+
+    def test_main_runs_the_extensions_suite_after_a_failing_project(self, tmp_path, monkeypatch):
+        make_venv_marker(tmp_path)
+        monkeypatch.setattr(_DEV.shutil, "which", lambda program: f"/usr/bin/{program}")
+        runner = RecordingRunner(fail_on=lambda argv: argv[0] != "/usr/bin/npm", returncode=4)
+        assert _DEV.main(["--repo-root", str(tmp_path), "--keep-going", "test"], run=runner) == 4
+        assert len(runner.calls) == len(_DEV.TEST_PROJECTS) + 1
+        assert runner.calls[-1][0] == ["/usr/bin/npm", "run", "test"]
+
+    def test_the_plan_with_it_carries_no_maxfail(self, tmp_path):
+        steps = _DEV.plan_test(dev_context(tmp_path, keep_going=True))
+        assert steps == _DEV.plan_test(dev_context(tmp_path))
+        for step in steps:
+            assert not any("--maxfail" in part for part in step.argv), step.label
+
+    @pytest.mark.parametrize("name", sorted(set(_DEV.COMMANDS) - {_DEV.MAXFAIL_COMMAND}))
+    def test_the_flag_is_refused_on_every_other_command(self, tmp_path, capsys, name):
+        make_venv_marker(tmp_path)
+        runner = RecordingRunner()
+        assert _DEV.main(["--repo-root", str(tmp_path), "--keep-going", name], run=runner) == 1
+        assert runner.calls == [], "refused before the first subprocess"
+        assert f"--keep-going applies to `test` and not to `{name}`" in capsys.readouterr().err
+
+    def test_the_flag_is_refused_beside_maxfail(self, tmp_path, capsys):
+        make_venv_marker(tmp_path)
+        runner = RecordingRunner()
+        argv = ["--repo-root", str(tmp_path), "--keep-going", "--maxfail", "5", "test"]
+        assert _DEV.main(argv, run=runner) == 1
+        assert runner.calls == []
+        assert "--keep-going runs every project to its end; --maxfail stops each early: give one" in (
+            capsys.readouterr().err
+        )
+
+    def test_the_usage_names_the_flag(self):
+        usage = _DEV.usage()
+        assert "--keep-going" in usage.splitlines()[0]
+        assert f"--keep-going applies to `{_DEV.MAXFAIL_COMMAND}` alone" in usage
+
+
 class TestTestLargeBenchPlan:
     """The large-bench tier's stage: the functional scenarios on the large bench."""
 
@@ -1449,7 +1529,7 @@ class TestTestLargeBenchPlan:
             assert _marker_expression(step) == "large_bench"
 
     def test_mcp_server_owns_the_suite_and_the_others_may_collect_nothing(self, tmp_path):
-        """The scenarios live in packages/mcp/tests/functional/ alone."""
+        """The scenarios live in packages/mcp/mcp_tests/functional/ alone."""
         assert _DEV.MARKER_STAGE_OWNERS["large_bench"] == ("mcp",)
         wrapper = _allow_no_tests_wrapper(tmp_path)
         for step in _DEV.plan_test_large_bench(dev_context(tmp_path)):
@@ -1489,7 +1569,7 @@ class TestTestRealModelsPlan:
         ]
         for step in steps:
             argv = list(step.argv)
-            assert argv[argv.index("tests/") + 1 :] == _REAL_MODELS_ARGV, step.label
+            assert argv[argv.index(_DEV.TEST_DIRECTORIES[step.cwd.name]) + 1 :] == _REAL_MODELS_ARGV, step.label
             assert _marker_expression(step) == "real_models"
 
     def test_never_disables_capture(self, tmp_path):
@@ -1629,19 +1709,20 @@ class TestTestRealModelsPlan:
             assert "--require-real-models" not in step.argv
 
     def test_the_require_flag_reaches_mcp_server_and_only_mcp_server(self, tmp_path):
-        """The option is registered by ``packages/mcp/tests/conftest.py`` alone, and comes last."""
+        """The option is registered by ``packages/mcp/mcp_tests/conftest.py`` alone, and comes last."""
         steps = _DEV.plan_test_real_models(dev_context(tmp_path, require_real_models=True))
         carrying = [step.cwd.name for step in steps if "--require-real-models" in step.argv]
         assert carrying == ["mcp"]
         (mcp_step,) = [step for step in steps if step.cwd.name == "mcp"]
         argv = list(mcp_step.argv)
-        assert argv[argv.index("tests/") + 1 :] == [*_REAL_MODELS_ARGV, "--require-real-models"]
+        assert argv[argv.index(_DEV.TEST_DIRECTORIES["mcp"]) + 1 :] == [*_REAL_MODELS_ARGV, "--require-real-models"]
 
     def test_the_option_is_registered_where_the_flag_is_sent(self):
         """Non-vacuity for the row above: `mcp_server` really declares it, the others do not."""
         for project in _DEV.PYTHON_PROJECTS:
-            conftest = REPO_ROOT / _DEV.PACKAGES_DIR / project / "tests" / "conftest.py"
-            text = conftest.read_text(encoding="utf-8")
+            tests = REPO_ROOT / _DEV.PACKAGES_DIR / project / _DEV.TEST_DIRECTORIES[project]
+            files = [tests / "conftest.py", *([tests / "support" / "tools_plugin.py"] if project == "tools" else [])]
+            text = "".join(path.read_text(encoding="utf-8") for path in files)
             declares = "real_models.FLAG" in text or "--require-real-models" in text
             assert declares is (project == "mcp"), project
 
@@ -1917,7 +1998,7 @@ class TestDocsPlan:
         Compared against `build_artifacts.docs_site_dir()` and `mkdocs.yml`'s `docs_dir`, not each other.
         """
         artifacts = build_artifacts_module()
-        expected_site = artifacts.docs_site_dir(Path(artifacts.DIST_DIRNAME)).as_posix()
+        expected_site = artifacts.docs_site_dir(Path(artifact_base_module().DIST_DIRNAME)).as_posix()
         assert _DEV.DOCS_SITE_DIR == expected_site
 
         config = yaml.safe_load((REPO_ROOT / "mkdocs.yml").read_text(encoding="utf-8"))
@@ -2090,7 +2171,7 @@ class TestArtifactsPlan:
         build = build_artifacts_module()
         monkeypatch.setattr(build.shutil, "which", lambda _name: None)
         runner = RecordingRunner()
-        with pytest.raises(build.BuildArtifactsError) as excinfo:
+        with pytest.raises(artifact_base_module().BuildArtifactsError) as excinfo:
             build.build_all(tmp_path, run=runner)
         assert "npm" in str(excinfo.value)
         assert runner.calls == [], "build_all started building before it resolved npm"

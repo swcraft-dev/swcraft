@@ -31,26 +31,10 @@ from typing import Any
 import pytest
 import xsd_support
 import yaml
-from conftest import (
-    ACCESS_POINTS_MODEL_ROOT,
-    COMPATIBLE_INTERFACES_MODEL_ROOT,
-    COMPOSITIONS_MODEL_ROOT,
-    GOLDEN_DIR,
-    GOLDEN_MODEL_ROOTS,
-    HANDLE_TERMINATION_AND_RESTART_MODEL_ROOT,
-    INIT_VALUES_MODEL_ROOT,
-    REPO_ROOT,
-    _root_composition,
-    declare_no_support,
-    handle_termination_and_restart_declared_copy,
-    layer_directories,
-    make_empty_model_root,
-    model_element_path,
-    write_model_element,
-)
 from data_event_support import COMPONENT as DATA_EVENT_COMPONENT
 from data_event_support import COMPONENT_FILE as DATA_EVENT_COMPONENT_FILE
 from data_event_support import WHEEL_INTERFACE_FILE, data_event_model, stub_free_data_event_model
+from engine_model import commit, complete_component, create, project_for, sender_receiver
 from exclusive_area_support import area_model, every_area_shape_model
 from external_stubs_support import BOUNDARY_PORTS as STUB_BOUNDARY_PORTS
 from external_stubs_support import CS_INTERFACE as STUB_CS_INTERFACE
@@ -64,15 +48,29 @@ from external_stubs_support import (
     listed_stub_model_root,
 )
 from external_stubs_support import TYPE_STUB as STUB_TYPE
+from golden_models import (
+    ACCESS_POINTS_MODEL_ROOT,
+    COMPATIBLE_INTERFACES_MODEL_ROOT,
+    COMPOSITIONS_MODEL_ROOT,
+    GOLDEN_DIR,
+    GOLDEN_MODEL_ROOTS,
+    HANDLE_TERMINATION_AND_RESTART_MODEL_ROOT,
+    INIT_VALUES_MODEL_ROOT,
+    handle_termination_and_restart_declared_copy,
+)
 from impl_composites_support import impl_composites_model_root
 from inter_runnable_variable_support import COMPONENT, every_variable_shape_model, variable_model
 from lxml import etree
+from model_builders import write_root_composition
+from model_files import layer_directories, make_empty_model_root, model_element_path, write_model_element
 from operation_event_support import (
     BOUNDARY_OPERATION,
     BOUNDARY_PORT,
     every_event_shape_model,
     mixed_event_model,
 )
+from repo_paths import REPO_ROOT
+from specimen_cache import copy_specimen, pinned_specimen_names
 from swcraft_tools.arxml_validation import MODE_XSD, ValidationOutcome, check_arxml
 from swcraft_tools.arxml_version import SUPPORTED_VERSIONS, ArxmlVersion
 from swcraft_tools.capability_markers import (
@@ -110,19 +108,6 @@ from swcraft_tools.writer.arxml_generation import (
     init_constant_name,
 )
 from swcraft_tools.writer.arxml_xml import ar_qname, short_name_of
-from swcraft_tools.writer.mutations import (
-    add_init_event,
-    add_port,
-    add_runnable,
-    add_timing_event,
-    add_trace_link,
-    create_connector,
-    create_cs_interface,
-    create_data_type,
-    create_hardware_element,
-    create_interface,
-    create_swc,
-)
 from test_arxml_fixtures import FIXTURE_SCHEMA_FILENAMES, FIXTURES_DIR
 from test_arxml_symbol_and_port_init_writer import symbol_and_port_init_model_root
 from test_behavioural_emission import _mixed_composition_ports, behavioural_model
@@ -370,6 +355,38 @@ class TestTheStatedNamesModelConforms:
 
         output = tmp_path / f"stated-names-{version}.arxml"
         generate_arxml(str(stated_names_model_root(tmp_path)), str(output), version=version)
+        _assert_conforms(str(output), version)
+
+
+class TestTheUuidModelConforms:
+    """A stated ``uuid`` on one element or member of each kind declaring the field, against both schemas.
+
+    Schema evidence only: ``test_writer_uuid.py`` reads which element carries which value.
+    """
+
+    @pytest.mark.parametrize("version", _CONFORMANCE_VERSIONS, ids=str)
+    def test_the_model_conforms(self, version: ArxmlVersion, tmp_path: Path) -> None:
+        from uuid_model_support import every_uuid_kind_model
+
+        output = tmp_path / f"uuid-{version}.arxml"
+        generate_arxml(str(every_uuid_kind_model(tmp_path / "model")), str(output), version=version)
+        _assert_conforms(str(output), version)
+
+
+class TestTheSmallSpecimensConform:
+    """Each small specimen, as the cache serves it (its UUIDs given in the fill), generated at each version.
+
+    The schema is required before the specimen is copied and generated, so the fast gate skips without the cost. The
+    large bench is no case: its generation alone is minutes.
+    """
+
+    @pytest.mark.parametrize("version", _CONFORMANCE_VERSIONS, ids=str)
+    @pytest.mark.parametrize("name", [name for name in pinned_specimen_names() if name != "large-bench"])
+    def test_the_specimen_conforms(self, name: str, version: ArxmlVersion, tmp_path: Path) -> None:
+        require_licensed_schema(version)
+        project = copy_specimen(name, tmp_path / name)
+        output = tmp_path / f"{name}-{version}.arxml"
+        generate_arxml(str(project / "model"), str(output), version=version)
         _assert_conforms(str(output), version)
 
 
@@ -819,7 +836,7 @@ def _validate_text(tmp_path: Path, version: ArxmlVersion, text: str) -> Validati
 
 
 #: Names the rule rejects on its **pattern** half, one per reason a human hits.
-#: ``"My SWC"`` is ``create_swc(model_root, "My SWC")`` reduced to the document it produced.
+#: ``"My SWC"`` is a component name with a space, the commonest slip.
 NON_CONFORMING_SHORT_NAMES = ["My SWC", "1Speed", "_Speed", "Speed-1", "Speed.1", "", "Ünicode", "Speed\tT"]
 
 
@@ -937,7 +954,7 @@ def _pair_at_the_joint_limit(first: str, second: str) -> tuple[str, str]:
 
 
 def _boundary_model_root(tmp_path: Path) -> Path:
-    """A model whose binding declared and generated names are exactly at the limit, built by the mutations.
+    """A model whose binding declared and generated names are exactly at the limit, built by the engine.
 
     A name of a form with a joint budget is not at the limit; the derived name is. The interface
     and its data element are 61 each (``{Interface}_{Element}_Init``), and the access-point ports
@@ -964,11 +981,6 @@ def _boundary_model_root(tmp_path: Path) -> Path:
     timed = _at_the_limit("Timed", TIMING_EVENT_PREFIX)
     inited = _at_the_limit("Inited", INIT_EVENT_PREFIX)
 
-    create_hardware_element(root, "CPU", "processor")
-    # A value type over a short base type: a base type may type no prototype.
-    create_data_type(root, "PrimBase", "base_type", size=32, encoding="IEEE754", native_declaration="float")
-    create_data_type(root, primitive, "value_type", base="PrimBase")
-    create_data_type(root, enum, "enum", literals=[{"name": _at_the_limit("Lit"), "value": 0}])
     # All three optional fields: each generated form is emitted only for its field.
     write_model_element(
         Path(root),
@@ -992,42 +1004,9 @@ def _boundary_model_root(tmp_path: Path) -> Path:
         encoding="utf-8",
         newline="\n",
     )
-    # a record field is what makes the application type really get referenced
-    create_data_type(root, "Rec", "record", fields=[{"name": _at_the_limit("Field"), "type": physical}])
-    # The `init` makes the CONSTANT-SPECIFICATION get emitted.
-    create_interface(root, interface_name, [{"name": element_name, "implementation_type": primitive, "init": 1.0}])
-    create_interface(root, "IAcc", [{"name": access_member, "implementation_type": primitive}])
-    create_cs_interface(root, "ICall", [{"name": call_operation, "arguments": []}])
-    # Both declare `no_support`: a component without it is refused.
-    declare_no_support(create_swc(root, producer, "grp"))
-    declare_no_support(create_swc(root, consumer, "grp"))
-    add_port(root, producer, _at_the_limit("PortP"), "provide", interface_name)
-    add_port(root, consumer, _at_the_limit("PortR"), "require", interface_name)
-    add_port(root, consumer, read_port, "require", "IAcc")
-    add_port(root, consumer, write_port, "provide", "IAcc")
-    add_port(root, consumer, call_port, "require", "ICall")
-    add_runnable(root, producer, timed)
-    add_timing_event(root, producer, timed, 0.01)
-    add_runnable(
-        root,
-        consumer,
-        inited,
-        reads=[{"port": read_port, "element": access_member}],
-        writes=[{"port": write_port, "element": access_member}],
-        calls=[{"port": call_port, "operation": call_operation}],
-    )
-    add_init_event(root, consumer, inited)
-    create_connector(
-        root,
-        _at_the_limit("Conn"),
-        producer,
-        _at_the_limit("PortP"),
-        consumer,
-        _at_the_limit("PortR"),
-    )
     # Every composition SHORT-NAME at 128; member names differ from their types so
     # the prototype and its TYPE-TREF carry different 128-character names.
-    _root_composition(
+    write_root_composition(
         model_root,
         [
             {"name": _at_the_limit("MemP"), "type": producer},
@@ -1060,8 +1039,86 @@ def _boundary_model_root(tmp_path: Path) -> Path:
         encoding="utf-8",
         newline="\n",
     )
-    for component in (producer, consumer):
-        add_trace_link(root, "REQ_BOUNDARY_001", component)
+
+    def component(name: str, ports: list[dict[str, str]], runnable: dict[str, Any]) -> dict[str, Any]:
+        value = {
+            "name": name,
+            "group": "grp",
+            "type": "application",
+            "ports": ports,
+            "runnables": [runnable],
+            "satisfies": ["REQ_BOUNDARY_001@1"],
+        }
+        return create("swc", name, complete_component(value))
+
+    commit(
+        project_for(model_root),
+        create("hardware", "CPU", {"name": "CPU", "kind": "processor"}),
+        # A value type over a short base type: a base type may type no prototype.
+        create(
+            "base_types",
+            "PrimBase",
+            {"name": "PrimBase", "kind": "base_type", "size": 32, "encoding": "IEEE754", "native_declaration": "float"},
+        ),
+        create("implementation_types", primitive, {"name": primitive, "kind": "value_type", "base": "PrimBase"}),
+        create(
+            "application_types",
+            enum,
+            {"name": enum, "kind": "enum", "literals": [{"name": _at_the_limit("Lit"), "value": 0}]},
+        ),
+        # a record field is what makes the application type really get referenced
+        create(
+            "application_types",
+            "Rec",
+            {"name": "Rec", "kind": "record", "fields": [{"name": _at_the_limit("Field"), "type": physical}]},
+        ),
+        # The `init` makes the CONSTANT-SPECIFICATION get emitted.
+        create(
+            "interfaces",
+            interface_name,
+            {
+                "name": interface_name,
+                "kind": "sender_receiver",
+                "data_elements": [{"name": element_name, "implementation_type": primitive, "init": 1.0}],
+            },
+        ),
+        sender_receiver("IAcc", access_member, primitive),
+        create(
+            "interfaces",
+            "ICall",
+            {"name": "ICall", "kind": "client_server", "operations": [{"name": call_operation, "arguments": []}]},
+        ),
+        component(
+            producer,
+            [{"name": _at_the_limit("PortP"), "direction": "provide", "interface": interface_name}],
+            {"name": timed, "events": [{"type": "timing", "period": 0.01}]},
+        ),
+        component(
+            consumer,
+            [
+                {"name": _at_the_limit("PortR"), "direction": "require", "interface": interface_name},
+                {"name": read_port, "direction": "require", "interface": "IAcc"},
+                {"name": write_port, "direction": "provide", "interface": "IAcc"},
+                {"name": call_port, "direction": "require", "interface": "ICall"},
+            ],
+            {
+                "name": inited,
+                "events": [{"type": "init"}],
+                "reads": [{"port": read_port, "element": access_member}],
+                "writes": [{"port": write_port, "element": access_member}],
+                "calls": [{"port": call_port, "operation": call_operation}],
+            },
+        ),
+        create(
+            "connectors",
+            _at_the_limit("Conn"),
+            {
+                "name": _at_the_limit("Conn"),
+                "from": {"swc": producer, "port": _at_the_limit("PortP")},
+                "to": {"swc": consumer, "port": _at_the_limit("PortR")},
+            },
+        ),
+    )
     return model_root
 
 
@@ -1283,7 +1340,7 @@ class TestTheInitValueRootConforms:
 
 
 def _record_over_array_model_root(tmp_path: Path) -> Path:
-    """A root whose one value is a record over an array over a record, built by the mutations.
+    """A root whose one value is a record over an array over a record, built by the engine.
 
     ``fixtures/init_values/model`` declares no record with an array-typed field, so its round-trip
     oracle does not see this shape. This
@@ -1292,14 +1349,10 @@ def _record_over_array_model_root(tmp_path: Path) -> Path:
     model_root = tmp_path / "record-over-array-model"
     for layer in layer_directories(required_only=True):
         (model_root / layer).mkdir(parents=True, exist_ok=True)
-    root = str(model_root)
 
-    create_hardware_element(root, "CPU", "processor")
     # `check-model` requires a root composition.
-    _root_composition(model_root)
-    # A record field names an application type; `create_data_type` builds none, so its file is written.
-    create_data_type(root, "Index_T_base", "base_type", size=8, encoding="NONE", native_declaration="uint8")
-    create_data_type(root, "Index_T", "value_type", base="Index_T_base")
+    write_root_composition(model_root)
+    # The application type a record field names, and its mapping, written by hand.
     (model_element_path(model_root, "Index_P", kind="application_type")).write_text(
         "name: Index_P\nkind: application_type\n", encoding="utf-8", newline="\n"
     )
@@ -1308,13 +1361,41 @@ def _record_over_array_model_root(tmp_path: Path) -> Path:
         {"name": "Stored", "maps": [{"application": "Index_P", "implementation": "Index_T"}]},
         layer="mapping_sets",
     )
-    create_data_type(root, "Row_T", "record", fields=[{"name": "index", "type": "Index_P"}])
-    create_data_type(root, "Rows_T", "array", element_type="Row_T", length=2)
-    create_data_type(root, "Deep_T", "record", fields=[{"name": "rows", "type": "Rows_T"}])
-    create_interface(
-        root,
-        "IDeep",
-        [{"name": "deep", "application_type": "Deep_T", "init": {"rows": [{"index": 1}, {"index": 2}]}}],
+    commit(
+        project_for(model_root),
+        create("hardware", "CPU", {"name": "CPU", "kind": "processor"}),
+        create(
+            "base_types",
+            "Index_T_base",
+            {"name": "Index_T_base", "kind": "base_type", "size": 8, "encoding": "NONE", "native_declaration": "uint8"},
+        ),
+        create("implementation_types", "Index_T", {"name": "Index_T", "kind": "value_type", "base": "Index_T_base"}),
+        create(
+            "application_types",
+            "Row_T",
+            {"name": "Row_T", "kind": "record", "fields": [{"name": "index", "type": "Index_P"}]},
+        ),
+        create(
+            "application_types",
+            "Rows_T",
+            {"name": "Rows_T", "kind": "array", "element_type": "Row_T", "length": 2},
+        ),
+        create(
+            "application_types",
+            "Deep_T",
+            {"name": "Deep_T", "kind": "record", "fields": [{"name": "rows", "type": "Rows_T"}]},
+        ),
+        create(
+            "interfaces",
+            "IDeep",
+            {
+                "name": "IDeep",
+                "kind": "sender_receiver",
+                "data_elements": [
+                    {"name": "deep", "application_type": "Deep_T", "init": {"rows": [{"index": 1}, {"index": 2}]}}
+                ],
+            },
+        ),
     )
     return model_root
 
@@ -2151,7 +2232,7 @@ def _every_data_event_shape_model(destination: Path) -> Path:
         document["package"] = "Chassis"
         document["runnables"][0]["events"][0]["name"] = "OnFrontLeft"
         rear = document["runnables"][2]["events"]
-        rear.append(dict(rear[0]))
+        rear.append({key: value for key, value in rear[0].items() if key != "uuid"})
 
     change(model_root, DATA_EVENT_COMPONENT_FILE, mutate)
     change(model_root, WHEEL_INTERFACE_FILE, lambda d: d.update(package="Wheels"))
@@ -2182,7 +2263,7 @@ class TestTheDataEventShapesConform:
 
         text = output.read_text(encoding="utf-8")
         assert f'<SD GID="{DATA_EVENTS.sd_gid}">' in text
-        assert "<DATA-RECEIVED-EVENT>" in text
+        assert '<DATA-RECEIVED-EVENT UUID="' in text
         _assert_conforms(str(output), version)
 
     @pytest.mark.parametrize("version", _CONFORMANCE_VERSIONS, ids=str)
@@ -2323,9 +2404,9 @@ class TestTheAccessFormsConform:
         for tag in (
             "<DATA-READ-ACCESSS>",
             "<DATA-WRITE-ACCESSS>",
-            "<ASYNCHRONOUS-SERVER-CALL-POINT>",
+            '<ASYNCHRONOUS-SERVER-CALL-POINT UUID="',
             "<ASYNCHRONOUS-SERVER-CALL-RESULT-POINT>",
-            "<ASYNCHRONOUS-SERVER-CALL-RETURNS-EVENT>",
+            '<ASYNCHRONOUS-SERVER-CALL-RETURNS-EVENT UUID="',
         ):
             assert tag in text, tag
         _assert_conforms(str(output), version)

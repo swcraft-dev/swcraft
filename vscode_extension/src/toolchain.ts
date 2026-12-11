@@ -4,7 +4,7 @@
 // `install.py` wrote under the user's profile, with `current` linked at the installed
 // version. This module is the only one that answers where that executable is.
 //
-// Pure: no `vscode` import; `commands.ts` passes `process.env`, `os.homedir()` and
+// Pure: no `vscode` import; its callers pass `process.env`, `os.homedir()` and
 // `fs.existsSync`.
 //
 // What it does **not** do: it never runs the executable, so "exists" is a filesystem

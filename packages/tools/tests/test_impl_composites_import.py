@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from fixed_uuids import without_uuids
 from impl_composites_import_support import (
     APP,
     ARRAY,
@@ -119,7 +120,7 @@ def _types(model_root: str) -> dict[tuple[str, str], object]:
     for layer in _DATA_TYPE_LAYERS:
         for data_type in read_layer(model_root, layer):
             assert (layer, data_type.name) not in by_key, f"{data_type.name} declared twice in {layer}"
-            by_key[(layer, data_type.name)] = data_type
+            by_key[(layer, data_type.name)] = without_uuids(data_type)
     return by_key
 
 

@@ -1,6 +1,8 @@
 name: WheelSpeedIf
 kind: sender_receiver
 description: The wheel speed a wheel sensor sends.
+uuid: fb8b4ae6-8669-4744-82c8-e1a8c21a566f
 data_elements:
 - name: speed
   implementation_type: uint16
+  uuid: 1b115e5f-74cf-4715-b2bf-2eab4a5098f8

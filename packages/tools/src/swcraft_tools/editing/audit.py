@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -115,8 +115,8 @@ ELEMENT_WRITER_OPERATIONS: frozenset[str] = frozenset({"write_element", "remove_
 #: and can land inside a commit block, so the block excludes them.
 #:
 #: Excluded by name, never as "neither a writer nor a lifecycle record": that open
-#: rule would drop a foreign write, such as a narrow ``mutations.py`` writer
-#: logging ``create_swc`` from another process, which completeness must surface.
+#: rule would drop a foreign write, such as an entry another process or an older
+#: release logged (``create_swc``), which completeness must surface.
 #: A host record not named here stays in the block and refuses completeness, the
 #: fail-closed direction. The agent's tests pin this list against the host's
 #: constants, because ``packages/agent/`` depends on this package and not the reverse.
@@ -293,7 +293,8 @@ class ChangeSetAuditor:
 
         Records ``decision`` (the delta's answer), ``safety_decision`` (the
         safety question's answer, or ``not-applicable`` when none was put) and
-        ``channel`` (the host's review mode, or ``null``).
+        ``channel`` (the host's review mode, ``cli-uuid`` for ``swcraft uuid``, or
+        ``null``).
 
         Args:
             decision: the answer, bound to one change-set id and one baseline.
@@ -406,11 +407,25 @@ def _decision_word(approved: bool) -> str:
 def _unique_addresses(addresses: Iterable[Address]) -> list[dict[str, Any]]:
     """The addresses as ``$defs/address`` JSON, deduplicated in the order found."""
     seen: list[dict[str, Any]] = []
+    # Keyed by a hashable freeze that keeps Python's own equality (``1 == 1.0 == True``, as ``rendered not in
+    # seen`` compared), so a change set of thousands of entries is not quadratic in them.
+    keys: set[Hashable] = set()
     for address in addresses:
         rendered = address.to_json()
-        if rendered not in seen:
+        key = _frozen(rendered)
+        if key not in keys:
+            keys.add(key)
             seen.append(rendered)
     return seen
+
+
+def _frozen(value: Any) -> Hashable:
+    """``value`` as a hashable that is equal to another's freeze exactly when the two values are ``==``."""
+    if isinstance(value, Mapping):
+        return frozenset((key, _frozen(item)) for key, item in value.items())
+    if isinstance(value, list):
+        return tuple(_frozen(item) for item in value)
+    return value
 
 
 def _delta_addresses(delta: Sequence[DeltaEntry]) -> list[dict[str, Any]]:

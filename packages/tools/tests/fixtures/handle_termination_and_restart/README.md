@@ -21,7 +21,7 @@ carry of `import component`) and by `packages/tools/tests/test_arxml_xsd_conform
 (`TestTheHandleTerminationAndRestartConforms`, each literal at 4.2.2 and 4.3.0 against the licensed
 schemas), and by `packages/tools/tests/test_termination_required.py` (the refusal). Since contract `7.10.0`
 the writer refuses the tree as committed, for `SilentSwc`, so every test that generates it generates
-a copy without that one component (`conftest.handle_termination_and_restart_declared_copy`).
+a copy without that one component (`golden_models.handle_termination_and_restart_declared_copy`).
 
 There is no `compositions/`, `hardware/` or `requirements/` layer: the tree is read by the writer and
 the importers, and `check-model`'s layer-presence findings are not what it is for. A tree without a

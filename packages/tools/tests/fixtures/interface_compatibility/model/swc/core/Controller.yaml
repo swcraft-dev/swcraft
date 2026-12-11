@@ -5,6 +5,8 @@ ports:
   - name: rCommand
     direction: require
     interface: ICommandBasic
+    uuid: 07b80df3-b72a-4c88-bc3c-6f29f27e617a
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_COMPATIBILITY_001@1
+uuid: 0ab4cc6a-df93-4faa-9e44-bd5d55ccbb92

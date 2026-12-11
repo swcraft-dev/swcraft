@@ -466,6 +466,28 @@ async def replay_film(session: Session, state: ModelState, iface: str) -> None:
     hub_rows = hubs(state, 2)
     hub = hub_rows[0][0]
 
+    budget = await _replay_prompt_one(session, hub, iface)
+
+    # Prompt 2 -- "what does that affect, and are we within budget?".
+    await session.call("impact_of", "prompt 2", name=iface)
+    await session.call("impact_of", "prompt 2", name=hub)
+    await session.call("resource_report", "prompt 2")
+
+    for name in ("prompt 1", "prompt 2"):
+        rows = session.section(name)
+        total = sum(row["bytes"] for row in rows)
+        print_calls(rows, f"{name} — {len(rows)} calls, {total:,} wire bytes of tool output in total")
+
+    await _read_hubs_in_every_form(session, hub_rows, iface)
+
+    outcomes = await four_questions(session, iface, hub)
+
+    _print_exit_gate(session, budget)
+    _print_question_walks(session, outcomes)
+
+
+async def _replay_prompt_one(session: Session, hub: str, iface: str) -> int:
+    """Prompt 1's calls, adding one provide port on *iface* to *hub*; returns the budget `discover` publishes."""
     # Prompt 1 -- "add a provide port on <iface> to <hub>". `discover` is walked: it can be refused.
     discovered = await session.walk("discover", "prompt 1")
     body = body_of(discovered) or {}
@@ -492,17 +514,11 @@ async def replay_film(session: Session, state: ModelState, iface: str) -> None:
         ],
         intent=f"acceptance replay: one provide port on {iface}",
     )
+    return budget
 
-    # Prompt 2 -- "what does that affect, and are we within budget?".
-    await session.call("impact_of", "prompt 2", name=iface)
-    await session.call("impact_of", "prompt 2", name=hub)
-    await session.call("resource_report", "prompt 2")
 
-    for name in ("prompt 1", "prompt 2"):
-        rows = session.section(name)
-        total = sum(row["bytes"] for row in rows)
-        print_calls(rows, f"{name} — {len(rows)} calls, {total:,} wire bytes of tool output in total")
-
+async def _read_hubs_in_every_form(session: Session, hub_rows: list[tuple[str, int]], iface: str) -> None:
+    """Read each hub in every form, its ports collection and its `impact_of` widths, then print the section."""
     # The hubs in every form, the collection address and the `impact_of` widths the exit gate names.
     for name, _ports in hub_rows:
         for form in FORMS:
@@ -518,8 +534,9 @@ async def replay_film(session: Session, state: ModelState, iface: str) -> None:
         "The hubs in every form — " + ", ".join(f"{name} ({ports} ports)" for name, ports in hub_rows),
     )
 
-    outcomes = await four_questions(session, iface, hub)
 
+def _print_exit_gate(session: Session, budget: int) -> None:
+    """Print the exit gate's figures over every call made: answered, refused, over the budget."""
     print("\n### The exit gate\n")
     admitted = [row for row in session.rows if not row["refused"]]
     refused = [row for row in session.rows if row["refused"]]
@@ -538,6 +555,9 @@ async def replay_film(session: Session, state: ModelState, iface: str) -> None:
     for row in refused:
         print(f"  * `{row['tool']}` `{row['args']}` — {row['outcome']}")
 
+
+def _print_question_walks(session: Session, outcomes: dict[str, bool]) -> None:
+    """Print how the exit gate's questions and the two known dead ends were walked, and how each walk ended."""
     # How each walk ended comes from `four_questions`: the rows cannot tell a step from an end.
     questions = session.section(QUESTIONS)
     unanswered = sorted(name for name, answered in outcomes.items() if not answered)

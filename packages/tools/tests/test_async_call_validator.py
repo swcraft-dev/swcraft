@@ -15,9 +15,13 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import package_patch
 import pytest
-from conftest import REPO_ROOT, _write_manifest
+from engine_model import assign_uuids
 from external_stubs_support import change
+from fixed_uuids import minted
+from model_files import write_project_manifest
+from repo_paths import REPO_ROOT
 from swcraft_tools.cli import main
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing import registry as reg
@@ -86,21 +90,23 @@ def _controller(model_root: Path, mutate: Any) -> None:
 
 
 def _add_call(model_root: Path, runnable: str, call: dict[str, Any]) -> None:
-    _controller(model_root, lambda d: _runnable(d, runnable).setdefault("calls", []).append(call))
+    _controller(model_root, lambda d: _runnable(d, runnable).setdefault("calls", []).append(minted(call)))
 
 
 def _add_runnable(
     model_root: Path, name: str, *events: dict[str, Any], calls: list[dict[str, Any]] | None = None
 ) -> None:
-    runnable: dict[str, Any] = {"name": name, "events": list(events)}
+    runnable: dict[str, Any] = {"name": name, "events": [minted(event) for event in events]}
     if calls:
-        runnable["calls"] = calls
-    _controller(model_root, lambda d: d["runnables"].append(runnable))
+        runnable["calls"] = [minted(call) for call in calls]
+    _controller(model_root, lambda d: d["runnables"].append(minted(runnable)))
 
 
 def _drop_the_event(model_root: Path) -> None:
     """``OnBlockWritten`` started by a timing event instead of its ``call_returned`` event; a task still maps it."""
-    _controller(model_root, lambda d: _runnable(d, ON_WRITTEN).update(events=[{"type": "timing", "period": 0.1}]))
+    _controller(
+        model_root, lambda d: _runnable(d, ON_WRITTEN).update(events=[minted({"type": "timing", "period": 0.1})])
+    )
 
 
 def _findings(model_root: Path, version: str | None = None) -> list[ConsistencyIssue]:
@@ -292,7 +298,7 @@ class TestAmbiguousCall:
 
 class TestInitRunnableResult:
     def test_an_event_on_a_runnable_an_init_event_starts(self, model: Path) -> None:
-        _controller(model, lambda d: _runnable(d, ON_WRITTEN)["events"].append({"type": "init"}))
+        _controller(model, lambda d: _runnable(d, ON_WRITTEN)["events"].append(minted({"type": "init"})))
 
         finding = _only(model, INIT)
 
@@ -332,7 +338,7 @@ class TestInitRunnableResult:
 def _project(tmp_path: Path, version: str | None) -> Path:
     project = tmp_path / "project"
     shutil.copytree(FIXTURE, project / "model")
-    _write_manifest(project)
+    write_project_manifest(project)
     if version is not None:
         manifest = project / "swcraft.yaml"
         manifest.write_text(
@@ -437,7 +443,7 @@ def _set_poll(value: bool) -> dict[str, Any]:
 def _protocol_project(tmp_path: Path, version: str | None) -> Path:
     project = tmp_path / "project"
     shutil.copytree(FIXTURE, project / "model")
-    _write_manifest(project)
+    write_project_manifest(project)
     if version is not None:
         manifest = project / "swcraft.yaml"
         manifest.write_text(
@@ -578,7 +584,8 @@ class TestTheResultPointNames:
     def test_an_over_budget_poll_result_point(self, model: Path) -> None:
         port = _long_port_for_result()
         _controller(
-            model, lambda d: d["ports"].append({"name": port, "direction": "require", "interface": "CalibrationIf"})
+            model,
+            lambda d: d["ports"].append(minted({"name": port, "direction": "require", "interface": "CalibrationIf"})),
         )
         _add_call(model, DIAGNOSE, {"port": port, "operation": "ReadBlock", "asynchronous": True, "poll": True})
 
@@ -597,6 +604,7 @@ class TestTheResultPointNames:
             DIAGNOSE,
             {"port": port, "operation": "ReadBlock", "asynchronous": True, "poll": True, "result": "LongResult"},
         )
+        assign_uuids(model)
 
         assert _findings(model) == []
 
@@ -623,7 +631,7 @@ class TestTheResultPointNames:
             model,
             lambda d: (
                 _runnable(d, ON_WRITTEN)["events"][0].update(result="R_rWheelSpeed_speed"),
-                _runnable(d, ON_WRITTEN).update(reads=[{"port": "rWheelSpeed", "element": "speed"}]),
+                _runnable(d, ON_WRITTEN).update(reads=[minted({"port": "rWheelSpeed", "element": "speed"})]),
             ),
         )
 
@@ -714,9 +722,12 @@ class _Stop(Exception):
 
 
 def _observe(
-    monkeypatch: pytest.MonkeyPatch, module: Any, name: str, *, stop: bool = True
+    monkeypatch: pytest.MonkeyPatch, module: Any, name: str, *, stop: bool = True, package: Any = None
 ) -> list[tuple[Any, list[str]]]:
-    """Wrap *module*'s *name* (a composer or `all_findings`); each call's version and the rules it answered."""
+    """Wrap *module*'s *name* (a composer or `all_findings`); each call's version and the rules it answered.
+
+    With *package*, the wrapper is set on every module of that package binding *name*, not on *module* alone.
+    """
     real = getattr(module, name)
     seen: list[tuple[Any, list[str]]] = []
 
@@ -728,7 +739,10 @@ def _observe(
             raise _Stop
         return answer
 
-    monkeypatch.setattr(module, name, observing)
+    if package is None:
+        monkeypatch.setattr(module, name, observing)
+    else:
+        package_patch.patch_everywhere(monkeypatch, package, name, observing)
     return seen
 
 
@@ -769,7 +783,7 @@ class TestEveryVersionReadingCallerPassesTheManifestsVersion:
     ) -> None:
         from swcraft_tools import allocation
 
-        seen = _observe(monkeypatch, allocation, "check_cross_layer_consistency")
+        seen = _observe(monkeypatch, allocation.search, "check_cross_layer_consistency", package=allocation)
 
         with pytest.raises(_Stop):
             allocation.run_allocation(_manifest_project(tmp_path, version), None)
@@ -779,17 +793,17 @@ class TestEveryVersionReadingCallerPassesTheManifestsVersion:
     def test_the_allocation_s_move_sets_are_judged_at_the_manifest_s_version(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """``allocation.py``'s ``_Checker`` is handed ``run_allocation``'s version through ``solve_curve``."""
+        """``allocation.search``'s ``_Checker`` is handed ``run_allocation``'s version through ``solve_curve``."""
         from swcraft_tools import allocation
 
         handed: list[Any] = []
 
-        class Recording(allocation._Checker):
+        class Recording(allocation.search._Checker):
             def __init__(self, model_root: Any, projection: Any, arxml_version: Any = None) -> None:
                 handed.append(arxml_version)
                 raise _Stop
 
-        monkeypatch.setattr(allocation, "_Checker", Recording)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_Checker", Recording)
 
         with pytest.raises(_Stop):
             allocation.run_allocation(_manifest_project(tmp_path, "4.3.0"), None)

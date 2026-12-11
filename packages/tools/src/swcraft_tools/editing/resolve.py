@@ -49,7 +49,6 @@ __all__ = [
     "append_sentence",
     "created_names",
     "find_text",
-    "nearest",
     "reference_candidates",
     "resolve_names",
 ]
@@ -214,27 +213,29 @@ def _layer_elements(snapshot: Any, layer: str, registry: reg.Registry) -> Iterat
             yield identity, element
 
 
-def _pool(
-    snapshot: Any,
-    registry: reg.Registry,
-    *,
-    layers: Iterable[str] | None = None,
-    members: Iterable[tuple[str, str]] | None = None,
-    owner: str | None = None,
-    kind: str | None = None,
-) -> Iterator[Candidate]:
-    """Every candidate of the searched layers (``layers``) and member collections (``members``).
+@dataclass(frozen=True, kw_only=True)
+class _PoolScope:
+    """Where a pool of candidates is searched: its layers, member collections, owner and ``kind``."""
+
+    layers: Iterable[str] | None = None
+    members: Iterable[tuple[str, str]] | None = None
+    owner: str | None = None
+    kind: str | None = None
+
+
+def _pool(snapshot: Any, registry: reg.Registry, scope: _PoolScope = _PoolScope()) -> Iterator[Candidate]:
+    """Every candidate of the searched layers (``scope.layers``) and member collections (``scope.members``).
 
     Both ``None`` search everything; naming either searches only what it names.
-    ``owner`` narrows member collections to one element's; ``kind`` narrows the
-    elements to that ``kind`` (a hardware core, partition or memory).
+    ``scope.owner`` narrows member collections to one element's; ``scope.kind``
+    narrows the elements to that ``kind`` (a hardware core, partition or memory).
     """
-    everything = layers is None and members is None
-    element_layers = set(registry.layer_names if everything else (layers or ()))
+    everything = scope.layers is None and scope.members is None
+    element_layers = set(registry.layer_names if everything else (scope.layers or ()))
     member_fields = (
         {(layer, field) for layer, fields in MEMBER_COLLECTIONS.items() for field, _ in fields}
         if everything
-        else set(members or ())
+        else set(scope.members or ())
     )
     for layer in registry.layer_names:
         searched = [
@@ -245,11 +246,11 @@ def _pool(
         if layer not in element_layers and not searched:
             continue
         for name, element in _layer_elements(snapshot, layer, registry):
-            if kind is not None and getattr(element, "kind", None) != kind:
+            if scope.kind is not None and getattr(element, "kind", None) != scope.kind:
                 continue
             if layer in element_layers:
                 yield Candidate(layer, name, name, None, _element_identity(layer, name, element))
-            if owner is not None and name != owner:
+            if scope.owner is not None and name != scope.owner:
                 continue
             for field, noun in searched:
                 for member in getattr(element, field, None) or ():
@@ -341,19 +342,16 @@ def nearest(
     snapshot: Any,
     target: str,
     registry: reg.Registry,
+    scope: _PoolScope = _PoolScope(),
     *,
-    layers: Iterable[str] | None = None,
-    members: Iterable[tuple[str, str]] | None = None,
-    owner: str | None = None,
-    kind: str | None = None,
     extra: Iterable[Candidate] = (),
 ) -> list[str]:
-    """The names nearest to *target* in the pool named, best first, at most five; never *target* itself.
+    """The names nearest to *target* in the pool *scope* names, best first, at most five; never *target* itself.
 
     *extra* joins the pool: names a change set's own ``create`` states that the
     snapshot does not hold yet.
     """
-    pool = [*_pool(snapshot, registry, layers=layers, members=members, owner=owner, kind=kind), *extra]
+    pool = [*_pool(snapshot, registry, scope), *extra]
     hits = _ranked(target, pool)
     seen: dict[str, None] = {}
     for _, candidate in hits:
@@ -443,7 +441,7 @@ def address_candidates(
             for layer, element in sorted(created_elements)
             if layer == address.layer
         ]
-        names = nearest(snapshot, address.element, registry, layers=(address.layer,), extra=extra)
+        names = nearest(snapshot, address.element, registry, _PoolScope(layers=(address.layer,)), extra=extra)
         return _sentence(address.layer, address.element, names) if names else ""
     steps = list(address.path)
     if len(steps) < 2 or getattr(steps[0], "field", None) is None:
@@ -461,7 +459,11 @@ def address_candidates(
         if field in nouns:
             extra = [Candidate(address.layer, address.element, name, (field, nouns[field]), "") for name in stated]
             names = nearest(
-                snapshot, identity, registry, members=((address.layer, field),), owner=address.element, extra=extra
+                snapshot,
+                identity,
+                registry,
+                _PoolScope(members=((address.layer, field),), owner=address.element),
+                extra=extra,
             )
         else:
             names = _nearest_among(identity, held)
@@ -698,7 +700,7 @@ def reference_candidates(
         elif owner and group in _TYPED_PORT_REFERRERS:
             # `Owner` may be a component or a composition: the referring endpoint says which.
             members = _declared_type_ports(snapshot, registry, group, owner, name, roles) or members
-        names = nearest(snapshot, name, registry, members=members, owner=owner or None)
+        names = nearest(snapshot, name, registry, _PoolScope(members=members, owner=owner or None))
         if owner:
             where = " or ".join(f"{owner}.{field}" for field in dict.fromkeys(field for _, field in members))
             return _sentence(where, name, names)
@@ -713,7 +715,7 @@ def reference_candidates(
         name = parse_link(target).id if layers == ("requirements",) else target
     if not name:
         return ""
-    names = nearest(snapshot, name, registry, layers=layers, kind=kind)
+    names = nearest(snapshot, name, registry, _PoolScope(layers=layers, kind=kind))
     where = " or ".join(layers or ()) or "the model"
     if kind is not None:
         where = f"{where} ({kind})"

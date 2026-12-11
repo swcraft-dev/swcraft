@@ -9,7 +9,7 @@ licensed schemas' sequences (``RUNNABLE-ENTITY``'s four access containers sit be
 ``SDGS/SDG/SD``) and the chosen shapes (an ``AUTOSAR-VARIABLE-IREF`` of exactly ``PORT-PROTOTYPE-REF`` +
 ``TARGET-DATA-PROTOTYPE-REF``; a call point's ``TIMEOUT`` ``0``). The serialization rules are
 ``writer/arxml_xml.py``'s, pinned by ``test_arxml_xml.py``. Slices are addressed by ``SHORT-NAME``
-through ``conftest.golden_slice()``, never by line number.
+through ``golden_models.golden_slice()``, never by line number.
 
 Not reached here: XSD validity (the ``test-xsd`` stage); the additive-delta gate
 (``test_arxml_components_writer.py``); the round trip (the round-trip oracle's typed comparison).
@@ -25,18 +25,19 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import golden_slice, make_empty_model_root, model_element_storage_name
+from golden_models import golden_slice
 from lxml import etree
+from model_files import make_empty_model_root, model_element_storage_name
 from swcraft_tools.capability_markers import ACCESS_POINTS, SDG_GID
 from swcraft_tools.reader import read_interfaces, read_swc_model
 from swcraft_tools.writer.arxml_generation import (
     CALL_POINT_PREFIX,
     READ_ACCESS_PREFIX,
     WRITE_ACCESS_PREFIX,
-    _emit_swc,
     access_point_name,
     generate_arxml,
 )
+from swcraft_tools.writer.arxml_generation.components import _emit_swc
 from swcraft_tools.writer.arxml_xml import ArxmlDocument, find_element
 
 #: The AUTOSAR 4.x namespace every generated element carries.

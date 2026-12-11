@@ -48,7 +48,7 @@ gate's `RECORD_DIGEST`.
 
 The access-form tests read it: the validator's rules, the writer at both versions, the importer
 round trip and the component exchange; so do the byte-identity records, the termination re-freeze,
-the XSD conformance suite and `packages/mcp/tests` (`grep -rln access_forms packages` lists them,
+the XSD conformance suite and `packages/mcp/mcp_tests` (`grep -rln access_forms packages` lists them,
 and this list is not checked). A changed element moves their expectations, and the section
 above moves `packages/tools/tests/test_implicit_access_report.py` and
-`packages/mcp/tests/test_resource_report_tool.py`.
+`packages/mcp/mcp_tests/test_resource_report_tool.py`.

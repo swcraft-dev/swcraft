@@ -18,7 +18,7 @@
 # artifacts from the cache.
 name: {{PROJECT_NAME}}
 schema_version: "1.0"
-toolchain_version: "0.24.0"
+toolchain_version: "0.25.0"
 model_root: model
 dist_root: dist
 views_root: views

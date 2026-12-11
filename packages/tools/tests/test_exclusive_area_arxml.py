@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from engine_model import assign_uuids
 from exclusive_area_support import (
     CALIBRATE,
     COMPONENT,
@@ -47,6 +48,7 @@ from exclusive_area_support import (
     every_area_shape_model,
 )
 from external_stubs_support import change, put
+from fixed_uuids import minted
 from inter_runnable_variable_support import BEHAVIOUR, PACKAGE
 from inter_runnable_variable_support import MONITOR as SHAPE_MONITOR
 from inter_runnable_variable_support import WRITER as SHAPE_WRITER
@@ -447,6 +449,7 @@ def _an_area_of_another_component(root: Path) -> None:
         "compositions/Root.yaml",
         lambda d: d["members"].append({"name": "Other", "type": "Other"}),
     )
+    assign_uuids(root)
     _component(root, lambda d: _runnable_entry(d, CALIBRATE)["can_enter"].append({"area": "OtherArea"}))
 
 
@@ -465,8 +468,12 @@ def _named_like_a_variable(name: str) -> Any:
             {"name": "uint8_base", "kind": "base_type", "size": 8, "encoding": "NONE", "native_declaration": "uint8"},
         )
         put(root, "data_types/implementation/uint8.yaml", {"name": "uint8", "kind": "value_type", "base": "uint8_base"})
+        assign_uuids(root)
         _component(
-            root, lambda d: d.update(variables=[{"name": name, "access": "explicit", "implementation_type": "uint8"}])
+            root,
+            lambda d: d.update(
+                variables=[minted({"name": name, "access": "explicit", "implementation_type": "uint8"})]
+            ),
         )
 
     return mutate
@@ -476,13 +483,15 @@ def _areas_on_an_external_stub(root: Path) -> None:
     put(
         root,
         "swc/chassis/Foreign.yaml",
-        {
-            "name": "Foreign",
-            "external": True,
-            "external_ref": "/Foreign/Foreign",
-            "external_dest": "APPLICATION-SW-COMPONENT-TYPE",
-            "exclusive_areas": [{"name": "Hidden"}],
-        },
+        minted(
+            {
+                "name": "Foreign",
+                "external": True,
+                "external_ref": "/Foreign/Foreign",
+                "external_dest": "APPLICATION-SW-COMPONENT-TYPE",
+                "exclusive_areas": [minted({"name": "Hidden"})],
+            }
+        ),
     )
 
 

@@ -41,7 +41,6 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import AGENT_BENCH, REPO_ROOT, build_artifacts_module
 from guide_fixtures import (
     FORBIDDEN_VOCABULARY,
     GUIDE_DIR,
@@ -59,6 +58,8 @@ from guide_fixtures import (
 from jsonschema import Draft202012Validator
 from referencing import Registry as SchemaRegistry
 from referencing import Resource as SchemaResource
+from repo_paths import REPO_ROOT
+from repo_scripts import AGENT_BENCH, build_artifacts_module
 from swcraft_tools import __version__
 from swcraft_tools.model_registry import current_registry
 

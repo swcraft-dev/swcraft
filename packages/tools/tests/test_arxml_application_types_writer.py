@@ -25,17 +25,14 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import golden_slice, make_empty_model_root, model_element_path, write_model_element
+from golden_models import golden_slice
 from lxml import etree
+from model_files import make_empty_model_root, model_element_path, write_model_element
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.schema import ApplicationDataType, Conversion, MappingSet, ValueRange
-from swcraft_tools.writer.arxml_generation import (
-    _emit_application_type,
-    _emit_mapping_set,
-    build_workspace,
-    generate_arxml,
-    generated_application_forms,
-)
+from swcraft_tools.writer.arxml_generation import build_workspace, generate_arxml
+from swcraft_tools.writer.arxml_generation.data_types import _emit_mapping_set, emit_application_type
+from swcraft_tools.writer.arxml_generation.naming import generated_application_forms
 from swcraft_tools.writer.arxml_xml import ArxmlDocument, serialize_fragment
 
 pytestmark = pytest.mark.xdist_group("application_types_writer")
@@ -74,7 +71,7 @@ class TestTheApplicationTypeEmitsWhatItDeclaresAndNothingElse:
 
     def test_a_type_with_no_physics_carries_the_category_alone(self) -> None:
         declared = ApplicationDataType(name="Bare", kind="application_type")
-        assert _emit_into_data_types(_emit_application_type, declared) == (
+        assert _emit_into_data_types(emit_application_type, declared) == (
             "<APPLICATION-PRIMITIVE-DATA-TYPE>\n"
             "  <SHORT-NAME>Bare</SHORT-NAME>\n"
             "  <CATEGORY>VALUE</CATEGORY>\n"
@@ -89,17 +86,17 @@ class TestTheApplicationTypeEmitsWhatItDeclaresAndNothingElse:
         """
         declared = ApplicationDataType(name="Speed", kind="application_type", unit=unit)
         document = ArxmlDocument()
-        _emit_application_type(document.data_types, declared)
+        emit_application_type(document.data_types, declared)
         (node,) = [n for n in document.data_types.elements if n.tag.endswith("}UNIT")]
         assert node.findtext("{*}DISPLAY-NAME") == unit
 
     def test_a_unit_of_blanks_is_still_no_unit(self) -> None:
         declared = ApplicationDataType(name="Speed", kind="application_type", unit="   ")
-        assert "<UNIT" not in _emit_into_data_types(_emit_application_type, declared)
+        assert "<UNIT" not in _emit_into_data_types(emit_application_type, declared)
 
     def test_a_declared_unit_adds_the_unit_element_and_its_reference(self) -> None:
         declared = ApplicationDataType(name="Speed", kind="application_type", unit="km/h")
-        assert _emit_into_data_types(_emit_application_type, declared) == (
+        assert _emit_into_data_types(emit_application_type, declared) == (
             "<UNIT>\n"
             "  <SHORT-NAME>Speed_Unit</SHORT-NAME>\n"
             "  <DISPLAY-NAME>km/h</DISPLAY-NAME>\n"
@@ -119,7 +116,7 @@ class TestTheApplicationTypeEmitsWhatItDeclaresAndNothingElse:
 
     def test_a_declared_range_adds_the_data_constr_and_its_reference(self) -> None:
         declared = ApplicationDataType(name="Speed", kind="application_type", range=ValueRange(min=0.0, max=400.0))
-        assert _emit_into_data_types(_emit_application_type, declared) == (
+        assert _emit_into_data_types(emit_application_type, declared) == (
             "<DATA-CONSTR>\n"
             "  <SHORT-NAME>Speed_Range</SHORT-NAME>\n"
             "  <DATA-CONSTR-RULES>\n"
@@ -146,7 +143,7 @@ class TestTheApplicationTypeEmitsWhatItDeclaresAndNothingElse:
 
     def test_a_half_open_range_emits_the_declared_bound_alone(self) -> None:
         declared = ApplicationDataType(name="Speed", kind="application_type", range=ValueRange(min=0.0))
-        fragment = _emit_into_data_types(_emit_application_type, declared)
+        fragment = _emit_into_data_types(emit_application_type, declared)
         assert '<LOWER-LIMIT INTERVAL-TYPE="CLOSED">0</LOWER-LIMIT>' in fragment
         assert "UPPER-LIMIT" not in fragment
 
@@ -158,7 +155,7 @@ class TestTheApplicationTypeEmitsWhatItDeclaresAndNothingElse:
             conversion=Conversion(factor=0.1, offset=0.0),
             range=ValueRange(min=0.0, max=400.0),
         )
-        fragment = _emit_into_data_types(_emit_application_type, declared)
+        fragment = _emit_into_data_types(emit_application_type, declared)
         type_part = fragment[fragment.index("<APPLICATION-PRIMITIVE-DATA-TYPE>") :]
         conditional = [line.strip() for line in type_part.splitlines() if line.strip().endswith("-REF>")]
         # `group SW-DATA-DEF-PROPS-CONTENT` is one xsd:sequence, and it orders
@@ -211,7 +208,7 @@ class TestTheConversionCoefficientsAreInTheOrderTheStandardReads:
             unit="degC",
             conversion=Conversion(factor=self.FACTOR, offset=self.OFFSET),
         )
-        assert _emit_into_data_types(_emit_application_type, declared) == (
+        assert _emit_into_data_types(emit_application_type, declared) == (
             "<UNIT>\n"
             "  <SHORT-NAME>Temp_Unit</SHORT-NAME>\n"
             "  <DISPLAY-NAME>degC</DISPLAY-NAME>\n"
@@ -258,7 +255,7 @@ class TestTheConversionCoefficientsAreInTheOrderTheStandardReads:
             unit="degC",
             conversion=Conversion(factor=self.FACTOR, offset=self.OFFSET),
         )
-        fragment = _emit_into_data_types(_emit_application_type, declared)
+        fragment = _emit_into_data_types(emit_application_type, declared)
         compu = fragment[fragment.index("<COMPU-METHOD>") :]
         root = etree.fromstring(compu.split("</COMPU-METHOD>")[0] + "</COMPU-METHOD>")
         numerator = [float(v.text) for v in root.iter("V")][:2]
@@ -269,7 +266,7 @@ class TestTheConversionCoefficientsAreInTheOrderTheStandardReads:
     def test_a_linear_element_lists_offset_then_factor_and_the_denominator_is_one(self) -> None:
         """The ``linear`` element lists ``[offset, factor] / [1]``, written by the helper ``{name}_Compu`` uses."""
         from swcraft_tools.schema import Linear
-        from swcraft_tools.writer.arxml_generation import _emit_linear_element
+        from swcraft_tools.writer.arxml_generation.data_types import _emit_linear_element
 
         declared = Linear(
             name="ProbeTempLinear", kind="linear", unit="ProbeTempUnit", factor=self.FACTOR, offset=self.OFFSET
@@ -300,7 +297,7 @@ class TestTheConversionCoefficientsAreInTheOrderTheStandardReads:
     def test_the_linear_elements_coefficients_reproduce_the_hand_computed_value(self) -> None:
         """Read the element's two ``V`` back and evaluate the polynomial: ``25``, the hand-computed value."""
         from swcraft_tools.schema import Linear
-        from swcraft_tools.writer.arxml_generation import _emit_linear_element
+        from swcraft_tools.writer.arxml_generation.data_types import _emit_linear_element
 
         declared = Linear(
             name="ProbeTempLinear", kind="linear", unit="ProbeTempUnit", factor=self.FACTOR, offset=self.OFFSET
@@ -556,10 +553,19 @@ class TestACompositeMemberOverAnImplementationTypeIsRefusedAsUndeclaredAndNothin
 
 class TestTheTwoInventedNamesAreRetired:
     def test_the_writer_declares_neither_constant(self) -> None:
+        import importlib
+        import pkgutil
+
         import swcraft_tools.writer.arxml_generation as generation
 
-        assert not hasattr(generation, "APP_TYPE_SUFFIX")
-        assert not hasattr(generation, "DATA_TYPE_MAPPING_SET_NAME")
+        modules = [generation] + [
+            importlib.import_module(f"{generation.__name__}.{info.name}")
+            for info in pkgutil.iter_modules(generation.__path__)
+        ]
+        assert len(modules) > 1
+        for module in modules:
+            assert not hasattr(module, "APP_TYPE_SUFFIX"), module.__name__
+            assert not hasattr(module, "DATA_TYPE_MAPPING_SET_NAME"), module.__name__
 
     def test_a_type_named_like_the_retired_view_is_accepted(self, tmp_path: Path) -> None:
         model_root = make_empty_model_root(tmp_path)
@@ -570,7 +576,7 @@ class TestTheTwoInventedNamesAreRetired:
 
 
 class TestTheWritersOwnInitRefusalsForAnApplicationType:
-    """`_init_value_refusals`' `ApplicationDataType` arm, branch by branch.
+    """`init_value_refusals`' `ApplicationDataType` arm, branch by branch.
 
     The branches the writer's side alone owns: list/map, `str`, the `bool` acceptance and the unwritable
     integer. A unit test, as the end-to-end route needs a mapping set and a component to reach them.
@@ -579,15 +585,13 @@ class TestTheWritersOwnInitRefusalsForAnApplicationType:
     TYPE_NAME = "Spd_T"
 
     def _refusals(self, value: object) -> list[str]:
-        from swcraft_tools.writer.arxml_generation import _init_value_refusals
+        from swcraft_tools.writer.arxml_generation.init_values import init_value_refusals
 
         declared = ApplicationDataType(name=self.TYPE_NAME, kind="application_type", unit="km/h")
-        return _init_value_refusals(
+        return init_value_refusals(
             value,
             self.TYPE_NAME,
             DataDescription.last_declared([declared]),
-            "init",
-            frozenset(),
             application=True,
         )
 
@@ -676,7 +680,7 @@ def _data_type(declared: dict[str, Any]) -> Any:
 
 
 class TestTheWriterAndTheValidatorReadOnePortTypeList:
-    """``_interface_member_application_types`` and ``validator._port_member_application_types`` are one list.
+    """``_interface_member_application_types`` and ``validator/data_types._port_member_application_types`` are one list.
 
     The writer cannot import the validator at module level, so each keeps a copy; the two unpaired-type
     refusals agree only through this sequence equality, repeats and order included.
@@ -685,14 +689,14 @@ class TestTheWriterAndTheValidatorReadOnePortTypeList:
     @pytest.mark.parametrize("declared", _INTERFACES, ids=[i["name"] for i in _INTERFACES])
     def test_both_sides_yield_the_same_sequence(self, declared: dict[str, Any]) -> None:
         from swcraft_tools.validator.data_types import _port_member_application_types as reported
-        from swcraft_tools.writer.arxml_generation import _interface_member_application_types as refused
+        from swcraft_tools.writer.arxml_generation.model_checks import _interface_member_application_types as refused
 
         interface = _interface(declared)
 
         assert list(refused(interface)) == list(reported(interface))
 
     def test_the_matrix_is_not_vacuous(self) -> None:
-        from swcraft_tools.writer.arxml_generation import _interface_member_application_types
+        from swcraft_tools.writer.arxml_generation.model_checks import _interface_member_application_types
 
         yielded = [list(_interface_member_application_types(_interface(declared))) for declared in _INTERFACES]
 
@@ -819,7 +823,7 @@ class TestEachTypeAndEveryFormItMintsLieInTheOneAnsweredPackage:
 
 
 class TestTheWriterRefusesAPhysicalTypeNoNamedSetPairs:
-    """``_check_application_type_mappings``: an unpaired physical type at the write boundary.
+    """``check_application_type_mappings``: an unpaired physical type at the write boundary.
 
     Refused before anything is emitted, every offending ``(component, type)`` pair in one message, the
     pairs ``check-model`` reports.
@@ -994,7 +998,7 @@ _DOUBLE_MAPPING_SHAPES: dict[str, tuple[dict[str, list[tuple[str, str]]], list[s
 
 
 class TestTheWriterRefusesADoubleMapping:
-    """``_check_application_type_double_mappings``: ``[constr_1004]``'s *exactly one* half.
+    """``check_application_type_double_mappings``: ``[constr_1004]``'s *exactly one* half.
 
     The writer calls the validator's ``application_type_double_mappings``; the two refuse the same pairs
     over :data:`_DOUBLE_MAPPING_SHAPES`, and the refusal leaves nothing on disk.
@@ -1041,7 +1045,7 @@ class TestTheWriterRefusesADoubleMapping:
     def test_the_writer_and_check_model_refuse_the_same_pairs(self, tmp_path: Path, shape: str) -> None:
         from swcraft_tools.reader import read_mapping_sets, read_swc_model
         from swcraft_tools.validator import check_application_type_double_mapping
-        from swcraft_tools.writer.arxml_generation import _check_application_type_double_mappings
+        from swcraft_tools.writer.arxml_generation.model_checks import check_application_type_double_mappings
 
         sets, named, expected = _DOUBLE_MAPPING_SHAPES[shape]
         model_root = self._model(tmp_path, sets, named)
@@ -1052,7 +1056,7 @@ class TestTheWriterRefusesADoubleMapping:
             assert match is not None, record.message
             reported.add((record.subjects[0].element, match.group(1)))
         try:
-            _check_application_type_double_mappings(read_swc_model(str(model_root)), read_mapping_sets(str(model_root)))
+            check_application_type_double_mappings(read_swc_model(str(model_root)), read_mapping_sets(str(model_root)))
             refused: set[tuple[str, str]] = set()
         except ValueError as error:
             refused = set(re.findall(r"'(\w+)' maps '(\w+)' onto", str(error)))

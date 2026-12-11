@@ -93,8 +93,8 @@ export type CliCommandKind =
  * recorded against in the TreeView's status map.
  *
  * A table, not string surgery on the kind: the ids are also spelled in package.json's
- * `contributes.commands`, in `registerCommands()` and in `TREE_COMMAND_DEFINITIONS`, held in
- * step by `packageCommands.test.ts`.
+ * `contributes.commands`, in the command table (`commandTable.ts`) and in
+ * `TREE_COMMAND_DEFINITIONS`, held in step by `packageCommands.test.ts`.
  */
 export const COMMAND_IDS: Record<CliCommandKind, string> = {
   "change-report": "swcraft.changeReport",
@@ -160,14 +160,14 @@ export interface BuildStep {
   argv: readonly string[];
   /**
    * True for the one step whose findings fill the Problems panel (`check-model`).
-   * It only routes the step: the adapter runs it with `--format json` appended
-   * ({@link checkModelJsonArgv}), and its exit code still decides as every
-   * step's does. `argv` itself stays the template `moon.yml` task's.
+   * It only routes the step: Build runs it through Check Model's run, with
+   * `--format json` appended ({@link checkModelJsonArgv}), and its exit code
+   * still decides as every step's does. `argv` itself stays the template `moon.yml` task's.
    */
   feedsDiagnostics?: boolean;
   /**
    * True for the one step whose stdout names the build report (`validate`, its
-   * argv ending in `--report`): the adapter keeps that stdout for the report's
+   * argv ending in `--report`): Build keeps that stdout for the report's
    * preview ({@link buildRunEnding}). Its exit code decides as every step's does.
    */
   writesReport?: boolean;
@@ -192,7 +192,7 @@ const VALIDATE_SUBCOMMAND: readonly string[] = ["validate"];
  * `clean-outputs` and `check-model` first because every generator depends on them,
  * `validate` last because it depends on all three generators (its report lists what they
  * wrote); the generators are siblings, in the order the template's header reads.
- * `commandCore.test.ts` asserts every edge of `templates/vehicle-architecture/moon.yml` is
+ * `commandCore.build.test.ts` asserts every edge of `templates/vehicle-architecture/moon.yml` is
  * respected and that these are exactly the tasks `moon run :build` reaches.
  */
 const BUILD_STEP_SUBCOMMANDS: readonly (readonly string[])[] = [
@@ -422,8 +422,8 @@ export async function runBuildSteps(
  * Every panel command that **spawns the toolchain**, and the name its indicator calls it by.
  *
  * A table, since a label is not a transformation of an id, and the **one** place the set is
- * written: `commandCore.test.ts` derives the set of ids `commands.ts` actually wraps from
- * its source and asserts the two equal.
+ * written: `commandCore.build.test.ts` derives the set of ids whose controller call shows the
+ * indicator from the command table (`tableReach()`) and asserts the two equal.
  *
  * `swcraft.checkEditorTooling` is a `…` menu entry (treeView.ts's `PANEL_MENU_COMMANDS`), so
  * it has no `running…` text; the progress bar and status-bar text still show it.
@@ -432,6 +432,8 @@ export async function runBuildSteps(
  * that report's run without a file, recorded under `swcraft.resourceReport`.
  */
 export const SPAWNING_COMMAND_LABELS: Readonly<Record<string, string>> = {
+  "swcraft.assignElementUuids": "Assign UUIDs",
+  "swcraft.assignUuids": "Assign UUIDs",
   "swcraft.build": "Build",
   "swcraft.changeReport": "Change Report",
   "swcraft.checkModel": "Check Model",
@@ -447,6 +449,7 @@ export const SPAWNING_COMMAND_LABELS: Readonly<Record<string, string>> = {
   "swcraft.installToolchain": "Install Toolchain",
   "swcraft.metrics": "Architecture Metrics",
   "swcraft.onboardProject": "Onboard Project",
+  "swcraft.renewElementUuids": "Give New UUIDs",
   "swcraft.resourceReport": "Resource Report",
   "swcraft.resourcesRefresh": "Resource Report",
   "swcraft.testTables": "Test Tables",
@@ -1228,7 +1231,8 @@ export function importAppliedOutcome(
 /**
  * The exit status of the one refusal `--update` resolves: a run without `--update` whose
  * only conflict is the component's own divergence. Held equal to `cli/import_commands.py`'s
- * `UPDATE_RESOLVES_EXIT` by a source test.
+ * `UPDATE_RESOLVES_EXIT` by `pythonParity.test.ts`, through the parity vector's
+ * `updateResolvesExit`.
  */
 export const UPDATE_RESOLVES_EXIT = 3;
 
@@ -1463,9 +1467,9 @@ export function validateSwcNameInput(value: string): string | undefined {
 
 // --- Which prompt to raise, given what `swcraft list` answered ---------------
 //
-// Export Component's three-way branch, kept out of `commands.ts` so it is testable: inverted
+// Export Component's three-way branch, kept out of the flow so it is testable: inverted
 // there, a project with no SWCs would get an empty dead-end picker and nothing would fail.
-// `commands.ts` keeps only the `vscode.window.*` calls.
+// exchangeFlows.ts keeps only the host's prompt calls.
 
 /** One QuickPick item: the element's identity, with its layer as the description. */
 export interface NamePromptItem {
@@ -1636,7 +1640,7 @@ export interface OnboardingSteps {
 
 /**
  * Decide the CLI-spawn steps for `SWCraft: Onboard Project` against *targetDir*: always
- * preflight, then `swcraft init` unless *hasExistingManifest*. `commands.ts` runs them, then
+ * preflight, then `swcraft init` unless *hasExistingManifest*. onboardProject.ts runs them, then
  * `onboarding.ts`'s `planOnboarding()`/`applyOnboardingPlan()` for the agent files.
  */
 export function planOnboardingSteps(
@@ -1713,7 +1717,7 @@ export function outcomeMessage(
 
 // --- Capturing a child's output ---------------------------------------------
 
-/** What `captureChild()` resolves to: `commands.ts`'s `spawnCliCapture()` result. */
+/** What `captureChild()` resolves to: cliRun.ts's `spawnCliCapture()` result. */
 export interface ChildCapture {
   exitCode: number | null;
   spawnFailed: boolean;
@@ -1801,8 +1805,8 @@ export type ExperimentKind = "allocation" | "trace";
 /** What the extension knows about one experiment kind. */
 export interface ExperimentKindEntry {
   /**
-   * The command id, dotless: `toolchainInstall.test.ts`'s handler scan reads
-   * `swcraft\.[A-Za-z0-9]+`, so a dot inside the id would read as no command.
+   * The command id, dotless (`swcraft.<word>`, as every SWCraft command id; `commandCore.test.ts`
+   * holds the form).
    */
   commandId: string;
   /** The panel item's label, and the name the run indicator shows. */

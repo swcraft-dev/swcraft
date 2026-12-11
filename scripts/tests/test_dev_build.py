@@ -18,16 +18,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import (
-    REPO_ROOT,
-    dev_context,
-    dev_module,
-    load_repo_script,
-    make_venv_marker,
-    output_text,
-    run_captured,
-)
 from node_support import requires_node
+from process_support import output_text, run_captured
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_context, dev_module, load_repo_script, make_venv_marker
 
 _DEV = dev_module()
 _CLEAN = load_repo_script("swcraft_clean_outputs", "scripts/clean_outputs.py")

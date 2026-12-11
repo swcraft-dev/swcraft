@@ -5,23 +5,32 @@ ports:
 - name: pNvStorage
   direction: provide
   interface: NvStorageIf
+  uuid: f42aed4c-70b4-44e1-bf82-82c1497950bc
 - name: pCalibration
   direction: provide
   interface: CalibrationIf
+  uuid: 6ddf3b00-2436-43d4-a933-67dffe0a5b86
 runnables:
 - name: WriteBlockServer
   events:
   - type: operation
     port: pNvStorage
     operation: WriteBlock
+    uuid: e3dc7e89-5311-45af-82c5-9d8b592b3d1e
+  uuid: 39a02a28-9f25-409c-9d3f-4fa8f3f3d0a6
 - name: ReadBlockServer
   events:
   - type: operation
     port: pCalibration
     operation: ReadBlock
+    uuid: 4382411c-4718-470a-9a2b-c8dfef1adfbe
+  uuid: 46ac3b4b-9258-40b3-9135-d6cda1f4b5e8
 - name: GetVersionServer
   events:
   - type: operation
     port: pCalibration
     operation: GetVersion
+    uuid: 774af330-fa65-484a-97e9-373df7a3eccc
+  uuid: 91d51595-a775-45d3-84e6-63cc9e35bd2e
 handle_termination_and_restart: no_support
+uuid: acfa3638-3d3e-4ab0-ae54-e677fa046209

@@ -1,18 +1,18 @@
 """Symbol citations: ``<module>::<qualname>``, resolved against the source by AST.
 
 Test support, never part of the product. A citation in the model contract's
-evidence, or a finding of the coverage oracle, names the construct that performs
-what the sentence claims, never a line number:
+evidence, a document or a finding of the coverage oracle names the construct that
+performs what the sentence claims, never a line number:
 
 * ``<module>::<qualname>`` -- ``editing/registry.py::_type_name``,
-  ``arxml_import/report.py::ImportReport.render``, ``outer.inner``, ``CONSISTENCY_RULES``
-  (pytest's node-id spelling, which no dotted prose anchor can be mistaken for);
+  ``arxml_import/report.py::ImportReport.render`` (pytest's node-id spelling);
 * ``<module>`` alone -- the module's code outside every ``def`` and ``class``,
   imports excluded.
 
 **The module** is a path relative to the package root: an exact package-relative
 path wins, otherwise a unique basename, otherwise it is refused as ambiguous with the
-spellings to choose from.
+spellings to choose from. :func:`resolve_anywhere` goes on to the tools tests and to
+a unique tracked path suffix anywhere in the repository.
 
 **What resolves** is a ``def`` or a ``class`` at any nesting, or a module-level or
 class-level ``Assign``/``AnnAssign`` to a plain name; a span starts at the first
@@ -21,12 +21,12 @@ its setter/getter/deleter and an ``@overload`` group, which take the union of th
 spans. An import binds no construct, so an imported name resolves to nothing.
 
 **What it does not reach.** A citation proves its construct exists, not the position
-inside it (a 1,000-line function admits any statement) nor the prose around it.
-Local assignments, names bound by ``for``/``with``/walrus, and tuple targets are not
-constructs; cite the function.
-
-Stdlib only, the package root from this file: ``coverage_oracle`` imports this
-module and must import no ``swcraft_tools``.
+inside it nor the claim of the prose around it. Local assignments, names bound by
+``for``/``with``/walrus and tuple targets are not constructs. :data:`SYMBOL_CITATION`
+finds a ``.py`` module with a qualname only, so in prose a bare module path, a ``.ts::``
+citation, ``pkg.module::qualname`` and an orphan ``::name`` are not read. Which files a gate
+reads is the gate's own statement. Stdlib only, the package root from this file:
+``coverage_oracle`` imports this module and must import no ``swcraft_tools``.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from __future__ import annotations
 import ast
 import functools
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -198,6 +198,13 @@ def _modules_under(root: Path) -> tuple[Path, ...]:
     return tuple(sorted(root.rglob("*.py"), key=lambda path: path.as_posix()))
 
 
+def _package_candidates(module: str, root: Path) -> list[Path]:
+    """The modules under the resolved *root* that *module* may name: the exact path alone, else every basename match."""
+    candidates = [path for path in _modules_under(root) if path.as_posix().endswith("/" + module)]
+    exact = [path for path in candidates if path.relative_to(root).as_posix() == module]
+    return exact if len(exact) == 1 else candidates
+
+
 def resolve_module(module: str, *, root: Path = PACKAGE_ROOT) -> Path | str:
     """The file *module* names under *root*, or the refusal as a sentence.
 
@@ -206,11 +213,9 @@ def resolve_module(module: str, *, root: Path = PACKAGE_ROOT) -> Path | str:
     must be unique.
     """
     resolved = root.resolve()
-    modules = _modules_under(resolved)
-    candidates = [path for path in modules if path.as_posix().endswith("/" + module)]
-    exact = [path for path in candidates if path.relative_to(resolved).as_posix() == module]
-    if len(exact) == 1:
-        return exact[0]
+    candidates = _package_candidates(module, resolved)
+    if len(candidates) == 1:
+        return candidates[0]
     if not candidates:
         return f"'{module}' names no module under {root.name}/"
     if len(candidates) > 1:
@@ -286,6 +291,12 @@ def resolve(citation: str, *, root: Path = PACKAGE_ROOT) -> Construct | str:
     path = resolve_module(module, root=root)
     if isinstance(path, str):
         return f"{citation!r}: {path}"
+    return _construct_in(path, citation)
+
+
+def _construct_in(path: Path, citation: str) -> Construct | str:
+    """The construct *citation*'s qualname names in the module file *path*, or why it names none."""
+    module, qualname = split(citation)
     parsed = parse_file(path)
     if not qualname:
         nodes = tuple(node for node in parsed.tree.body if not isinstance(node, _DEFINITIONS + _IMPORTS))
@@ -300,6 +311,65 @@ def resolve(citation: str, *, root: Path = PACKAGE_ROOT) -> Construct | str:
             "cite the enclosing construct"
         )
     return entries[0]
+
+
+#: What :func:`resolve_anywhere` returns for the grammar's own placeholder, ``module.py::qualname``.
+PLACEHOLDER_CITATION = Construct("", 0, 0, ())
+
+#: The module stem a document writes when it spells the grammar itself, never a module.
+_PLACEHOLDER_MODULE = "module.py"
+
+#: The tools project's tests, relative to the repository root: the second place a document's citation is looked up.
+_TOOLS_TESTS = "packages/tools/tests"
+
+#: :data:`PACKAGE_ROOT` relative to the repository root, so another root's copy of it can be named.
+_PACKAGE_ROOT_IN_REPO = "packages/tools/src/swcraft_tools"
+
+
+def _tracked_matches(module: str, tracked: Collection[str]) -> list[str]:
+    """The tracked paths *module* names: the tools tests' exact path alone, else every path it is a suffix of."""
+    in_tests = f"{_TOOLS_TESTS}/{module}"
+    if in_tests in tracked:
+        return [in_tests]
+    return sorted(path for path in tracked if path == module or path.endswith("/" + module))
+
+
+def resolve_anywhere(citation: str, *, repo_root: Path, tracked: Collection[str]) -> Construct | str:
+    """The construct *citation* names anywhere in the repository, or why it names none.
+
+    The module is looked up in order: under the package root (``packages/tools/src/swcraft_tools``
+    of *repo_root*) as :func:`resolve` does, where an ambiguous basename is refused at once; then
+    by its exact path under ``packages/tools/tests``; then as the unique suffix of one tracked path.
+    Several suffixes are refused with the spellings to choose from. A node id
+    (``test_x.py::test_y``) resolves like any citation.
+
+    Args:
+        citation: ``<module>.py::<qualname>`` or a bare ``<module>.py``.
+        repo_root: The repository root the tracked paths are relative to.
+        tracked: Every tracked ``.py`` path, POSIX and relative to *repo_root*.
+
+    Returns:
+        The construct, :data:`PLACEHOLDER_CITATION` for ``module.py`` (the caller skips it), or the refusal.
+    """
+    module, _ = split(citation)
+    if module == _PLACEHOLDER_MODULE:
+        return PLACEHOLDER_CITATION
+    if not module.endswith(".py"):
+        return f"{citation!r} names no Python module"
+    package_root = (repo_root / _PACKAGE_ROOT_IN_REPO).resolve()
+    candidates = _package_candidates(module, package_root)
+    if len(candidates) > 1:
+        return f"{citation!r}: {resolve_module(module, root=package_root)}"
+    if candidates:
+        return _construct_in(candidates[0], citation)
+    matches = _tracked_matches(module, tracked)
+    if len(matches) > 1:
+        return f"{citation!r}: '{module}' is ambiguous: cite it as one of {matches}"
+    if not matches:
+        return f"{citation!r}: '{module}' names no tracked module"
+    if not (repo_root / matches[0]).is_file():
+        return f"{citation!r}: '{matches[0]}' is tracked but absent from the working tree"
+    return _construct_in(repo_root / matches[0], citation)
 
 
 def citation_failure(citation: str, *, root: Path = PACKAGE_ROOT) -> str:

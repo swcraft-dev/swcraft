@@ -1,8 +1,7 @@
-"""The experiment frame's kind-independent pieces (``experiment_frame.py``), and their parity with allocation's.
+"""The experiment frame's kind-independent pieces (``experiment_frame.py``).
 
-``allocation.py`` keeps its own copies, because moving them would shift the
-``allocation.py`` lines the coverage oracle pins; the parity tests run both copies on the
-same inputs, so the two cannot drift unseen.
+Every experiment kind, allocation and the trace link search, takes these pieces
+from the frame, so these tests hold them once for every kind.
 """
 
 from __future__ import annotations
@@ -13,7 +12,7 @@ from typing import Any
 import pytest
 from carma_models import three_cores
 from pydantic import BaseModel, ConfigDict, ValidationError
-from swcraft_tools import allocation, experiment_frame
+from swcraft_tools import experiment_frame
 from swcraft_tools.experiment_frame import (
     ConfigDocumentError,
     layer_link_targets,
@@ -98,14 +97,6 @@ class TestRefusalLines:
         assert "'inner.extra': Extra inputs are not permitted" in lines
         assert "'top': Extra inputs are not permitted" in lines
 
-    def test_parity_with_allocation(self) -> None:
-        error = _validation_error({"inner": {"count": True}, "kind": "x"})
-        assert refusal_lines(error) == allocation._refusal_lines(error)
-
-
-#: Every spelling allocation's own tests refuse as a report name, and a few that pass.
-_NAMES = ["CON", "con", "NUL.txt", "a/b", "a\\b", "relieve.", "relieve ", "", ".", "..", "relieve", "trace", "x-1"]
-
 
 class TestReportName:
     @pytest.mark.parametrize(
@@ -121,47 +112,46 @@ class TestReportName:
         refusal = report_name_refusal(value)
         assert refusal is not None and phrase in refusal
 
+    @pytest.mark.parametrize("value", ["con", "NUL.txt", "a\\b", "", ".", ".."])
+    def test_a_device_a_separator_or_a_dot_name_is_refused(self, value: str) -> None:
+        assert report_name_refusal(value) is not None
+
     @pytest.mark.parametrize("value", ["trace", "relieve", "x-1"])
     def test_an_accepted_name(self, value: str) -> None:
         assert report_name_refusal(value) is None
-
-    @pytest.mark.parametrize("value", _NAMES)
-    def test_parity_with_allocation(self, value: str) -> None:
-        """The same refusal as :class:`~swcraft_tools.allocation.AllocationConfig`'s name validator, word for word."""
-        try:
-            allocation.AllocationConfig.model_validate({"name": value})
-        except ValidationError as exc:
-            expected: str | None = allocation._refusal_lines(exc)[0].removeprefix("'name': ")
-        else:
-            expected = None
-        assert report_name_refusal(value) == expected
 
 
 # The model digest and the link targets
 
 
 class TestModelDigest:
-    def test_parity_with_allocation(self, tmp_path: Path) -> None:
+    def test_it_counts_the_layer_files(self, tmp_path: Path) -> None:
         root = three_cores().write(tmp_path / "model")
-        assert model_digest(root) == allocation.model_digest(root)
+        _digest, files = model_digest(root)
+        assert files == sum(1 for path in root.rglob("*.yaml"))
 
-    def test_a_content_change_changes_it_and_a_stray_file_does_not(self, tmp_path: Path) -> None:
+    def test_a_content_change_or_a_rename_changes_it(self, tmp_path: Path) -> None:
+        root = three_cores().write(tmp_path / "model")
+        before, _files = model_digest(root)
+        task = root / "tasks" / "T_P1_10ms.yaml"
+        text = task.read_text(encoding="utf-8")
+        task.write_text(text.replace("wcet: 1000us", "wcet: 1001us"), encoding="utf-8", newline="\n")
+        changed, _files = model_digest(root)
+        assert changed != before
+        task.write_text(text, encoding="utf-8", newline="\n")
+        assert model_digest(root)[0] == before
+        task.rename(task.with_name("T_P1_10ms_renamed.yaml"))
+        assert model_digest(root)[0] not in (before, changed)
+
+    def test_a_file_beside_the_model_is_not_read(self, tmp_path: Path) -> None:
         root = three_cores().write(tmp_path / "model")
         before = model_digest(root)
         (root / "notes.txt").write_text("not a layer file\n", encoding="utf-8", newline="\n")
+        (root / "tasks" / "README.md").write_text("neither\n", encoding="utf-8", newline="\n")
         assert model_digest(root) == before
-        task = next((root / "tasks").glob("*.yaml"))
-        task.write_text(task.read_text(encoding="utf-8") + "# edit\n", encoding="utf-8", newline="\n")
-        assert model_digest(root)[0] != before[0]
 
 
 class TestLayerLinkTargets:
-    def test_parity_with_allocation(self, tmp_path: Path) -> None:
-        root = three_cores().write(tmp_path / "model")
-        directory = tmp_path / "dist" / "experiments" / "x"
-        for layer in ("swc", "tasks", "hardware"):
-            assert layer_link_targets(root, layer, directory) == allocation._layer_targets(root, layer, directory)
-
     def test_a_target_is_posix_and_relative(self, tmp_path: Path) -> None:
         root = three_cores().write(tmp_path / "model")
         targets = layer_link_targets(root, "hardware", tmp_path / "dist" / "experiments" / "x")
@@ -216,9 +206,8 @@ class TestWriteReportFiles:
             )
         assert completed == ["result.json"]
 
-    @pytest.mark.parametrize("module", [experiment_frame, allocation], ids=["frame", "allocation"])
-    def test_a_failed_write_replaces_nothing(self, tmp_path: Path, monkeypatch, module: Any) -> None:
-        """Both copies: a write failing part-way leaves the previous files and no ``*.partial``."""
+    def test_a_failed_write_replaces_nothing(self, tmp_path: Path, monkeypatch) -> None:
+        """A write failing part-way leaves the previous files and no ``*.partial``."""
         files = _three(tmp_path, "old")
         write_report_files(tmp_path, files)
         previous = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
@@ -230,9 +219,8 @@ class TestWriteReportFiles:
             return real_write_text(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "write_text", full_disk)
-        writer = module.write_report_files if module is experiment_frame else module._write_pair
         with pytest.raises(OSError, match="No space left on device"):
-            writer(tmp_path, _three(tmp_path, "new"))
+            write_report_files(tmp_path, _three(tmp_path, "new"))
         assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == previous
 
     def test_a_refusing_last_look_replaces_nothing(self, tmp_path: Path) -> None:

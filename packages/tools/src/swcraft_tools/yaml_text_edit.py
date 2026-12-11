@@ -9,22 +9,24 @@ whose marks count characters of the text.
 matched by value: a wrong pairing costs diff size, never a value. **The result is not proved here:**
 the caller reads it back, and a comment or an undeclared key is what that read-back cannot see.
 
-**Refused anywhere in the file:** the explicit key form (``? key``), a block collection holding an
-alias among its own children where :func:`last_end` reads it, the characters of
-:func:`_refuse_characters`, everything :func:`composed_root` refuses (a byte-order mark at the start,
-a document marker past the first line, a text that cannot be composed, an empty one), line ends not
-uniformly LF or CRLF, and a root that is no block mapping.
+**Refused anywhere in the file:** the explicit key form (``? key``), a block collection holding an alias among its
+own children where :func:`last_end` reads it, the characters of :func:`_refuse_characters`, everything
+:func:`composed_root` refuses (a byte-order mark at the start, a document marker past the first line, a text that
+cannot be composed, an empty one), line ends not uniformly LF or CRLF, and a root that is no block mapping.
 
-**Refused on the path of a change only** (a mapping or value it walks through or replaces, an item
-of a list it walks): an alias, an anchor, a tag, a merge key, a key given twice, a key written
-through an alias, and a walked list that does not hold as many items as the old side, each behind
-its own dash. One nested inside a replaced region or elsewhere in the file passes.
+**Refused on the path of a change only** (a mapping or value it walks through or replaces, an item of a list it
+walks): an alias, an anchor, a tag, a merge key, a key given twice, a key written through an alias, a walked list
+that does not hold as many items as the old side, each behind its own dash, and a flow collection written over
+lines, empty or not, that a change replaces: in its span (:func:`_span_edit`), as a value region
+(:func:`_replacement`) or as an item's lines (:func:`_items_edits`); a removal alone, like a key's, takes its lines.
+One nested inside a replaced region or elsewhere in the file passes.
 
-**Refused for the one change:** a removal that would leave a list item empty, an indentation that
-cannot hold the new text, a change that moves no byte, more changes than :data:`_EDIT_LIMIT`,
-changes times the larger of the text and ``written`` past :data:`_RECOMPOSE_BUDGET`, and list
-matches costing more than :data:`_MATCH_BUDGET` across one call. The budgets bound the matching and
-the recompositions only; composing, walking and the read-back are paid whatever they say.
+**Refused for the one change:** a removal that would leave a list item empty, an indentation that cannot hold the
+new text, a change that moves no byte, more than :data:`_EDIT_LIMIT` changes unless every one adds a key, more than
+:data:`_EDIT_LIMIT` additions to one mapping, changes times the larger of the text and ``written`` past
+:data:`_RECOMPOSE_BUDGET`, and list matches costing more than :data:`_MATCH_BUDGET` across one call. The budgets
+bound the matching and the recompositions only; composing, walking and the read-back are paid whatever they say,
+and changes that all add a key are placed by one composition of the text, so they recompose nothing.
 """
 
 from __future__ import annotations
@@ -44,8 +46,9 @@ from swcraft_tools.yaml_load import compose_yaml_document
 #: What marks a value as not written where it stands: an anchor, an alias, a tag.
 _INDIRECT_MARKS = ("&", "*", "!")
 
-#: More changes than this to one file are refused: each recomposes the text, and a
-#: change of that size has no small diff to protect.
+#: More changes than this to one file are refused, unless every one adds a key: each recomposes the
+#: text, and a change of that size has no small diff to protect. More additions than this to one
+#: mapping are refused whatever the rest.
 _EDIT_LIMIT = 64
 
 _TOO_MANY_PLACES = "the change touches too many places in the file"
@@ -383,6 +386,7 @@ def _changes(
     _refuse_mapping(mapping)
     pairs = {key.value: (key, value) for key, value in mapping.value if isinstance(key, yaml.ScalarNode)}
     removed: list[_AnyChange] = []
+    added = 0
     for name in old:
         found = pairs.get(name)
         if name not in new and found is not None:
@@ -394,9 +398,10 @@ def _changes(
             continue
         found = pairs.get(name)
         if found is None:
-            # Read here too, not only after the walk: each addition copies the names before it.
-            if len(changed) >= _EDIT_LIMIT:
+            # Read during the walk: each addition copies the names before it.
+            if added >= _EDIT_LIMIT:
                 raise FormRefused(_TOO_MANY_PLACES)
+            added += 1
             changed.append(_Change("add", name, path, written_path, tuple(new)[:position]))
             continue
         key, value = found
@@ -580,6 +585,19 @@ def _shifted(fragment: str, shift: int) -> str:
     return "\n".join(lines)
 
 
+_FLOW_OVER_LINES = "a flow collection over several lines would be replaced whole"
+
+
+def _refuse_flow_over_lines(text: str, after: int, value: yaml.Node) -> None:
+    """Refuse to replace *value*, which stands past *after*, when it is a flow collection written over lines.
+
+    Empty or not: its comments and layout would go with it, unseen by the read-back.
+    """
+    if isinstance(value, yaml.CollectionNode) and value.flow_style:
+        if "\n" in text[value.start_mark.index : _value_end(text, after, value)]:
+            raise FormRefused(_FLOW_OVER_LINES)
+
+
 def _flow_text(value: Any) -> str:
     """*value* as one line of flow: the keys in the writer's order, nothing wrapped."""
     return yaml.safe_dump(value, default_flow_style=True, width=_FLOW_WIDTH, sort_keys=False).rstrip("\n")
@@ -602,22 +620,38 @@ def _span_edit(
         fragment = written[written_value.start_mark.index : _value_end(written, written_after, written_value)]
         fragment = _shifted(fragment, shift)
     else:
+        _refuse_flow_over_lines(text, after, value)
         fragment = _flow_text(new)
     return TextEdit(start, end, ("" if end > start else " ") + fragment)
 
 
-def _replacement(
-    text: str, mapping: yaml.MappingNode, written: str, written_mapping: yaml.MappingNode, name: str, new: Any
-) -> TextEdit:
+@dataclass(frozen=True)
+class _Located:
+    """One side of an edit: a text and the mapping composed from it.
+
+    Held together because a node's marks index into its own text only, and the two sides
+    share their types.
+
+    Attributes:
+        text: the text the node's marks count into.
+        node: the mapping of *text* the edit reads.
+    """
+
+    text: str
+    node: yaml.MappingNode
+
+
+def _replacement(source: _Located, written: _Located, name: str, new: Any) -> TextEdit:
     """The value of *name* replaced: within its span where :func:`_in_its_span` says so, else the value region."""
-    key, value = _pair(mapping, name)
-    written_key, written_value = _pair(written_mapping, name)
+    key, value = _pair(source.node, name)
+    written_key, written_value = _pair(written.node, name)
     shift = key.start_mark.column - written_key.start_mark.column
     after, written_after = key.end_mark.index, written_key.end_mark.index
     if _in_its_span(value, new):
-        return _span_edit(text, value, after, written, written_value, written_after, shift, new)
-    fragment = written[written_after : _value_end(written, written_after, written_value)]
-    return TextEdit(after, _value_end(text, after, value), _shifted(fragment, shift))
+        return _span_edit(source.text, value, after, written.text, written_value, written_after, shift, new)
+    _refuse_flow_over_lines(source.text, after, value)
+    fragment = written.text[written_after : _value_end(written.text, written_after, written_value)]
+    return TextEdit(after, _value_end(source.text, after, value), _shifted(fragment, shift))
 
 
 def _line_insertion(text: str, end: int, lines: str) -> TextEdit:
@@ -630,28 +664,23 @@ def _line_insertion(text: str, end: int, lines: str) -> TextEdit:
     return TextEdit(at, at, f"\n{lines}")
 
 
-def _key_insertion(
-    text: str,
-    mapping: yaml.MappingNode,
-    written: str,
-    written_mapping: yaml.MappingNode,
-    name: str,
-    before: Sequence[str],
-) -> TextEdit:
-    """*name* added after the nearest of *before* the file holds, else before the file's first key of *mapping*."""
-    written_key, written_value = _pair(written_mapping, name)
-    column = mapping.value[0][0].start_mark.column
+def _key_insertion(source: _Located, written: _Located, name: str, before: Sequence[str]) -> TextEdit:
+    """*name* added after the nearest of *before* the file holds, else before the first key of *source*'s mapping."""
+    written_key, written_value = _pair(written.node, name)
+    column = source.node.value[0][0].start_mark.column
     fragment = _shifted(
-        written[written_key.start_mark.index : _value_end(written, written_key.end_mark.index, written_value)],
+        written.text[
+            written_key.start_mark.index : _value_end(written.text, written_key.end_mark.index, written_value)
+        ],
         column - written_key.start_mark.column,
     )
     indent = " " * column
     for prior in reversed(before):
-        found = find_key(mapping, prior)
+        found = find_key(source.node, prior)
         if found is None:
             continue
-        return _line_insertion(text, _guarded_end(found[0].end_mark.index, found[1]), f"{indent}{fragment}")
-    at = mapping.value[0][0].start_mark.index
+        return _line_insertion(source.text, _guarded_end(found[0].end_mark.index, found[1]), f"{indent}{fragment}")
+    at = source.node.value[0][0].start_mark.index
     return TextEdit(at, at, f"{fragment}\n{indent}")
 
 
@@ -715,6 +744,8 @@ def _items_edits(
     items = sequence.value
     edits = []
     for item in items[change.start : change.stop]:
+        if lines:  # A removal alone takes the item's lines as the change asks, as a block item's go.
+            _refuse_flow_over_lines(text, item.start_mark.index, item)
         end = line_end(text, _value_end(text, item.start_mark.index, item))
         edits.append(TextEdit(line_start(text, item.start_mark.index), end, ""))
     if edits:
@@ -754,9 +785,13 @@ def _applied(text: str, written: str, written_root: yaml.Node, change: _AnyChang
         if change.kind == "remove":
             edits = [_key_removal(text, mapping, change.name)]
         elif change.kind == "add":
-            edits = [_key_insertion(text, mapping, written, written_mapping, change.name, change.before)]
+            edits = [
+                _key_insertion(_Located(text, mapping), _Located(written, written_mapping), change.name, change.before)
+            ]
         else:
-            edits = [_replacement(text, mapping, written, written_mapping, change.name, change.value)]
+            edits = [
+                _replacement(_Located(text, mapping), _Located(written, written_mapping), change.name, change.value)
+            ]
     else:
         sequence = _sequence_at(root, change.path)
         written_sequence = _sequence_at(written_root, change.written_path)
@@ -794,6 +829,17 @@ def edit_element_text(text: str, old: Mapping[str, Any], new: Mapping[str, Any],
     changes = _changes(text, root, old, new, (), (), _Walk())
     if not changes:
         raise FormRefused(_NO_LINE)
+    if all(isinstance(change, _Change) and change.kind == "add" for change in changes):
+        edited = _insertions_at_once(text, root, written, changes)
+    else:
+        edited = _one_at_a_time(text, written, changes)
+    if edited == text:
+        raise FormRefused(_NO_LINE)
+    return edited.replace("\n", "\r\n") if crlf else edited
+
+
+def _one_at_a_time(text: str, written: str, changes: Sequence[_AnyChange]) -> str:
+    """*text* with *changes* made one at a time, last first, each placed on the text the ones after it left."""
     if len(changes) > _EDIT_LIMIT:
         raise FormRefused(_TOO_MANY_PLACES)
     if len(changes) * max(len(text), len(written)) > _RECOMPOSE_BUDGET:
@@ -803,6 +849,26 @@ def edit_element_text(text: str, old: Mapping[str, Any], new: Mapping[str, Any],
     edited = text
     for change in reversed(changes):
         edited = _applied(edited, written, written_root, change)
-    if edited == text:
-        raise FormRefused(_NO_LINE)
-    return edited.replace("\n", "\r\n") if crlf else edited
+    return edited
+
+
+def _insertions_at_once(text: str, root: yaml.Node, written: str, changes: Sequence[_AnyChange]) -> str:
+    """*text* with every one of *changes*, each a key added, placed by *root*'s marks and joined once.
+
+    An insertion moves no byte of *text*, so a mark of *root* names the same place after any other.
+    At one place the earlier change goes first: an inner mapping's key before its owner's next one.
+    """
+    written_root = composed_root(written)
+    _refuse_explicit_keys(written, written_root)
+    placed: list[tuple[int, int, TextEdit]] = []
+    for order, change in enumerate(changes):
+        assert isinstance(change, _Change)
+        edit = _key_insertion(
+            _Located(text, _mapping_at(root, change.path)),
+            _Located(written, _mapping_at(written_root, change.written_path)),
+            change.name,
+            change.before,
+        )
+        placed.append((edit.start, order, edit))
+    placed.sort(key=lambda entry: entry[:2])
+    return "".join(_segments(text, [edit for *_, edit in placed]))

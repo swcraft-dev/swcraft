@@ -21,18 +21,16 @@ assertion here would only skip.
 
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
-from conftest import (
-    COMPATIBLE_INTERFACES_MODEL_ROOT,
-    COMPOSITIONS_MODEL_ROOT,
-    INTERFACE_COMPATIBILITY_MODEL_ROOT,
-    REPO_ROOT,
-    model_element_path,
-)
+from fixed_uuids import without_uuid_lines
+from golden_models import COMPATIBLE_INTERFACES_MODEL_ROOT, COMPOSITIONS_MODEL_ROOT, INTERFACE_COMPATIBILITY_MODEL_ROOT
+from model_files import model_element_path
+from repo_paths import REPO_ROOT
 from swcraft_tools.cli import main
 from swcraft_tools.reader import read_compositions
 from swcraft_tools.validator import check_cross_layer_consistency
@@ -220,10 +218,40 @@ class TestTheExternalStub:
         assert "/ComponentTypes/ExternalStub" not in text
 
 
+class TestAComponentStubsDestIsHeldToTheReferenceShape:
+    """``check_external_stubs`` on a component stub's ``external_dest``, asked directly.
+
+    A ``DEST`` that is no reference ``DEST`` is refused, after an unshaped ``external_ref`` when both are, in the
+    one sentence of the ``swc/`` layer.
+    """
+
+    @staticmethod
+    def _refusal(external_ref: str) -> str:
+        from swcraft_tools.schema import SWComponent
+        from swcraft_tools.writer.composition_structure import check_external_stubs
+
+        stub = SWComponent(name="Ext", external=True, external_ref=external_ref, external_dest="not a dest")
+        with pytest.raises(ValueError, match="swc/") as caught:
+            check_external_stubs([stub], [], [])
+        return str(caught.value)
+
+    def test_a_dest_that_is_no_reference_dest(self) -> None:
+        refusal = self._refusal("/Foreign/Pkg/Ext")
+        assert refusal.count("external stub 'Ext'") == 1
+        assert "external_dest 'not a dest'" in refusal
+        assert "external_ref" not in refusal
+
+    def test_the_reference_is_judged_before_the_dest(self) -> None:
+        refusal = self._refusal("not a path")
+        assert refusal.count("swc/") == 1
+        assert refusal.count("external stub 'Ext'") == 2
+        assert refusal.index("external_ref 'not a path'") < refusal.index("external_dest 'not a dest'")
+
+
 class TestTheDeclaredFieldDecidesWhichLayerAReferenceResolvesIn:
     """The resolvers dispatch on the member's declared field (``type`` or ``composition``), never on a lookup order.
 
-    Graded as a unit, in memory: the colliding model is refused on disk by ``_check_component_type_names``
+    Graded as a unit, in memory: the colliding model is refused on disk by ``check_component_type_names``
     and ``check_name_uniqueness``, and the resolver must not depend on the gate in front of it. The
     end-to-end shape is not reachable, which is the point.
     """
@@ -247,7 +275,7 @@ class TestTheDeclaredFieldDecidesWhichLayerAReferenceResolvesIn:
         return {stub.name: stub}, {composition.name: composition}
 
     def test_a_composition_typed_member_resolves_in_the_compositions_layer(self) -> None:
-        from swcraft_tools.writer.arxml_generation import _component_type_path
+        from swcraft_tools.writer.arxml_generation.compositions import _component_type_path
 
         swc_map, composition_index = self._colliding_maps()
         assert _component_type_path("composition", "Shared", swc_map, composition_index, owner="Root") == (
@@ -256,7 +284,7 @@ class TestTheDeclaredFieldDecidesWhichLayerAReferenceResolvesIn:
         )
 
     def test_a_component_typed_member_resolves_in_the_swc_layer(self) -> None:
-        from swcraft_tools.writer.arxml_generation import _component_type_path
+        from swcraft_tools.writer.arxml_generation.compositions import _component_type_path
 
         swc_map, composition_index = self._colliding_maps()
         assert _component_type_path("type", "Shared", swc_map, composition_index, owner="Root") == (
@@ -266,7 +294,7 @@ class TestTheDeclaredFieldDecidesWhichLayerAReferenceResolvesIn:
 
     def test_the_named_layer_not_carrying_the_name_is_a_refusal(self) -> None:
         """Never a fall-through to the other layer: the model said which one."""
-        from swcraft_tools.writer.arxml_generation import _component_type_path
+        from swcraft_tools.writer.arxml_generation.compositions import _component_type_path
 
         swc_map, composition_index = self._colliding_maps()
         with pytest.raises(ValueError, match="places composition 'Absent', which is not declared in"):
@@ -276,7 +304,7 @@ class TestTheDeclaredFieldDecidesWhichLayerAReferenceResolvesIn:
 
     def test_declared_ports_reads_the_layer_the_field_names(self) -> None:
         """A delegation's inner port is looked up on the member's declared layer."""
-        from swcraft_tools.writer.arxml_generation import _declared_ports
+        from swcraft_tools.writer.arxml_generation.compositions import _declared_ports
 
         swc_map, composition_index = self._colliding_maps()
         assert list(_declared_ports("composition", "Shared", swc_map, composition_index)) == ["rBoundary"]
@@ -330,7 +358,10 @@ class TestAnExternalStubIsNotHeldToNamesNothingEmits:
         model_root = _copy_compositions_model(tmp_path)
         source = model_root / "swc" / "core" / "Gamma.yaml"
         (model_root / "swc" / "core" / "ExternalStub_Implementation.yaml").write_text(
-            source.read_text(encoding="utf-8").replace("name: Gamma", "name: ExternalStub_Implementation"),
+            # A new component: Gamma's text without the UUIDs that identify Gamma and its parts.
+            without_uuid_lines(source.read_text(encoding="utf-8")).replace(
+                "name: Gamma", "name: ExternalStub_Implementation"
+            ),
             encoding="utf-8",
             newline="\n",
         )
@@ -537,7 +568,7 @@ class TestARefusedHierarchyLeavesNoFile:
     def test_a_connector_naming_a_composition_that_is_not_declared(self, tmp_path: Path) -> None:
         """``rule:connector.unknown-composition``'s writer half.
 
-        With connectors, ``_check_connectors`` raises the validator's wording first (one condition, one
+        With connectors, ``check_connectors`` raises the validator's wording first (one condition, one
         message); the emitter keeps its own raise for the connector-less path.
         """
         model_root = _copy_compositions_model(tmp_path)
@@ -724,7 +755,8 @@ class TestTheCompatibleInterfaceRootIsEmitted:
 
         They stay apart because the validator's root is a perturbation base a hierarchy would move, and a
         reworded shared file would hide the files that really differ. Not reached: whether either root is
-        right. The requirement id is the one token compared as equal, as each tree declares its own.
+        right. The requirement id and each UUID's value are the tokens compared as equal, as each tree declares
+        its own; a UUID's line is compared where it stands.
         """
         left = {
             path.relative_to(INTERFACE_COMPATIBILITY_MODEL_ROOT).as_posix()
@@ -742,14 +774,17 @@ class TestTheCompatibleInterfaceRootIsEmitted:
             "swc/core/Relay.yaml",
         ]
 
+        def held(text: bytes) -> bytes:
+            return re.sub(rb"(?m)^( *(?:- )?uuid: ).*$", rb"\1<held>", text)
+
         def spelled_as_this_root(relative: str) -> bytes:
             text = (INTERFACE_COMPATIBILITY_MODEL_ROOT / relative).read_bytes()
-            return text.replace(b"REQ_COMPATIBILITY_001", b"REQ_COMPATIBLE_001")
+            return held(text.replace(b"REQ_COMPATIBILITY_001", b"REQ_COMPATIBLE_001"))
 
         differing = sorted(
             relative
             for relative in left & right
-            if spelled_as_this_root(relative) != (COMPATIBLE_INTERFACES_MODEL_ROOT / relative).read_bytes()
+            if spelled_as_this_root(relative) != held((COMPATIBLE_INTERFACES_MODEL_ROOT / relative).read_bytes())
         )
 
         assert differing == ["compositions/Root.yaml"], (

@@ -3,7 +3,7 @@
 The open half of the open copy's content gates (the closed half is ``scripts/public_snapshot.py check
 --deny-list`` and gitleaks). It scans **the expansion of ``public-paths.txt`` only**, read through
 ``public_snapshot.expansion`` at ``HEAD``, so it answers the same in the full checkout and in the public tree; a
-file holding a NUL byte is binary and skipped. It fails on:
+file is read by ``public_snapshot.scanned_text`` (a PNG by its text chunks, another binary file skipped). It fails on:
 
 - an **RFC 1918 IPv4 address**;
 - an **absolute home path** (``/Users/<name>``, ``/home/<name>``, ``<drive>:\\Users\\<name>``) whose user name is
@@ -15,12 +15,15 @@ file holding a NUL byte is binary and skipped. It fails on:
 A hit that is right where it is goes in :data:`ALLOWED_HITS` with its reason. :func:`closed_path_scan` fails on a
 text file naming what :data:`_CLOSED_PATH` matches, each as a path of its own; a file that must name one to refuse,
 exclude or configure it is in :data:`CLOSED_PATH_MECHANISM_FILES`. An allow-list entry no hit uses fails.
+:func:`png_text_chunk_scan` fails on an open PNG holding a ``tEXt``, ``zTXt`` or ``iTXt`` chunk, a channel no
+secret scanner reads (gitleaks skips a binary file) and the deny-list matches by its words alone.
 
 What this does not reach: a link in any other format, a ``#fragment``, an absolute URL (the deny-list's), a
 public IP address, a home path spelled with ``~`` or a variable, a split or obfuscated e-mail address, an image or
-binary file, and a private fact in plain words. The closed-path scan does not reach a bare ``CLAUDE.md`` or
-``.claude/``, the root ``.vscode/mcp*.json``, ``.github/agents/`` and ``.github/copilot-instructions.md`` (a user
-project's paths too), a path spelled in parts or built at run time, a pointer in words, and a mechanism file.
+binary file beyond a PNG's text chunks, and a private fact in plain words. The closed-path scan does not reach a
+bare ``CLAUDE.md`` or ``.claude/``, the root ``.vscode/mcp*.json``, ``.github/agents/`` and
+``.github/copilot-instructions.md`` (a user project's paths too), a path spelled in parts or built at run time, a
+pointer in words, and a mechanism file.
 """
 
 from __future__ import annotations
@@ -28,13 +31,16 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import struct
 import subprocess
+import zlib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
-from conftest import REPO_ROOT, public_snapshot_module
+from repo_paths import REPO_ROOT
+from repo_scripts import public_snapshot_module
 from scratch_git import quiet_maintenance
 from symlink_support import symlink_or_skip
 
@@ -97,14 +103,13 @@ CLOSED_PATH_MECHANISM_FILES: Mapping[str, str] = {
     "ruff.toml": "the lint configuration the work repository shares: per-file rules of closed files",
     "scripts/dev.py": "`test-internal` runs the closed tests: `INTERNAL_DIR`, its plan, its help and refusals",
     "scripts/history_markers.py": "the history-marker gate's closed-path patterns and its `KEPT` entries",
-    "scripts/quality_baseline.json": "the size ratchet's keys of closed test files, kept unmeasured where absent",
     "scripts/quality_ratchet.py": "`TEST_FILE_TREES` and `CLOSED_TEST_TREES`: the closed test tree it measures",
     "scripts/tests/test_dev_script.py": "`test-internal`'s refusal texts and synthetic `internal/` arguments",
     "scripts/tests/test_history_markers.py": "synthetic closed paths the history-marker gate must find",
     "scripts/tests/test_moon_dev_parity.py": "the `test-internal` row of the dev-to-moon reason map",
     "scripts/tests/test_public_snapshot.py": "synthetic closed paths `check` reports; the closed-prefix witness",
     "scripts/tests/test_quality_ratchet.py": "synthetic closed files the ratchet must classify or leave unmeasured",
-    "packages/mcp/tests/test_removed_tool_names.py": "the document exclusions its closed half applies",
+    "packages/mcp/mcp_tests/test_removed_tool_names.py": "the document exclusions its closed half applies",
     "packages/tools/tests/support/guide_fixtures.py": "`FORBIDDEN_VOCABULARY`: a guide page may not name the path",
     "packages/tools/tests/test_guide_reference_model.py": "a synthetic citation the reference gate must refuse",
     "packages/tools/tests/test_guide_surface.py": "the forbidden-vocabulary term and its refused sample",
@@ -130,7 +135,7 @@ _EMAIL = re.compile(
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _CODE_SPAN = re.compile(r"(`+).+?\1", re.DOTALL)
 _INLINE_LINK = re.compile(r"\]\(\s*<?(?P<target>[^)\s>]+)>?(?:\s+[\"'(][^)]*)?\)")
-_REFERENCE = re.compile(r"^ {0,3}\[[^\]]+\]:\s*<?(?P<target>[^\s>]+)>?", re.MULTILINE)
+_REFERENCE = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:\s*<?(?P<target>[^\s>]+)>?", re.MULTILINE)
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _CLOSED_PATH = re.compile(
     r"(?<![\w./\\:-])(?:docs[/\\](?:concepts|adr|contracts|checklists|scenarios|plans|agent)(?![\w-])"
@@ -199,6 +204,7 @@ def _dead_links(path: str, text: str, opened: frozenset[str], folders: frozenset
 def _folders(paths: Iterable[str]) -> frozenset[str]:
     found = set()
     for path in paths:
+        found.add(".")
         parts = path.split("/")[:-1]
         found.update("/".join(parts[: index + 1]) for index in range(len(parts)))
     return frozenset(found)
@@ -227,10 +233,9 @@ def hygiene_scan(
         target = repo / path
         if target.is_symlink() or not target.is_file():
             continue
-        data = target.read_bytes()
-        if b"\0" in data:
+        text = public_snapshot_module().scanned_text(target.read_bytes())
+        if text is None:
             continue
-        text = data.decode("utf-8", errors="replace")
         for match in _PRIVATE_ADDRESS.finditer(text):
             report("private-address", path, _line_of(text, match.start()), match.group())
         for match in _HOME_PATH.finditer(text):
@@ -246,14 +251,17 @@ def hygiene_scan(
 
 
 def _text_files(repo: Path) -> Iterable[tuple[str, str]]:
-    """``(path, text)`` of every text file of *repo*'s expansion at ``HEAD``: no link, no NUL byte."""
-    for path in sorted(public_snapshot_module().expansion(repo, "HEAD")):
+    """``(path, text)`` of every file of *repo*'s expansion at ``HEAD`` but a link and a binary file.
+
+    The text is ``public_snapshot.scanned_text``'s: a PNG's text chunks, a text file whole."""
+    snapshot = public_snapshot_module()
+    for path in sorted(snapshot.expansion(repo, "HEAD")):
         target = repo / path
         if target.is_symlink() or not target.is_file():
             continue
-        data = target.read_bytes()
-        if b"\0" not in data:
-            yield path, data.decode("utf-8", errors="replace")
+        text = snapshot.scanned_text(target.read_bytes())
+        if text is not None:
+            yield path, text
 
 
 def closed_path_scan(
@@ -274,6 +282,30 @@ def closed_path_scan(
             else:
                 findings.append(f"{path}:{_line_of(text, match.start())}: closed-path {match.group()}")
     return findings, used, read
+
+
+#: How to strip a PNG's metadata, named in each finding of :func:`png_text_chunk_scan`.
+PNG_STRIP_HINT = (
+    "re-save without metadata: `exiftool -all= -overwrite_original FILE`, "
+    "`pngcrush -rem text FILE OUT` or `oxipng --strip safe FILE`"
+)
+
+
+def png_text_chunk_scan(repo: Path) -> list[str]:
+    """Every PNG of *repo*'s expansion at ``HEAD`` that holds a text chunk, as ``<path>: <types>``.
+
+    A file is read by ``public_snapshot.png_text_chunk_kinds``: a malformed PNG and any other file give
+    no finding (the deny-list scan reads a malformed PNG byte by byte)."""
+    snapshot = public_snapshot_module()
+    findings = []
+    for path in sorted(snapshot.expansion(repo, "HEAD")):
+        target = repo / path
+        if target.is_symlink() or not target.is_file():
+            continue
+        kinds = snapshot.png_text_chunk_kinds(target.read_bytes())
+        if kinds:
+            findings.append(f"{path}: {', '.join(kinds)}")
+    return findings
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +329,11 @@ def test_no_open_file_names_a_closed_path() -> None:
     assert read >= _TEXT_FILES_FLOOR, read
     assert findings == [], "\n".join(findings)
     assert set(CLOSED_PATH_MECHANISM_FILES) - used == set(), "a mechanism entry that names no closed path: remove it"
+
+
+def test_no_open_png_holds_a_text_chunk() -> None:
+    findings = png_text_chunk_scan(REPO_ROOT)
+    assert findings == [], "an open PNG holds a text chunk; " + PNG_STRIP_HINT + ":\n" + "\n".join(findings)
 
 
 def test_every_mechanism_entry_names_an_open_file_and_a_reason() -> None:
@@ -446,12 +483,18 @@ def test_a_resolving_link_an_external_one_an_anchor_and_code_are_not(tmp_path: P
         "docs/a.md": (
             "[b](b.md#part) [tools](../tools/) [root](/tools/x.py) [b](b.md 'title') [web](https://example.com/x)\n"
             "[mail](mailto:someone@example.com) [here](#here) `[title](link)`\n\n"
-            "```md\n[inside](a-fence.md)\n```\n"
+            "```md\n[inside](a-fence.md)\n```\n\n"
+            "A footnote.[^1]\n\n[^1]: some text, no link target\n"
         ),
         "docs/b.md": "b\n",
         "tools/x.py": "x = 1\n",
     }
     assert _findings(tmp_path, files) == []
+
+
+def test_a_link_to_the_root_resolves(tmp_path: Path) -> None:
+    files = {"docs/a.md": "[home](../) [top](/) [source](./../)\n\n[out](../../)\n"}
+    assert _findings(tmp_path, files) == ["docs/a.md:3: dead-link ../../"]
 
 
 def test_a_link_into_a_generated_folder_resolves_by_its_open_source(tmp_path: Path) -> None:
@@ -563,3 +606,33 @@ def test_a_mechanism_entry_silences_its_own_file_and_no_other(tmp_path: Path) ->
 def test_the_closed_path_scan_reads_only_the_expansion(tmp_path: Path) -> None:
     files = {"closed/notes.md": "see docs/concepts/x.md\n", "tools/a.py": "x = 1\n"}
     assert closed_path_scan(_repo(tmp_path, files), {})[0] == []
+
+
+def _png_chunk(kind: bytes, body: bytes) -> bytes:
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+
+def _png(*chunks: bytes) -> bytes:
+    header = _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+    tail = _png_chunk(b"IDAT", zlib.compress(b"\0\0")) + _png_chunk(b"IEND", b"")
+    return public_snapshot_module().PNG_SIGNATURE + header + b"".join(chunks) + tail
+
+
+@pytest.mark.parametrize(
+    ("kind", "body"),
+    [
+        (b"tEXt", b"Comment\0note"),
+        (b"zTXt", b"Comment\0\0" + zlib.compress(b"note")),
+        (b"iTXt", b"Comment\0\0\0en\0Note\0note"),
+    ],
+    ids=["tEXt", "zTXt", "iTXt"],
+)
+def test_a_png_with_a_text_chunk_is_found(tmp_path: Path, kind: bytes, body: bytes) -> None:
+    repo = _repo(tmp_path, {}, binary={"docs/shot.png": _png(_png_chunk(kind, body)), "docs/clean.png": _png()})
+    assert png_text_chunk_scan(repo) == [f"docs/shot.png: {kind.decode()}"]
+
+
+def test_a_png_text_chunk_outside_the_expansion_or_in_a_malformed_png_is_not_found(tmp_path: Path) -> None:
+    with_text = _png(_png_chunk(b"tEXt", b"Comment\0note"))
+    binary = {"closed/shot.png": with_text, "docs/broken.png": with_text[:-6], "docs/notes.txt.png": b"tEXt\n"}
+    assert png_text_chunk_scan(_repo(tmp_path, {}, binary=binary)) == []

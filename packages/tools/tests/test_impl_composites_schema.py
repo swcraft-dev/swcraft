@@ -40,7 +40,7 @@ from swcraft_tools.schema import (
     PointerDataType,
 )
 from swcraft_tools.validator import CONSISTENCY_RULES
-from swcraft_tools.writer.yaml_documents import data_type_to_dict
+from swcraft_tools.writer.elements import element_to_dict
 
 #: The three new top-level kinds, each with its class and a minimal valid body.
 NEW_KINDS: tuple[tuple[str, type, dict[str, Any]], ...] = (
@@ -202,7 +202,7 @@ class TestTheContractDeclaresTheKinds:
     def test_the_contract_version_is_the_minor_that_adds_them(self) -> None:
         """The kinds were added without a removal, a minor; the assertion is on the shipped version."""
         # Every contract bump moves this pin.
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     @pytest.mark.parametrize(("kind", "model_class", "body"), NEW_KINDS)
     def test_each_kind_is_a_top_level_kind_discriminated_by_kind(
@@ -226,8 +226,8 @@ class TestTheContractDeclaresTheKinds:
     def test_the_implementation_record_declares_its_fields_in_order(self) -> None:
         fields = _fields("kind:implementation_types.implementation_record")
 
-        # Contract 7.10.0 appended the optional `package`, last.
-        assert list(fields) == ["name", "kind", "elements", "description", "package"]
+        # Contract 7.10.0 appended the optional `package`, and 12.10.0 the `uuid`, last.
+        assert list(fields) == ["name", "kind", "elements", "description", "package", "uuid"]
         assert fields["elements"]["type"] == "list[implementation_element]"
         assert fields["elements"]["collection"] == {
             "kind": "list",
@@ -240,16 +240,25 @@ class TestTheContractDeclaresTheKinds:
     def test_the_member_kind_declares_a_name_and_a_type_reference(self) -> None:
         fields = _fields("kind:implementation_types.implementation_element")
 
-        # Contract 7.10.0 appended the optional `description`, last.
-        assert list(fields) == ["name", "type", "description"]
+        # Contract 7.10.0 appended the optional `description`, and 12.10.0 the `uuid`, last.
+        assert list(fields) == ["name", "type", "description", "uuid"]
         assert (fields["name"]["required"], fields["name"]["immutable"]) == (True, True)
         assert fields["type"]["reference"] == {"layer": "implementation_types", "identityField": "name"}
 
     def test_the_implementation_array_declares_its_fields_in_order(self) -> None:
         fields = _fields("kind:implementation_types.implementation_array")
 
-        # Contract 7.10.0 appended the optional `package`, last.
-        assert list(fields) == ["name", "kind", "element_type", "length", "element_name", "description", "package"]
+        # Contract 7.10.0 appended the optional `package`, and 12.10.0 the `uuid`, last.
+        assert list(fields) == [
+            "name",
+            "kind",
+            "element_type",
+            "length",
+            "element_name",
+            "description",
+            "package",
+            "uuid",
+        ]
         assert fields["element_type"]["reference"] == {"layer": "implementation_types", "identityField": "name"}
         assert (fields["length"]["type"], fields["length"]["required"]) == ("integer", True)
         assert (fields["element_name"]["type"], fields["element_name"]["required"]) == ("string", True)
@@ -257,8 +266,8 @@ class TestTheContractDeclaresTheKinds:
     def test_the_pointer_declares_its_fields_in_order(self) -> None:
         fields = _fields("kind:implementation_types.pointer")
 
-        # Contract 7.10.0 appended the optional `package`, last.
-        assert list(fields) == ["name", "kind", "target", "description", "package"]
+        # Contract 7.10.0 appended the optional `package`, and 12.10.0 the `uuid`, last.
+        assert list(fields) == ["name", "kind", "target", "description", "package", "uuid"]
         assert fields["target"]["reference"] == {"layer": "implementation_types", "identityField": "name"}
         assert fields["target"]["required"] is True
 
@@ -509,7 +518,7 @@ class TestTheSerializerRoundTripsEachKind:
     @pytest.mark.parametrize(("kind", "model_class", "body"), NEW_KINDS)
     def test_without_a_description(self, kind: str, model_class: type, body: dict[str, Any]) -> None:
         declared = {"name": "Frame_T", "kind": kind, **body}
-        written = data_type_to_dict(model_class.model_validate(declared))
+        written = element_to_dict(model_class.model_validate(declared))
 
         assert written == declared
         assert list(written) == list(declared)
@@ -519,8 +528,8 @@ class TestTheSerializerRoundTripsEachKind:
         declared = {"name": "Frame_T", "kind": kind, **body, "description": "kept"}
         loaded = model_class.model_validate(declared)
 
-        assert model_class.model_validate(data_type_to_dict(loaded)) == loaded
-        assert data_type_to_dict(loaded)["description"] == "kept"
+        assert model_class.model_validate(element_to_dict(loaded)) == loaded
+        assert element_to_dict(loaded)["description"] == "kept"
 
 
 # The ARXML reader

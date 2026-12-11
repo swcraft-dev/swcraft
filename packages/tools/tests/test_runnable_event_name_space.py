@@ -36,9 +36,9 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from lxml import etree
 from project_support import files_of, init_project
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.component_exchange import (
     ClosureValidationError,

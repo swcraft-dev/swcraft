@@ -10,14 +10,17 @@ ports:
   - name: pStatusEdge
     direction: provide
     interface: IStatusBasic
+    uuid: 3822f7d8-0044-444a-af4e-150f33144515
   - name: rCommandEdge
     direction: require
     interface: ICommandFull
+    uuid: 720734fa-8bf3-4a41-845f-62eb58a941af
 
 members:
   - name: Relay
     type: Relay
     description: The one member both delegations reach.
+    uuid: 1d190e2a-c9f2-4072-bc96-940cc99063f7
 
 delegations:
   - name: Edge_pStatusEdge_Relay
@@ -28,6 +31,7 @@ delegations:
       The provide-side delegation, judged by `[constr_1070]` 2(a): the inner
       `IStatusFull` and the outer `IStatusBasic` share `speed` and `level`, and
       one shared compatible member is the whole of the clause.
+    uuid: f003dbc1-6f69-48cc-87b5-ec7564598566
   - name: Edge_rCommandEdge_Relay
     port: rCommandEdge
     member: Relay
@@ -36,3 +40,5 @@ delegations:
       The require-side delegation, judged by `[constr_1080]` 1(a): the inner
       `ICommandBasic`'s two operations are a subset by name of the outer
       `ICommandFull`'s three.
+    uuid: c219705d-a2cd-4ce6-9704-f629ffd280fd
+uuid: 23789182-0d6b-4a87-95c2-c96c133e9fe3

@@ -42,6 +42,7 @@ from .common import ceil_div, stated_count
 from .vocabulary import DELEGATION, DELEGATIONS
 
 if TYPE_CHECKING:
+    from .connectors import ConnectorPlan
     from .layout import Layout
 
 #: The stem of a boundary port's name, numbered within its composition.
@@ -257,21 +258,19 @@ class _Composition:
 def build_delegations(
     compositions: Sequence[Composition],
     component_names: Sequence[str],
-    ports: Sequence[Sequence[Port]],
-    open_ports: Sequence[Sequence[str]],
+    wiring: ConnectorPlan,
     layout: Layout,
-    centres: Sequence[tuple[int, str]],
     stubs: frozenset[str],
 ) -> tuple[Composition, ...]:
     """The chain `compositions` (root first, deepest last) with the delegations `layout` decided.
 
     Its reach, chain steps and repeats, exactly, in that order.
 
-    `ports[j]` and `open_ports[j]` are component j's ports and the names of those no connector
-    reaches; `layout.delegated[j]` of them are reached by a delegation alone, from the composition
-    component j is a member of; `centres` the star centres as (component, provide port), in
-    emission order; `stubs` the external interface stubs' names. A source the chain cannot give
-    as decided is a `GenerationError`."""
+    `wiring.ports[j]` and `wiring.open_ports[j]` are component j's ports and the names of those no
+    connector reaches; `layout.delegated[j]` of them are reached by a delegation alone, from the
+    composition component j is a member of; `wiring.centres` the star centres as (component,
+    provide port), in emission order; `stubs` the external interface stubs' names. A source the
+    chain cannot give as decided is a `GenerationError`."""
     chain = [_Composition(composition) for composition in compositions]
     root, deepest = chain[0], chain[-1]
     member_of: dict[str, tuple[_Composition, str]] = {}
@@ -286,8 +285,8 @@ def build_delegations(
         if not layout.delegated[j]:
             continue
         holder, member_name = member_of[name]
-        by_name = {port.name: port for port in ports[j]}
-        chosen = _delegated_ports(ports[j], open_ports[j], layout.delegated[j], stubs)
+        by_name = {port.name: port for port in wiring.ports[j]}
+        chosen = _delegated_ports(wiring.ports[j], wiring.open_ports[j], layout.delegated[j], stubs)
         if len(chosen) != layout.delegated[j]:
             raise GenerationError("a component has fewer open ports than its delegation-only ones")
         for port_name in chosen:
@@ -313,13 +312,13 @@ def build_delegations(
                 break
     # 3. repeats: a star centre delegated from the root.
     repeats = 0
-    for j, port_name in centres:
+    for j, port_name in wiring.centres:
         if repeats == layout.repeats:
             break
         holder, member_name = member_of[component_names[j]]
         if holder is not root:
             raise GenerationError("a star centre lies outside the root")
-        port = next(p for p in ports[j] if p.name == port_name)
+        port = next(p for p in wiring.ports[j] if p.name == port_name)
         root.delegate(member_name, port_name, port.direction, port.interface)
         repeats += 1
     if (reach, steps, repeats) != (layout.reach, layout.steps, layout.repeats):

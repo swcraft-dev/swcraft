@@ -16,6 +16,7 @@ import yaml
 
 from .errors import GenerationError
 from .passport import CONTRACT_MAJOR
+from .uuids import CARRIERS
 
 # The error prefix names the contract major alone: the specimen generator pins no SWCraft
 # release, and `passport.py`'s `CONTRACT_MAJOR` is the one definition of the major it writes.
@@ -26,7 +27,10 @@ def _schema(keys: tuple[str, ...], required: tuple[str, ...] = ()) -> tuple[froz
     return frozenset(keys), frozenset(required)
 
 
-SCHEMAS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+Schemas = dict[str, tuple[frozenset[str], frozenset[str]]]
+
+# Each kind's keys and required keys before the carriers' ``uuid``.
+_DECLARED: Schemas = {
     "manifest": _schema(
         (
             "name",
@@ -159,6 +163,25 @@ SCHEMAS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
 }
 
 
+def _with_uuids(schemas: Schemas) -> Schemas:
+    """Return *schemas* with ``uuid`` admitted and required on every carrier kind and refused on every other one.
+
+    Raises:
+        LookupError: a carrier kind is no kind of *schemas* (one sentence naming it).
+    """
+    unknown = sorted(CARRIERS - schemas.keys())
+    if unknown:
+        raise LookupError(f"the uuid carrier kinds {', '.join(unknown)} are no kind of the generator's contract")
+    return {
+        kind: (keys | {"uuid"}, required | {"uuid"}) if kind in CARRIERS else (keys, required)
+        for kind, (keys, required) in schemas.items()
+    }
+
+
+# Every carrier kind requires a ``uuid``, so the generator refuses its own output when a carrier lacks one.
+SCHEMAS: Schemas = _with_uuids(_DECLARED)
+
+
 # The data type kinds each kind-dispatched ``data_types/<layer>`` directory admits; a kind is
 # dispatched by its directory.
 DATA_TYPE_KINDS: dict[str, frozenset[str]] = {
@@ -231,58 +254,13 @@ def _validate_layer(data: Any, layer: str, path: str) -> None:
     if layer == "requirements":
         _check(data, "requirements.requirement", path)
     elif layer == "compositions":
-        _check(data, "compositions.composition", path)
-        _list(data, "satisfies", path)
-        for i, x in enumerate(_list(data, "ports", path)):
-            _check(x, "compositions.port", f"{path}.ports[{i}]")
-        for i, x in enumerate(_list(data, "members", path)):
-            _check(x, "compositions.member", f"{path}.members[{i}]")
-        for i, x in enumerate(_list(data, "delegations", path)):
-            _check(x, "compositions.delegation", f"{path}.delegations[{i}]")
+        _validate_composition(data, path)
     elif layer == "swc":
-        _check(data, "swc.swc", path)
-        _list(data, "satisfies", path)
-        for i, x in enumerate(_list(data, "ports", path)):
-            _check(x, "swc.port", f"{path}.ports[{i}]")
-            _list(x, "satisfies", f"{path}.ports[{i}]")
-        for i, x in enumerate(_list(data, "runnables", path)):
-            rp = f"{path}.runnables[{i}]"
-            _check(x, "swc.runnable", rp)
-            _list(x, "satisfies", rp)
-            # A runnable's budget and its type are written together or not at all.
-            if ("wcet" in x) != ("wcet_type" in x):
-                absent = "wcet_type" if "wcet" in x else "wcet"
-                raise GenerationError(f"{CONTRACT_PREFIX}: {rp}: missing key '{absent}'")
-            # The specimen generator emits timing events only; any other event fails the timing allowlist.
-            for j, e in enumerate(_list(x, "events", rp)):
-                _check(e, "swc.timing_event", f"{rp}.events[{j}]")
-            for field, kind in (
-                ("reads", "swc.data_read"),
-                ("writes", "swc.data_write"),
-                ("calls", "swc.operation_call"),
-            ):
-                for j, e in enumerate(_list(x, field, rp)):
-                    _check(e, kind, f"{rp}.{field}[{j}]")
+        _validate_swc(data, path)
     elif layer == "interfaces":
-        kind = _check_kind(data, layer, INTERFACE_KINDS, path)
-        _list(data, "satisfies", path)
-        if kind == "sender_receiver":
-            for i, x in enumerate(_list(data, "data_elements", path)):
-                _check(x, "interfaces.data_element", f"{path}.data_elements[{i}]")
-        elif kind == "client_server":
-            for i, x in enumerate(_list(data, "operations", path)):
-                op = f"{path}.operations[{i}]"
-                _check(x, "interfaces.operation", op)
-                for j, a in enumerate(_list(x, "arguments", op)):
-                    _check(a, "interfaces.argument", f"{op}.arguments[{j}]")
+        _validate_interface(data, layer, path)
     elif layer in DATA_TYPE_KINDS:
-        type_kind = _check_kind(data, layer, DATA_TYPE_KINDS[layer], path, "data_types")
-        if type_kind == "implementation_record":
-            for i, x in enumerate(_list(data, "elements", path)):
-                _check(x, "data_types.implementation_element", f"{path}.elements[{i}]")
-        elif type_kind == "texttable":
-            for i, x in enumerate(_list(data, "entries", path)):
-                _check(x, "data_types.table_entry", f"{path}.entries[{i}]")
+        _validate_data_type(data, layer, path)
     elif layer in DATA_TYPE_SCHEMAS:
         _check(data, DATA_TYPE_SCHEMAS[layer], path)
         if layer == "data_types/mapping_sets":
@@ -309,6 +287,75 @@ def _validate_layer(data: Any, layer: str, path: str) -> None:
         _list(data, "satisfies", path)
     else:
         raise GenerationError(f"{CONTRACT_PREFIX}: {path}: no file is emitted in layer '{layer}'")
+
+
+def _validate_composition(data: Any, path: str) -> None:
+    """Check a composition and its ports, members and delegations."""
+    _check(data, "compositions.composition", path)
+    _list(data, "satisfies", path)
+    for i, x in enumerate(_list(data, "ports", path)):
+        _check(x, "compositions.port", f"{path}.ports[{i}]")
+    for i, x in enumerate(_list(data, "members", path)):
+        _check(x, "compositions.member", f"{path}.members[{i}]")
+    for i, x in enumerate(_list(data, "delegations", path)):
+        _check(x, "compositions.delegation", f"{path}.delegations[{i}]")
+
+
+def _validate_swc(data: Any, path: str) -> None:
+    """Check a component and its ports and runnables."""
+    _check(data, "swc.swc", path)
+    _list(data, "satisfies", path)
+    for i, x in enumerate(_list(data, "ports", path)):
+        _check(x, "swc.port", f"{path}.ports[{i}]")
+        _list(x, "satisfies", f"{path}.ports[{i}]")
+    for i, x in enumerate(_list(data, "runnables", path)):
+        _validate_runnable(x, f"{path}.runnables[{i}]")
+
+
+def _validate_runnable(runnable: Any, path: str) -> None:
+    """Check a runnable, its budget pair, its events and its data accesses."""
+    _check(runnable, "swc.runnable", path)
+    _list(runnable, "satisfies", path)
+    # A runnable's budget and its type are written together or not at all.
+    if ("wcet" in runnable) != ("wcet_type" in runnable):
+        absent = "wcet_type" if "wcet" in runnable else "wcet"
+        raise GenerationError(f"{CONTRACT_PREFIX}: {path}: missing key '{absent}'")
+    # The specimen generator emits timing events only; any other event fails the timing allowlist.
+    for j, e in enumerate(_list(runnable, "events", path)):
+        _check(e, "swc.timing_event", f"{path}.events[{j}]")
+    for field, kind in (
+        ("reads", "swc.data_read"),
+        ("writes", "swc.data_write"),
+        ("calls", "swc.operation_call"),
+    ):
+        for j, e in enumerate(_list(runnable, field, path)):
+            _check(e, kind, f"{path}.{field}[{j}]")
+
+
+def _validate_interface(data: Any, layer: str, path: str) -> None:
+    """Check an interface by its kind, with its data elements or operations and their arguments."""
+    kind = _check_kind(data, layer, INTERFACE_KINDS, path)
+    _list(data, "satisfies", path)
+    if kind == "sender_receiver":
+        for i, x in enumerate(_list(data, "data_elements", path)):
+            _check(x, "interfaces.data_element", f"{path}.data_elements[{i}]")
+    elif kind == "client_server":
+        for i, x in enumerate(_list(data, "operations", path)):
+            op = f"{path}.operations[{i}]"
+            _check(x, "interfaces.operation", op)
+            for j, a in enumerate(_list(x, "arguments", op)):
+                _check(a, "interfaces.argument", f"{op}.arguments[{j}]")
+
+
+def _validate_data_type(data: Any, layer: str, path: str) -> None:
+    """Check a data type by its kind, with its record elements or table entries."""
+    type_kind = _check_kind(data, layer, DATA_TYPE_KINDS[layer], path, "data_types")
+    if type_kind == "implementation_record":
+        for i, x in enumerate(_list(data, "elements", path)):
+            _check(x, "data_types.implementation_element", f"{path}.elements[{i}]")
+    elif type_kind == "texttable":
+        for i, x in enumerate(_list(data, "entries", path)):
+            _check(x, "data_types.table_entry", f"{path}.entries[{i}]")
 
 
 def validate_contract(file_map: Mapping[str, bytes]) -> None:

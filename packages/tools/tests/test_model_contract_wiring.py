@@ -26,8 +26,9 @@ from pathlib import Path
 import pytest
 import test_model_contract
 import validator_package
-from conftest import REPO_ROOT, element_path
 from emission_scan import constructs
+from model_files import element_path
+from repo_paths import REPO_ROOT
 from swcraft_tools.cli import main as cli_main
 from swcraft_tools.validator import check_cross_layer_consistency
 
@@ -59,11 +60,11 @@ _GENERIC_READER_ENTRY_POINTS = frozenset({"read_layer", "find_element_file"})
 _READER_HELPERS = frozenset({"swc_placement"})
 
 
-def _reader_wrappers() -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The public ``read_*`` and ``find_*_file`` wrappers, read off ``reader.py``."""
+def _reader_wrappers(source: str | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The public ``read_*`` and ``find_*_file`` wrappers, read off ``reader.py`` or the *source* given."""
     public = [
         node.name
-        for node in ast.parse(read_repo_file(_READER_MODULE)).body
+        for node in ast.parse(read_repo_file(_READER_MODULE) if source is None else source).body
         if isinstance(node, ast.FunctionDef)
         and not node.name.startswith("_")
         and node.name not in _GENERIC_READER_ENTRY_POINTS | _READER_HELPERS
@@ -75,6 +76,18 @@ def _reader_wrappers() -> tuple[tuple[str, ...], tuple[str, ...]]:
         "Classify it here before the count below can mean anything."
     )
     return reads, finds
+
+
+def test_the_wrapper_classification_counts_a_planted_find_wrapper() -> None:
+    """``reader.py`` holds no ``find_*_file`` wrapper, so the find half is shown to classify one planted beside it."""
+    planted = read_repo_file(_READER_MODULE) + (
+        '\n\ndef find_x_file(model_root, name):\n    return find_element_file(model_root, "swc", name)\n'
+    )
+
+    reads, finds = _reader_wrappers(planted)
+
+    assert finds == ("find_x_file",)
+    assert reads == _reader_wrappers()[0]
 
 
 def _wrapper_call_sites() -> list[tuple[str, str, str]]:

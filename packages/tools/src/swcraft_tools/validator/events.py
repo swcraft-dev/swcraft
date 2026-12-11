@@ -18,8 +18,9 @@ from typing import NamedTuple, Protocol
 from swcraft_tools.arxml_version import DEFAULT_ARXML_VERSION, ArxmlVersion
 from swcraft_tools.data_description import APPLICATION_DATA_TYPE_CLASSES, DataDescription
 from swcraft_tools.diagnostics import Subject, SubjectStep, field_step, member_step
-from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH, check_identifier
+from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH, GeneratedForm, check_identifier
 from swcraft_tools.model_registry import current_registry
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.rendering import render_model_scalar
 from swcraft_tools.schema import (
     INTERFACE_KIND_PROSE,
@@ -82,7 +83,6 @@ from swcraft_tools.validator.generated_names import (
 )
 from swcraft_tools.validator.hardware import RESERVED_IMPLEMENTATION_SUFFIX
 from swcraft_tools.validator.init_values import quoted_list
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 from swcraft_tools.validator.scheduling import event_identity
 
@@ -193,15 +193,24 @@ def _identifier_issue(
         impact_target: the element to point ``swcraft impact`` at, or None for a
             nested name.
     """
-    return (
-        f"{subject} in {layer} is not a legal AUTOSAR Identifier: {reason}. "
-        f"Rename '{name}' — for example to '{suggest_identifier(name)}'"
-        f"{_impact_hint(impact_target)}."
-    )
+    return f"{subject} in {layer} is not a legal AUTOSAR Identifier: {reason}. {identifier_repair(name, impact_target)}"
 
 
 #: The repair for a generated-form overflow a model can state the name for.
 _WRITTEN_IN_PLACE = "a stated name is written in place of the generated one."
+
+#: The field a model states a name in, as an overflow's repair names it (``GeneratedForm.stated_field``);
+#: ``check-model`` and the editing engine both name a field by these.
+STATED_BEHAVIOR_NAME = "the component's behavior_name"
+STATED_ENTRY_NAME = "the entry's name"
+STATED_EVENT_NAME = "the event's name"
+STATED_CALL_RESULT = "the call's result"
+STATED_EVENT_RESULT = "the event's result"
+
+
+def event_form(declared: tuple[str, ...], emitted: str, stated_field: str | None = STATED_EVENT_NAME) -> GeneratedForm:
+    """A name derived from *declared*, its overhead read off the emitted name (an event's: collision-resolved)."""
+    return GeneratedForm(declared, emitted, len(emitted) - sum(map(len, declared)), stated_field)
 
 
 def _stated_repair(field: str | None) -> str:
@@ -209,89 +218,81 @@ def _stated_repair(field: str | None) -> str:
     return f" Or state {field}: {_WRITTEN_IN_PLACE}" if field is not None else ""
 
 
-def _generated_identifier_issue(
-    subject: str,
-    name: str,
-    layer: str,
-    emitted: str,
-    added_length: int,
-    reason: str,
-    *,
-    impact_target: str | None = None,
-    stated_field: str | None = None,
-) -> str:
-    """Word the report for a legal declared name whose *emitted* form is not.
+def identifier_repair(refused: str | GeneratedForm, impact_target: str | None = None) -> str:
+    """The advice for a name the Identifier rule refuses: which name to rename, to what length, an example.
+
+    ``check-model`` and the editing engine end their refusals with it, so the two
+    give the same advice; only ``check-model`` passes *impact_target*.
 
     Args:
-        subject: what the name names, e.g. ``"SWC 'A'"``.
-        name: the declared name, which the suggestion derives from.
-        layer: the layer declaring it, as :func:`_identifier_issue` takes it.
-        emitted: the generated ``SHORT-NAME``, in its final shape.
-        added_length: how many characters the writer adds to *name* (a count,
-            since an event's collision counter adds a prefix **and** a suffix).
-        reason: the rule half that failed.
+        refused: a declared name, judged as it is emitted; or the generated form a
+            conforming declared name (one) or pair of names (two) derives. A pair's
+            advice names the joint budget and the **longer** name (on a tie the
+            second, the member, which a designer changes with less blast radius),
+            its allowance clamped to at least 1.
         impact_target: the element to point ``swcraft impact`` at, or None.
-        stated_field: the field that can state the emitted name instead, or None
-            for a form with no stated twin.
+
+    Returns:
+        The sentences, each ending with a full stop; a form's ``stated_field`` adds
+        the stated-name way out.
     """
-    budget = MAX_IDENTIFIER_LENGTH - added_length
+    hint = _impact_hint(impact_target)
+    if isinstance(refused, str):
+        return f"Rename '{refused}' — for example to '{suggest_identifier(refused)}'{hint}."
+    if len(refused.declared) == 1:
+        return _one_name_repair(refused, hint)
+    return _pair_repair(refused, hint)
+
+
+def _one_name_repair(form: GeneratedForm, hint: str) -> str:
+    """The advice for a form one declared name derives: that name within the form's budget."""
+    (name,) = form.declared
+    budget = MAX_IDENTIFIER_LENGTH - form.added_length
     return (
-        f"{subject} in {layer} generates the SHORT-NAME '{emitted}' "
-        f"({len(emitted)} characters), which is not a legal AUTOSAR Identifier: {reason}. "
         f"Rename '{name}' to at most {budget} characters — for example to "
-        f"'{suggest_identifier(name, max_length=budget)}'"
-        f"{_impact_hint(impact_target)}.{_stated_repair(stated_field)}"
+        f"'{suggest_identifier(name, max_length=budget)}'{hint}.{_stated_repair(form.stated_field)}"
     )
 
 
-def _generated_pair_identifier_issue(
-    subject: str,
-    first: str,
-    second: str,
-    layer: str,
-    emitted: str,
-    added_length: int,
-    reason: str,
-    *,
-    impact_target: str | None = None,
-    stated_field: str | None = None,
-) -> str:
-    """The :func:`_generated_identifier_issue` twin for a form derived from **two** names.
-
-    The two names have no budget each, only *added_length* characters fewer than
-    the 128 **between them**, so the message states that joint budget and points
-    the rename at the **longer** name; on a tie the second, the member, which a
-    designer changes with less blast radius. The allowance is clamped to at least
-    1, since two long names can overflow by more than either is long.
-
-    Args:
-        subject: what the pair names, e.g. ``"Interface 'I' data element 'e'"``.
-        first: the first declared name.
-        second: the second declared name; the one a tie points the rename at.
-        layer: the layer declaring them, as :func:`_identifier_issue` takes it.
-        emitted: the generated ``SHORT-NAME``, in its final shape.
-        added_length: what the writer adds to *first* and *second* together.
-        reason: the rule half that failed.
-        impact_target: the element to point ``swcraft impact`` at.
-        stated_field: as :func:`_generated_identifier_issue` takes it.
-    """
-    budget = MAX_IDENTIFIER_LENGTH - added_length
+def _pair_repair(form: GeneratedForm, hint: str) -> str:
+    """The advice for a form two declared names derive: the joint budget and the longer name's allowance."""
+    first, second = form.declared
+    budget = MAX_IDENTIFIER_LENGTH - form.added_length
     longer = first if len(first) > len(second) else second
-    allowance = max(1, len(longer) - max(0, len(emitted) - MAX_IDENTIFIER_LENGTH))
+    allowance = max(1, len(longer) - max(0, len(form.emitted) - MAX_IDENTIFIER_LENGTH))
     return (
-        f"{subject} in {layer} generates the SHORT-NAME '{emitted}' "
-        f"({len(emitted)} characters), which is not a legal AUTOSAR Identifier: {reason}. "
         f"'{first}' and '{second}' get {budget} characters between them; rename "
         f"'{longer}' to at most {allowance} characters — for example to "
-        f"'{suggest_identifier(longer, max_length=allowance)}'"
-        f"{_impact_hint(impact_target)}.{_stated_repair(stated_field)}"
+        f"'{suggest_identifier(longer, max_length=allowance)}'{hint}.{_stated_repair(form.stated_field)}"
+    )
+
+
+def _generated_identifier_issue(
+    subject: str, form: GeneratedForm, layer: str, reason: str, *, impact_target: str | None = None
+) -> str:
+    """Word the report for a legal declared name whose emitted form is not.
+
+    Args:
+        subject: what the name names, e.g. ``"SWC 'A'"``.
+        form: the generated form; ``form.declared`` holds the one or two declared
+            names the suggestion derives from, ``form.added_length`` what the writer
+            adds to them, ``form.stated_field`` the field that can state the emitted
+            name instead, or None for a form with no stated twin.
+        layer: the layer declaring it, as :func:`_identifier_issue` takes it.
+        reason: the rule half that failed.
+        impact_target: the element to point ``swcraft impact`` at, or None.
+    """
+    return (
+        f"{subject} in {layer} generates the SHORT-NAME '{form.emitted}' "
+        f"({len(form.emitted)} characters), which is not a legal AUTOSAR Identifier: {reason}. "
+        f"{identifier_repair(form, impact_target)}"
     )
 
 
 def derived_event_names(swc: SWComponent) -> list[str]:
     """The name the writer derives for every event *swc* emits, in emission order, stated or not.
 
-    A restatement of ``arxml_generation._unique_event_names`` (the writer imports
+    A restatement of ``arxml_generation.components._unique_event_names`` (the writer imports
     the validator, not the reverse); the two must agree. The collision counter is
     **retroactive**: the first event with a base becomes ``{base}_0`` when a
     second wants it, so a name's length depends on its siblings. It runs over
@@ -327,7 +328,7 @@ def _event_base_name(
 
 
 def unique_names(base_names: list[str]) -> list[str]:
-    """*base_names* made pairwise distinct by ``arxml_generation._unique_event_names``' rule."""
+    """*base_names* made pairwise distinct by ``arxml_generation.components._unique_event_names``' rule."""
     names: list[str] = []
     taken: set[str] = set()
 
@@ -413,57 +414,26 @@ class _DeclaredReport(Protocol):
 
 
 class _GeneratedReport(Protocol):
-    """Reports a form the writer derives from one conforming name unless it conforms."""
+    """Reports a form the writer derives from one or two conforming names unless it conforms."""
 
     def __call__(
-        self,
-        subject: str,
-        name: str,
-        layer: str,
-        emitted: str,
-        added_length: int,
-        at: Subject,
-        *,
-        impact_target: str | None = None,
-        stated_field: str | None = None,
+        self, subject: str, form: GeneratedForm, layer: str, *, at: Subject, impact_target: str | None = None
     ) -> None:
-        """Report *emitted*, derived from *name* by adding *added_length* characters, unless it conforms."""
-        ...
-
-
-class _GeneratedPairReport(Protocol):
-    """Reports a form the writer derives from two conforming names unless it conforms."""
-
-    def __call__(
-        self,
-        subject: str,
-        first: str,
-        second: str,
-        layer: str,
-        emitted: str,
-        added_length: int,
-        at: Subject,
-        *,
-        impact_target: str | None = None,
-        stated_field: str | None = None,
-    ) -> None:
-        """Report *emitted*, derived from *first* and *second*, unless it conforms."""
+        """Report ``form.emitted``, derived from the names of ``form.declared``, unless it conforms."""
         ...
 
 
 class _IdentifierReport(NamedTuple):
-    """The four report functions :func:`_identifier_reporters` returns, each appending to one record list.
+    """The three report functions :func:`_identifier_reporters` returns, each appending to one record list.
 
     Attributes:
         declared: reports a declared name unless it conforms, and answers True when it does.
-        generated: reports a form derived from one conforming name unless it conforms.
-        generated_pair: reports a form derived from two conforming names unless it conforms.
+        generated: reports a form derived from one or two conforming names unless it conforms.
         package: reports an element's declared ``package`` unless it is absent or conforms.
     """
 
     declared: _DeclaredReport
     generated: _GeneratedReport
-    generated_pair: _GeneratedPairReport
     package: Callable[[str, str | None, str, Subject], None]
 
 
@@ -522,80 +492,25 @@ def _identifier_reporters(records: list[ConsistencyIssue], layer_names: Mapping[
         return False
 
     def _report_generated(
-        subject: str,
-        name: str,
-        layer: str,
-        emitted: str,
-        added_length: int,
-        at: Subject,
-        *,
-        impact_target: str | None = None,
-        stated_field: str | None = None,
+        subject: str, form: GeneratedForm, layer: str, *, at: Subject, impact_target: str | None = None
     ) -> None:
-        """The :func:`_report` twin for a form the writer derives from a conforming *name*.
+        """The :func:`_report` twin for a form the writer derives from one or two conforming declared names.
 
         Args:
-            subject, name, layer, impact_target: as in :func:`_report`.
-            emitted, added_length, stated_field: as :func:`_generated_identifier_issue` takes them.
+            subject, layer, impact_target: as in :func:`_report`.
+            form: the generated form, as :func:`_generated_identifier_issue` takes it.
+            at: the model place the repair reaches; for a form of two names the place
+                that holds **both**: the interface element for the init constant,
+                the access entry for the access forms.
         """
-        reason = check_identifier(emitted)
+        reason = check_identifier(form.emitted)
         if reason is None:
             return
         records.append(
             ConsistencyIssue(
                 rule="identifier.generated",
                 message=_generated_identifier_issue(
-                    subject,
-                    name,
-                    _layer_of(layer_names, layer),
-                    emitted,
-                    added_length,
-                    reason,
-                    impact_target=impact_target,
-                    stated_field=stated_field,
-                ),
-                subjects=(at,),
-            )
-        )
-
-    def _report_generated_pair(
-        subject: str,
-        first: str,
-        second: str,
-        layer: str,
-        emitted: str,
-        added_length: int,
-        at: Subject,
-        *,
-        impact_target: str | None = None,
-        stated_field: str | None = None,
-    ) -> None:
-        """The :func:`_report_generated` twin for a form derived from **two** names.
-
-        Args:
-            subject, layer, impact_target: as in :func:`_report`.
-            first, second: the two declared names the form is derived from.
-            emitted, added_length, stated_field: as
-                :func:`_generated_pair_identifier_issue` takes them.
-            at: the place that holds **both** names: the interface element for
-                the init constant, the access entry for the access forms.
-        """
-        reason = check_identifier(emitted)
-        if reason is None:
-            return
-        records.append(
-            ConsistencyIssue(
-                rule="identifier.generated",
-                message=_generated_pair_identifier_issue(
-                    subject,
-                    first,
-                    second,
-                    _layer_of(layer_names, layer),
-                    emitted,
-                    added_length,
-                    reason,
-                    impact_target=impact_target,
-                    stated_field=stated_field,
+                    subject, form, _layer_of(layer_names, layer), reason, impact_target=impact_target
                 ),
                 subjects=(at,),
             )
@@ -613,7 +528,6 @@ def _identifier_reporters(records: list[ConsistencyIssue], layer_names: Mapping[
     return _IdentifierReport(
         declared=_report,
         generated=_report_generated,
-        generated_pair=_report_generated_pair,
         package=_report_package,
     )
 
@@ -643,16 +557,16 @@ def _swc_declared_names(swc: SWComponent, swc_element: Subject, report: _Identif
         for suffix in suffixes:
             report.generated(
                 f"SWC '{swc.name}'",
-                swc.name,
-                "swc",
-                f"{swc.name}{suffix}",
-                len(suffix),
-                swc_element,
-                impact_target=swc.name,
-                # `{swc}_Implementation` has no stated twin.
-                stated_field=(
-                    "the component's behavior_name" if suffix == GENERATED_INTERNAL_BEHAVIOR_SUFFIX else None
+                GeneratedForm(
+                    (swc.name,),
+                    f"{swc.name}{suffix}",
+                    len(suffix),
+                    # `{swc}_Implementation` has no stated twin.
+                    stated_field=STATED_BEHAVIOR_NAME if suffix == GENERATED_INTERNAL_BEHAVIOR_SUFFIX else None,
                 ),
+                "swc",
+                at=swc_element,
+                impact_target=swc.name,
             )
 
     # A stub's port name is emitted as the last segment of every connector or
@@ -674,11 +588,11 @@ def _swc_declared_names(swc: SWComponent, swc_element: Subject, report: _Identif
             # Charged only where `wcet` is stated, so a long runnable name is legal without one.
             report.generated(
                 f"SWC '{swc.name}' runnable '{runnable.name}'",
-                runnable.name,
+                GeneratedForm(
+                    (runnable.name,), f"{runnable.name}{GENERATED_BUDGET_SUFFIX}", len(GENERATED_BUDGET_SUFFIX)
+                ),
                 "swc",
-                f"{runnable.name}{GENERATED_BUDGET_SUFFIX}",
-                len(GENERATED_BUDGET_SUFFIX),
-                runnable_subject,
+                at=runnable_subject,
             )
     for variable in swc.variables:
         report.declared(
@@ -755,13 +669,12 @@ def _swc_variable_access_names(swc: SWComponent, swc_element: Subject, report: _
             prefix = GENERATED_VARIABLE_ACCESS_PREFIXES[list_name]
             report.generated(
                 subject,
-                variable_name,
+                GeneratedForm(
+                    (variable_name,), f"{prefix}{variable_name}", len(prefix), stated_field=STATED_ENTRY_NAME
+                ),
                 "swc",
-                f"{prefix}{variable_name}",
-                len(prefix),
-                access_entry,
+                at=access_entry,
                 impact_target=swc.name,
-                stated_field="the entry's name",
             )
 
 
@@ -784,16 +697,17 @@ def _swc_access_point_names(swc: SWComponent, swc_element: Subject, report: _Ide
                 # The composite identity holds *both* names, which a pair's repair has to reach.
                 member_step({"port": port_name, member_field: member}),
             )
-            report.generated_pair(
+            report.generated(
                 f"SWC '{swc.name}' runnable '{runnable.name}' {list_name} entry '{port_name}'.'{member}'",
-                port_name,
-                member,
+                GeneratedForm(
+                    (port_name, member),
+                    generated_access_point(prefix, port_name, member),
+                    _generated_access_added_length(prefix),
+                    stated_field=STATED_ENTRY_NAME,
+                ),
                 "swc",
-                generated_access_point(prefix, port_name, member),
-                _generated_access_added_length(prefix),
-                access_entry,
+                at=access_entry,
                 impact_target=swc.name,
-                stated_field="the entry's name",
             )
 
 
@@ -805,16 +719,17 @@ def _swc_result_point_names(swc: SWComponent, swc_element: Subject, report: _Ide
             if stated is not None:
                 report.declared(f"{subject} name", stated, "swc", result_at)
             elif check_identifier(port_name) is None and check_identifier(operation) is None:
-                report.generated_pair(
+                report.generated(
                     subject,
-                    port_name,
-                    operation,
+                    GeneratedForm(
+                        (port_name, operation),
+                        derived_result_point_name(port_name, operation),
+                        _generated_access_added_length(GENERATED_RESULT_POINT_PREFIX),
+                        stated_field=stated_field,
+                    ),
                     "swc",
-                    derived_result_point_name(port_name, operation),
-                    _generated_access_added_length(GENERATED_RESULT_POINT_PREFIX),
-                    result_at,
+                    at=result_at,
                     impact_target=swc.name,
-                    stated_field=stated_field,
                 )
 
 
@@ -835,29 +750,22 @@ def _swc_event_names(swc: SWComponent, swc_element: Subject, report: _Identifier
                 member, words = event.element, "data-received event"
             if check_identifier(event.port) is not None or check_identifier(member) is not None:
                 continue  # the declared name is the one to fix; one root cause, one issue
-            report.generated_pair(
+            report.generated(
                 f"SWC '{swc.name}' runnable '{runnable.name}' {words} '{event.port}'.'{member}'",
-                event.port,
-                member,
+                event_form((event.port, member), emitted),
                 "swc",
-                emitted,
-                len(emitted) - len(event.port) - len(member),
-                runnable_event_subject(swc_element, runnable.name, event_identity(event)),
+                at=runnable_event_subject(swc_element, runnable.name, event_identity(event)),
                 impact_target=swc.name,
-                stated_field="the event's name",
             )
             continue
         if check_identifier(runnable.name) is not None:
             continue  # already reported as a runnable name; one root cause, one issue
         report.generated(
             f"SWC '{swc.name}' runnable '{runnable.name}'",
-            runnable.name,
+            event_form((runnable.name,), emitted),
             "swc",
-            emitted,
-            len(emitted) - len(runnable.name),
             # The runnable's name: the event's SHORT-NAME is derived from it.
-            _member_name(swc_element, "runnables", runnable.name),
-            stated_field="the event's name",
+            at=_member_name(swc_element, "runnables", runnable.name),
         )
 
 
@@ -944,14 +852,15 @@ def _interface_identifier_names(iface: Interface, report: _IdentifierReport) -> 
             )
             # Reserved whether or not this element carries an `init`.
             if interface_conforms and element_conforms:
-                report.generated_pair(
+                report.generated(
                     f"Interface '{iface.name}' data element '{data_element.name}'",
-                    iface.name,
-                    data_element.name,
+                    GeneratedForm(
+                        (iface.name, data_element.name),
+                        generated_init_constant(iface.name, data_element.name),
+                        GENERATED_INIT_CONSTANT_ADDED_LENGTH,
+                    ),
                     "interface",
-                    generated_init_constant(iface.name, data_element.name),
-                    GENERATED_INIT_CONSTANT_ADDED_LENGTH,
-                    interface_element,
+                    at=interface_element,
                     impact_target=iface.name,
                 )
     elif isinstance(iface, CSInterface):
@@ -1007,11 +916,9 @@ def _data_type_identifier_names(dt: DataType, report: _IdentifierReport) -> None
         for suffix in suffixes:
             report.generated(
                 f"Data type '{dt.name}'",
-                dt.name,
+                GeneratedForm((dt.name,), f"{dt.name}{suffix}", len(suffix)),
                 token,
-                f"{dt.name}{suffix}",
-                len(suffix),
-                data_type_element,
+                at=data_type_element,
                 impact_target=dt.name,
             )
     if not isinstance(dt, ExternalDataType):  # an external stub has no `package`
@@ -1948,7 +1855,7 @@ def result_point_sites(
                 call.operation,
                 call.result,
                 (*entry, field_step("result")) if call.result is not None else entry,
-                "the call's result",
+                STATED_CALL_RESULT,
             )
         )
     for event in call_returned_events(runnable):
@@ -1965,7 +1872,7 @@ def result_point_sites(
                     field_step("events"),
                     member_step(event_identity(event)),
                 ),
-                "the event's result",
+                STATED_EVENT_RESULT,
             )
         )
     return sites

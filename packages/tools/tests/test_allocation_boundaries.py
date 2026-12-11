@@ -1,7 +1,7 @@
 """The allocation leaf's two import boundaries and its lazy solver, pinned rather than described.
 
-Each rule is a pure function over a parsed module, checked against the real ``allocation.py`` and shown
-to fire against a synthetic offender -- a guard never seen to fail proves nothing.
+Each rule is a pure function over a parsed module, checked against every file of the real ``allocation``
+package and shown to fire against a synthetic offender -- a guard never seen to fail proves nothing.
 
 **Rule 1 -- no ``writer``, no ``editing``.** An experiment changes nothing in the model, so the model
 writers and the ARXML generation stay out of its reach.
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import json
+import pkgutil
 import shutil
 import subprocess
 import sys
@@ -27,14 +28,14 @@ from pathlib import Path
 
 from swcraft_tools import allocation
 
-ALLOCATION = Path(allocation.__file__)
+ALLOCATION_FILES = sorted(Path(allocation.__file__).parent.glob("*.py"), key=lambda path: path.as_posix())
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FORBIDDEN = ("swcraft_tools.writer", "swcraft_tools.editing")
 SOLVER_FUNCTION = "solve_curve"
 
 
-def _imported_modules(tree: ast.Module) -> set[str]:
-    """Every module name *tree* imports, absolute and relative (a relative one spelled from the package)."""
+def _imported_modules(tree: ast.Module, package: str = allocation.__name__) -> set[str]:
+    """Every module name *tree* imports, a relative import resolved against *package*, the module's own."""
     names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -42,7 +43,9 @@ def _imported_modules(tree: ast.Module) -> set[str]:
         elif isinstance(node, ast.ImportFrom):
             base = node.module or ""
             if node.level:
-                base = f"swcraft_tools.{base}" if base else "swcraft_tools"
+                parts = package.split(".")
+                anchor = ".".join(parts[: len(parts) - node.level + 1])
+                base = f"{anchor}.{base}" if base else anchor
             names.add(base)
             names.update(f"{base}.{alias.name}" for alias in node.names)
     return names
@@ -76,36 +79,44 @@ def solver_imports(tree: ast.Module) -> list[int]:
     return sorted(node.lineno for node in ast.walk(tree) if _is_solver_import(node))
 
 
-def _tree() -> ast.Module:
-    return ast.parse(ALLOCATION.read_text(encoding="utf-8"))
+def _trees() -> list[ast.Module]:
+    return [ast.parse(path.read_text(encoding="utf-8")) for path in ALLOCATION_FILES]
 
 
 class TestTheLeafImportsNoMutationSurface:
+    def test_every_module_of_the_package_is_scanned(self) -> None:
+        modules = {info.name for info in pkgutil.iter_modules(allocation.__path__)}
+        assert modules and {path.stem for path in ALLOCATION_FILES} == {"__init__", *modules}
+
     def test_allocation_imports_neither_writer_nor_editing(self) -> None:
-        assert forbidden_imports(_tree()) == []
+        assert [name for tree in _trees() for name in forbidden_imports(tree)] == []
 
     def test_the_check_fires_on_an_offender(self) -> None:
         offender = ast.parse(
-            "from swcraft_tools.writer.mutations import swc_to_dict\nfrom .editing import engine\nimport os\n"
+            "from swcraft_tools.writer.elements import element_to_dict\n"
+            "from ..editing import engine\n"
+            "from .writer import sibling\n"
+            "import os\n"
         )
         assert forbidden_imports(offender) == [
             "swcraft_tools.editing",
             "swcraft_tools.editing.engine",
-            "swcraft_tools.writer.mutations",
-            "swcraft_tools.writer.mutations.swc_to_dict",
+            "swcraft_tools.writer.elements",
+            "swcraft_tools.writer.elements.element_to_dict",
         ]
 
     def test_no_dynamic_import_is_spelled(self) -> None:
-        text = ALLOCATION.read_text(encoding="utf-8")
-        assert "importlib" not in text
-        assert "__import__" not in text
+        for path in ALLOCATION_FILES:
+            text = path.read_text(encoding="utf-8")
+            assert "importlib" not in text, path.name
+            assert "__import__" not in text, path.name
 
 
 class TestTheSolverIsImportedLazily:
     def test_scipy_is_imported_only_inside_solve_curve(self) -> None:
-        tree = _tree()
-        assert solver_imports(tree), "the leaf must import the solver somewhere"
-        assert misplaced_solver_imports(tree) == []
+        trees = _trees()
+        assert any(solver_imports(tree) for tree in trees), "the leaf must import the solver somewhere"
+        assert [line for tree in trees for line in misplaced_solver_imports(tree)] == []
 
     def test_the_check_fires_on_a_module_level_and_a_foreign_function_import(self) -> None:
         offender = ast.parse(

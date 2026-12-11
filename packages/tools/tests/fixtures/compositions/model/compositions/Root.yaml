@@ -10,6 +10,9 @@ members:
   - name: Sub
     composition: Sub
     description: The producing sub-composition.
+    uuid: f0482de6-1e02-434a-b850-8324a65be7bb
   - name: Sink
     composition: Sink
     description: The consuming sub-composition.
+    uuid: 2d102950-1f1c-4a66-a970-307a70d6c1e5
+uuid: c004c372-1528-48fd-ad1a-147282245872

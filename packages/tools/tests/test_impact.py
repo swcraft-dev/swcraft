@@ -9,10 +9,11 @@ import inspect
 import textwrap
 
 import pytest
-from conftest import REPO_ROOT, parser_subcommand_options
 from differ_support import make_connector, make_snapshot
 from impact_record_support import restore_requirement_lines
 from model_contract_fixtures import load_binding, load_contract, merged_binding, merged_contract
+from parser_support import parser_subcommand_options
+from repo_paths import REPO_ROOT
 from swcraft_tools import query
 from swcraft_tools.cli import main as cli_main
 from swcraft_tools.cli.dispatch import build_parser
@@ -1283,7 +1284,7 @@ def test_a_limit_that_is_not_a_whole_number_is_refused_here_too(limit):
     """A non-integer limit is refused by the same ``query.edges.check_limit`` guard ``slice_layer`` uses.
 
     Guards ``True`` paging one row and ``1.0`` escaping as a ``TypeError``. Does not reach the wire:
-    the transport coerces or refuses a non-integer first (``packages/mcp/tests/test_diff_impact_tools.py``).
+    the transport coerces or refuses a non-integer first (``packages/mcp/mcp_tests/test_diff_impact_tools.py``).
     """
     with pytest.raises(ValueError, match="whole number of rows"):
         page_impact(impact_of(_two_hop_snapshot(), "uint8"), limit)
@@ -1522,7 +1523,7 @@ def test_the_impact_subcommand_gained_only_depth_and_format():
 
     Direction and the page stay the MCP tool's.
 
-    The parser is read, not the help text, through ``conftest``'s ``parser_subcommand_options``.
+    The parser is read, not the help text, through ``parser_support.parser_subcommand_options``.
     """
     # The shared set is the top-level options `parser_subcommand_options` unions into every
     # subcommand; differencing against it is a direct oracle, where an equality with a

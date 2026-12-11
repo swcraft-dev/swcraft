@@ -3,7 +3,10 @@ kind: implementation_record
 elements:
 - name: temperature
   type: BrakeTemperature_T
+  uuid: bdf4a405-2c49-4a79-99df-4c17729489e4
 - name: state
   type: uint8
+  uuid: 8aaf3c58-80b6-49a2-bb87-ea578da274de
 description: Stored layout of the thermal protection status.
 package: Brake
+uuid: 300dbf59-55f4-4a03-8936-ad64a6e3a7e4

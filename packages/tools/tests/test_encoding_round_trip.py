@@ -1,6 +1,6 @@
 """A base type's ``encoding`` round-trips exactly, surrounding whitespace included.
 
-The writer writes ``encoding`` as the model holds it (``_emit_sw_base_type``), and both
+The writer writes ``encoding`` as the model holds it (``emit_sw_base_type``), and both
 licensed schemas declare ``BASE-TYPE-ENCODING`` a plain string, not a collapsing token,
 so the reader takes it as written. Pinned at both versions, against three defects of a
 stripping reader: ``import model`` changed ``"  IEEE754  "``; ``import component`` of the
@@ -26,8 +26,8 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path
 from lxml import etree
+from model_files import model_element_path
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.merge import CONFLICTING, MERGED

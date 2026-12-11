@@ -3,7 +3,7 @@
 A committed model tree used **in place**, on the precedent of
 `fixtures/compositions/model`, `fixtures/access_points/model`
 and `fixtures/interface_compatibility/model`: no committed `.arxml` is generated from it and
-`conftest.GOLDEN_MODEL_ROOTS` does not name it.
+`golden_models.GOLDEN_MODEL_ROOTS` does not name it.
 
 It exists because the **writer's** delegation refusal was widened, and the
 shape that widening newly accepts had no committed model at all: a

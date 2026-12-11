@@ -31,16 +31,17 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import (
-    GOLDEN_MODEL_ROOTS,
-    HANDLE_TERMINATION_AND_RESTART_MODEL_ROOT,
-    REPO_ROOT,
-    is_data_fixture_tree,
-)
 from fidelity_strip_support import strip_fidelity
+from golden_models import GOLDEN_MODEL_ROOTS, HANDLE_TERMINATION_AND_RESTART_MODEL_ROOT
+from repo_paths import REPO_ROOT, is_data_fixture_tree
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.writer import generate_arxml
-from termination_strip_support import TERMINATION_ADDED, TerminationStripError, strip_added_termination
+from termination_strip_support import (
+    TERMINATION_ADDED,
+    TerminationStripError,
+    strip_added_termination,
+    strip_uuids_where_added,
+)
 
 GOLDEN_DIR = REPO_ROOT / "packages/tools/tests/fixtures/arxml_golden"
 
@@ -82,8 +83,8 @@ def test_the_golden_strips_to_its_pre_change_digest(golden: str) -> None:
     tree = _tree_of(golden)
     # The writer-fidelity changes came after this re-freeze: their harness maps them back first
     # (``fidelity_strip_support``, gated by ``test_writer_fidelity_refreeze.py``), the order
-    # ``termination_strip_support.strip_recorded`` chains the two in.
-    data = strip_fidelity((GOLDEN_DIR / f"{golden}.arxml").read_bytes())
+    # ``termination_strip_support.strip_recorded`` chains the two in, after the UUIDs given to the tree later.
+    data = strip_fidelity(strip_uuids_where_added(tree, (GOLDEN_DIR / f"{golden}.arxml").read_bytes()))
     components = _behaviour_components(REPO_ROOT / tree)
 
     stripped = strip_added_termination(data, components)
@@ -127,7 +128,7 @@ def test_every_committed_tree_with_an_added_value_is_named() -> None:
     components keeps the one finding it is about), but no test generates ARXML from it, so no record
     strips it. The ``init`` template is not searched: it declared a value on every component before
     the re-freeze.
-    The trees under ``conftest.DATA_FIXTURE_ROOTS`` (other tests' data) are left out.
+    The trees under ``repo_paths.DATA_FIXTURE_ROOTS`` (other tests' data) are left out.
     """
     bases = (REPO_ROOT / "examples", REPO_ROOT / "packages" / "tools" / "tests" / "fixtures")
     trees = {

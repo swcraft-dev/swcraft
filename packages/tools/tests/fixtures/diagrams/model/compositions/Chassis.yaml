@@ -5,24 +5,32 @@ ports:
   - name: rDiag
     direction: require
     interface: IDiag
+    uuid: 99d2ecb4-ffcf-4a78-9710-a693af80029f
   - name: pSpeedOut
     direction: provide
     interface: ISpeed
     description: The speed the chassis publishes.
+    uuid: 02ae4154-4bb5-473e-ba1d-6f29fcc3b37a
 members:
   - name: Sensor
     type: Sensor
+    uuid: 10b46c54-b7bb-48de-afa8-e2099f92ef28
   - name: Controller
     type: Controller
+    uuid: 75f0a5ab-b1bb-40b5-9ec4-4d7b65126296
   - name: Logger
     type: Logger
+    uuid: e6fa1cdc-0f7b-4f98-9dd0-b236bcaf997c
 delegations:
   - name: Chassis_rDiag
     port: rDiag
     member: Controller
     member_port: rDiag
+    uuid: 1ce987b3-c3b0-49e2-9a90-08de85203c76
   - name: Chassis_pSpeedOut
     port: pSpeedOut
     member: Controller
     member_port: pSpeedOut
     description: The provide-side delegation.
+    uuid: 5a51a029-9413-4cec-a96f-ef51520d529f
+uuid: b435beab-7f3a-4f15-9a2e-b8df6818bada

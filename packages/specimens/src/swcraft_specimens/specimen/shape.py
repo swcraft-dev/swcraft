@@ -358,6 +358,17 @@ def _unconnected_room(spec: PortSpec, on_one: int) -> int:
     return stated + spec.free * free
 
 
+@dataclass(frozen=True)
+class _StatedBounds:
+    """The stated leaves `_stated_refusals` reads, with the total port range both leaf groups admit."""
+
+    stated: Mapping[str, Any]
+    spec: PortSpec
+    connectors: ConnectorSpec
+    low: int
+    high: int
+
+
 def _stated_refusals(stated: Mapping[str, Any], spec: PortSpec) -> list[Refusal]:
     """The conflicts the stated leaves decide alone, each with its own class."""
     port_low, port_high = port_range(spec)
@@ -371,13 +382,34 @@ def _stated_refusals(stated: Mapping[str, Any], spec: PortSpec) -> list[Refusal]
         return [Refusal(fan_leaf, FAN_OUT, admits)]
     low, high = max(port_low, fan_low), min(port_high, fan_high)
     connectors = connector_spec(stated)
-    total, count, on_one = connectors.unconnected, connectors.connectors, connectors.max_on_one
+    total, count = connectors.unconnected, connectors.connectors
     # A bound growing with the most total is a stated conflict only when a stated leaf decides
     # that most, never the count ceiling alone.
     bounded = fan_high <= port_high or port_most_stated(spec)
-    largest = spec.largest
     delegations = delegation_count(stated)
+    bounds = _StatedBounds(stated, spec, connectors, low, high)
+    refusals = _forced_refusals(bounds, delegations)
+    capacity = fan_out_capacity(stated, high) if bounded else None
+    refusals += _connector_range_refusals(bounds, delegations, capacity)
+    links = _closed_form_or_hub_links_refusal(bounds, bounded, delegations, refusals)
+    refusals += _delegation_refusals(bounds, bounded, delegations)
+    if links is None and count is None and not delegations:
+        refusals.extend(_unstated_count_refusals(bounds, fan_leaf, low - total, high - total, capacity))
+    elif links is not None:
+        refusals.append(links)
+    if not refusals and bounded:
+        # Last, so every conflict refused before it keeps its leaf and class.
+        star = _star_refusal(stated, connectors, spec, low, high)
+        if star is not None:
+            refusals.append(star)
+    return refusals
+
+
+def _forced_refusals(bounds: _StatedBounds, delegations: int) -> list[Refusal]:
+    """The fan-out the forced stubs and single ports refuse, then the unconnected refusal."""
+    stated, spec, connectors, low, high = bounds.stated, bounds.spec, bounds.connectors, bounds.low, bounds.high
     refusals: list[Refusal] = []
+    total, on_one = connectors.unconnected, connectors.max_on_one
     stubs, ones = fan_out_forced(stated, low, high)
     # The ports no connector reaches are U and at most D reached by delegation.
     delegated = min(delegations, max(0, high - total))
@@ -391,16 +423,22 @@ def _stated_refusals(stated: Mapping[str, Any], spec: PortSpec) -> list[Refusal]
         )
     unconnected = unconnected_refusal(
         connectors,
-        largest,
+        spec.largest,
         min(high, _unconnected_room(spec, on_one)),
         f"the {spec.n} components, with the port and fan-out leaves,",
     )
     if unconnected is not None:
         refusals.append(unconnected)
-    capacity = fan_out_capacity(stated, high) if bounded else None
+    return refusals
+
+
+def _connector_range_refusals(bounds: _StatedBounds, delegations: int, capacity: int | None) -> list[Refusal]:
+    """The connector count's range refusal, else the kept-ports or capacity refusal."""
+    connectors, low, high = bounds.connectors, bounds.low, bounds.high
+    total, count, largest = connectors.unconnected, connectors.connectors, bounds.spec.largest
     span = _connector_range(connectors, delegations)
     if span is not None and (span[1] < low or span[0] > high):
-        refusals.append(
+        return [
             Refusal(
                 connectors.connector_leaf,
                 CONNECTORS_CLASS,
@@ -408,14 +446,20 @@ def _stated_refusals(stated: Mapping[str, Any], spec: PortSpec) -> list[Refusal]
                 f"component ports in all, and the port and fan-out leaves admit "
                 f"{_span(low, high)}",
             )
-        )
-    else:
-        # With delegations a component's kept reached ports may be delegation-only.
-        kept = kept_refusal(connectors, largest) if not delegations else None
-        if kept is None and capacity is not None:
-            kept = capacity_refusal(connectors, capacity)
-        if kept is not None:
-            refusals.append(kept)
+        ]
+    # With delegations a component's kept reached ports may be delegation-only.
+    kept = kept_refusal(connectors, largest) if not delegations else None
+    if kept is None and capacity is not None:
+        kept = capacity_refusal(connectors, capacity)
+    return [] if kept is None else [kept]
+
+
+def _closed_form_or_hub_links_refusal(
+    bounds: _StatedBounds, bounded: bool, delegations: int, refusals: Sequence[Refusal]
+) -> Refusal | None:
+    """The links refusal: the closed form's, else, with no refusal so far, the hubs' own."""
+    spec, connectors, low, high = bounds.spec, bounds.connectors, bounds.low, bounds.high
+    total, on_one = connectors.unconnected, connectors.max_on_one
     links = links_refusal(connectors, spec.n, spec.k)
     if links is None and spec.k and not refusals:
         # As the construction checks them: only once the closed-form inequalities pass.
@@ -431,6 +475,13 @@ def _stated_refusals(stated: Mapping[str, Any], spec: PortSpec) -> list[Refusal]
             0 if delegations else max(0, low - hubs - min(total, ordinary_room)),
             0 if delegations else hubs - min(total, hub_room),
         )
+    return links
+
+
+def _delegation_refusals(bounds: _StatedBounds, bounded: bool, delegations: int) -> list[Refusal]:
+    """The delegation count's refusal when the reached ports cannot hold it."""
+    stated, connectors, high = bounds.stated, bounds.connectors, bounds.high
+    total, count = connectors.unconnected, connectors.connectors
     if bounded and delegations:
         reached = max(0, high - total)
         compositions = composition_count(stated)
@@ -449,35 +500,22 @@ def _stated_refusals(stated: Mapping[str, Any], spec: PortSpec) -> list[Refusal]
                 if count
                 else f" and {compositions} compositions"
             )
-            refusals.append(
+            return [
                 Refusal(
                     DELEGATION,
                     DELEGATIONS,
                     f"states {delegations}; the at most {reached} reached ports{with_connectors} "
                     f"admit at most {max(0, most)}",
                 )
-            )
-    if links is None and count is None and not delegations:
-        refusals.extend(
-            _unstated_count_refusals(connectors, spec, fan_leaf, low - total, high - total, largest, capacity)
-        )
-    elif links is not None:
-        refusals.append(links)
-    if not refusals and bounded:
-        # Last, so every conflict refused before it keeps its leaf and class.
-        star = _star_refusal(stated, connectors, spec, low, high)
-        if star is not None:
-            refusals.append(star)
-    return refusals
+            ]
+    return []
 
 
 def _unstated_count_refusals(
-    connectors: ConnectorSpec,
-    spec: PortSpec,
+    bounds: _StatedBounds,
     fan_leaf: str,
     reached_low: int,
     reached_high: int,
-    largest: int | None,
     capacity: int | None,
 ) -> list[Refusal]:
     """With A unstated, the admitted counts against each other and against the `links` inequality.
@@ -489,11 +527,15 @@ def _unstated_count_refusals(
     """
     if reached_low == reached_high == 1:
         return [one_reached_refusal()]
-    least, most = link_bounds(spec.n, spec.k, connectors.links)
+    least, most = link_bounds(bounds.spec.n, bounds.spec.k, bounds.connectors.links)
     none_reached = reached_low <= 0 <= reached_high
     if none_reached and least == 0:
         return []
-    kept = 0 if largest is None else largest - min(largest, connectors.max_on_one)
+    kept = (
+        0
+        if bounds.spec.largest is None
+        else bounds.spec.largest - min(bounds.spec.largest, bounds.connectors.max_on_one)
+    )
     low = max(1, kept, ceil_div(max(reached_low, 2), 2))
     high = reached_high - 1
     if low <= high and capacity is not None and capacity < low:
@@ -518,10 +560,10 @@ def _unstated_count_refusals(
             # only when a stated leaf, not the count ceiling, bounds the totals).
             return [
                 Refusal(
-                    connectors.connector_leaf,
+                    bounds.connectors.connector_leaf,
                     CONNECTORS_CLASS,
-                    f"states {connectors.links}, with no connector count stated: a component of "
-                    f"{largest} ports keeps at least {kept} reached, each with a connector of its "
+                    f"states {bounds.connectors.links}, with no connector count stated: a component of "
+                    f"{bounds.spec.largest} ports keeps at least {kept} reached, each with a connector of its "
                     f"own, and the {reached_high} reached ports at most allow at most "
                     f"{reached_high - 1}",
                 )
@@ -539,7 +581,7 @@ def _unstated_count_refusals(
         Refusal(
             LINKS,
             LINKS_CLASS,
-            f"states {connectors.links}: with {spec.n} components, {spec.k} of them hubs, the "
+            f"states {bounds.connectors.links}: with {bounds.spec.n} components, {bounds.spec.k} of them hubs, the "
             f"connectors number {allowed}; the port, fan-out and unconnected leaves need {need}",
         )
     ]

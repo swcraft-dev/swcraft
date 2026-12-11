@@ -6,3 +6,5 @@ wcet: 20ms
 runnables:
 - swc: SpeedEstimator
   runnable: CalibrateOffsets
+  uuid: 4d1db3e7-a7b7-496f-b254-4c2f5765c297
+uuid: 39e72b55-36f2-4c3f-b5c8-607c3d3e3081

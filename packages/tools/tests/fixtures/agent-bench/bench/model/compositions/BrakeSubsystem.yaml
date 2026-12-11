@@ -1,6 +1,7 @@
 name: BrakeSubsystem
 title: Brake subsystem
 package: Brake
+uuid: 263a2cd7-610a-49f8-8e4b-eb742faab390
 description: >-
   The front brake temperature sensor and the brake thermal protection,
   connected inside the subsystem; every other port of the protection reaches
@@ -11,47 +12,59 @@ ports:
   - name: rBrakeRequest
     direction: require
     interface: IBrakeRequest
+    uuid: 73d4f88f-2510-4acc-8823-1aaa0362bc39
   - name: rOperatingState
     direction: require
     interface: IVehicleOperatingState
     description: The vehicle operating state, passed through to the thermal protection.
+    uuid: e43c3a79-709e-45c7-93ee-16bbfa731449
   - name: pPermittedBrakeAction
     direction: provide
     interface: IPermittedBrakeAction
+    uuid: a07fbd27-2274-4b1b-a14d-af392a657420
   - name: pThermalProtectionStatus
     direction: provide
     interface: IThermalProtectionStatus
+    uuid: 416e3b07-6579-4913-8918-43eb1e353d7a
   - name: pThermalProtectionEvent
     direction: provide
     interface: IThermalProtectionEvent
+    uuid: 7950f53f-5b59-4df4-88c1-20adb1e67b48
 
 members:
   - name: FrontBrakeSensor
     type: BrakeTemperatureSensor
     description: The front occurrence of the sensor type; the rear one is a member of the chassis.
+    uuid: 2e09576c-a805-4a42-8861-a392e2c7caf3
   - name: BrakeThermalProtection
     type: BrakeThermalProtection
     description: Evaluates the brake temperature and limits the permitted brake action.
+    uuid: 16802a87-8427-45f5-908f-5f469e2ad089
 
 delegations:
   - name: DelegateBrakeRequest
     port: rBrakeRequest
     member: BrakeThermalProtection
     member_port: rBrakeRequest
+    uuid: 4db5516d-1315-4edb-afc4-ce82e8454092
   - name: DelegateSubsystemState
     port: rOperatingState
     member: BrakeThermalProtection
     member_port: rOperatingState
     description: The operating state the protection reads, delegated from the subsystem boundary.
+    uuid: 93fe4411-c112-437c-bc08-8120fa90abbb
   - name: DelegatePermittedAction
     port: pPermittedBrakeAction
     member: BrakeThermalProtection
     member_port: pPermittedBrakeAction
+    uuid: a4174c48-c2c6-4a88-8a2e-e9dec8e6f698
   - name: DelegateSubsystemStatus
     port: pThermalProtectionStatus
     member: BrakeThermalProtection
     member_port: pThermalProtectionStatus
+    uuid: c32880c1-cd89-41b3-8fad-6b5f6be5cf9d
   - name: DelegateSubsystemEvent
     port: pThermalProtectionEvent
     member: BrakeThermalProtection
     member_port: pThermalProtectionEvent
+    uuid: 4812d5ad-7bb5-4a21-a554-ce5cbfe8a8ff

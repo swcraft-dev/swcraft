@@ -5,91 +5,125 @@ ports:
 - name: P1
   direction: require
   interface: If0002abcdefghij
+  uuid: fc2411ce-9f26-4e31-9638-0ff819ea2141
 - name: P2
   direction: require
   interface: If0168abcdefghij
+  uuid: 6a989af1-ee8b-4ad6-aa03-7656909c7edf
 - name: P3
   direction: require
   interface: If0169abcdefghij
+  uuid: 88a9a00f-8ce5-4890-b71d-8faae55310ff
 - name: P4
   direction: require
   interface: If0244abcdefghij
+  uuid: c725c1a9-2ad1-4c5b-9ae1-c22fe4898eb5
 - name: P5
   direction: require
   interface: If0245abcdefghij
+  uuid: 03f5094d-2727-4e30-a4b6-47c03fa48fda
 - name: P6
   direction: require
   interface: If0320abcdefghij
+  uuid: 21478566-dcfc-4034-ae67-a20afd92ed2e
 - name: P7
   direction: require
   interface: If0321abcdefghij
+  uuid: b4eed31b-61e7-4c26-bafe-025428433dc9
 - name: P8
   direction: require
   interface: If0396abcdefghij
+  uuid: da868333-c5dc-40bd-bc61-b496478aa33d
 - name: P9
   direction: require
   interface: If0397abcdefghij
+  uuid: faec69d6-838a-4e1d-950e-6cd2ee1e26d0
 - name: P10
   direction: require
   interface: If0472abcdefghij
   satisfies:
   - SWR-WL-100@1
+  uuid: d711b043-f983-4148-93d0-ccc84a11e78a
 - name: P11
   direction: require
   interface: If0473abcdefghij
+  uuid: 0a164399-e8bf-49aa-8d82-0337f6c42c04
 - name: P12
   direction: require
   interface: If0548abcdefghij
+  uuid: 474b3824-b7e7-4505-ab88-541c4f33183c
 - name: P13
   direction: require
   interface: If0549abcdefghij
+  uuid: 8b834a10-cc14-43b1-8225-0224b55a84fc
 - name: P14
   direction: require
   interface: If0624abcdefghij
+  uuid: bdc120c9-aa55-4a67-9375-5d74cd454356
 - name: P15
   direction: require
   interface: If0625abcdefghij
+  uuid: cc106c7e-437d-4e0b-9f7b-4fb9a4b0ed7c
 - name: P16
   direction: require
   interface: If0700abcdefghij
+  uuid: 4c121123-1ca7-47f4-b72d-23288641e697
 runnables:
 - name: R1
   events:
   - type: timing
     period: 0.01
+    uuid: 26ace092-c166-477b-9e90-477eace47e93
   reads:
   - port: P1
     element: D1
+    uuid: 687b3bc0-86a5-4de6-8703-fd617f56447c
   - port: P2
     element: D1
+    uuid: 34311a40-3bd7-4cea-9727-c573288511e5
   - port: P3
     element: D1
+    uuid: 3c33d429-9336-437f-b7b4-1dc8d37e1c5c
   - port: P4
     element: D1
+    uuid: c842b18f-2e27-4845-b309-ea42eb991c5b
   - port: P5
     element: D1
+    uuid: f2fccad7-e5c8-4945-ad53-22a24d23dc4a
   - port: P6
     element: D1
+    uuid: 4d9212c9-2151-447c-abd1-b2a46eb10437
   - port: P7
     element: D1
+    uuid: 2f387ba8-2635-4da6-a007-b0af948a0cc9
   - port: P8
     element: D1
+    uuid: e6125b45-887e-44d2-a680-570ee9bef381
   - port: P9
     element: D1
+    uuid: 6b7ff18e-7bec-432a-999a-40d5193db555
   - port: P10
     element: D1
+    uuid: 31413f84-61e9-4670-8ed1-56bcd6415990
   - port: P11
     element: D1
+    uuid: d622ba89-e6ef-423b-ae23-483196082e1c
   - port: P12
     element: D1
+    uuid: b21a8e30-3d43-4876-9f96-83f79457711f
   - port: P13
     element: D1
+    uuid: 048da5cb-fe91-443e-8e50-f50ed915cfd3
   - port: P14
     element: D1
+    uuid: 5c401af4-7a3d-424b-9d5d-d08f6a6166a5
   - port: P15
     element: D1
+    uuid: 0e47ce93-be0b-4b51-b8ce-d1e1fcd78684
   - port: P16
     element: D1
+    uuid: 0c376a9d-3a6d-48f2-871e-93f6bf547acf
+  uuid: 8703c8ff-803f-4b5d-ba66-9e33a1ec79ab
   writes: []
   calls: []
 memory:
@@ -101,3 +135,4 @@ asil: D
 handle_termination_and_restart: no_support
 satisfies:
 - Rq20abcdef@1
+uuid: ab9310c5-c0f1-45e9-b150-005991f3a74b

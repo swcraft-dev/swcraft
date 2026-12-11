@@ -13,8 +13,9 @@ from pathlib import Path
 
 import pytest
 from build_report_support import PASSED, report_section
-from conftest import _core, _memory, _task, _write_manifest
-from conftest import _swc as _component
+from model_builders import write_core, write_memory, write_task
+from model_builders import write_swc as _component
+from model_files import write_project_manifest
 from swcraft_tools import build_report as br
 from swcraft_tools import exclusive_create
 from swcraft_tools.arxml_elements import ArxmlElementChange
@@ -49,7 +50,7 @@ def _swc(name: str, extra: str = "") -> str:
 
 
 def _project(tmp_path: Path, data: dict | None = None):
-    manifest = _write_manifest(tmp_path / "project", data)
+    manifest = write_project_manifest(tmp_path / "project", data)
     (manifest.parent / "model").mkdir(exist_ok=True)
     return require_project(str(manifest))
 
@@ -238,9 +239,9 @@ class TestResources:
         # A load on both, so no two figures of a row are equal and a swapped column fails.
         project = _project(tmp_path)
         model = project.resolved_model_root
-        _core(model, "CORE0", threshold=0.7)
-        _task(model, "Task_10ms", period=0.01, wcet="1200us")
-        _memory(model, "RAM", size=24576, threshold=0.75, accessible=["CORE0"])
+        write_core(model, "CORE0", threshold=0.7)
+        write_task(model, "Task_10ms", period=0.01, wcet="1200us")
+        write_memory(model, "RAM", size=24576, threshold=0.75, accessible=["CORE0"])
         _component(model, "Brake", memory={"RAM": 14336})
         _write(Path(project.resolved_arxml_path), _arxml(_swc("A")))
         report = br.compute_build_report(project, _result(), PASSED)
@@ -258,8 +259,8 @@ class TestResources:
     def test_a_fractional_budget_reads_whole_and_the_status_is_the_exact_comparison_s(self, tmp_path):
         project = _project(tmp_path)
         model = project.resolved_model_root
-        _core(model, "CORE0", threshold=0.7)
-        _memory(model, "RAM", size=1000, threshold=0.7005, accessible=["CORE0"])
+        write_core(model, "CORE0", threshold=0.7)
+        write_memory(model, "RAM", size=1000, threshold=0.7005, accessible=["CORE0"])
         _component(model, "Brake", memory={"RAM": 700})
         _write(Path(project.resolved_arxml_path), _arxml(_swc("A")))
         (_, memory) = br.compute_build_report(project, _result(), PASSED).resources
@@ -270,8 +271,8 @@ class TestResources:
     def test_one_byte_is_singular_as_the_resource_report_spells_it(self, tmp_path):
         project = _project(tmp_path)
         model = project.resolved_model_root
-        _core(model, "CORE0", threshold=0.7)
-        _memory(model, "RAM", size=10, threshold=0.5, accessible=["CORE0"])
+        write_core(model, "CORE0", threshold=0.7)
+        write_memory(model, "RAM", size=10, threshold=0.5, accessible=["CORE0"])
         _component(model, "Brake", memory={"RAM": 4})
         _write(Path(project.resolved_arxml_path), _arxml(_swc("A")))
         (_, memory) = br.compute_build_report(project, _result(), PASSED).resources

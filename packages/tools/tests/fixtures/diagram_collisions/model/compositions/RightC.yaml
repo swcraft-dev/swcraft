@@ -4,3 +4,5 @@ description: Holds a member named Sensor of the type SensorB.
 members:
   - name: Sensor
     type: SensorB
+    uuid: 9dc45861-f536-402a-b840-13cff0bce2bb
+uuid: 2c76e5b7-d6bd-4df1-abed-962668e0bf1b

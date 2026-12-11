@@ -38,9 +38,9 @@ import pytest
 import swcraft_tools.editing.registry as reg
 import validator_package
 import yaml
-from conftest import REPO_ROOT
 from external_stubs_support import change, component_stub_ports_model_root
 from model_contract_fixtures import load_binding, load_contract
+from repo_paths import REPO_ROOT
 from swcraft_tools.component_exchange import ReservedNameError
 from swcraft_tools.component_exchange.import_ import _refuse_runnable_event_collisions
 from swcraft_tools.component_exchange.name_policies import access_point_collisions, illegal_identifiers
@@ -65,15 +65,12 @@ from swcraft_tools.validator import (
     names,
     runnable_event_collisions,
 )
-from swcraft_tools.writer.arxml_generation import (
-    _check_component_names,
-    _event_base_name,
-    _unique_event_names,
-    generate_arxml,
-)
+from swcraft_tools.writer.arxml_generation import generate_arxml
+from swcraft_tools.writer.arxml_generation.components import _event_base_name, _unique_event_names
+from swcraft_tools.writer.arxml_generation.naming import check_component_names
 from swcraft_tools.writer.elements import write_element
-from swcraft_tools.writer.mutations import ReservedNameError as WriterReservedNameError
-from swcraft_tools.writer.mutations import check_runnable_access_names
+from swcraft_tools.writer.write_checks import ReservedNameError as WriterReservedNameError
+from swcraft_tools.writer.write_checks import check_runnable_access_names
 
 BASIC = REPO_ROOT / "examples" / "basic"
 PROVIDER = "swc/example/ExampleSWC.yaml"
@@ -252,7 +249,7 @@ class TestTheRunnableEventRule:
         component = _component(runnables=[{"name": "R", "events": [{"type": "timing", "period": 0.01, "name": "R"}]}])
 
         with pytest.raises(ValueError, match="collide with event SHORT-NAMEs as they are written") as caught:
-            _check_component_names([component])
+            check_component_names([component])
         assert "generated event" not in str(caught.value)
 
     @pytest.mark.parametrize("runnable", ["Other", "other"], ids=["exact", "case-only"])
@@ -419,7 +416,7 @@ class TestTheAccessCollisionRule:
         component = _reads({"port": "p", "element": "a"}, {"port": "p", "element": "b", "name": "R_p_a"})
 
         with pytest.raises(ValueError, match="'R_p_a' is written for") as caught:
-            _check_component_names([component])
+            check_component_names([component])
         assert "access entries of one runnable in swc/ are written with one access point SHORT-NAME" in str(
             caught.value
         )
@@ -441,7 +438,7 @@ class TestTheAccessCollisionRule:
             with pytest.raises(WriterReservedNameError) as write_path:
                 check_runnable_access_names("S", component.runnables[0])
             with pytest.raises(ValueError) as writer:
-                _check_component_names([component])
+                check_component_names([component])
             for message in (str(write_path.value), str(writer.value)):
                 assert present in message
                 assert absent not in message
@@ -585,10 +582,10 @@ class TestTheIdentifierTwins:
     def test_the_writers_guard(self, shape: str) -> None:
         component = _twin_shapes()[shape]
         if shape in LEGAL:
-            _check_component_names([component])
+            check_component_names([component])
         else:
             with pytest.raises(ValueError, match=re.escape(NAMED[shape])) as caught:
-                _check_component_names([component])
+                check_component_names([component])
             assert "not a legal AUTOSAR" in str(caught.value) or LIMIT in str(caught.value)
 
     @pytest.mark.parametrize("shape", TWIN_SHAPES)
@@ -702,7 +699,7 @@ class TestTheRepairsNameAStatedName:
         with pytest.raises(WriterReservedNameError) as write_path:
             check_runnable_access_names("S", derived.runnables[0])
         with pytest.raises(ValueError) as writer:
-            _check_component_names([derived])
+            check_component_names([derived])
         for message in (str(write_path.value), str(writer.value)):
             assert repair in message
 
@@ -741,7 +738,7 @@ class TestTheRepairsNameAStatedName:
         (finding,) = _rules(records, "identifier.generated")
         assert finding.message.endswith(f" Or state the event's name: {WRITTEN_IN_PLACE}")
         with pytest.raises(ValueError) as writer:
-            _check_component_names([_component(runnables=[{"name": "Served", "events": [event]}])])
+            check_component_names([_component(runnables=[{"name": "Served", "events": [event]}])])
         assert str(writer.value).endswith("Rename the conflicting names, or state the event's name.")
 
     def test_a_generated_access_point_overflow(self, tmp_path: Path) -> None:
@@ -760,5 +757,5 @@ class TestTheRepairsNameAStatedName:
             check_runnable_access_names("S", component.runnables[0])
         assert str(write_path.value).endswith(f" Or state the entry's name: {WRITTEN_IN_PLACE}")
         with pytest.raises(ValueError) as writer:
-            _check_component_names([component])
+            check_component_names([component])
         assert str(writer.value).endswith("Rename the conflicting names, or state the entry's name.")

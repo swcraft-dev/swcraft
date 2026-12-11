@@ -26,7 +26,7 @@ The walk keeps at most :data:`PATH_CAP` paths per type, a cap that decides nothi
 :meth:`SchedulingIdentities.occurrences` gives every path. An ``instance`` value is no declared reference, so
 ``impact`` and ``query --dependents`` do not follow it.
 
-A leaf: it imports only :mod:`swcraft_tools.schema` and :func:`swcraft_tools.reader.read_compositions`.
+A leaf: it imports only :mod:`swcraft_tools.schema` and the model view, :mod:`swcraft_tools.model_view`.
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar, Literal, TypeVar
 
-from swcraft_tools.reader import read_compositions
-from swcraft_tools.schema import Composition
+from swcraft_tools.model_view import ModelInput, as_view
+from swcraft_tools.schema import Composition, CompositionMember
 
 #: The most paths the walk keeps per type. The count is exact whatever this is.
 PATH_CAP = 64
@@ -232,26 +232,43 @@ class SchedulingIdentities:
         """The declared component the entry resolves to (:meth:`Resolution.component`)."""
         return self.resolve(swc, instance).component(by_name)
 
+    def members_on(self, instance: str) -> tuple[CompositionMember, ...]:
+        """The composition members the ``instance`` path walks, root first, the component's member last.
+
+        ``()`` when the walk is undefined or :meth:`resolve` refuses the path.
+        """
+        if self.placements is None:
+            return ()
+        members, refusal = self._members_walked(instance)
+        return () if refusal is not None else members
+
     def _walk_path(self, instance: str) -> Resolution:
-        refused = syntactic_identity(None, instance)
+        members, refusal = self._members_walked(instance)
+        if refusal is not None:
+            return Resolution(identity=syntactic_identity(None, instance), type=None, refusal=refusal)
+        return Resolution(identity=("instance", instance), type=members[-1].type)
+
+    def _members_walked(self, instance: str) -> tuple[tuple[CompositionMember, ...], Refusal | None]:
+        """The members the path walks, and the refusal that stopped it, ``None`` when it ends on a component."""
         assert self.root is not None  # a defined walk has one root
         current = self.index[self.root]
+        walked: list[CompositionMember] = []
         segments = instance.split(PATH_SEPARATOR)
         for position, segment in enumerate(segments):
             member = next((m for m in current.members if m.name == segment), None)
             if member is None:
-                return Resolution(identity=refused, type=None, refusal="instance-unknown")
-            last = position == len(segments) - 1
-            if last:
+                return tuple(walked), "instance-unknown"
+            walked.append(member)
+            if position == len(segments) - 1:
                 if member.type is not None:
-                    return Resolution(identity=("instance", instance), type=member.type)
+                    return tuple(walked), None
                 if member.composition is not None:
-                    return Resolution(identity=refused, type=None, refusal="instance-not-a-component")
-                return Resolution(identity=refused, type=None, refusal="instance-unknown")
+                    return tuple(walked), "instance-not-a-component"
+                return tuple(walked), "instance-unknown"
             if member.composition is None or member.composition not in self.index:
-                return Resolution(identity=refused, type=None, refusal="instance-unknown")
+                return tuple(walked), "instance-unknown"
             current = self.index[member.composition]
-        return Resolution(identity=refused, type=None, refusal="instance-unknown")  # pragma: no cover - no segment
+        return tuple(walked), "instance-unknown"  # pragma: no cover - no segment
 
 
 def syntactic_identity(swc: str | None, instance: str | None) -> Identity:
@@ -275,9 +292,16 @@ def identities_from(compositions: Sequence[Composition]) -> SchedulingIdentities
     return SchedulingIdentities(placements=placements, index=index, root=root)
 
 
-def identities_for(model_root: str) -> SchedulingIdentities:
-    """The resolver over the composition layer under *model_root*."""
-    return identities_from(read_compositions(model_root))
+def identities_for(model_root: ModelInput) -> SchedulingIdentities:
+    """The resolver over the model's composition layer, read through the model view.
+
+    Args:
+        model_root: A model view, or the root directory a new view is built over.
+
+    Returns:
+        The :class:`SchedulingIdentities` :func:`identities_from` builds over ``compositions/``.
+    """
+    return identities_from(as_view(model_root).compositions)
 
 
 def identity_sort_key(identity: Sequence[str | None]) -> tuple[str, ...]:

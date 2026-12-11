@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_storage_name
+from model_files import model_element_storage_name
 from pydantic import TypeAdapter
 from swcraft_tools.model_registry import current_registry
 from swcraft_tools.model_state import load_model_state, scan_layer

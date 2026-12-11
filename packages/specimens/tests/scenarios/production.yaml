@@ -1,7 +1,7 @@
 schema_version: "1.0"
 scenarios:
   - id: check-model
-    description: Production model has no model findings, warnings included.
+    description: Production model, holding the UUIDs the generator writes, has no model findings, warnings included.
     presets: [small, medium, large]
     command: [swcraft, check-model, --format, json, --project, "{project}"]
     expected_exit_code: 0

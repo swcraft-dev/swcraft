@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -53,12 +53,13 @@ from ..sidecar import (
     project_tree_sha256,
     validate_specimen_sidecar,
 )
+from ..uuids import specimen_uuid_seed
 from ..validate import validate_file_map
 from .accesses import data_accesses
 from .common import hub_count, stated_count
 from .components import build_components
 from .compositions import build_compositions
-from .connectors import build_connectors, construction_spec
+from .connectors import ConnectorBuildOptions, ConnectorNaming, build_connectors, construction_spec
 from .delegations import build_delegations
 from .feasibility import check_feasibility
 from .hardware import build_hardware, memory_budgets, rate_partitions
@@ -165,6 +166,18 @@ def _runnables(
     )
 
 
+def _with_model_uuid_seed(project: Project) -> Project:
+    """Return *project* seeded by the digest of its model files emitted without UUIDs.
+
+    The seed is the model's, not the preset's, so a preset that states fewer leaves and the passport it builds to give
+    one model the same UUIDs. ``swcraft.yaml`` is left out: its ``toolchain_version`` names the installed SWCraft.
+    The seed costs one emission of the whole project more per build, about a tenth of a specimen's build time.
+    """
+    files = build_file_map(replace(project, uuid_seed=None))
+    model = {path: data for path, data in files.items() if path.startswith("model/")}
+    return replace(project, uuid_seed=specimen_uuid_seed(project_tree_sha256(model)))
+
+
 def build_project(preset: SpecimenPreset) -> Project:
     """The project of a feasible specimen preset (refused passports are the caller's to stop)."""
     stated = stated_leaves(preset.passport)
@@ -188,13 +201,8 @@ def build_project(preset: SpecimenPreset) -> Project:
         construction_spec(stated),
         shape.counts,
         plan.fan_outs,
-        plan.interfaces[: len(plan.fan_outs)],
-        component_names,
-        names["connectors"],
-        shape.search,
-        connectable=connectable,
-        unconnected=layout.unconnected,
-        solution=solution,
+        ConnectorNaming(plan.interfaces[: len(plan.fan_outs)], component_names, names["connectors"]),
+        ConnectorBuildOptions(shape.search, connectable=connectable, unconnected=layout.unconnected, solution=solution),
     )
     hardware = build_hardware(stated, hardware_names_by_kind(names, counts))
     tasks = build_tasks(
@@ -232,10 +240,8 @@ def build_project(preset: SpecimenPreset) -> Project:
         compositions = build_delegations(
             compositions,
             component_names,
-            wiring.ports,
-            wiring.open_ports,
+            wiring,
             layout,
-            wiring.centres,
             frozenset(i.name for i in plan.interfaces if isinstance(i, ExternalInterface)),
         )
     components = tuple(
@@ -263,7 +269,7 @@ def build_project(preset: SpecimenPreset) -> Project:
         [task.name for task in tasks.tasks],
         hardware.processor.name,
     )
-    return Project(
+    project = Project(
         preset.name,
         hardware.processor,
         hardware.cores,
@@ -283,7 +289,9 @@ def build_project(preset: SpecimenPreset) -> Project:
         application_types=types.application_types,
         mapping_sets=types.mapping_sets,
         sequences=tasks.sequences,
+        uuid_seed=None,
     )
+    return _with_model_uuid_seed(project)
 
 
 def render_specimen(preset: SpecimenPreset) -> RenderedSpecimen:

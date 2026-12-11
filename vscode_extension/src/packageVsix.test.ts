@@ -161,7 +161,7 @@ test("buildBundle: a failing build aborts packaging with an actionable error", a
 // read, and `clients.json`), so the extension ships them without depending on the repository
 // layout. Their source is the `vehicle-architecture` template's -- what `swcraft init` writes --
 // never the repository's own `.github/` pair, which is written for developing SWCraft. The same
-// byte-equality is pinned from Python (packages/mcp/tests/test_vscode_agent_profile.py,
+// byte-equality is pinned from Python (packages/mcp/mcp_tests/test_vscode_agent_profile.py,
 // TestBundledExtensionCopies) so `dev.py test` catches drift without `npm`; both guards move
 // together.
 

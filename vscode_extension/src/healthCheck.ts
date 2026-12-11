@@ -1,7 +1,7 @@
 // Pure logic: the `SWCraft: Check Editor Tooling` report.
 //
-// No `vscode` import, so it runs under plain `node --test`; the adapter
-// (`commands.ts`) does all the reading and printing, every decision is here.
+// No `vscode` import, so it runs under plain `node --test`; editorHealth.ts does all the
+// reading and printing, every decision is here.
 //
 // Why it exists: with the gallery unreachable, `code --install-extension` on
 // the .vsix exits 0, installs SWCraft alone and says nothing about the pack.

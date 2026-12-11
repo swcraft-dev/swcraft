@@ -106,6 +106,23 @@ VS Code's review tab shows each removal beside its addition; **Approve** applies
 connector, in `Task_10ms` and in the sequence. An approved change answers `"status": "committed"`
 with a new `baseline`.
 
+### The element keeps its UUID { #the-element-keeps-its-uuid }
+
+<!-- purpose: Why a renamed element keeps its AUTOSAR UUID, and when it does not -->
+
+An element's `uuid` is its AUTOSAR `UUID`, the identity a configuration tool can recognise it by
+after the next export. A rename keeps it: the new element takes the old one's `uuid`, and each of
+its ports, runnables and other parts the `uuid` of the old part of the same name — leave `uuid` out
+of the new element's value, as above, and the change fills it in. A data element, a port or a
+runnable renamed inside its element keeps its own the same way.
+
+A rename sent in the same change as another edit of that element is not recognised as a rename: to
+keep the identity then, state the old element's `uuid` in the new element's value. An element that
+had no `uuid` gets a new one from a rename, and so does each of its parts. Never copy a `uuid` onto
+a second element: two elements holding one `UUID` identify neither, `swcraft check-model` reports
+both, nothing is generated and every other change is refused until one of them gives it up: delete
+its `uuid` line by hand, and it has none, or clear it in a change, and it gets a new one.
+
 ## How to check it { #how-to-check-it }
 
 <!-- purpose: Confirming the old name is gone everywhere and the model passes its checks -->
@@ -128,4 +145,6 @@ with a new `baseline`.
 | [`broken-reference`](refusals.md#broken-reference) | a reference still names the old name; the message names where | add an operation for it to the same change |
 | [`schema-violation`](refusals.md#schema-violation) | a removal left a list empty that must not be — the last data element, the last step | put the create before the remove |
 | [`identity-conflict`](refusals.md#identity-conflict) | the new name is taken | choose another name |
+| [`identity-conflict`](refusals.md#identity-conflict) | the new element states a `uuid` another element holds | leave `uuid` out of the new element |
+| [`immutable-field`](refusals.md#immutable-field) | an `update` of an element's `uuid` | leave it: the rename carries it |
 | [`invalid-identifier`](refusals.md#invalid-identifier) | the new name is not a letter followed by letters, digits or underscores | correct it |

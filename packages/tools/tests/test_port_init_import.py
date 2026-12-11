@@ -27,11 +27,13 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import INIT_VALUES_MODEL_ROOT
+from golden_models import INIT_VALUES_MODEL_ROOT
 from lxml import etree
+from merge_verdict_support import group_named, make_port_info, make_swc_info, map_whole_chain, root_composition_over
 from project_support import init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.merge import CONFLICTING, MERGED
+from swcraft_tools.arxml_import.port_mapping import com_spec_losses
 from swcraft_tools.arxml_reader import (
     ClientComSpecInfo,
     CompositionInfo,
@@ -54,10 +56,9 @@ from swcraft_tools.component_exchange import (
     import_component,
 )
 from swcraft_tools.reader import read_interfaces, read_swc_model
-from swcraft_tools.schema import SRInterface
+from swcraft_tools.schema import CSInterface, CSOperation, DataElement, Interface, SRInterface
 from swcraft_tools.validator import check_cross_layer_consistency
 from swcraft_tools.writer import generate_arxml
-from test_arxml_import_merges import _group, _map_all, _port, _swc
 
 NS = f"{{{NAMESPACE}}}"
 COMPONENT = "SignalsSwc"
@@ -465,7 +466,8 @@ class TestWhatIsNotCarried:
         source.node(PROVIDE).tag = f"{NS}PR-PORT-PROTOTYPE"
         model_root, report = _import(tmp_path, source.save())
 
-        assert [entry.tag for entry in _at(report, PROVIDE)] == ["PR-PORT-PROTOTYPE"]
+        # Beside its own entry, the port's UUID line: the source states one and the port is not kept.
+        assert [entry.tag for entry in _at(report, PROVIDE)] == ["UUID", "PR-PORT-PROTOTYPE"]
         assert _at(report, PROVIDED) == []
         assert _element_inits(model_root)["speed"] == 7
 
@@ -502,7 +504,9 @@ def _signed_model(left: int, right: int) -> ImportModel:
     """Two copies of one component whose port's only difference is the value its com-spec writes in place."""
     model = ImportModel(source_path="inline")
     for tree, value in (("TreeA", left), ("TreeB", right)):
-        port = _port(f"/Acme/{tree}/Components/Ctrl/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing")
+        port = make_port_info(
+            f"/Acme/{tree}/Components/Ctrl/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing"
+        )
         port.com_spec_inits.append(
             PortComSpecInitInfo(
                 port_path=port.path,
@@ -513,17 +517,17 @@ def _signed_model(left: int, right: int) -> ImportModel:
                 value=ConstantScalar(value=value),
             )
         )
-        model.swcs.append(_swc(f"/Acme/{tree}/Components/Ctrl", "Ctrl", [port]))
+        model.swcs.append(make_swc_info(f"/Acme/{tree}/Components/Ctrl", "Ctrl", [port]))
     return model
 
 
 def test_two_ports_that_differ_only_by_a_value_in_place_stay_two_ports() -> None:
-    differing = _map_all(_signed_model(1, 2))
-    group = _group(differing["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl")
+    differing = map_whole_chain(_signed_model(1, 2))
+    group = group_named(differing["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl")
     assert (group.verdict, group.difference) == (CONFLICTING, "PORTS")
 
-    equal = _map_all(_signed_model(1, 1))
-    assert _group(equal["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl").verdict == MERGED
+    equal = map_whole_chain(_signed_model(1, 1))
+    assert group_named(equal["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl").verdict == MERGED
 
 
 # ---------------------------------------------------------------------------
@@ -682,8 +686,8 @@ def _component_pair(*, symbols: tuple[str | None, str | None] = (None, None), op
     model = ImportModel(source_path="inline")
     for tree, symbol, tree_options in zip(("TreeA", "TreeB"), symbols, options, strict=True):
         path = f"/Acme/{tree}/Components/Ctrl"
-        port = _port(f"{path}/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing")
-        swc = _swc(path, "Ctrl", [port])
+        port = make_port_info(f"{path}/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing")
+        swc = make_swc_info(path, "Ctrl", [port])
         swc.runnables.append(
             SwcRunnableInfo(
                 path=f"{path}/Behavior/Run", name="Run", min_start_interval=None, description="", symbol=symbol
@@ -728,13 +732,13 @@ def test_two_declarations_differing_in_a_symbol_or_a_port_api_option_conflict(mo
 
     The mapper judges a merged group's primary alone, so an unsigned difference would be lost with no line.
     """
-    group = _group(_map_all(model)["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl")
+    group = group_named(map_whole_chain(model)["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl")
     assert (group.verdict, group.difference) == (CONFLICTING, difference)
 
 
 def test_two_declarations_equal_in_their_symbol_and_options_still_merge() -> None:
     model = _component_pair(symbols=("Sym_Alpha", "Sym_Alpha"), options=((_PLAIN,), (_PLAIN,)))
-    assert _group(_map_all(model)["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl").verdict == MERGED
+    assert group_named(map_whole_chain(model)["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl").verdict == MERGED
 
 
 # ---------------------------------------------------------------------------
@@ -804,7 +808,9 @@ def _positioned_model(positions: tuple[int, int]) -> ImportModel:
     model = ImportModel(source_path="inline")
     ref = "/Acme/Interfaces/IMissing/level"
     for tree, position in zip(("TreeA", "TreeB"), positions, strict=True):
-        port = _port(f"/Acme/{tree}/Components/Ctrl/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing")
+        port = make_port_info(
+            f"/Acme/{tree}/Components/Ctrl/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing"
+        )
         port.data_element_com_specs.extend(
             DataElementComSpecInfo(
                 com_spec_tag="NONQUEUED-SENDER-COM-SPEC",
@@ -825,7 +831,7 @@ def _positioned_model(positions: tuple[int, int]) -> ImportModel:
                 position=position,
             )
         )
-        model.swcs.append(_swc(f"/Acme/{tree}/Components/Ctrl", "Ctrl", [port]))
+        model.swcs.append(make_swc_info(f"/Acme/{tree}/Components/Ctrl", "Ctrl", [port]))
     return model
 
 
@@ -834,10 +840,14 @@ def test_one_value_on_a_first_and_on_a_second_com_spec_signs_two_ports() -> None
 
     The mapper carries the first com-spec's value alone, so the two placements write two models.
     """
-    group = _group(_map_all(_positioned_model((0, 1)))["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl")
+    group = group_named(
+        map_whole_chain(_positioned_model((0, 1)))["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl"
+    )
     assert (group.verdict, group.difference) == (CONFLICTING, "PORTS")
 
-    same = _group(_map_all(_positioned_model((1, 1)))["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl")
+    same = group_named(
+        map_whole_chain(_positioned_model((1, 1)))["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl"
+    )
     assert same.verdict == MERGED
 
 
@@ -992,7 +1002,7 @@ def _sibling_ports_model(order: tuple[str, str]) -> ImportModel:
         path = f"/Acme/{tree}/Components/Ctrl"
         ports = []
         for index, which in enumerate(("first", "second")):
-            port = _port(f"{path}/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing")
+            port = make_port_info(f"{path}/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing")
             port.position = index
             if which == holder:
                 port.com_spec_inits.append(
@@ -1007,7 +1017,7 @@ def _sibling_ports_model(order: tuple[str, str]) -> ImportModel:
                     )
                 )
             ports.append(port)
-        model.swcs.append(_swc(path, "Ctrl", ports))
+        model.swcs.append(make_swc_info(path, "Ctrl", ports))
     return model
 
 
@@ -1017,13 +1027,15 @@ def test_a_value_on_the_first_and_on_the_second_of_two_same_named_ports_signs_tw
     Different places conflict, the same merges.
     The mapper keeps the first of two same-named ports, so the two placements write two models.
     """
-    differing = _group(
-        _map_all(_sibling_ports_model(("first", "second")))["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl"
+    differing = group_named(
+        map_whole_chain(_sibling_ports_model(("first", "second")))["decisions"],
+        "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl",
     )
     assert (differing.verdict, differing.difference) == (CONFLICTING, "PORTS")
 
-    same = _group(
-        _map_all(_sibling_ports_model(("second", "second")))["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl"
+    same = group_named(
+        map_whole_chain(_sibling_ports_model(("second", "second")))["decisions"],
+        "swc/APPLICATION-SW-COMPONENT-TYPE/Ctrl",
     )
     assert same.verdict == MERGED
 
@@ -1068,9 +1080,11 @@ def _two_declarations(*declarations: Any) -> ImportModel:
     """
     model = ImportModel(source_path="inline")
     for tree, declare in zip(("TreeA", "TreeB"), declarations, strict=True):
-        port = _port(f"/Acme/{tree}/Components/Ctrl/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing")
+        port = make_port_info(
+            f"/Acme/{tree}/Components/Ctrl/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing"
+        )
         declare(port)
-        model.swcs.append(_swc(f"/Acme/{tree}/Components/Ctrl", "Ctrl", [port]))
+        model.swcs.append(make_swc_info(f"/Acme/{tree}/Components/Ctrl", "Ctrl", [port]))
     return model
 
 
@@ -1113,7 +1127,7 @@ class TestTheMergeVerdictSignsTheBlock:
 
     Declarations differing only in which block holds a com-spec are two components.
     A com-spec in the port's own block is carried, one in the other side's reported whole
-    (``swc_mapping._gate_data_com_spec``).
+    (``port_mapping._gate_data_com_spec``).
     """
 
     @pytest.mark.parametrize(
@@ -1127,7 +1141,7 @@ class TestTheMergeVerdictSignsTheBlock:
         model = _two_declarations(
             _sender_with("PROVIDED-COM-SPECS", texts, init=init), _sender_with("REQUIRED-COM-SPECS", texts, init=init)
         )
-        group = _group(_map_all(model)["decisions"], _SIGNED_KEY)
+        group = group_named(map_whole_chain(model)["decisions"], _SIGNED_KEY)
         assert (group.verdict, group.difference) == (CONFLICTING, "PORTS")
 
     @pytest.mark.parametrize(
@@ -1139,7 +1153,7 @@ class TestTheMergeVerdictSignsTheBlock:
         model = _two_declarations(
             _sender_with("PROVIDED-COM-SPECS", texts, init=init), _sender_with("PROVIDED-COM-SPECS", texts, init=init)
         )
-        assert _group(_map_all(model)["decisions"], _SIGNED_KEY).verdict == MERGED
+        assert group_named(map_whole_chain(model)["decisions"], _SIGNED_KEY).verdict == MERGED
 
     def test_a_silent_value_and_no_value_still_merge(self) -> None:
         """A sender's ``USES-END-TO-END-PROTECTION false`` writes what no such child writes, so the two merge."""
@@ -1147,14 +1161,14 @@ class TestTheMergeVerdictSignsTheBlock:
             _sender_with("PROVIDED-COM-SPECS", {"USES-END-TO-END-PROTECTION": "false"}),
             _sender_with("PROVIDED-COM-SPECS"),
         )
-        assert _group(_map_all(model)["decisions"], _SIGNED_KEY).verdict == MERGED
+        assert group_named(map_whole_chain(model)["decisions"], _SIGNED_KEY).verdict == MERGED
 
     def test_a_silent_value_its_kind_has_no_place_for_conflicts(self) -> None:
         """A sender has no place for ``ENABLE-UPDATE``, so F4 names a stated one: two imports, a conflict."""
         model = _two_declarations(
             _sender_with("PROVIDED-COM-SPECS", {"ENABLE-UPDATE": "false"}), _sender_with("PROVIDED-COM-SPECS")
         )
-        assert _group(_map_all(model)["decisions"], _SIGNED_KEY).verdict == CONFLICTING
+        assert group_named(map_whole_chain(model)["decisions"], _SIGNED_KEY).verdict == CONFLICTING
 
 
 class TestTheMergeVerdictSignsEveryComSpecShape:
@@ -1169,7 +1183,7 @@ class TestTheMergeVerdictSignsEveryComSpecShape:
             port.data_element_com_specs[1].position = 1
 
         model = _two_declarations(first_empty, _sender_with("PROVIDED-COM-SPECS", {"HANDLE-OUT-OF-RANGE": "SATURATE"}))
-        assert _group(_map_all(model)["decisions"], _SIGNED_KEY).verdict == CONFLICTING
+        assert group_named(map_whole_chain(model)["decisions"], _SIGNED_KEY).verdict == CONFLICTING
 
     def test_a_child_the_importer_does_not_read_is_signed_by_its_tag(self) -> None:
         def with_child(port) -> None:
@@ -1178,7 +1192,7 @@ class TestTheMergeVerdictSignsEveryComSpecShape:
             shape.child_tags = (*shape.child_tags, "TRANSMISSION-ACKNOWLEDGE")
 
         model = _two_declarations(with_child, _sender_with("PROVIDED-COM-SPECS"))
-        assert _group(_map_all(model)["decisions"], _SIGNED_KEY).verdict == CONFLICTING
+        assert group_named(map_whole_chain(model)["decisions"], _SIGNED_KEY).verdict == CONFLICTING
 
     def test_an_attribute_is_signed_by_its_name(self) -> None:
         def with_attribute(port) -> None:
@@ -1186,7 +1200,7 @@ class TestTheMergeVerdictSignsEveryComSpecShape:
             port.com_spec_shapes[0].attributes = ("UUID",)
 
         model = _two_declarations(with_attribute, _sender_with("PROVIDED-COM-SPECS"))
-        assert _group(_map_all(model)["decisions"], _SIGNED_KEY).verdict == CONFLICTING
+        assert group_named(map_whole_chain(model)["decisions"], _SIGNED_KEY).verdict == CONFLICTING
 
     @pytest.mark.parametrize(("other", "verdict"), [(None, CONFLICTING), ("1", MERGED), ("0x1", MERGED), ("2", MERGED)])
     def test_a_server_queue_length_is_signed_unless_it_is_the_writer_s(self, other: str | None, verdict: str) -> None:
@@ -1205,7 +1219,7 @@ class TestTheMergeVerdictSignsEveryComSpecShape:
 
         first = "2" if other in (None, "2") else None
         model = _two_declarations(server(first), server(other))
-        assert _group(_map_all(model)["decisions"], _SIGNED_KEY).verdict == verdict
+        assert group_named(map_whole_chain(model)["decisions"], _SIGNED_KEY).verdict == verdict
 
 
 # ---------------------------------------------------------------------------
@@ -1283,7 +1297,7 @@ def _in_turn(*declares):
 
 
 def _verdict(first, second) -> str:
-    return _group(_map_all(_two_declarations(first, second))["decisions"], _SIGNED_KEY).verdict
+    return group_named(map_whole_chain(_two_declarations(first, second))["decisions"], _SIGNED_KEY).verdict
 
 
 class TestTheMergeVerdictSignsNoOrderNothingReads:
@@ -1558,11 +1572,11 @@ class TestTheReadSetCountsOccurrences:
 
 def _composition_declarations(*declarations: Any) -> ImportModel:
     """Two copies of one composition whose one boundary provide port is shaped by each of *declarations*."""
-    from test_arxml_import_merges import _root_over
-
     model = ImportModel(source_path="inline")
     for tree, declare in zip(("TreeA", "TreeB"), declarations, strict=True):
-        port = _port(f"/Acme/{tree}/Comps/Cluster/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing")
+        port = make_port_info(
+            f"/Acme/{tree}/Comps/Cluster/pOut", "pOut", "P-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing"
+        )
         declare(port)
         model.compositions.append(
             CompositionInfo(
@@ -1575,7 +1589,7 @@ def _composition_declarations(*declarations: Any) -> ImportModel:
                 delegation_connectors=[],
             )
         )
-    _root_over(model, "/Acme/TreeA/Comps/Cluster", "/Acme/TreeB/Comps/Cluster")
+    root_composition_over(model, "/Acme/TreeA/Comps/Cluster", "/Acme/TreeB/Comps/Cluster")
     return model
 
 
@@ -1649,7 +1663,7 @@ class TestTheMergeVerdictSignsARepeatAndOrdersOnlyWhatIsCarried:
             _in_turn(_sender_for("level", 0, saturate), _sender_for("speed", 1, saturate)),
             _in_turn(_sender_for("speed", 0, saturate), _sender_for("level", 1, saturate)),
         )
-        group = _group(_map_all(model)["decisions"], "compositions/COMPOSITION-SW-COMPONENT-TYPE/Cluster")
+        group = group_named(map_whole_chain(model)["decisions"], "compositions/COMPOSITION-SW-COMPONENT-TYPE/Cluster")
         assert group.verdict == MERGED
 
 
@@ -1737,10 +1751,12 @@ def _receiver_for(element: str, position: int, children: tuple[str, ...] = (), *
 def _require_verdict(first, second) -> str:
     model = ImportModel(source_path="inline")
     for tree, declare in zip(("TreeA", "TreeB"), (first, second), strict=True):
-        port = _port(f"/Acme/{tree}/Components/Ctrl/rIn", "rIn", "R-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing")
+        port = make_port_info(
+            f"/Acme/{tree}/Components/Ctrl/rIn", "rIn", "R-PORT-PROTOTYPE", "/Acme/Interfaces/IMissing"
+        )
         declare(port)
-        model.swcs.append(_swc(f"/Acme/{tree}/Components/Ctrl", "Ctrl", [port]))
-    return _group(_map_all(model)["decisions"], _SIGNED_KEY).verdict
+        model.swcs.append(make_swc_info(f"/Acme/{tree}/Components/Ctrl", "Ctrl", [port]))
+    return group_named(map_whole_chain(model)["decisions"], _SIGNED_KEY).verdict
 
 
 class TestTheMergeVerdictSignsAFilterWhereItIsNamed:
@@ -1766,6 +1782,61 @@ class TestTheMergeVerdictSignsAFilterWhereItIsNamed:
             )
             == CONFLICTING
         )
+
+
+# -- a whole com-spec judged on the port's side and interface kind ------------------------------
+
+
+class TestAWholeComSpecIsJudgedOnItsPortsSide:
+    """``com_spec_losses``' whole-com-spec reasons the file-level tests do not reach, asked directly.
+
+    A port whose interface is not imported, a server or client com-spec on a sender-receiver port, a client
+    com-spec on a client-server provide port, and a server com-spec naming no operation, which is never counted as
+    a second. Each com-spec of the port is judged, in the port's order.
+    """
+
+    BLOCK = "PROVIDED-COM-SPECS"
+    PORT = "/Pkg/Components/Swc/pRun"
+    INTERFACE = "/Pkg/Interfaces/ICs"
+    CS = CSInterface(name="ICs", kind="client_server", operations=[CSOperation(name="run")])
+    SERVER = ComSpecInfo(block_tag=BLOCK, tag="SERVER-COM-SPEC", server=ServerComSpecInfo("/x", None))
+    CLIENT = ComSpecInfo(block_tag=BLOCK, tag="CLIENT-COM-SPEC", client=ClientComSpecInfo(f"{INTERFACE}/run"))
+
+    def _losses(self, interface: Interface | None, *shapes: ComSpecInfo) -> list[tuple[str, str, str]]:
+        port = make_port_info(self.PORT, "pRun", "P-PORT-PROTOTYPE", self.INTERFACE)
+        port.com_spec_shapes = list(shapes)
+        return com_spec_losses(port, "provide", interface, carries_com_specs=True)
+
+    def _assert_whole(self, losses: list[tuple[str, str, str]], *expected: tuple[str, str]) -> None:
+        """Each loss is one whole com-spec, in order: its block, its tag, and its reason naming the tag and *why*."""
+        assert [(block, tag) for block, tag, _reason in losses] == [(self.BLOCK, tag) for tag, _why in expected]
+        for (_block, tag, reason), (_tag, why) in zip(losses, expected, strict=True):
+            assert tag in reason
+            assert why in reason
+
+    def test_a_port_whose_interface_is_not_imported_loses_each_com_spec_whole(self) -> None:
+        losses = self._losses(None, self.SERVER, self.CLIENT)
+        self._assert_whole(
+            losses, ("SERVER-COM-SPEC", "interface is not imported"), ("CLIENT-COM-SPEC", "interface is not imported")
+        )
+
+    def test_a_server_or_client_com_spec_on_a_sender_receiver_port_has_no_place(self) -> None:
+        interface = SRInterface(
+            name="ISr", kind="sender_receiver", data_elements=[DataElement(name="value", application_type="Counter")]
+        )
+        losses = self._losses(interface, self.SERVER, self.CLIENT)
+        self._assert_whole(losses, ("SERVER-COM-SPEC", "no place"), ("CLIENT-COM-SPEC", "no place"))
+
+    def test_a_client_com_spec_on_a_client_server_provide_port_is_the_other_kind(self) -> None:
+        self._assert_whole(self._losses(self.CS, self.CLIENT), ("CLIENT-COM-SPEC", "other kind"))
+
+    def test_a_server_com_spec_naming_no_operation_is_never_a_second(self) -> None:
+        unnamed = ComSpecInfo(block_tag=self.BLOCK, tag="SERVER-COM-SPEC")
+        named = ComSpecInfo(
+            block_tag=self.BLOCK, tag="SERVER-COM-SPEC", server=ServerComSpecInfo(f"{self.INTERFACE}/run", None)
+        )
+        assert self._losses(self.CS, unnamed, unnamed) == []
+        self._assert_whole(self._losses(self.CS, named, named), ("SERVER-COM-SPEC", "second"))
 
 
 # -- what another module reads from this one --------------------------------------------------

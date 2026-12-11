@@ -2,8 +2,8 @@
 
 Each file under ``vscode_extension/src/fixtures/impact/`` is, or is shaped from, the stdout of
 ``swcraft impact --format json -- <name>`` on ``examples/basic`` with no ``--depth`` (the run the
-Impact view makes); ``navigationCore.test.ts`` and the view's tests parse it. Every test here runs
-the CLI afresh and holds the committed file equal to its output.
+Impact view makes); ``navigationCore.references.test.ts`` and the view's tests parse it. Every
+test here runs the CLI afresh and holds the committed file equal to its output.
 
 Recorded: ``IExample.json`` (six dependents in five layers), ``REQ_EXAMPLE_001.json`` (two direct
 dependents, four transitive), ``NoSuchElement.json`` (an empty ``matched``), ``Root.json`` (no
@@ -13,92 +13,30 @@ and a matched token no layer carries: a toolchain newer than the extension).
 
 They are **change detectors, never correctness proofs**: regenerate them deliberately, after
 reading the difference, with
-``.venv/bin/python packages/tools/tests/test_impact_panel_fixtures.py``, never to make a red run green.
+``.venv/bin/python scripts/panel_fixtures.py impact``, never to make a red run green.
 """
 
 from __future__ import annotations
 
-import contextlib
-import copy
-import io
 import json
-import sys
-from collections.abc import Callable
-from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
-from swcraft_tools.cli import main
+from repo_scripts import panel_fixtures_module
 
-FIXTURES = REPO_ROOT / "vscode_extension" / "src" / "fixtures" / "impact"
-BASIC_MANIFEST = REPO_ROOT / "examples" / "basic" / "swcraft.yaml"
+_PANELS = panel_fixtures_module()
 
-#: The layer token the shaped ``unknown-token.json`` uses: no layer carries it.
-UNKNOWN_TOKEN = "future_layer"
+FIXTURES = _PANELS.IMPACT_FIXTURES
+UNKNOWN_TOKEN = _PANELS.UNKNOWN_TOKEN
 
 
-def _cli_json(name: str) -> str:
-    """Return ``swcraft impact --format json -- <name>``'s stdout on ``examples/basic``, run in this process."""
-    argv = ["swcraft", "impact", "--project", str(BASIC_MANIFEST), "--format", "json", "--", name]
-    out = io.StringIO()
-    saved = sys.argv
-    sys.argv = argv
-    try:
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            main()
-    finally:
-        sys.argv = saved
-    return out.getvalue()
-
-
-def _dump(document: dict[str, Any]) -> str:
-    """Render a shaped document in the CLI's own layout (two-space indent, one closing newline)."""
-    return json.dumps(document, indent=2) + "\n"
-
-
-def _two_roots() -> str:
-    document = json.loads(_cli_json("IExample"))
-    rows = document["matched"]["interface"]
-    composition = next(row for row in rows if row["layer"] == "composition")
-    document["matched"]["swc"] = [copy.deepcopy(composition)]
-    return _dump(document)
-
-
-def _unknown_token() -> str:
-    document = json.loads(_cli_json("IExample"))
-    rows = document["matched"]["interface"]
-    component = next(row for row in rows if row["layer"] == "swc")
-    rows.append(
-        {
-            "layer": UNKNOWN_TOKEN,
-            "name": "FutureElement",
-            "detail": "via port pOut",
-            "details": [{"kind": "port", "value": "pOut"}],
-        }
-    )
-    document["matched"][UNKNOWN_TOKEN] = [copy.deepcopy(component)]
-    return _dump(document)
-
-
-#: Each fixture and the function that writes it today.
-CASES: dict[str, Callable[[], str]] = {
-    "IExample.json": lambda: _cli_json("IExample"),
-    "REQ_EXAMPLE_001.json": lambda: _cli_json("REQ_EXAMPLE_001"),
-    "NoSuchElement.json": lambda: _cli_json("NoSuchElement"),
-    "Root.json": lambda: _cli_json("Root"),
-    "two-roots.json": _two_roots,
-    "unknown-token.json": _unknown_token,
-}
-
-
-@pytest.mark.parametrize("name", sorted(CASES))
+@pytest.mark.parametrize("name", sorted(_PANELS.IMPACT_CASES))
 def test_the_committed_document_is_the_cli_s(name: str) -> None:
-    assert (FIXTURES / name).read_text(encoding="utf-8") == CASES[name]()
+    assert (FIXTURES / name).read_text(encoding="utf-8") == _PANELS.IMPACT_CASES[name]()
 
 
 def test_the_documents_hold_what_the_panel_tests_need() -> None:
     """Each case shows what its name says, so a model edit cannot hollow one out."""
-    read = {name: json.loads((FIXTURES / name).read_text(encoding="utf-8")) for name in CASES}
+    read = {name: json.loads((FIXTURES / name).read_text(encoding="utf-8")) for name in _PANELS.IMPACT_CASES}
     for document in read.values():
         assert document["depth"] is None, "the view's run is the whole walk"
     interface = read["IExample.json"]["matched"]["interface"]
@@ -116,7 +54,23 @@ def test_the_documents_hold_what_the_panel_tests_need() -> None:
     assert unknown["interface"][-1]["layer"] == UNKNOWN_TOKEN
 
 
-if __name__ == "__main__":
-    FIXTURES.mkdir(parents=True, exist_ok=True)
-    for fixture in sorted(CASES):
-        (FIXTURES / fixture).write_text(CASES[fixture](), encoding="utf-8", newline="\n")
+@pytest.mark.parametrize(("code", "status"), [(None, 0), (0, 0), (3, 3), ("refused with a message", 1)])
+def test_a_cli_exit_maps_to_its_status(monkeypatch: pytest.MonkeyPatch, code: object, status: int) -> None:
+    def exits() -> None:
+        raise SystemExit(code)
+
+    monkeypatch.setattr(_PANELS, "cli_main", exits)
+    assert _PANELS._run_cli("impact") == (status, "")
+
+
+def test_a_refused_regeneration_exits_1_naming_the_refusal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuses() -> None:
+        raise RuntimeError("impact refused IExample")
+
+    monkeypatch.setitem(_PANELS.WRITERS, "impact", refuses)
+    with pytest.raises(SystemExit) as raised:
+        _PANELS.main(["impact"])
+    assert raised.value.code == 1
+    assert "impact refused IExample" in capsys.readouterr().err

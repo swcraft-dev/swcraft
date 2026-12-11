@@ -70,7 +70,7 @@ import {
   writtenFiles,
 } from "./onboarding";
 import { MANIFEST_FILENAME } from "./project";
-import { functionBody, PROJECT_ROOT, readSource } from "./testSupport";
+import { PROJECT_ROOT } from "./testSupport";
 
 function mkWorkspace(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "swcraft-vscode-onboarding-test-"));
@@ -860,27 +860,6 @@ test("keptCodexHookMessage: one line naming the file and the entry to add by han
   assert.match(message, /\.codex\/hooks\.json/);
   assert.match(message, /swcraft guard --host codex/);
   assert.match(message, /by hand/);
-});
-
-test("Onboard Project names every kept file and a folder outside git in the output channel and the notification", () => {
-  const body = functionBody(readSource("src/commands.ts"), "async function runOnboarding(");
-  // The chosen clients' files are computed once and planned from.
-  assert.equal(body.match(/clientFilesFor\(/g)?.length, 1);
-  assert.match(body, /const files = clientFilesFor\(table, chosen\);/);
-  assert.match(body, /plan = planOnboarding\(targetDir, files\)/);
-  assert.match(body, /kept = applyOnboardingPlan\(plan, /);
-  assert.match(body, /onboardedMessages\(\s*targetDir,\s*\{/);
-  assert.match(body, /kept,\n/);
-  assert.match(body, /warnings: conflictWarnings\(table, chosen\)/);
-  // The no-repository line follows the table's Codex row's `hook`, not a path spelled here.
-  assert.match(body, /client\.name === CODEX_CLIENT\)\?\.hook/);
-  assert.match(
-    body,
-    /codexHook !== null && files\.includes\(codexHook\)\s*\?\s*codexHookOutsideGitMessage\(targetDir\)/,
-  );
-  assert.doesNotMatch(body, /CODEX_HOOK_RELATIVE_PATH/);
-  assert.match(body, /for \(const line of closing\) \{\s*outputChannel\.appendLine\(line\);/);
-  assert.match(body, /showInformationMessage\(closing\.join\(" "\)\)/);
 });
 
 test("codexHookOutsideGitMessage: a folder with .git, or below one, gets no sentence", () => {
@@ -2007,35 +1986,6 @@ test("Onboard Project's plan is unchanged by the notice: the first three overwri
   }
 });
 
-test("the notice's adapter never runs swcraft init and writes through the exclusive plan only", () => {
-  // The adapter is VS Code glue and cannot run here; its body is read as text,
-  // the way workspaceTrust.test.ts reads the adapters.
-  const body = functionBody(
-    readSource("src/commands.ts"),
-    "export async function offerAgentProfile(",
-  );
-  assert.match(body, /shouldOfferAgentProfile\(/);
-  assert.match(body, /applyAgentProfilePlan\(\s*planAgentProfileNotice\(/);
-  assert.doesNotMatch(body, /planOnboarding\(/);
-  // The dismissal is written only on the "remember" answer, which
-  // agentProfileNoticeAction() gives for "Not for this workspace" alone.
-  assert.match(
-    body,
-    /if \(action === "remember"\) \{\s*await context\.workspaceState\.update\(AGENT_PROFILE_NOTICE_DISMISSED_KEY, true\);/,
-  );
-  assert.equal(body.match(/workspaceState\.update\(/g)?.length, 1);
-  for (const forbidden of [
-    /applyOnboardingPlan/,
-    /initArgv/,
-    /spawnCli/,
-    /writeFileSync/,
-    /copyFileSync/,
-  ]) {
-    assert.doesNotMatch(body, forbidden);
-  }
-  assert.match(readSource("src/extension.ts"), /offerAgentProfile\(context\)/);
-});
-
 // --- Onboarding never runs inside a project -------------------------------------
 //
 // Each test builds its folders under one temporary directory and states the
@@ -2628,22 +2578,6 @@ test("keptCompanionMessage: one line naming the file, the keys to add by hand an
   assert.ok(folder.includes(`to ${COMPANION.file} by hand`), folder);
 });
 
-test("Onboard Project writes the companion settings only for the table's rule, after the client files", () => {
-  const body = functionBody(readSource("src/commands.ts"), "async function runOnboarding(");
-  assert.match(
-    body,
-    /companion = companionApplies\(table, chosen\)\s*\?\s*applyCompanionSettings\(\s*targetDir,\s*table\.copilotCompanionSettings,\s*companionAbsentBeforeInit,?\s*\)\s*:\s*undefined;/,
-  );
-  // Absence is read before `swcraft init` runs, which writes `.vscode/settings.json` itself.
-  assert.ok(
-    body.indexOf("companionAbsentBeforeInit =") <
-      body.indexOf("spawnCli(executable, steps.initArgv"),
-  );
-  assert.ok(
-    body.indexOf("kept = applyOnboardingPlan(") < body.indexOf("? applyCompanionSettings("),
-  );
-});
-
 // --- Copilot's three files are written link-safe too --------------------------------
 //
 // `copyFileSync` follows a symbolic link at the destination and through a linked `.github` or
@@ -2806,15 +2740,8 @@ test("the notice is not offered in a project that does not use Copilot", () => {
     }),
     false,
   );
-  const body = functionBody(
-    readSource("src/commands.ts"),
-    "export async function offerAgentProfile(",
-  );
-  assert.match(body, /copilotUnused\(context, projectDir\)/);
-  assert.match(
-    body,
-    /shouldOfferAgentProfile\(\{ projectDir, profileExists, dismissed, copilotInUse \}\)/,
-  );
+  // That the notice reads the project's clients is editorHealth.test.ts's: a project with
+  // another client's files alone is asked nothing.
 });
 
 /** Each guide page the table names, with its title (the page's `# ` heading). */

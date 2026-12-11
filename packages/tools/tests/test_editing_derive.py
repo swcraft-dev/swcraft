@@ -116,6 +116,7 @@ class TestAnAbsentElementBecomesOneElementLevelCreate:
                     "description": "",
                     # Contract 7.10.0: published at its `null` default.
                     "package": None,
+                    "uuid": None,
                 },
             }
         ]
@@ -204,6 +205,7 @@ class TestAnExistingElementBecomesLeafOperations:
                     "wcet_type": None,
                     # Contract `11.0.0`: the trace link, declared last on the kind.
                     "satisfies": [],
+                    "uuid": None,
                 },
             }
         ]

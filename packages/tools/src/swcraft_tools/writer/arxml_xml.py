@@ -110,7 +110,7 @@ def format_init_number(value: int | float) -> str:
     """Format an init value's numeric leaf, so the reader returns the same type.
 
     A float always carries a ``.`` (fixed point, ``.0`` appended when needed; ``-0.0`` prints ``0.0``), because
-    ``arxml_reader.py`` reads text without one as an ``int``; an ``int`` is its plain decimal spelling. The width is
+    ``arxml_reader`` reads text without one as an ``int``; an ``int`` is its plain decimal spelling. The width is
     unbounded (``1e-300`` prints 302 characters).
 
     Raises:
@@ -193,10 +193,40 @@ def set_short_name(element: etree._Element, short_name: str) -> etree._Element:
     return node
 
 
-def named_element(parent: etree._Element, tag: str, short_name: str) -> etree._Element:
-    """Append a child carrying a ``SHORT-NAME`` and return it."""
+#: The ``Identifiable.uuid`` attribute (``AR:IDENTIFIABLE``'s one attribute, ``AR:STRING--SIMPLE``, optional; the
+#: same in the 4.2.2 and 4.3.0 schemas).
+UUID_ATTRIBUTE = "UUID"
+
+
+def set_uuid(element: etree._Element, uuid: str | None) -> None:
+    """Write *uuid* as *element*'s ``UUID`` attribute, exactly as held; write nothing for ``None``.
+
+    The value is written byte for byte (``lxml`` writes a tab, CR or LF in an attribute as a character reference
+    and reads it back exactly), so a ``DCE:`` prefix, a non-UUID string and whitespace all survive.
+
+    Raises:
+        ValueError: ``rule:text.xml-unrepresentable-character: <sentence>`` if *uuid* holds a character XML 1.0
+            cannot carry, naming the owner by its tag and ``SHORT-NAME``: the rule's writer half, decided by
+            :func:`~swcraft_tools.xml_text.xml_unrepresentable_character`, the predicate ``check-model`` judges with.
+    """
+    if uuid is None:
+        return
+    character = xml_unrepresentable_character(uuid)
+    if character is not None:
+        owner_name = short_name_of(element)
+        subject = f"<{etree.QName(element).localname}>" + (f" {owner_name!r}" if owner_name is not None else "")
+        raise ValueError(
+            "rule:text.xml-unrepresentable-character: "
+            + unrepresentable_text_sentence(f"The {UUID_ATTRIBUTE} of {subject}", character)
+        )
+    element.set(UUID_ATTRIBUTE, uuid)
+
+
+def named_element(parent: etree._Element, tag: str, short_name: str, uuid: str | None = None) -> etree._Element:
+    """Append a child carrying a ``SHORT-NAME``, and the ``UUID`` *uuid* when it is not ``None``; return it."""
     node = sub_element(parent, tag)
     set_short_name(node, short_name)
+    set_uuid(node, uuid)
     return node
 
 
@@ -393,7 +423,7 @@ def serialize_fragment(element: etree._Element) -> str:
     """Serialize one element with the same settings as a whole document.
 
     The result is dedented to column 0 and carries no trailing newline and no namespace declaration, so it
-    compares directly against ``conftest.golden_slice()``.
+    compares directly against the tests' ``golden_models.golden_slice()``.
     """
     holder = etree.Element(ar_qname(_FRAGMENT_HOLDER_TAG), nsmap={None: AR_NAMESPACE})
     copied = copy.deepcopy(element)
@@ -414,8 +444,8 @@ class ShortNameScope:
 
     AUTOSAR requires a ``SHORT-NAME`` to be unique **among its siblings**, so that a ``*-REF`` can name it. Two
     ``<SHORT-NAME>p</SHORT-NAME>`` in one ``PORTS`` make ``PORT-REF``, ``TARGET-P-PORT-REF`` and the com-spec refs
-    ambiguous, and ``arxml_reader.py``'s path index silently keeps one of the pair. ``arxml_generation``'s
-    ``_check_*_names()`` guards catch the reachable model shapes first, naming the model directory; this is the
+    ambiguous, and ``arxml_reader``'s path index silently keeps one of the pair. ``arxml_generation``'s
+    ``check_*_names()`` guards catch the reachable model shapes first, naming the model directory; this is the
     structural backstop, also used by :class:`ArxmlPackage`, so the invariant has one implementation.
 
     **A scope's parent is the element whose path segment the names live under**, not always the element they are
@@ -443,14 +473,14 @@ class ShortNameScope:
             )
         self._claimed.add(short_name)
 
-    def create(self, tag: str, short_name: str) -> etree._Element:
-        """Create a named child of the guarded parent and return it.
+    def create(self, tag: str, short_name: str, uuid: str | None = None) -> etree._Element:
+        """Create a named child of the guarded parent, carrying *uuid* when it is not ``None``, and return it.
 
         Raises:
             ValueError: if this scope already holds an element of that name.
         """
         self.claim(short_name)
-        return named_element(self._parent, tag, short_name)
+        return named_element(self._parent, tag, short_name, uuid)
 
 
 # ---------------------------------------------------------------------------
@@ -545,8 +575,8 @@ class PackagePlacement:
     def package_of(self, key: str, name: str) -> str | None:
         """Return the sub-package of the package *key* that *name* is emitted in, or ``None`` for *key* itself.
 
-        An unknown name is ``None`` too; ``arxml_generation._build_document``'s containment check refuses an element the
-        table did not expect.
+        An unknown name is ``None`` too; ``arxml_generation.document._build_document``'s containment check refuses an
+        element the table did not expect.
         """
         return self.entries.get((key, name))
 
@@ -725,13 +755,13 @@ class ArxmlPackage:
         home.elements.append(element)
         return element
 
-    def create_element(self, tag: str, short_name: str) -> etree._Element:
-        """Create a named element where the placement puts it, and return it for filling in.
+    def create_element(self, tag: str, short_name: str, uuid: str | None = None) -> etree._Element:
+        """Create a named element where the placement puts it, carrying *uuid* when it is not ``None``; return it.
 
         Raises:
             ValueError: if that package already holds an element of that name.
         """
-        return named_element(self._home(short_name).elements, tag, short_name)
+        return named_element(self._home(short_name).elements, tag, short_name, uuid)
 
 
 def _package_name_space_message(path: str, held: tuple[str, bool], claimed: tuple[str, bool]) -> str:
@@ -834,7 +864,7 @@ class ArxmlDocument:
     def placed_packages(self) -> tuple[ArxmlPackage, ...]:
         """Return every package the placement table places under: each root, then the layer packages opened in it.
 
-        This is what ``arxml_generation._check_package_containment`` walks.
+        This is what ``arxml_generation.document._check_package_containment`` walks.
         """
         found: list[ArxmlPackage] = []
         for name in self.PACKAGE_NAMES:

@@ -27,19 +27,18 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import GOLDEN_MODEL_ROOTS, REPO_ROOT, model_element_path, write_model_element
 from fidelity_strip_support import strip_counts
+from golden_models import GOLDEN_MODEL_ROOTS
 from lxml import etree
+from model_files import model_element_path, write_model_element
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.component_exchange import export_all_components, export_component
 from swcraft_tools.component_exchange.export import ClosureValidationError
 from swcraft_tools.schema import ApplicationDataType, Conversion
 from swcraft_tools.validator import check_cross_layer_consistency
-from swcraft_tools.writer.arxml_generation import (
-    COM_SPEC_SILENT_VALUES,
-    _emit_application_compu_method,
-    generate_arxml,
-)
+from swcraft_tools.writer.arxml_generation import COM_SPEC_SILENT_VALUES, generate_arxml
+from swcraft_tools.writer.arxml_generation.data_types import _emit_application_compu_method
 from swcraft_tools.writer.arxml_xml import ArxmlDocument
 
 NS = f"{{{NAMESPACE}}}"

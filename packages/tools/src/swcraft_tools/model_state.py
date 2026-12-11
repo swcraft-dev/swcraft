@@ -20,15 +20,17 @@ refuses a model that keeps element files in a retired directory. Not covered:
 **One read per layer.** Inside a :func:`single_read` block a second load of a
 layer is answered from the first; no block is open by default. The block does
 not reach a read outside the layer loader (:func:`declared_identity`,
-``reader.find_element_file``, ``component_exchange._scan_swc_names``,
+``reader.find_element_file``, ``component_exchange/export._scan_swc_names``,
 ``requirements_import``'s reads), nor directory listings, nor a root reached
 through another spelling (a symlinked alias), which is a miss.
 """
 
 from __future__ import annotations
 
+import errno
 import io
 import os
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -63,6 +65,7 @@ __all__ = [
     "PlannedStorage",
     "RetiredStorageError",
     "RevisionReadError",
+    "StorageAddress",
     "StorageNameRefusal",
     "declared_identity",
     "echoed_argument",
@@ -261,6 +264,21 @@ class FreePath:
     occupied_by_self: bool
 
 
+@dataclass(frozen=True)
+class StorageAddress:
+    """What a free-path question names: the model root, the layer, the element's identity and its placement.
+
+    ``model_root`` is the model directory the answered path is relative to; ``identity`` the element's declared
+    identity; ``placement`` the values a nesting layer composes a directory from, as
+    :func:`~swcraft_tools.model_registry.compose_storage_path` takes them.
+    """
+
+    model_root: Path
+    layer: str
+    identity: str
+    placement: Mapping[str, str] | None = None
+
+
 class StorageNameRefusal(ValueError):
     """An identity whose collision-suffixed file name would not fit a path component.
 
@@ -272,29 +290,24 @@ class StorageNameRefusal(ValueError):
 
 
 def free_storage_path(
-    model_root: str | Path,
-    layer: str,
-    identity: str,
-    placement: Mapping[str, str] | None = None,
+    address: StorageAddress,
     *,
     registry: ModelRegistry,
     reserved: Iterable[str] = (),
 ) -> FreePath:
-    """The file *identity* of *layer* is written to — the plain name, or the nearest free ``~N``.
+    """The file the address's identity of its layer is written to — the plain name, or the nearest free ``~N``.
 
     The plain path is :func:`~swcraft_tools.model_registry.compose_storage_path`'s. It is free
     unless an entry of its directory, or a name in *reserved*, matches it by ``str.casefold()``;
-    a regular file there declaring *identity* itself answers *occupied by self*. Otherwise it is
+    a regular file there declaring the identity itself answers *occupied by self*. Otherwise it is
     ``{identity}~{n}{file_suffix}`` for the smallest free ``n`` from 1; the ``name:`` inside, the
     references and the generated artifacts are unchanged. Occupancy is one directory listing, so
     every platform answers alike. Ask immediately before each write.
 
     Args:
-        model_root: the model directory the path is relative to.
-        layer: the contract layer name.
-        identity: the element's declared identity.
-        placement: the placement values a nesting layer composes a directory
-            from, as :func:`compose_storage_path` takes them.
+        address: the model directory the path is relative to (``model_root``), the contract layer name
+            (``layer``), the element's declared identity (``identity``) and the placement values a nesting
+            layer composes a directory from (``placement``), as :func:`compose_storage_path` takes them.
         registry: the **kernel** registry — keyword-only and **required**, with no ambient default.
         reserved: model-root-relative paths a caller has already allocated and not
             yet written, POSIX-spelled as :attr:`FreePath.path`; one in another directory occupies nothing.
@@ -311,15 +324,15 @@ def free_storage_path(
     identity before it asks for a path).
     """
     _require_kernel_registry(registry, "free_storage_path")
-    record = registry.storage(layer)
-    plain = compose_storage_path(record, identity, placement)
+    record = registry.storage(address.layer)
+    plain = compose_storage_path(record, address.identity, address.placement)
     directory, _, plain_name = plain.rpartition("/")
-    held = _held_names(Path(model_root) / directory, layer=layer, storage_name=directory)
+    held = _held_names(address.model_root / directory, layer=address.layer, storage_name=directory)
     for path in reserved:
         reserved_directory, _, reserved_name = str(path).rpartition("/")
         if reserved_directory == directory:
             held.setdefault(reserved_name.casefold(), [])
-    return _free_in(model_root, layer, identity, plain, held, record=record, registry=registry)
+    return _free_in(address, plain, held, record=record, registry=registry)
 
 
 def _require_kernel_registry(registry: object, caller: str) -> None:
@@ -333,9 +346,7 @@ def _require_kernel_registry(registry: object, caller: str) -> None:
 
 
 def _free_in(
-    model_root: str | Path,
-    layer: str,
-    identity: str,
+    address: StorageAddress,
     plain: str,
     held: Mapping[str, list[str]],
     *,
@@ -345,28 +356,28 @@ def _free_in(
     """The decision :func:`free_storage_path` and :class:`PlannedStorage` share, over a built index.
 
     *held* maps ``casefold()`` keys to the entries' spellings; a reserved name
-    has an empty list.
+    has an empty list. The address's ``placement`` is not read: *plain* is already composed from it.
     """
     directory, _, plain_name = plain.rpartition("/")
     key = plain_name.casefold()
     if key not in held:
         return FreePath(path=plain, suffixed=False, occupied_by_self=False)
 
-    identity_field = registry.layer(layer).identity_field
+    identity_field = registry.layer(address.layer).identity_field
     # The exact spelling first, so a case-sensitive root holding both `Foo.yaml`
     # and `foo.yaml` answers with the composed one when both declare the identity.
     for occupant in sorted(held[key], key=lambda name: (name != plain_name, name)):
-        if declared_identity(Path(model_root) / directory / occupant, identity_field) == identity:
+        if declared_identity(address.model_root / directory / occupant, identity_field) == address.identity:
             return FreePath(path=f"{directory}/{occupant}", suffixed=False, occupied_by_self=True)
 
     n = 1
     while True:
-        stem = f"{identity}~{n}"
+        stem = f"{address.identity}~{n}"
         refusal = segment_refusal(stem, f"the identity with its collision suffix '~{n}'")
         if refusal is not None:
             raise StorageNameRefusal(
-                f"the file name of '{identity}' in layer '{layer}' is held by another element, so it needs a "
-                f"collision suffix, and {refusal}"
+                f"the file name of '{address.identity}' in layer '{address.layer}' is held by another element, "
+                f"so it needs a collision suffix, and {refusal}"
             )
         candidate = f"{stem}{record.file_suffix}"
         if candidate.casefold() not in held:
@@ -412,7 +423,13 @@ class PlannedStorage:
         if held is None:
             held = _held_names(self._model_root / directory, layer=layer, storage_name=directory)
             self._held[directory] = held
-        free = _free_in(self._model_root, layer, identity, plain, held, record=record, registry=self._registry)
+        free = _free_in(
+            StorageAddress(self._model_root, layer, identity, placement),
+            plain,
+            held,
+            record=record,
+            registry=self._registry,
+        )
         held.setdefault(free.path.rpartition("/")[2].casefold(), [])
         return free
 
@@ -433,19 +450,60 @@ def _held_names(directory: Path, *, layer: str, storage_name: str) -> dict[str, 
             model-root-relative path.
 
     Raises:
-        StorageDirectoryRefusal: something that is not a directory holds the
-            name. Every other ``OSError`` propagates unchanged.
+        StorageDirectoryRefusal: the listing failed and something that is not a
+            directory holds the name or one above it inside the model root
+            (:class:`StorageDirectoryRefusal` says what that covers). Otherwise a
+            ``FileNotFoundError`` is an empty listing; every other ``OSError`` propagates.
     """
     held: dict[str, list[str]] = {}
     try:
         with os.scandir(directory) as entries:
             for entry in entries:
                 held.setdefault(entry.name.casefold(), []).append(entry.name)
-    except NotADirectoryError as refused:
-        raise StorageDirectoryRefusal(layer, storage_name) from refused
-    except FileNotFoundError:
-        return held
+    except OSError as failed:
+        if _a_non_directory_holds(directory, storage_name):
+            raise StorageDirectoryRefusal(layer, storage_name) from failed
+        if isinstance(failed, FileNotFoundError):
+            return held
+        raise
     return held
+
+
+def _a_non_directory_holds(directory: Path, storage_name: str) -> bool:
+    """Whether an existing entry that is not a directory holds *directory* or a name above it in *storage_name*.
+
+    Asked of the tree, not of the error (:class:`StorageDirectoryRefusal`). A link to a directory is a directory;
+    a dangling link is not one, so it holds the name. Only the names of *storage_name* are asked, so a
+    non-directory above the model root is not this answer and its error propagates.
+    """
+    depth = len([part for part in storage_name.split("/") if part])
+    return any(_confirmed_non_directory(held) for held in (directory, *directory.parents[: depth - 1]))
+
+
+#: What following a link may answer when no directory can be there: its target is absent (``ENOENT``),
+#: a component of the target is a file (``ENOTDIR``), or the link loops (``ELOOP``).
+_NO_DIRECTORY_CAN_BE_THERE = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
+
+#: Windows' answer for a link loop, ``ERROR_CANT_RESOLVE_FILENAME``: CPython maps it to no ``ELOOP``.
+_LOOP_WINERROR = 1921
+
+
+def _confirmed_non_directory(path: Path) -> bool:
+    """Whether the file system confirms an entry at *path* that is not a directory.
+
+    A link that cannot resolve is a confirmed non-directory when following it answers an errno of
+    ``_NO_DIRECTORY_CAN_BE_THERE`` or Windows' loop error ``_LOOP_WINERROR``; any other failure (a
+    ``PermissionError``, say) means the target could not be looked at, so nothing is confirmed and the
+    caller's own error stands.
+    """
+    try:
+        os.lstat(path)
+    except OSError:
+        return False
+    try:
+        return not stat.S_ISDIR(os.stat(path).st_mode)
+    except OSError as failed:
+        return failed.errno in _NO_DIRECTORY_CAN_BE_THERE or getattr(failed, "winerror", None) == _LOOP_WINERROR
 
 
 def declared_identity(path: Path, identity_field: str) -> str | None:
@@ -659,8 +717,8 @@ def single_read() -> Iterator[None]:
     6. **A nested block starts empty** and restores the outer one on exit.
 
     **Elements are shared, not copied**, since a copy per read would pay back much
-    of the gain, so a consumer must not mutate an element it read in a block. The
-    in-place mutators are ``writer/mutations.py``'s, reached only from write paths.
+    of the gain, so a consumer must not mutate an element it read in a block; the
+    test tripwire below is the only check that one does not.
 
     **What it does not reach.** A file saved by another process during a block is
     not seen by that block. A test tripwire compares each held layer with a fresh
@@ -1007,16 +1065,21 @@ class StorageDirectoryRefusal(NotADirectoryError):
 
     **What it does not reach.**
 
-    - **Windows is unmeasured.** On POSIX, listing a regular file is ``ENOTDIR``
-      whether the file is the last component or one above it. Windows may answer
-      ``FileNotFoundError`` or another ``OSError``; then the absent-directory
-      answer is given and the writer's own ``mkdir`` refuses a moment later, so
-      no element is written either way.
+    - **It is decided by the tree, not by the error class.** POSIX lists a regular
+      file as ``ENOTDIR``; Windows may answer ``FileNotFoundError``,
+      ``FileExistsError`` or ``PermissionError``. Any failed listing is this refusal
+      when an existing non-directory holds the name or one above it, and only then;
+      the planted variants are tested on every host, Windows' own answers are not
+      measured here. A link that cannot resolve (target absent, through a file, a
+      loop) is a non-directory and refuses; a link to a directory is listed through;
+      a link whose target cannot be looked at (a ``PermissionError``, say) confirms
+      nothing, nor does a non-directory *above the model root*: the listing's error
+      propagates, but a ``FileNotFoundError`` is an empty listing (:func:`_held_names`).
     - **It is decided where the name is chosen, not where the file is written.**
       A store that becomes a file between the two fails at the write, with
       whatever the filesystem says.
-    - **The editing protocol does not catch it**, so a change set staged against
-      a shadow whose layer directory is a file fails as an unexpected error.
+    - **The editing engine answers it** ``consistency-violation`` at the layer
+      (``editing/engine.py::_apply_the_operations``); no other caller reads it by type.
     - **The reader is silent about the same tree.** :func:`scan_layer`'s glob
       answers an empty layer for a file at ``tasks``, so such a project loads,
       with that layer empty, and is refused only when something writes to it.

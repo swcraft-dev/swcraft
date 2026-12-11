@@ -8,7 +8,7 @@ pins it, so a change to any of its rows fails here and has to say whether this m
 **One recorded tree declares the new kinds.** ``recorded_oracles/impact_model`` holds a three-type chain (an
 ``implementation_record``, an ``implementation_array`` of it and a ``pointer`` to that) and stays in the record
 because its ARXML is a recorded refusal (an unmapped application type, raised by the writer's
-``_check_application_type_mappings`` before a data type is written; the message is matched), and its diagrams
+``check_application_type_mappings`` before a data type is written; the message is matched), and its diagrams
 read no data type. :func:`test_only_the_impact_model_declares_the_new_kinds` pins it as the only one.
 
 **This is a record, not a golden to refresh.** A change that moves a digest is a change to ARXML or diagram
@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools.contract import load_contract
 from termination_strip_support import strip_recorded
 from test_external_stubs_byte_identity import WITHOUT_A_STUB, _diagram_digest, _generate

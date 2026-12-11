@@ -27,8 +27,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path
+from engine_model import commit, commit_on_scaffold, create
+from engine_refusal import refused
 from lxml import etree
+from model_files import model_element_path
 from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.contract import load_contract
 from swcraft_tools.model_registry import production_registry
@@ -37,7 +39,6 @@ from swcraft_tools.reader import read_data_types, read_layer
 from swcraft_tools.schema import BaseDataType, ValueDataType
 from swcraft_tools.validator import CONSISTENCY_RULES, check_cross_layer_consistency
 from swcraft_tools.writer.arxml_generation import generate_arxml
-from swcraft_tools.writer.mutations import create_data_type
 
 NS = f"{{{NAMESPACE}}}"
 TESTS = Path(__file__).resolve().parent
@@ -294,13 +295,16 @@ class TestOneNameInTwoLayers:
         with pytest.raises(ValueError, match=r"Duplicate data type names: 'ProbeTwice' \(base_types\)"):
             generate_arxml(str(model_root), str(tmp_path / "out.arxml"))
 
-    def test_create_data_type_stores_a_base_type_beside_a_value_type_of_its_name(self, tmp_path: Path) -> None:
-        model_root = _model(tmp_path, _value_type("ProbeWord", "uint16_base"))
-
-        written = create_data_type(
-            str(model_root), "ProbeWord", "base_type", size=16, encoding="NONE", native_declaration="uint16"
+    def test_an_engine_create_stores_a_base_type_beside_a_value_type_of_its_name(self, tmp_path: Path) -> None:
+        commit_on_scaffold(
+            tmp_path / "model",
+            create("base_types", "uint16_base", _base_type("uint16_base")),
+            create("implementation_types", "ProbeWord", _value_type("ProbeWord", "uint16_base")),
         )
 
-        assert Path(written) == model_root / "data_types" / "base" / "ProbeWord.yaml"
-        with pytest.raises(ValueError, match="already exists"):
-            create_data_type(str(model_root), "ProbeWord", "base_type", size=8, encoding="NONE")
+        commit(tmp_path, create("base_types", "ProbeWord", _base_type("ProbeWord")))
+
+        assert (tmp_path / "model" / "data_types" / "base" / "ProbeWord.yaml").is_file()
+        again = refused(tmp_path, create("base_types", "ProbeWord", {**_base_type("ProbeWord"), "size": 8}))
+        assert again["error"] == "identity-conflict"
+        assert again["addresses"] == [{"layer": "base_types", "element": "ProbeWord"}]

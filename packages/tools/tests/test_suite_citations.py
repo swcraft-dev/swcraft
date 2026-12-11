@@ -24,7 +24,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 
 #: `(path, suffixes)` -- the trees and files whose prose cites the suites. A file entry is read as itself; a
 #: directory entry is walked.

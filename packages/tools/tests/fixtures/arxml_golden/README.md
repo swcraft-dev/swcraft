@@ -1,7 +1,7 @@
 # ARXML goldens — the first-party writer's oracle
 
 These three files capture the **outgoing** `cogu/autosar` writer's byte-for-byte output,
-recorded before a single line of `writer/arxml_generation.py` was replaced. They are the
+recorded before a single line of `writer/arxml_generation` was replaced. They are the
 single final acceptance oracle for the first-party ARXML writer: the replacement is correct
 when `generate_arxml()` reproduces them exactly.
 
@@ -43,7 +43,7 @@ A golden that was edited by hand is no longer a record of anything. (The excepti
 |---|---|---|
 | `basic-4.2.2.arxml` | `examples/basic/model` | 74 |
 | `composite-4.2.2.arxml` | `packages/tools/tests/fixtures/component_exchange/model` (used **in place** — no copied fixture to keep in sync) | 111 |
-| `empty-4.2.2.arxml` | an empty model tree (every ARXML-bound layer directory, all empty — `conftest.make_empty_model_root`) | 4 |
+| `empty-4.2.2.arxml` | an empty model tree (every ARXML-bound layer directory, all empty — `model_files.make_empty_model_root`) | 4 |
 
 `basic`'s 74 tags are a strict subset of `composite`'s 111, so `composite` alone carries every
 tag **the two golden models reach** — six of the eleven data type kinds
@@ -91,7 +91,7 @@ changing**. Any edit to either tree — a new SWC, a new data type, a renamed po
 byte test fail, and the only way to make it pass again is to regenerate.
 
 **Regenerating for that reason destroys what the golden is.** These files record the *former*
-`cogu/autosar` writer's output, captured before a line of `writer/arxml_generation.py` was
+`cogu/autosar` writer's output, captured before a line of `writer/arxml_generation` was
 replaced. That library is uninstalled and re-adding it is guarded
 (`test_version_policy.py::TestAutosarIsGone`), so a regenerated golden is produced by the very
 writer it is supposed to grade: from that moment it is a self-snapshot, useful only as a
@@ -129,12 +129,12 @@ generate_arxml("packages/tools/tests/fixtures/component_exchange/model", f"{G}/c
 generate_arxml("<that tmp dir>", f"{G}/empty-4.2.2.arxml")
 ```
 
-`packages/tools/tests/conftest.py` exposes `make_empty_model_root(base)` for the third one, and
-`GOLDEN_MODEL_ROOTS` maps the two populated golden names to their model roots.
+`packages/tools/tests/support/model_files.py` exposes `make_empty_model_root(base)` for the third one, and
+`golden_models.py`'s `GOLDEN_MODEL_ROOTS` maps the two populated golden names to their model roots.
 
 ## Slicing a golden in a test
 
-`conftest.golden_slice(text, short_name, tag=None)` returns the element whose direct
+`golden_models.golden_slice(text, short_name, tag=None)` returns the element whose direct
 `SHORT-NAME` child is `short_name`, dedented by its own indentation, so a fragment emitted at
 the top of a fresh sub-document compares equal to the same section nested six levels deep in a
 whole file. Sections are addressed **by name, never by line number**, so an unrelated golden
@@ -153,8 +153,8 @@ live consumer, and a row that is dropped or changed names what that breaks.
 |---|---|---|---|---|
 | 1 | ⚠️ **Retired by the base and implementation types change.** The row was *a `{base}_impl` `IMPLEMENTATION-DATA-TYPE` per primitive*: `float32` → `SW-BASE-TYPE float32` + `IMPLEMENTATION-DATA-TYPE float32_impl`. The writer invents no implementation type any more: a `base_type` emits one `SW-BASE-TYPE` and nothing else, and a declared `value_type` emits its own `IMPLEMENTATION-DATA-TYPE` | `float32_base` (a `base_type`) → `SW-BASE-TYPE float32_base`; `float32` (a `value_type` over it) → `IMPLEMENTATION-DATA-TYPE float32` with `BASE-TYPE-REF DEST="SW-BASE-TYPE"` to `/DataTypes/float32_base` and `SW-CALIBRATION-ACCESS NOT-ACCESSIBLE` | `arxml_import/registry.py` twin-collapse and `component_exchange/import_.py`'s structural collapse, both retired with the twin | **dropped** — what it breaks is named: the two collapses above, which lose their input; every `TYPE-TREF` that named `/DataTypes/{x}_impl` names the declared value type `/DataTypes/{x}` |
 | 2 | `{enum}_CompuMethod` `COMPU-METHOD` | `Gear_T` → `COMPU-METHOD Gear_T_CompuMethod` (`CATEGORY TEXTTABLE`, `COMPU-SCALE` per literal with `SHORT-LABEL`, closed `LOWER-LIMIT`/`UPPER-LIMIT` both equal to the literal value, `COMPU-CONST/VT`), emitted **before** the `APPLICATION-PRIMITIVE-DATA-TYPE` that references it | enum reduction in `arxml_import/type_mapping.py` | **keep** |
-| 3 | `TMT_<runnable>` timing-event names | `TMT_SensorMain` | `arxml_reader.py` event mapping | **keep** |
-| 4 | `IT_<runnable>` init-event names | `IT_SensorMain` | `arxml_reader.py` event mapping | **keep** |
+| 3 | `TMT_<runnable>` timing-event names | `TMT_SensorMain` | `arxml_reader` event mapping | **keep** |
+| 4 | `IT_<runnable>` init-event names | `IT_SensorMain` | `arxml_reader` event mapping | **keep** |
 | 5 | Event-name de-duplication counter | cogu appends a counter on a second event of the same kind for one runnable, and **retroactively renames the first**: `TMT_R` + `TMT_R` becomes `TMT_R_0` + `TMT_R_1`. Unreachable through the MCP/writer tool surface (`create_timing_event`/`create_init_event` allow at most one of each per runnable), so no golden exhibits it — but `generate_arxml()` reads YAML directly with no such guard, so a **hand-edited** model file reaches it | `generate_arxml()` over hand-edited YAML | **keep**, counter included — ported as `_unique_event_names()` and pinned against the live cogu path by `test_arxml_components_writer.py` |
 | 6 | `<swc>_InternalBehavior`, **nested** in `APPLICATION-SW-COMPONENT-TYPE/INTERNAL-BEHAVIORS` | `SensorSwc_InternalBehavior` | reader traversal; byte equality | **keep** |
 | 7 | `<swc>_Implementation`, a **package-level sibling interleaved after each SWC** (not collected at the end) | `SWC-IMPLEMENTATION SensorSwc_Implementation` with `BEHAVIOR-REF DEST="SWC-INTERNAL-BEHAVIOR"` | reader traversal; byte equality | **keep** |
@@ -174,9 +174,9 @@ live consumer, and a row that is dropped or changed names what that breaks.
 | 20 | `RUNNABLE-ENTITY/SYMBOL` mirroring the runnable name — ⚠️ **narrowed by the small fidelity items change (contract `7.11.0`)**: only for a runnable that states no `symbol`; a stated `symbol` is written as stated | `<SYMBOL>SensorMain</SYMBOL>` (no committed golden model states a `symbol`) | byte equality | **keep**, for a runnable stating no `symbol` |
 | 21 | ⚠️ **Retired by the writer fidelity regeneration.** The row was *the millisecond timing grid*: `round(x * 1000)` on write and `/1000` on serialize, so a sub-millisecond value was quantized. `PERIOD` and `MINIMUM-START-INTERVAL` are now written exactly, through `format_float` | `min_start_interval: 0.005` → `MINIMUM-START-INTERVAL 0.005`; `period: 0.02` → `PERIOD 0.02` — the same bytes as before for every committed value, each a whole number of milliseconds, so no golden moved; a sub-millisecond value such as `0.0004` is written as itself | none: `component_exchange/import_.py`'s quantizing projection was deleted with the grid | **dropped** — what it breaks is named: a sub-millisecond difference on `import component` is a divergence now, where the projection hid it |
 | 22 | Array element wrapper | `ELEMENT` named `Element`, with `TYPE-TREF`, `ARRAY-SIZE-SEMANTICS FIXED-SIZE`, `MAX-NUMBER-OF-ELEMENTS`; the enclosing `APPLICATION-ARRAY-DATA-TYPE` also carries an **empty** `SW-DATA-DEF-PROPS/SW-DATA-DEF-PROPS-VARIANTS` | byte equality | **keep** |
-| 23 | ⚠️ **Half retired by the compositions change.** The row was *the fixed composition name `SwCraftComposition`, with an empty `PORTS` element*. The writer invents no composition any more — one is emitted per element declared in `compositions/`, under its own `SHORT-NAME` — so only the `PORTS` half survives: the element is emitted even when the composition declares no boundary port | `<PORTS>` / `</PORTS>` on two lines | byte equality | **keep** (the `PORTS` half). The name half is **dropped**, and what it breaks is named: nothing, because no code keyed on the literal any longer — `validator.RESERVED_COMPOSITION_NAME`, `mutations.check_reserved_swc_name`, `arxml_import/reconcile.reserved_swc_names` and `component_exchange/name_policies.reserved_name_violations` (then in `import_.py`): none of them holds it any more |
-| 24 | `PROVIDER-IREF`/`REQUESTER-IREF` carry **no** `DEST` | their children `CONTEXT-COMPONENT-REF` / `TARGET-P-PORT-REF` / `TARGET-R-PORT-REF` all do | `arxml_reader.py`; byte equality | **keep** |
-| 25 | `CONTEXT-COMPONENT-REF` points **into the composition** while `TARGET-*-PORT-REF` points at the **component type**'s port (`/ComponentTypes/<type>/<port>`) | two different base paths in one connector. ⚠️ The compositions change made the split **wider**: the context is `/ComponentTypes/<composition>/<member>`, where the member is the one of the endpoint's type inside the connector's own composition — so the two paths differ by more than a prefix whenever a member's name differs from its type's | `arxml_reader.py` connector flattening | **keep** |
+| 23 | ⚠️ **Half retired by the compositions change.** The row was *the fixed composition name `SwCraftComposition`, with an empty `PORTS` element*. The writer invents no composition any more — one is emitted per element declared in `compositions/`, under its own `SHORT-NAME` — so only the `PORTS` half survives: the element is emitted even when the composition declares no boundary port | `<PORTS>` / `</PORTS>` on two lines | byte equality | **keep** (the `PORTS` half). The name half is **dropped**, and what it breaks is named: nothing, because no code keyed on the literal any longer — the validator, `write_checks.check_reserved_swc_name`, `arxml_import/reconcile.reserved_swc_names` and `component_exchange/name_policies.reserved_name_violations` (then in `import_.py`): none of them holds it any more |
+| 24 | `PROVIDER-IREF`/`REQUESTER-IREF` carry **no** `DEST` | their children `CONTEXT-COMPONENT-REF` / `TARGET-P-PORT-REF` / `TARGET-R-PORT-REF` all do | `arxml_reader`; byte equality | **keep** |
+| 25 | `CONTEXT-COMPONENT-REF` points **into the composition** while `TARGET-*-PORT-REF` points at the **component type**'s port (`/ComponentTypes/<type>/<port>`) | two different base paths in one connector. ⚠️ The compositions change made the split **wider**: the context is `/ComponentTypes/<composition>/<member>`, where the member is the one of the endpoint's type inside the connector's own composition — so the two paths differ by more than a prefix whenever a member's name differs from its type's | `arxml_reader` connector flattening | **keep** |
 | 26 | The empty-element form: **nothing is ever self-closed** | zero occurrences of `/>` in any golden, while `lxml` self-closes by default | byte equality | **keep** — this is the single easiest way for the replacement to diverge |
 | 27 | XML prolog and root attributes | `<?xml version="1.0" encoding="utf-8"?>` (lowercase `utf-8`), then `AUTOSAR` with `xmlns`, `xmlns:xsi`, `xsi:schemaLocation` **in that attribute order**; two-space indent; final newline | byte equality | **keep** (only the schema filename in `xsi:schemaLocation` changes for 4.3.0) |
 
@@ -241,17 +241,18 @@ is what kept it alive through the writer replacement.
 (3) byte equality with cogu. The golden exists to detect change, not to preserve a discovered
 defect, and the writer must not deliberately emit invalid ARXML.
 
-**What the writer emits now.** For each value type or reference type a record field or array element
-references, an `APPLICATION-PRIMITIVE-DATA-TYPE` named `{name}_AppView` (its *application
-view*) plus one `DATA-TYPE-MAPPING-SET` named `DataTypeMappingSet` tying every view to its
-implementation type. The member's `TYPE-TREF` then names that view, with an `APPLICATION-*`
-`DEST` — so both the attribute **and** the reference text are correct; a corrected `DEST` over
+**What the writer emitted until contract `7.0.0`.** For each value type or reference type a record
+field or array element referenced, an `APPLICATION-PRIMITIVE-DATA-TYPE` named `{name}_AppView` (its
+*application view*) plus one `DATA-TYPE-MAPPING-SET` named `DataTypeMappingSet` tying every view to
+its implementation type. The member's `TYPE-TREF` then named that view, with an `APPLICATION-*`
+`DEST` — so both the attribute **and** the reference text were correct; a corrected `DEST` over
 a path that still named the implementation type would have satisfied the schema while saying
 something false.
 
-Both names are reserved (`arxml_generation.APP_TYPE_SUFFIX`, `DATA_TYPE_MAPPING_SET_NAME`),
-reported by `check-model` and refused by the writer, exactly as `{x}_impl` was until the base and
-implementation types change retired the twin. (Before the compositions change the
+Both names were reserved (then `APP_TYPE_SUFFIX` and `DATA_TYPE_MAPPING_SET_NAME`), reported by
+`check-model` and refused by the writer, exactly as `{x}_impl` was until the base and implementation
+types change retired the twin; contract `7.0.0` retired both, and
+`test_arxml_application_types_writer.py::TestTheTwoInventedNamesAreRetired` holds the retirement. (Before the compositions change the
 list ended `… and `SwCraftComposition``; that name is no longer reserved by anything, because the
 writer no longer mints it.) The suffix is `_AppView` and **not** `_app`: `_app` is the token
 `arxml_import/registry.py`'s `_reserve()` mints when two data types of one layer share a bare name, so
@@ -744,3 +745,30 @@ defect would strip it cleanly. The independent evidence is the standard's text e
 the licensed schemas (validity only, never meaning), and the input-vs-output oracle on real tool
 exports held outside the repository, which judges the importer and the writer together against a
 closed list rather than against a SWCraft-made expectation.
+
+## The UUID regeneration (2026-12-07, contract `12.10.0`)
+
+`examples/basic/model` was given its UUIDs by `swcraft uuid assign` (45 values in 30 files, minted on 2026-12-06
+and kept), so the writer, unchanged, writes 45 `UUID` attributes into `basic-4.2.2.arxml`. The authorization is
+the Qualification Impact of the plan that gave the model its UUIDs (the missing-UUID warning plan, written before
+the run). Regenerated by the command above: `basic-4.2.2` `427c24e1…13937293` (23 488 bytes) →
+`604765cb…6b7e3e6d` (25 468 bytes); 45 lines differ, each one start tag gaining its `UUID`. `composite-4.2.2`
+and `empty-4.2.2` did not move.
+
+**Checked exactly, not by count.** `termination_strip_support.strip_added_uuids` reads the 45 values off the
+committed model, each at the `SHORT-NAME` path the writer places its holder at, requires each holder to carry
+exactly its value and no other element to carry one, and removes those attributes alone; the new golden maps back
+to the old one byte for byte (`test_uuid_strip_support.py`). Every byte-identity record over the tree goes through
+the same reversal (`strip_recorded`, first in its chain), and no recorded digest moved.
+
+**`basic-4.2.2` is a self-snapshot for these 45 attributes.** The frozen-literal coverage of the attribute is
+`test_writer_uuid.py`'s per-kind table, written from the standard's element names and held to the contract's set
+of kinds declaring the field; the licensed schemas at 4.2.2 and 4.3.0 show the attribute is valid there.
+
+**`composite-4.2.2` followed** when `component_exchange/model` was given its UUIDs. The tree is a partial layer set
+(no `hardware/`), which `swcraft uuid assign` refuses, so its 42 values were minted by the command on a copy
+completed with the template's three hardware elements, and only the added `uuid` lines came back into the committed
+files. Regenerated through `generate_arxml` as above: `composite-4.2.2` `94d6bc9d…9b66673a` (23 021 bytes) →
+`36feadb7…bcbaf47` (24 869 bytes); 42 lines differ, each one start tag gaining its `UUID`, and
+`strip_added_uuids` maps the new golden back to the old one byte for byte. `composite-4.2.2` is now a self-snapshot
+for these 42 attributes, as `basic-4.2.2` is for its 45; `empty-4.2.2` did not move.

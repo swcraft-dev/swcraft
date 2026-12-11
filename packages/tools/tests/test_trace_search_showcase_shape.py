@@ -4,8 +4,8 @@ The pinned ``result.json`` (``fixtures/trace_search/showcase_shaped_result.json`
 is a **change detector, never a correctness proof**: the proofs are the
 hand-computed cases of the evidence and passes suites. Regenerate it
 deliberately, after reading the difference, with
-``python packages/tools/tests/test_trace_search_showcase_shape.py`` -- never to make a red
-run green.
+``.venv/bin/python -m pytest packages/tools/tests/test_trace_search_showcase_shape.py --regenerate-fixtures``
+(which then fails by design) -- never to make a red run green.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -152,9 +153,8 @@ class TestDeterminism:
         assert texts[0] == texts[1]
 
 
-if __name__ == "__main__":
-    import tempfile
-
+def regenerate() -> None:
+    """Rewrite :data:`GOLDEN`; ``--regenerate-fixtures`` calls it."""
     with tempfile.TemporaryDirectory() as scratch:
         document = _pinned(_run(Path(scratch)).document)
     GOLDEN.write_text(

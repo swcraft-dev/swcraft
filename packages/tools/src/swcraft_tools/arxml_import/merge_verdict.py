@@ -366,7 +366,7 @@ def _com_spec_shape_signature(
     operations_seen: dict[str | None, int],
     clients_seen: dict[str | None, int],
 ) -> tuple[Any, ...]:
-    """One com-spec of any kind as the mapper's loss report judges it (``swc_mapping._com_spec_losses``).
+    """One com-spec of any kind as the mapper's loss report judges it (``port_mapping.com_spec_losses``).
 
     The block, the kind, which com-spec it is, every child the importer does not
     read by value and every attribute. Children and attributes are signed
@@ -1338,55 +1338,12 @@ def decide_merges(model: ImportModel) -> MergeDecisions:
     """
     inline = inline_forms(model)
     declarations = _declarations(model, inline)
-    by_key: dict[GroupKey, list[_Declaration]] = {}
-    for declaration in declarations:
-        key = GroupKey(LAYER_BY_TAG[declaration.tag], declaration.tag, declaration.name)
-        by_key.setdefault(key, []).append(declaration)
-    duplicated = {
-        key: sorted(members, key=lambda declaration: declaration.path)
-        for key, members in by_key.items()
-        if len(members) > 1
-    }
+    duplicated = _duplicated_groups(declarations)
     if not duplicated:
         return MergeDecisions()
 
-    declaration_paths = frozenset(declaration.path for declaration in declarations)
-    compu_by_path = {compu.path: compu for compu in model.compu_methods}
-    constants_by_path = {constant.path: constant for constant in model.constant_specs}
-    effective_target_by_app_path = compared_mapping_targets(model)
-
-    # A token depends on the grouping alone, so placeholder groups suffice
-    # before any verdict exists.
-    placeholder: dict[str, MergeGroup] = {}
-    for key, members in duplicated.items():
-        stub = MergeGroup(key=key, paths=tuple(member.path for member in members), verdict=MERGED)
-        for member in members:
-            placeholder[member.path] = stub
-    token = _Token(placeholder, declaration_paths)
-    ctx = _Context(
-        token=token,
-        declared=declared_paths(model),
-        compu_by_path=compu_by_path,
-        constants_by_path=constants_by_path,
-        effective_target_by_app_path=effective_target_by_app_path,
-        unit_by_path={unit.path: unit for unit in model.units},
-        constr_by_path={constr.path: constr for constr in model.data_constrs},
-        inline=inline,
-    )
-
-    own_difference: dict[GroupKey, str | None] = {}
-    edges: dict[GroupKey, set[GroupKey]] = {}
-    for key, members in duplicated.items():
-        rows: list[tuple[tuple[str, Any], ...]] = []
-        token.forget_what_was_reached()
-        for member in members:
-            rows.append(_signature(member, ctx))
-        # A self-edge only for a reference to a member's own path (a cycle of
-        # length one); a reference inside a member is content (`_Token.reached_whole`).
-        edges[key] = {reached for reached in token.reached if reached != key}
-        if key in token.reached_whole:
-            edges[key].add(key)
-        own_difference[key] = _first_difference(rows)
+    ctx = _verdict_context(model, duplicated, declarations, inline)
+    own_difference, edges = _differences_and_edges(duplicated, ctx)
 
     cyclic = _cyclic_keys(edges)
 
@@ -1401,70 +1358,155 @@ def decide_merges(model: ImportModel) -> MergeDecisions:
         if key in cyclic:
             verdict[key] = MergeGroup(key=key, paths=paths, verdict=CONFLICTING, cyclic=True)
             continue
-        # Both halves of the condition are unreachable (a self-edge or an
-        # undecided reference means a cycle, answered above); written rather than
-        # asserted, so equality is never assumed.
-        inherited = next(
-            (
-                other
-                for other in sorted(edges[key])
-                if other != key and (other not in verdict or verdict[other].verdict == CONFLICTING)
-            ),
-            None,
-        )
+        inherited = _inherited_conflict(key, edges, verdict)
         if inherited is not None:
             verdict[key] = MergeGroup(key=key, paths=paths, verdict=CONFLICTING, inherited_from=inherited)
             continue
-        # Compared exactly: a description differing in whitespace alone is still
-        # dropped. Only an empty one is nothing to drop.
-        kept = members[0].description
-        dropped = tuple(
-            (member.path, member.description)
-            for member in members[1:]
-            if member.description and member.description != kept
-        )
-        kept_nested = _nested_descriptions(members[0].info, compu_by_path, inline)
-        dropped_nested = tuple(
-            (source_path, member_path)
-            for member in members[1:]
-            for member_path, (source_path, text) in _nested_descriptions(member.info, compu_by_path, inline).items()
-            if text and text != kept_nested.get(member_path, _NO_NESTED_DESCRIPTION).text
-        )
-        kept_long_name = getattr(members[0].info, "long_name", None)
-        dropped_long_names = tuple(
-            (member.path, member.info.long_name)
-            for member in members[1:]
-            if isinstance(member.info, CompositionInfo)
-            and member.info.long_name is not None
-            and member.info.long_name != kept_long_name
-        )
-        kept_encoding = getattr(members[0].info, "encoding", None)
-        dropped_encodings = tuple(
-            (member.path, member.info.encoding)
-            for member in members[1:]
-            if isinstance(member.info, SwBaseTypeInfo) and member.info.encoding != kept_encoding
-        )
-        kept_native_declaration = getattr(members[0].info, "native_declaration", None)
-        dropped_native_declarations = tuple(
-            (member.path, member.info.native_declaration)
-            for member in members[1:]
-            if isinstance(member.info, SwBaseTypeInfo) and member.info.native_declaration != kept_native_declaration
-        )
-        verdict[key] = MergeGroup(
-            key=key,
-            paths=paths,
-            verdict=MERGED,
-            dropped_descriptions=dropped,
-            dropped_nested_descriptions=dropped_nested,
-            dropped_long_names=dropped_long_names,
-            dropped_encodings=dropped_encodings,
-            dropped_native_declarations=dropped_native_declarations,
-        )
+        verdict[key] = _merged_group(key, members, paths, ctx.compu_by_path, inline)
 
     groups = tuple(verdict[key] for key in sorted(verdict))
     return MergeDecisions(
         groups=groups,
         group_by_path={path: group for group in groups for path in group.paths},
+    )
+
+
+def _duplicated_groups(declarations: list[_Declaration]) -> dict[GroupKey, list[_Declaration]]:
+    """The declarations grouped by ``(layer, kind, SHORT-NAME)``, only the groups of two or more, each by path."""
+    by_key: dict[GroupKey, list[_Declaration]] = {}
+    for declaration in declarations:
+        key = GroupKey(LAYER_BY_TAG[declaration.tag], declaration.tag, declaration.name)
+        by_key.setdefault(key, []).append(declaration)
+    return {
+        key: sorted(members, key=lambda declaration: declaration.path)
+        for key, members in by_key.items()
+        if len(members) > 1
+    }
+
+
+def _verdict_context(
+    model: ImportModel,
+    duplicated: dict[GroupKey, list[_Declaration]],
+    declarations: list[_Declaration],
+    inline: frozenset[str],
+) -> _Context:
+    """The comparison context, its reference token built over placeholder groups."""
+    declaration_paths = frozenset(declaration.path for declaration in declarations)
+    compu_by_path = {compu.path: compu for compu in model.compu_methods}
+    constants_by_path = {constant.path: constant for constant in model.constant_specs}
+    effective_target_by_app_path = compared_mapping_targets(model)
+
+    # A token depends on the grouping alone, so placeholder groups suffice
+    # before any verdict exists.
+    placeholder: dict[str, MergeGroup] = {}
+    for key, members in duplicated.items():
+        stub = MergeGroup(key=key, paths=tuple(member.path for member in members), verdict=MERGED)
+        for member in members:
+            placeholder[member.path] = stub
+    token = _Token(placeholder, declaration_paths)
+    return _Context(
+        token=token,
+        declared=declared_paths(model),
+        compu_by_path=compu_by_path,
+        constants_by_path=constants_by_path,
+        effective_target_by_app_path=effective_target_by_app_path,
+        unit_by_path={unit.path: unit for unit in model.units},
+        constr_by_path={constr.path: constr for constr in model.data_constrs},
+        inline=inline,
+    )
+
+
+def _differences_and_edges(
+    duplicated: dict[GroupKey, list[_Declaration]],
+    ctx: _Context,
+) -> tuple[dict[GroupKey, str | None], dict[GroupKey, set[GroupKey]]]:
+    """Each group's own first difference, and the groups its members reach (through *ctx*'s token)."""
+    token = ctx.token
+    own_difference: dict[GroupKey, str | None] = {}
+    edges: dict[GroupKey, set[GroupKey]] = {}
+    for key, members in duplicated.items():
+        rows: list[tuple[tuple[str, Any], ...]] = []
+        token.forget_what_was_reached()
+        for member in members:
+            rows.append(_signature(member, ctx))
+        # A self-edge only for a reference to a member's own path (a cycle of
+        # length one); a reference inside a member is content (`_Token.reached_whole`).
+        edges[key] = {reached for reached in token.reached if reached != key}
+        if key in token.reached_whole:
+            edges[key].add(key)
+        own_difference[key] = _first_difference(rows)
+    return own_difference, edges
+
+
+def _inherited_conflict(
+    key: GroupKey,
+    edges: dict[GroupKey, set[GroupKey]],
+    verdict: dict[GroupKey, MergeGroup],
+) -> GroupKey | None:
+    """The first referenced group that is undecided or conflicting, else ``None``."""
+    # Both halves of the condition are unreachable (a self-edge or an
+    # undecided reference means a cycle, answered by `decide_merges` before
+    # this is asked); written rather than asserted, so equality is never assumed.
+    return next(
+        (
+            other
+            for other in sorted(edges[key])
+            if other != key and (other not in verdict or verdict[other].verdict == CONFLICTING)
+        ),
+        None,
+    )
+
+
+def _merged_group(
+    key: GroupKey,
+    members: list[_Declaration],
+    paths: tuple[str, ...],
+    compu_by_path: dict[str, CompuMethodInfo],
+    inline: frozenset[str],
+) -> MergeGroup:
+    """The merged verdict of a group, with what its later members' descriptions and fields lose."""
+    # Compared exactly: a description differing in whitespace alone is still
+    # dropped. Only an empty one is nothing to drop.
+    kept = members[0].description
+    dropped = tuple(
+        (member.path, member.description) for member in members[1:] if member.description and member.description != kept
+    )
+    kept_nested = _nested_descriptions(members[0].info, compu_by_path, inline)
+    dropped_nested = tuple(
+        (source_path, member_path)
+        for member in members[1:]
+        for member_path, (source_path, text) in _nested_descriptions(member.info, compu_by_path, inline).items()
+        if text and text != kept_nested.get(member_path, _NO_NESTED_DESCRIPTION).text
+    )
+    kept_long_name = getattr(members[0].info, "long_name", None)
+    dropped_long_names = tuple(
+        (member.path, member.info.long_name)
+        for member in members[1:]
+        if isinstance(member.info, CompositionInfo)
+        and member.info.long_name is not None
+        and member.info.long_name != kept_long_name
+    )
+    kept_encoding = getattr(members[0].info, "encoding", None)
+    dropped_encodings = tuple(
+        (member.path, member.info.encoding)
+        for member in members[1:]
+        if isinstance(member.info, SwBaseTypeInfo) and member.info.encoding != kept_encoding
+    )
+    kept_native_declaration = getattr(members[0].info, "native_declaration", None)
+    dropped_native_declarations = tuple(
+        (member.path, member.info.native_declaration)
+        for member in members[1:]
+        if isinstance(member.info, SwBaseTypeInfo) and member.info.native_declaration != kept_native_declaration
+    )
+    return MergeGroup(
+        key=key,
+        paths=paths,
+        verdict=MERGED,
+        dropped_descriptions=dropped,
+        dropped_nested_descriptions=dropped_nested,
+        dropped_long_names=dropped_long_names,
+        dropped_encodings=dropped_encodings,
+        dropped_native_declarations=dropped_native_declarations,
     )
 
 

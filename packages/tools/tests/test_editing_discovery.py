@@ -29,6 +29,7 @@ from typing import Any
 
 import editing_vector_fixtures as fixtures
 import pytest
+from editing_vector_seed_documents import BASE_PROJECT_NAME
 from jsonschema import Draft202012Validator
 from model_contract_fixtures import merged_binding, merged_contract
 from referencing import Registry as SchemaRegistry
@@ -83,7 +84,7 @@ def test_the_layers_are_the_ten_registry_layers_in_registry_order(response: dict
 
 def test_the_passport_is_name_version_and_toolchain(response: dict[str, Any]) -> None:
     assert response["project"] == {
-        "name": fixtures.BASE_PROJECT_NAME,
+        "name": BASE_PROJECT_NAME,
         "arxml_version": "4.2.2",
         "swcraft_version": __version__,
     }

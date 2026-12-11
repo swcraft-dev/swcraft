@@ -53,7 +53,8 @@ from swcraft_tools.validator import (
     stub_member_miss,
     stub_member_names,
 )
-from swcraft_tools.writer.arxml_generation import _access_point_plan, generate_arxml
+from swcraft_tools.writer.arxml_generation import generate_arxml
+from swcraft_tools.writer.arxml_generation.components import _access_point_plan
 
 CS_STUB = "interfaces/IForeignCS.yaml"
 SR_STUB = "interfaces/IForeignSR.yaml"
@@ -444,13 +445,16 @@ class TestTheWritersTwins:
         runnable = swc.runnables[0].model_copy(update={"reads": [DataReadRef(port="rSr", element="speed")]})
         port = next(port for port in swc.ports if port.name == "rSr")
 
-        ((container, name, planned_port, iface, member),) = _access_point_plan(swc, runnable, {"rSr": (port, stub)})
-        assert (container, name, planned_port, iface, member) == (
+        ((container, name, planned_port, iface, member, uuid),) = _access_point_plan(
+            swc, runnable, {"rSr": (port, stub)}
+        )
+        assert (container, name, planned_port, iface, member, uuid) == (
             "DATA-RECEIVE-POINT-BY-ARGUMENTS",
             "R_rSr_speed",
             port,
             stub,
             "speed",
+            None,
         )
 
 

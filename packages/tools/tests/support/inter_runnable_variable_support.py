@@ -17,6 +17,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from engine_model import assign_uuids
 from external_stubs_support import change, put
 
 #: The committed tree. Never written to: every consumer works on a copy.
@@ -48,13 +49,14 @@ ROOT_COMPOSITION: dict[str, Any] = {
 
 
 def variable_model(destination: Path) -> Path:
-    """A copy of the variable fixture at *destination*, with its root composition added.
+    """A copy of the variable fixture at *destination*, with its root composition added and its UUIDs assigned.
 
     Returns:
         *destination*, the model root of the copy.
     """
     shutil.copytree(VARIABLE_MODEL_ROOT, destination)
     put(destination, "compositions/Root.yaml", ROOT_COMPOSITION)
+    assign_uuids(destination)
     return destination
 
 
@@ -84,7 +86,7 @@ def every_variable_shape_model(destination: Path) -> Path:
     * a stated ``package`` and a stated ``behavior_name``, which every
       ``LOCAL-VARIABLE-REF`` path follows.
 
-    ``check-model`` over it reports nothing. Returns *destination*.
+    Its UUIDs are assigned, so ``check-model`` over it reports nothing. Returns *destination*.
     """
     root = variable_model(destination)
     put(
@@ -163,4 +165,5 @@ def every_variable_shape_model(destination: Path) -> Path:
         monitor["reads_variables"] += [{"variable": FRAME}, {"variable": HISTORY}, {"variable": GEAR}]
 
     change(root, COMPONENT_FILE, mutate)
+    assign_uuids(root)
     return root

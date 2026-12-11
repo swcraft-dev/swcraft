@@ -31,8 +31,8 @@ from typing import Any
 
 import external_stubs_support as stubs
 import pytest
-from conftest import REPO_ROOT
 from node_support import requires_node
+from repo_paths import REPO_ROOT
 from swcraft_tools.reader import read_interfaces
 from swcraft_tools.schema import ExternalInterface
 from swcraft_tools.validator import check_cross_layer_consistency, check_port_compatibility

@@ -3,3 +3,4 @@ kind: base_type
 size: 64
 encoding: IEEE754
 native_declaration: double
+uuid: c380b9cc-7802-48e2-bf4a-fed204daf302

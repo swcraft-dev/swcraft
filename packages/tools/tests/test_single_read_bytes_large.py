@@ -1,7 +1,7 @@
 """The shipped sequences in one ``single_read`` block on the large bench (marked ``slow``).
 
 The twin of ``test_single_read_bytes.py``, whose steps, sequences and comparison it reuses, on
-``conftest.py``'s session ``large_bench``: the composer, the ARXML, the diagrams and the `needs.json` in one
+``tools_plugin.py``'s session ``large_bench``: the composer, the ARXML, the diagrams and the `needs.json` in one
 block against the same steps with no block, byte for byte, on a model the committed trees do not
 resemble. Marked ``slow`` because the bench and its layout are.
 

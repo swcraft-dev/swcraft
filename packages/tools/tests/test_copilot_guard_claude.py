@@ -2,7 +2,7 @@
 
 Also the refusal to repair an unreadable manifest, the MSYS drive spellings, the rendering and the payloads Claude
 Code 2.1.319 sent (``fixtures/claude_hook/``). The helpers the dialects share are
-``copilot_guard_support``'s, their project fixtures ``conftest.py``'s.
+``copilot_guard_support``'s, their project fixtures ``tools_plugin.py``'s.
 
 What this does not reach: whether Claude Code honours the answer; no host runs here. Every case that makes a link
 goes through ``symlink_or_skip``, so on a Windows runner without the symbolic-link privilege those cases skip and
@@ -18,8 +18,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import package_patch
 import pytest
-from conftest import _write_manifest
 from copilot_guard_support import (
     BY_HAND,
     CLAUDE_EDIT_REASON,
@@ -49,6 +49,7 @@ from copilot_guard_support import (
     write_codex_hook,
     write_unreadable_manifest,
 )
+from model_files import write_project_manifest
 from swcraft_tools import cli, copilot_guard, entry, project
 from symlink_support import symlink_or_skip
 
@@ -93,7 +94,7 @@ class TestClaudeProject:
 
     def test_a_nested_manifest_without_a_settings_file_is_passed_over(self, claude_dir: Path) -> None:
         nested = claude_dir / "notes" / "inner"
-        _write_manifest(nested)
+        write_project_manifest(nested)
         assert not decide_claude_tool("Write", nested, file_path="../../model/swc/Engine.yaml", content="x").allow
 
     def test_copilot_never_walks_upward(self, claude_dir: Path) -> None:
@@ -367,7 +368,7 @@ class TestClaudeSessionProject:
             pytest.skip("the filesystem is case-insensitive: Work and work are one folder")
         if os.path.samefile(upper, lower):
             pytest.skip("the filesystem is case-insensitive: Work and work are one folder")
-        _write_manifest(
+        write_project_manifest(
             upper,
             {
                 "name": "upper",
@@ -378,7 +379,7 @@ class TestClaudeSessionProject:
                 "outputs": {"arxml": "dist/model.arxml", "needs": "dist/needs.json"},
             },
         )
-        _write_manifest(lower)
+        write_project_manifest(lower)
         for root in (upper, lower):
             write_claude_settings(root)
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(upper))
@@ -650,7 +651,7 @@ class TestClaudeHandOff:
 
         Only a project stored there can put a session there, and outside a guarded project nothing is judged."""
         inside = handoff_reviews(user_home) / "proj"
-        _write_manifest(inside)
+        write_project_manifest(inside)
         write_claude_settings(inside)
         assert decide_claude_bash(inside, "ls") == copilot_guard.Decision(allow=False, reason=HANDOFF_REASON)
 
@@ -685,9 +686,9 @@ class TestClaudeHandOff:
         def no_home() -> Path:
             raise RuntimeError("no home")
 
-        monkeypatch.setattr(copilot_guard, "reviews_location", no_home)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "reviews_location", no_home)
         assert decide_claude_tool(tool, claude_dir, **arguments) == copilot_guard.Decision(
-            allow=False, reason=copilot_guard._handoff_unknown_reason()
+            allow=False, reason=copilot_guard.shared.handoff_unknown_reason()
         )
         assert decide_claude_tool("Agent", claude_dir, prompt="x").allow
 
@@ -715,7 +716,7 @@ class TestClaudeMsysDrives:
         ],
     )
     def test_the_translation_is_a_pure_function(self, word: str, translated: str | None) -> None:
-        assert copilot_guard._msys_drive_path(word) == translated
+        assert copilot_guard.shared.msys_drive_path(word) == translated
 
     @pytest.mark.parametrize(
         ("part", "readings"),
@@ -731,7 +732,7 @@ class TestClaudeMsysDrives:
     )
     def test_every_brace_expansion_is_read_as_a_drive_path(self, part: str, readings: list[str]) -> None:
         """Bash expands the braces before Git Bash reads ``/c/``: a drive reading per expansion, never the raw text."""
-        assert sorted(copilot_guard._msys_readings(part)) == sorted(readings)
+        assert sorted(copilot_guard.shared._msys_readings(part)) == sorted(readings)
 
     @pytest.mark.skipif(not NATIVE_DRIVES, reason="needs native drive letters (a capability probe, Rule U)")
     @pytest.mark.parametrize(
@@ -888,7 +889,7 @@ class TestClaudeCommand:
         def fail(*_: object) -> copilot_guard.Decision:
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(copilot_guard, "decide", fail)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "decide", fail)
         stdin = json.dumps(guard_payload(tool, claude_dir / "notes", command="ls")).encode("utf-8")
         out, err = run_guard(stdin, monkeypatch, capsys, claude_dir, entry.main, ("guard", "--host", "claude"))
         if allowed:

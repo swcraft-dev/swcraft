@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
 from jsonschema import Draft7Validator
+from repo_paths import REPO_ROOT
 from swcraft_tools import requirements_mapping
 from swcraft_tools.editor_schema import mapping_schema
 from swcraft_tools.requirements_mapping import (

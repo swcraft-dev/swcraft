@@ -1,8 +1,8 @@
 // Pure logic: SWCraft Activity Bar TreeView item descriptors.
 //
-// No `vscode` import: it runs under plain `node --test`. `commands.ts`'s
-// `SwcraftTreeDataProvider`, the thin adapter and the only place that constructs `vscode.TreeItem`
-// instances, converts these descriptors into VS Code API objects.
+// No `vscode` import: it runs under plain `node --test`. activityTree.ts reads the state these
+// descriptors are decided on, and treeAdapter.ts's `SwcraftTreeDataProvider`, the only place that
+// constructs `vscode.TreeItem` instances, converts them into VS Code API objects.
 //
 // Each command item's `commandId` names a command `registerCommands()` already registers; the
 // adapter wires the item's click to it, so the tree never duplicates a command's logic.
@@ -13,13 +13,14 @@ export type CommandOutcome = { kind: "success" } | { kind: "failure"; message: s
 /**
  * A recorded command status: an outcome plus the instant the run completed. The stamp lets
  * `describeStatus()` render a time and decide whether the status is still inside the window; it
- * is applied only in `recordCommandStatus()` in commands.ts, the one clock read on this path.
+ * is applied only in runServices.ts's `RunServices.recordCommandStatus()`, the one clock read on
+ * this path.
  */
 export type CommandStatus = CommandOutcome & { at: Date };
 
 /**
  * How long a recorded status stays on its tree item, in milliseconds. `describeStatus()` renders
- * nothing past it, and the adapter arms a `setTimeout` of the same length to drop the status and
+ * nothing past it, and runServices.ts arms a `setTimeout` of the same length to drop the status and
  * refresh. The renderer is the authority; the timer only makes the clear prompt.
  */
 export const STATUS_WINDOW_MS = 30_000;
@@ -95,7 +96,7 @@ interface CommandDefinition {
  * view, so it has no item.
  *
  * Model: `Build` first (it ends with `swcraft validate`, the gate), `Check Model` under it, then
- * `Diagrams`, the read-only reports, and the three commands that ask a question before they run.
+ * `Diagrams`, the read-only reports, and the four commands that ask a question before they run.
  *
  * Experiments: one item per `EXPERIMENT_KINDS` kind; no artifact state, since a save regenerates
  * no report.
@@ -173,6 +174,13 @@ export const TREE_COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     commandId: "swcraft.importRequirements",
     section: "model",
     verb: "imported",
+  },
+  {
+    id: "assignUuids",
+    label: "Assign UUIDs",
+    commandId: "swcraft.assignUuids",
+    section: "model",
+    verb: "assigned",
   },
   {
     id: "experimentAllocation",
@@ -395,7 +403,7 @@ function formatClockTime(at: Date): string {
  * `failed` for every command: what failed is the item's own label beside it.
  *
  * *now* is a parameter, never a clock read, so the string is a function of its arguments. A status
- * older than `STATUS_WINDOW_MS` renders nothing, tooltip included, even if the adapter's timer
+ * older than `STATUS_WINDOW_MS` renders nothing, tooltip included, even if the clearing timer
  * never fires (a reload, a disposed provider). A status stamped in the future (a clock stepped
  * backwards) is treated as current.
  */

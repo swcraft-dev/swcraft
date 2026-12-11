@@ -27,7 +27,7 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import COMPOSITIONS_MODEL_ROOT
+from golden_models import COMPOSITIONS_MODEL_ROOT
 from lxml import etree
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import import map_data_types, run_import
@@ -659,7 +659,7 @@ class TestAReusedDefinitionNamesTheTextsItDoesNotTake:
 class TestTheFirstL2IsTheTextAndTheRestIsLostWithoutALine:
     """Pins the reader's stated limit, not a design goal.
 
-    ``_extract_description`` keeps the first ``L-2``'s own text: a second language block and whatever
+    ``extract_description`` keeps the first ``L-2``'s own text: a second language block and whatever
     follows inline markup are lost, and no report line names them. A change to it is a decision.
     """
 
@@ -673,17 +673,17 @@ class TestTheFirstL2IsTheTextAndTheRestIsLostWithoutALine:
         )
 
     def test_of_two_languages_the_first_is_kept(self) -> None:
-        from swcraft_tools.arxml_reader import _extract_description
+        from swcraft_tools.arxml_reader.reporting import extract_description
 
         element = self._element('<L-2 L="EN">English words.</L-2><L-2 L="DE">Deutsche Worte.</L-2>')
-        assert _extract_description(element) == "English words."
+        assert extract_description(element) == "English words."
 
     def test_inline_markup_cuts_the_text_at_its_first_child(self) -> None:
-        from swcraft_tools.arxml_reader import _extract_description
+        from swcraft_tools.arxml_reader.reporting import extract_description
 
         element = self._element('<L-2 L="EN">Before <E TYPE="BOLD">bold</E> after.</L-2>')
         # The text node is read exactly, its trailing space included.
-        assert _extract_description(element) == "Before "
+        assert extract_description(element) == "Before "
 
 
 # The merge: a nested description is reported, never dropped without a word

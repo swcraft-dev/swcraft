@@ -94,6 +94,10 @@ To check: Kiro's MCP servers view shows `swcraft` connected, its hooks list show
 guard**, and its chat lists the instructions file, `.kiro/steering/swcraft.md`, under **Included
 Steering**.
 
+Kiro's **Agent Steering & Skills** view shows "1 problem" beside `swcraft.md`. That is Kiro's size
+advice for a steering file included in every conversation and longer than 40 000 characters; the file
+still reaches the model whole. Leave it as written.
+
 ## Which `swcraft` Kiro runs { #which-swcraft-kiro-runs }
 
 <!-- purpose: Which swcraft Kiro's server and guard hook run, and what an older or missing one does -->

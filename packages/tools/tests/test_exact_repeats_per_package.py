@@ -9,11 +9,11 @@ repeat of a ``SHORT-NAME`` is a collision only inside one package:
   ``…compu-name-collision`` and ``…range-name-collision`` report a generated form whose
   name a declared type of the same package holds. A private form lies in its owner's
   package, so a type of another package under its name is legal, and every site agrees:
-  the validator, the ARXML writer, the ``create_*`` mutations (and the protocol's write
-  path), ``import model``'s phase B and ``import component``;
+  the validator, the ARXML writer, the editing engine's write path, ``import model``'s
+  phase B and ``import component``;
 * **a mapping set and a data type are not siblings**: a set may take any type's
-  name or any name a type generates, accepted at every site (validator, writer,
-  ``create_*`` guards, ``import model``, ``import component``).
+  name or any name a type generates, accepted at every site (validator, writer, the
+  editing engine, ``import model``, ``import component``).
 
 What this does **not** reach: a case-only pair, which is
 ``rule:name.name-space-collision``'s, judged per package (``test_name_space_collisions.py``);
@@ -29,8 +29,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path
+from engine_model import commit, commit_on_scaffold, create
+from engine_refusal import refused
 from lxml import etree
+from model_files import model_element_path
 from project_support import init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.reconcile import reserved_data_type_names
@@ -46,7 +48,6 @@ from swcraft_tools.schema import (
 )
 from swcraft_tools.validator import CONSISTENCY_RULES, check_cross_layer_consistency
 from swcraft_tools.writer.arxml_generation import generate_arxml
-from swcraft_tools.writer.mutations import ReservedNameError, create_data_type, create_mapping_set
 
 NS = f"{{{NAMESPACE}}}"
 TESTS = Path(__file__).resolve().parent
@@ -76,7 +77,12 @@ APPLICATION_FORMS = (
 REVERSE_FORMS = (
     ("ProbeMode_CompuMethod", "ProbeMode", "enum", {"literals": [{"name": "OFF", "value": 0}]}),
     ("ProbePhys_Unit", "ProbePhys", "application_type", {"unit": "km/h"}),
-    ("ProbePhys_Compu", "ProbePhys", "application_type", {"conversion": {"factor": 0.1, "offset": 0.0}}),
+    (
+        "ProbePhys_Compu",
+        "ProbePhys",
+        "application_type",
+        {"unit": "km/h", "conversion": {"factor": 0.1, "offset": 0.0}},
+    ),
     ("ProbePhys_Range", "ProbePhys", "application_type", {"range": {"min": 0.0, "max": 1.0}}),
 )
 
@@ -110,6 +116,35 @@ def _application_type(name: str, **fields: Any) -> dict[str, Any]:
 def _base_type(name: str) -> dict[str, Any]:
     """A base type: ``/DataTypes/Base``."""
     return {"name": name, "kind": "base_type", "size": 8, "encoding": "NONE", "native_declaration": "uint8"}
+
+
+#: The layer each data-type kind of this module is stored in.
+_LAYER = {"base_type": "base_types", "value_type": "implementation_types"}
+
+
+def _create_type(document: dict[str, Any]) -> dict[str, Any]:
+    """The engine's ``create`` of a data type *document*: an application-side kind unless :data:`_LAYER` names it."""
+    return create(_LAYER.get(document["kind"], "application_types"), document["name"], document)
+
+
+def _engine_project(tmp_path: Path, *documents: dict[str, Any]) -> Path:
+    """A project committed through the editing engine: ``uint8_base`` and *documents*, beside the four forms' owners.
+
+    The owners are those of :data:`APPLICATION_FORMS`: the enum ``Gear_T`` and the application type ``Velocity_T``
+    with a unit, a conversion and a range.
+    """
+    owners = (
+        {"name": "Gear_T", "kind": "enum", "literals": [{"name": "OFF", "value": 0}]},
+        _application_type("Velocity_T", unit="km/h", conversion={"factor": 0.1, "offset": 0.0}, range={"max": 1.0}),
+    )
+    commit_on_scaffold(
+        tmp_path / "model", *(_create_type(document) for document in (*_ENGINE_BASES, *owners, *documents))
+    )
+    return tmp_path
+
+
+#: The base types a value type of this module rests on, for a project built through the engine.
+_ENGINE_BASES = (_base_type("uint8_base"),)
 
 
 def _rules(model_root: Path) -> list[str]:
@@ -187,43 +222,46 @@ class TestAFormIsClaimedInItsOwnersPackageOnly:
     def test_the_write_path_accepts_a_type_of_another_package_under_a_form(
         self, tmp_path: Path, form: str, rule: str
     ) -> None:
-        """The form is claimed first, the occupant created second."""
-        model_root = _model(tmp_path)
+        """The form is claimed first, the occupant created second: the engine commits it."""
+        project = _engine_project(tmp_path)
 
-        written = create_data_type(str(model_root), form, "value_type", base="uint8_base")
+        commit(project, _create_type(_value_type(form)))
 
-        assert Path(written) == model_root / "data_types" / "implementation" / f"{form}.yaml"
+        assert model_element_path(project / "model", form, kind="value_type").is_file()
+        assert rule not in _rules(project / "model")
 
     @pytest.mark.parametrize(("form", "owner", "kind", "fields"), REVERSE_FORMS)
     def test_the_write_path_accepts_an_owner_whose_form_another_package_holds(
         self, tmp_path: Path, form: str, owner: str, kind: str, fields: dict[str, Any]
     ) -> None:
         """The other direction, once per form: the occupant exists, the owner is created second."""
-        model_root = _model(tmp_path, _value_type(form))
+        project = _engine_project(tmp_path, _value_type(form))
 
-        written = create_data_type(str(model_root), owner, kind, **fields)
+        commit(project, _create_type({"name": owner, "kind": kind, **fields}))
 
-        assert Path(written) == model_root / "data_types" / "application" / f"{owner}.yaml"
+        assert model_element_path(project / "model", owner, kind=kind).is_file()
 
     @pytest.mark.parametrize(("form", "owner", "kind", "fields"), REVERSE_FORMS)
     def test_the_write_path_refuses_an_owner_whose_form_its_own_package_holds(
         self, tmp_path: Path, form: str, owner: str, kind: str, fields: dict[str, Any]
     ) -> None:
         """The control of the row above: the same direction, the occupant in the owner's package."""
-        model_root = _model(tmp_path, _application_type(form))
+        project = _engine_project(tmp_path, _application_type(form))
 
-        with pytest.raises(ReservedNameError, match="auto-generated") as excinfo:
-            create_data_type(str(model_root), owner, kind, **fields)
-        assert (excinfo.value.layer, excinfo.value.element) == ("application_types", owner)
-        assert not (model_root / "data_types" / "application" / f"{owner}.yaml").exists()
+        response = refused(project, _create_type({"name": owner, "kind": kind, **fields}))
+
+        assert response["error"] == "consistency-violation"
+        assert response["addresses"] == [{"layer": "application_types", "element": owner}]
+        assert form in response["message"]
 
     @pytest.mark.parametrize(("form", "rule"), APPLICATION_FORMS)
     def test_the_write_path_still_refuses_the_same_package(self, tmp_path: Path, form: str, rule: str) -> None:
-        model_root = _model(tmp_path)
+        project = _engine_project(tmp_path)
 
-        with pytest.raises(ReservedNameError, match="auto-generated") as excinfo:
-            create_data_type(str(model_root), form, "application_type")
-        assert (excinfo.value.layer, excinfo.value.element) == ("application_types", form)
+        response = refused(project, _create_type(_application_type(form)))
+
+        assert response["error"] == "consistency-violation"
+        assert response["addresses"] == [{"layer": "application_types", "element": form}]
 
     def test_import_model_renames_only_inside_the_owners_package(self) -> None:
         owner = ApplicationDataType(name="Speed", kind="application_type", unit="m/s")
@@ -276,6 +314,16 @@ def _set(name: str) -> dict[str, Any]:
     return {"name": name, "maps": [{"application": "Distance_T", "implementation": "float32"}]}
 
 
+#: For a project built through the engine: the pair :func:`_set` maps, and ``Speed_T``, which :data:`SET_NAMES`
+#: names; the engine's ``float32`` rests on ``float32_base``.
+_SET_TYPES = (
+    _application_type("Distance_T"),
+    _application_type("Speed_T"),
+    {"name": "float32_base", "kind": "base_type", "size": 32, "encoding": "IEEE754", "native_declaration": "float"},
+    {"name": "float32", "kind": "value_type", "base": "float32_base"},
+)
+
+
 class TestTheMappingSetCollisionIsRetired:
     def test_the_rule_is_declared_nowhere(self) -> None:
         assert f"rule:{RETIRED_RULE}" not in {rule["id"] for rule in load_contract()["rules"]}
@@ -297,20 +345,24 @@ class TestTheMappingSetCollisionIsRetired:
         assert _paths(out, "DATA-TYPE-MAPPING-SET", name) == [f"/DataTypes/MappingSets/{name}"]
 
     @pytest.mark.parametrize("name", SET_NAMES)
-    def test_create_mapping_set_accepts_a_types_name(self, tmp_path: Path, name: str) -> None:
-        model_root = _model(tmp_path)
+    def test_the_engine_commits_a_set_of_a_types_name(self, tmp_path: Path, name: str) -> None:
+        project = _engine_project(tmp_path, *_SET_TYPES)
 
-        create_mapping_set(str(model_root), name, maps=[{"application": "Distance_T", "implementation": "float32"}])
+        commit(project, create("mapping_sets", name, _set(name)))
 
-        assert (model_element_path(model_root, name, layer="mapping_sets")).is_file()
+        assert model_element_path(project / "model", name, layer="mapping_sets").is_file()
 
-    def test_create_data_type_accepts_a_sets_name_and_a_form_that_is_one(self, tmp_path: Path) -> None:
-        model_root = _model(tmp_path, sets=(_set("Brake_T"), _set("Torque_T_Unit")))
+    def test_the_engine_commits_a_type_of_a_sets_name_and_one_whose_form_is_one(self, tmp_path: Path) -> None:
+        project = _engine_project(tmp_path, *_SET_TYPES)
+        commit(
+            project,
+            create("mapping_sets", "Brake_T", _set("Brake_T")),
+            create("mapping_sets", "Torque_T_Unit", _set("Torque_T_Unit")),
+        )
 
-        create_data_type(str(model_root), "Brake_T", "value_type", base="uint8_base")
-        create_data_type(str(model_root), "Torque_T", "application_type", unit="Nm")
+        commit(project, _create_type(_value_type("Brake_T")), _create_type(_application_type("Torque_T", unit="Nm")))
 
-        assert _rules(model_root) == _rules(EXCHANGE_MODEL_ROOT)
+        assert _rules(project / "model") == []
 
     def test_import_model_keeps_the_sets_name(self, tmp_path: Path) -> None:
         model_root = _model(tmp_path / "source", sets=(_set("Speed_T"),))

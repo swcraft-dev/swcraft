@@ -10,6 +10,9 @@ from hashlib import sha256
 from .architecture import (
     Architecture,
     ArchitectureComponent,
+    ArchitectureConnector,
+    ArchitectureDomain,
+    ArchitectureInterface,
 )
 from .deterministic import SplitMix64, shuffle
 from .errors import GenerationError
@@ -37,6 +40,7 @@ from .model import (
     component_links,
 )
 from .preset import ASIL, Preset
+from .uuids import preset_uuid_seed
 
 ASIL_ORDER = {ASIL.QM: 0, ASIL.A: 1, ASIL.B: 2, ASIL.C: 3, ASIL.D: 4, ASIL.ABSENT: -1}
 SEARCH_LIMIT = 250_000
@@ -440,6 +444,26 @@ def validate_placement(result: PlacementResult, preset: Preset) -> None:
     architecture = result.architecture
     _validate_placement(architecture, result.planted, preset, "planted")
     _validate_placement(architecture, result.emitted, preset, "emitted")
+    _check_displacement_and_cost(result, preset)
+    by_budget = {(b.component, b.memory): b.bytes for b in result.memory_budgets}
+    _check_component_budgets(result, by_budget)
+    _check_memory_limits(result, preset, by_budget)
+    for tasks, placement, label in (
+        (result.planted_tasks, result.planted, "planted"),
+        (result.emitted_tasks, result.emitted, "emitted"),
+    ):
+        _check_task_topology(architecture, preset, tasks, placement, label)
+    expected_planted_loads = _loads(architecture, result.planted, preset)
+    expected_emitted_loads = _loads(architecture, result.emitted, preset)
+    if result.planted_core_loads != expected_planted_loads:
+        raise GenerationError("planted CPU load mismatch")
+    if result.emitted_core_loads != expected_emitted_loads:
+        raise GenerationError("emitted CPU load mismatch")
+
+
+def _check_displacement_and_cost(result: PlacementResult, preset: Preset) -> None:
+    """Refuse a moved pinned component, a displacement off the preset's count, or a wrong exchange cost."""
+    architecture = result.architecture
     diff = tuple(name for name, core in result.emitted.mapping if core != result.planted.core_for(name))
     if any(name in result.pinned for name in diff):
         moved = next(name for name in diff if name in result.pinned)
@@ -455,13 +479,20 @@ def validate_placement(result: PlacementResult, preset: Preset) -> None:
         raise GenerationError("planted exchange cost mismatch")
     if result.emitted_cost != _cost(architecture, result.emitted):
         raise GenerationError("emitted exchange cost mismatch")
-    by_budget = {(b.component, b.memory): b.bytes for b in result.memory_budgets}
+
+
+def _check_component_budgets(result: PlacementResult, by_budget: dict[tuple[str, str], int]) -> None:
+    """Refuse a component without a budget for every memory, or without a positive shared budget."""
     expected_memories = {m.name for m in result.memories}
-    for c in architecture.components:
+    for c in result.architecture.components:
         if {memory for component, memory in by_budget if component == c.name} != expected_memories:
             raise GenerationError(f"component {c.name} lacks a memory budget for every declared memory")
         if by_budget.get((c.name, "RAM_SHARED"), 0) <= 0:
             raise GenerationError(f"component {c.name} shared memory budget must be positive")
+
+
+def _check_memory_limits(result: PlacementResult, preset: Preset, by_budget: dict[tuple[str, str], int]) -> None:
+    """Refuse a memory over its threshold, an inaccessible private budget, or a pinned set off the budgets."""
     shared_total = sum(b for (c, m), b in by_budget.items() if m == "RAM_SHARED")
     shared_limit = int(preset.memories.shared.size_bytes * preset.memories.shared.threshold)
     if shared_total > shared_limit:
@@ -481,38 +512,37 @@ def validate_placement(result: PlacementResult, preset: Preset) -> None:
     positive_private = tuple(sorted(c for c, m in by_budget if m != "RAM_SHARED" and by_budget[(c, m)] > 0))
     if positive_private != tuple(sorted(result.pinned)):
         raise GenerationError("pinned set does not match positive private memory budgets")
-    for tasks, placement, label in (
-        (result.planted_tasks, result.planted, "planted"),
-        (result.emitted_tasks, result.emitted, "emitted"),
-    ):
-        refs = [ref for task in tasks.tasks for ref in task.runnables]
-        expected = [(c.name, r.name) for c in architecture.components for r in c.runnables]
-        if sorted(refs) != sorted(expected) or len(refs) != len(set(refs)):
-            raise GenerationError(f"{label} task topology does not assign every runnable exactly once")
-        expected_keys = {(core.name, period, asil) for core in preset.cores for period, asil in _keys(architecture)}
-        actual_keys = {(task.core, task.period_us, task.asil) for task in tasks.tasks}
-        if actual_keys != expected_keys or len(tasks.tasks) != len(expected_keys):
-            raise GenerationError(f"{label} task topology is missing or duplicating a core/period/ASIL key")
-        for task in tasks.tasks:
-            expected_name = f"Task_{task.core}_{task.period_us}us_{task.asil.value}"
-            if task.name != expected_name:
-                raise GenerationError(
-                    f"{label} task {task.name} has wrong core/period/ASIL identity; expected {expected_name}"
-                )
-            if any(placement.core_for(c) != task.core for c, _ in task.runnables):
-                raise GenerationError(f"{label} task {task.name} assigns a runnable to the wrong core")
-            expected_wcet = preset.task_overhead_us + sum(
-                next(r.wcet_us for c in architecture.components if c.name == swc for r in c.runnables if r.name == run)
-                for swc, run in task.runnables
-            )
-            if task.wcet_us != expected_wcet:
-                raise GenerationError(f"{label} task {task.name} WCET mismatch: {task.wcet_us} != {expected_wcet}")
-    expected_planted_loads = _loads(architecture, result.planted, preset)
-    expected_emitted_loads = _loads(architecture, result.emitted, preset)
-    if result.planted_core_loads != expected_planted_loads:
-        raise GenerationError("planted CPU load mismatch")
-    if result.emitted_core_loads != expected_emitted_loads:
-        raise GenerationError("emitted CPU load mismatch")
+
+
+def _check_task_topology(
+    architecture: Architecture, preset: Preset, tasks: PlacementTasks, placement: Placement, label: str
+) -> None:
+    """Refuse a task topology that misses a runnable or a core/period/ASIL key, or a wrong task."""
+    refs = [ref for task in tasks.tasks for ref in task.runnables]
+    expected = [(c.name, r.name) for c in architecture.components for r in c.runnables]
+    if sorted(refs) != sorted(expected) or len(refs) != len(set(refs)):
+        raise GenerationError(f"{label} task topology does not assign every runnable exactly once")
+    expected_keys = {(core.name, period, asil) for core in preset.cores for period, asil in _keys(architecture)}
+    actual_keys = {(task.core, task.period_us, task.asil) for task in tasks.tasks}
+    if actual_keys != expected_keys or len(tasks.tasks) != len(expected_keys):
+        raise GenerationError(f"{label} task topology is missing or duplicating a core/period/ASIL key")
+    for task in tasks.tasks:
+        _check_task(architecture, preset, task, placement, label)
+
+
+def _check_task(architecture: Architecture, preset: Preset, task: Task, placement: Placement, label: str) -> None:
+    """Refuse a task with a wrong identity, a runnable on another core, or a wrong WCET."""
+    expected_name = f"Task_{task.core}_{task.period_us}us_{task.asil.value}"
+    if task.name != expected_name:
+        raise GenerationError(f"{label} task {task.name} has wrong core/period/ASIL identity; expected {expected_name}")
+    if any(placement.core_for(c) != task.core for c, _ in task.runnables):
+        raise GenerationError(f"{label} task {task.name} assigns a runnable to the wrong core")
+    expected_wcet = preset.task_overhead_us + sum(
+        next(r.wcet_us for c in architecture.components if c.name == swc for r in c.runnables if r.name == run)
+        for swc, run in task.runnables
+    )
+    if task.wcet_us != expected_wcet:
+        raise GenerationError(f"{label} task {task.name} WCET mismatch: {task.wcet_us} != {expected_wcet}")
 
 
 def placement_fingerprint(result: PlacementResult) -> str:
@@ -535,131 +565,161 @@ def placement_fingerprint(result: PlacementResult) -> str:
     return sha256("\n".join(parts).encode()).hexdigest()
 
 
+def _project_component(
+    architecture: Architecture,
+    component: ArchitectureComponent,
+    budgets: dict[tuple[str, str], int],
+    memories: tuple[Memory, ...],
+) -> Component:
+    """The project's component for one architecture component, with its memory budgets."""
+    runs = tuple(Runnable(r.name, r.period_us, r.writes, r.reads, r.calls, r.wcet_us) for r in component.runnables)
+    domain_token = next(d.token for d in architecture.domains if d.name == component.domain)
+    return Component(
+        component.name,
+        domain_token,
+        component.asil,
+        tuple(Port(p.name, p.direction, p.interface) for p in component.ports),
+        runs,
+        tuple((m.name, budgets[(component.name, m.name)]) for m in memories),
+        component.description,
+    )
+
+
+def _project_interface(interface: ArchitectureInterface) -> Interface:
+    """The project's interface for one architecture interface."""
+    if interface.kind == "sender_receiver":
+        return Interface(
+            interface.name, interface.kind, tuple(DataElement(e.name, e.type) for e in interface.data_elements)
+        )
+    return Interface(
+        interface.name,
+        interface.kind,
+        operations=(
+            Operation(
+                interface.operation,
+                tuple(Argument(x.name, x.direction, x.type) for x in interface.arguments),
+            ),
+        ),
+    )
+
+
+def _domain_boundaries(
+    architecture: Architecture,
+) -> tuple[dict[str, list[tuple[CompositionPort, Delegation]]], dict[tuple[str, str, str], str]]:
+    """Each domain's boundary ports and delegations, and the boundary port of each delegated component port."""
+    inter = [
+        connector
+        for connector in architecture.connectors
+        if next(c for c in architecture.components if c.name == connector.provider).domain
+        != next(c for c in architecture.components if c.name == connector.consumer).domain
+    ]
+    boundary: dict[str, list[tuple[CompositionPort, Delegation]]] = {d.name: [] for d in architecture.domains}
+    boundary_lookup: dict[tuple[str, str, str], str] = {}
+    for link in inter:
+        _add_link_boundaries(architecture, link, boundary, boundary_lookup)
+    return boundary, boundary_lookup
+
+
+def _add_link_boundaries(
+    architecture: Architecture,
+    link: ArchitectureConnector,
+    boundary: dict[str, list[tuple[CompositionPort, Delegation]]],
+    boundary_lookup: dict[tuple[str, str, str], str],
+) -> None:
+    """Add the boundary port and delegation of both ends of one cross-domain link, once per component port."""
+    provider_domain = next(c for c in architecture.components if c.name == link.provider).domain
+    consumer_domain = next(c for c in architecture.components if c.name == link.consumer).domain
+    for domain_name, component_name, port_name, direction in (
+        (provider_domain, link.provider, link.provider_port, "provide"),
+        (consumer_domain, link.consumer, link.consumer_port, "require"),
+    ):
+        if (domain_name, component_name, port_name) in boundary_lookup:
+            continue
+        boundary_port = f"{port_name}Boundary"
+        if any(existing.name == boundary_port for existing, _ in boundary[domain_name]):
+            boundary_port = f"{boundary_port}_{len(boundary[domain_name]) + 1:02d}"
+        member_name = f"{component_name}Member"
+        interface = next(
+            p.interface
+            for c in architecture.components
+            if c.name == component_name
+            for p in c.ports
+            if p.name == port_name
+        )
+        cp = CompositionPort(
+            boundary_port,
+            direction,
+            interface,
+            f"Synthetic {direction} boundary for {link.name}.",
+        )
+        dg = Delegation(
+            f"Delegate_{link.name}_{direction.title()}",
+            boundary_port,
+            member_name,
+            port_name,
+            f"Synthetic delegation for {link.name}.",
+        )
+        if not any(existing.name == cp.name for existing, _ in boundary[domain_name]):
+            boundary[domain_name].append((cp, dg))
+        boundary_lookup[(domain_name, component_name, port_name)] = boundary_port
+
+
+def _connector_row(
+    architecture: Architecture, connector: ArchitectureConnector, boundary_lookup: dict[tuple[str, str, str], str]
+) -> Connector:
+    """The project's connector: inside its domain, or between two domains' boundary ports."""
+    provider_domain = next(c for c in architecture.components if c.name == connector.provider).domain
+    consumer_domain = next(c for c in architecture.components if c.name == connector.consumer).domain
+    if provider_domain == consumer_domain:
+        return Connector(
+            connector.name,
+            connector.kind,
+            ConnectorEndpoint(connector.provider, connector.provider_port),
+            ConnectorEndpoint(connector.consumer, connector.consumer_port),
+            provider_domain,
+            connector.description if hasattr(connector, "description") else "",
+        )
+    provider_boundary = boundary_lookup[(provider_domain, connector.provider, connector.provider_port)]
+    consumer_boundary = boundary_lookup[(consumer_domain, connector.consumer, connector.consumer_port)]
+    return Connector(
+        connector.name,
+        connector.kind,
+        ConnectorEndpoint(None, provider_boundary, provider_domain),
+        ConnectorEndpoint(None, consumer_boundary, consumer_domain),
+        None,
+        connector.description if hasattr(connector, "description") else "",
+    )
+
+
+def _domain_composition(domain: ArchitectureDomain, pairs: list[tuple[CompositionPort, Delegation]]) -> Composition:
+    """One domain's composition: its members, boundary ports and delegations."""
+    return Composition(
+        domain.name,
+        domain.title,
+        False,
+        tuple(
+            CompositionMember(f"{n}Member", n, None, f"Synthetic member of {domain.title}.") for n in domain.components
+        ),
+        domain.description,
+        tuple(cp for cp, _ in pairs),
+        tuple(dg for _, dg in pairs),
+    )
+
+
 def architecture_to_project(result: PlacementResult, preset: Preset) -> Project:
     a = result.architecture
     budgets = {(b.component, b.memory): b.bytes for b in result.memory_budgets}
-    components = []
-    for c in a.components:
-        runs = tuple(Runnable(r.name, r.period_us, r.writes, r.reads, r.calls, r.wcet_us) for r in c.runnables)
-        domain_token = next(d.token for d in a.domains if d.name == c.domain)
-        components.append(
-            Component(
-                c.name,
-                domain_token,
-                c.asil,
-                tuple(Port(p.name, p.direction, p.interface) for p in c.ports),
-                runs,
-                tuple((m.name, budgets[(c.name, m.name)]) for m in result.memories),
-                c.description,
-            )
-        )
-    interfaces = []
-    for i in a.interfaces:
-        if i.kind == "sender_receiver":
-            interfaces.append(Interface(i.name, i.kind, tuple(DataElement(e.name, e.type) for e in i.data_elements)))
-        else:
-            interfaces.append(
-                Interface(
-                    i.name,
-                    i.kind,
-                    operations=(
-                        Operation(
-                            i.operation,
-                            tuple(Argument(x.name, x.direction, x.type) for x in i.arguments),
-                        ),
-                    ),
-                )
-            )
-    inter = [
-        connector
-        for connector in a.connectors
-        if next(c for c in a.components if c.name == connector.provider).domain
-        != next(c for c in a.components if c.name == connector.consumer).domain
-    ]
-    boundary: dict[str, list[tuple[CompositionPort, Delegation]]] = {d.name: [] for d in a.domains}
-    boundary_lookup: dict[tuple[str, str, str], str] = {}
-    for link in inter:
-        provider_domain = next(c for c in a.components if c.name == link.provider).domain
-        consumer_domain = next(c for c in a.components if c.name == link.consumer).domain
-        for domain_name, component_name, port_name, direction in (
-            (provider_domain, link.provider, link.provider_port, "provide"),
-            (consumer_domain, link.consumer, link.consumer_port, "require"),
-        ):
-            if (domain_name, component_name, port_name) in boundary_lookup:
-                continue
-            boundary_port = f"{port_name}Boundary"
-            if any(existing.name == boundary_port for existing, _ in boundary[domain_name]):
-                boundary_port = f"{boundary_port}_{len(boundary[domain_name]) + 1:02d}"
-            member_name = f"{component_name}Member"
-            interface = next(
-                p.interface for c in a.components if c.name == component_name for p in c.ports if p.name == port_name
-            )
-            cp = CompositionPort(
-                boundary_port,
-                direction,
-                interface,
-                f"Synthetic {direction} boundary for {link.name}.",
-            )
-            dg = Delegation(
-                f"Delegate_{link.name}_{direction.title()}",
-                boundary_port,
-                member_name,
-                port_name,
-                f"Synthetic delegation for {link.name}.",
-            )
-            if not any(existing.name == cp.name for existing, _ in boundary[domain_name]):
-                boundary[domain_name].append((cp, dg))
-            boundary_lookup[(domain_name, component_name, port_name)] = boundary_port
-    connector_rows = []
-    for connector in a.connectors:
-        provider_domain = next(c for c in a.components if c.name == connector.provider).domain
-        consumer_domain = next(c for c in a.components if c.name == connector.consumer).domain
-        if provider_domain == consumer_domain:
-            connector_rows.append(
-                Connector(
-                    connector.name,
-                    connector.kind,
-                    ConnectorEndpoint(connector.provider, connector.provider_port),
-                    ConnectorEndpoint(connector.consumer, connector.consumer_port),
-                    provider_domain,
-                    connector.description if hasattr(connector, "description") else "",
-                )
-            )
-        else:
-            provider_boundary = boundary_lookup[(provider_domain, connector.provider, connector.provider_port)]
-            consumer_boundary = boundary_lookup[(consumer_domain, connector.consumer, connector.consumer_port)]
-            connector_rows.append(
-                Connector(
-                    connector.name,
-                    connector.kind,
-                    ConnectorEndpoint(None, provider_boundary, provider_domain),
-                    ConnectorEndpoint(None, consumer_boundary, consumer_domain),
-                    None,
-                    connector.description if hasattr(connector, "description") else "",
-                )
-            )
+    components = [_project_component(a, c, budgets, result.memories) for c in a.components]
+    interfaces = [_project_interface(i) for i in a.interfaces]
+    boundary, boundary_lookup = _domain_boundaries(a)
+    connector_rows = [_connector_row(a, connector, boundary_lookup) for connector in a.connectors]
     connectors = tuple(connector_rows)
     reqs = tuple(
         Requirement(r.id, r.title, r.description, r.asil, component_links(r.components)) for r in a.requirements
     )
     domains = tuple(Domain(d.name, d.components, d.token, d.title, d.token, d.description) for d in a.domains)
     data_types = a.data_types
-    compositions = []
-    for d in a.domains:
-        pairs = boundary[d.name]
-        compositions.append(
-            Composition(
-                d.name,
-                d.title,
-                False,
-                tuple(
-                    CompositionMember(f"{n}Member", n, None, f"Synthetic member of {d.title}.") for n in d.components
-                ),
-                d.description,
-                tuple(cp for cp, _ in pairs),
-                tuple(dg for _, dg in pairs),
-            )
-        )
+    compositions = [_domain_composition(d, boundary[d.name]) for d in a.domains]
     root_members = tuple(
         CompositionMember(f"{d.name}Member", None, d.name, f"Synthetic {d.title} domain instance.") for d in a.domains
     )
@@ -686,5 +746,6 @@ def architecture_to_project(result: PlacementResult, preset: Preset) -> Project:
         reqs,
         result.emitted_tasks.tasks,
         comps,
-        preset.emit_runnable_wcet,
+        uuid_seed=preset_uuid_seed(preset.name, preset.seed),
+        emit_runnable_wcet=preset.emit_runnable_wcet,
     )

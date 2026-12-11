@@ -15,12 +15,15 @@ decided. Further:
 
 **What this module does not reach.** Emission is proved only for :data:`FORMERLY_UNDIAGNOSED`'s rows, the warning
 witness and the per-family classes, so a rule with a declaration, a mapping and no case anywhere passes here. A rule
-added to a layer family owes an emission witness in that family's module; no derived gate covers the whole
-inventory.
+added to a layer family owes an emission witness in that family's module; ``test_rule_witnesses.py`` fires every
+cross-element rule of the inventory on a witness row of its own.
 """
 
 from __future__ import annotations
 
+import ast
+import inspect
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,7 +32,9 @@ import editing_vector_fixtures as fixtures
 import pytest
 import validator_package
 import yaml
-from conftest import write_model_element
+from emission_scan import EmissionScan, cross_element_layer_failures, emission_layers
+from model_contract_fixtures import load_binding, load_contract
+from model_files import write_model_element
 from swcraft_tools import validator
 from swcraft_tools.diagnostics import Subject, SubjectStep
 from swcraft_tools.editing.diagnosis import (
@@ -41,7 +46,7 @@ from swcraft_tools.editing.diagnosis import (
 )
 from swcraft_tools.editing.passes import pass_d
 from swcraft_tools.editing.protocol import ERROR_CLASS_MAP
-from swcraft_tools.reader import find_swc_file
+from swcraft_tools.reader import find_element_file
 from swcraft_tools.validator import (
     CONSISTENCY_RULES,
     SEVERITY_ERROR,
@@ -49,16 +54,11 @@ from swcraft_tools.validator import (
     access,
     check_cross_layer_consistency,
     hardware,
+    init_values,
     names,
     severity_of,
 )
 from swcraft_tools.validator.hardware import _RESOURCE_FINDING_RULES
-from test_model_contract_conformance import (
-    cross_element_layer_failures,
-    emission_layers,
-    load_binding,
-    load_contract,
-)
 
 # ---------------------------------------------------------------------------
 # 1. The coverage relation itself
@@ -412,7 +412,7 @@ class TestTheInitConstantCollisionRuleArrivedWithItsCode:
     def test_it_rides_an_already_opened_minor(self) -> None:
         """The contract carries the version the tree pins; adding the rule was a minor (additive) change."""
         # The version the tree carries; it moves with every contract bump.
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     def test_the_scan_reads_its_emission_at_the_interfaces_layer(self) -> None:
         """The emission-layer scan resolves the rule's `subjects=` expression statically, at `interfaces`."""
@@ -431,6 +431,43 @@ class TestTheInitConstantCollisionRuleArrivedWithItsCode:
 _UNWRITABLE_ONLY: dict[str, list[str]] = {
     "interface.init-unwritable-integer": ["field:application_types.enum.compu_method_ref"],
 }
+
+
+#: One call of ``_init_site_records``: its caller, its ``(line, column)``, the layers of its ``where=`` and of the
+#: rule's sites read for it, ``None`` where the scan cannot read.
+CarrierReading = tuple[str, tuple[int, int], frozenset[str] | None, frozenset[str] | None]
+
+
+def _init_carrier_readings(rule: str) -> list[CarrierReading]:
+    """Return every call of ``_init_site_records``, in source order, with the scan's readings for *rule*.
+
+    Both readings are the emission scan's own: the second reads each of the helper's sites of *rule* with that
+    call as the active frame, so ``where`` is that call's argument.
+    """
+    declared = frozenset(layer["name"] for layer in load_contract()["layers"])
+    scan = EmissionScan(inspect.getsource(init_values), vars(init_values), declared_layers=declared)
+    return _carrier_readings(scan, rule)
+
+
+def _carrier_readings(scan: EmissionScan, rule: str) -> list[CarrierReading]:
+    helper = next(
+        node for node in scan.tree.body if isinstance(node, ast.FunctionDef) and node.name == "_init_site_records"
+    )
+    inside = set(ast.walk(helper))
+    sites = [site for site in scan.sites() if site in inside and rule in (scan.keyword_strings(site) or set())]
+    assert sites, f"the helper has no site of {rule}"
+    found: list[CarrierReading] = []
+    for call in ast.walk(scan.tree):
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == helper.name):
+            continue
+        caller: ast.AST = call
+        while not isinstance(caller, ast.FunctionDef):
+            caller = scan.parents[caller]
+        readings = [scan.layers(EmissionScan.keyword(site, "subjects"), frames=((helper, call),)) for site in sites]
+        where = scan.layers(EmissionScan.keyword(call, "where"))
+        read = None if None in readings else frozenset().union(*readings)
+        found.append((caller.name, (call.lineno, call.col_offset), where, read))
+    return sorted(found, key=lambda reading: reading[1])
 
 
 class TestTheTwoValueRulesArrivedWithTheirCodes:
@@ -461,10 +498,10 @@ class TestTheTwoValueRulesArrivedWithTheirCodes:
         assert RULE_CODES[rule].code == CONSISTENCY_VIOLATION
 
     @pytest.mark.parametrize("rule", RULES)
-    def test_it_is_bound_to_the_init_conformance_check(self, rule: str) -> None:
+    def test_it_is_bound_to_the_init_site_check(self, rule: str) -> None:
         bound = load_binding()["rules"][f"rule:{rule}"]
-        assert (bound["module"], bound["callable"]) == ("swcraft_tools.validator.init_values", "check_init_conformance")
-        assert callable(validator.check_init_conformance)
+        assert (bound["module"], bound["callable"]) == ("swcraft_tools.validator.init_values", "_init_site_records")
+        assert callable(init_values._init_site_records)
 
     @pytest.mark.parametrize("rule", RULES)
     def test_the_contract_declares_it_over_the_value_the_type_and_every_kind(self, rule: str) -> None:
@@ -545,7 +582,7 @@ class TestTheTwoValueRulesArrivedWithTheirCodes:
     def test_they_ride_an_already_opened_minor(self) -> None:
         """The contract carries the version the tree pins; adding the rules was a minor (additive) change."""
         # The version the tree carries; it moves with every contract bump.
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     @pytest.mark.parametrize("rule", RULES)
     def test_the_scan_reads_its_emission_at_the_interfaces_layer(self, rule: str) -> None:
@@ -557,13 +594,20 @@ class TestTheTwoValueRulesArrivedWithTheirCodes:
         contract = load_contract()
         sites = emission_layers(contract)[f"rule:{rule}"]
         assert sites, "the scan found no emission site for the rule"
-        assert sorted(sites, key=sorted) == [
-            frozenset({"interfaces", "implementation_types", "application_types"}),
-            frozenset({"swc", "implementation_types", "application_types"}),
-            # A variable's own `init` (`variable_init_records`), the port site's layers.
-            frozenset({"swc", "implementation_types", "application_types"}),
-        ], sites
+        # One site for the three carriers: an interface's element, a port's and a variable's `init`.
+        assert sites == [frozenset({"interfaces", "swc", "implementation_types", "application_types"})], sites
         assert [failure for failure in cross_element_layer_failures(contract) if rule in failure] == []
+
+    @pytest.mark.parametrize("rule", RULES)
+    def test_each_carrier_reports_at_its_own_layer_and_the_refusing_declaration(self, rule: str) -> None:
+        """Read through each caller's `where=`, the shared site reports per carrier as three sites would."""
+        readings = _init_carrier_readings(rule)
+        carriers = {"check_init_conformance": "interfaces", "port_init_records": "swc", "variable_init_records": "swc"}
+        assert Counter(caller for caller, *_ in readings) == Counter(list(carriers))
+        declarations = frozenset({"implementation_types", "application_types"})
+        for caller, position, where, read in readings:
+            layer = frozenset({carriers[caller]})
+            assert (where, read) == (layer, declarations | layer), (caller, position)
 
     def test_they_are_not_in_the_check_name_uniqueness_group(self) -> None:
         """The prefix is not the check: the name-collision rule is `check_name_uniqueness`'s, these two are not."""
@@ -571,7 +615,7 @@ class TestTheTwoValueRulesArrivedWithTheirCodes:
 
         assert bindings["rule:interface.init-constant-name-collision"]["callable"] == "_init_constant_collision_records"
         assert "_init_constant_collision_records" in validator_package.reached_functions(names, "check_name_uniqueness")
-        assert {bindings[f"rule:{rule}"]["callable"] for rule in self.RULES} == {"check_init_conformance"}
+        assert {bindings[f"rule:{rule}"]["callable"] for rule in self.RULES} == {"_init_site_records"}
 
 
 class TestTheAccessPointCollisionRuleArrivedWithItsCode:
@@ -665,7 +709,7 @@ class TestTheAccessPointCollisionRuleArrivedWithItsCode:
     def test_it_opens_the_next_minor(self) -> None:
         """The contract carries the version the tree pins; one identifier added is a minor change."""
         # The version the tree carries; it moves with every contract bump.
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     def test_the_scan_reads_its_emission_at_the_swc_layer(self) -> None:
         """The emission-layer scan resolves the one subject, the runnable holding both entries, at `swc`."""
@@ -679,7 +723,7 @@ class TestTheAccessPointCollisionRuleArrivedWithItsCode:
 class TestTheHardwareRulesAreEmittedWhereTheContractSaysTheyAre:
     """The contract gate's emission-layer scan, narrowed to the `hardware.*` rules.
 
-    `test_model_contract_conformance.py` runs the scan over every cross-element
+    `test_contract_rule_conformance.py` runs the scan over every cross-element
     rule; reading it here names a hardware failure as such rather than as one
     line of a long diff. What the scan does **not** prove: it reads layers and not
     fields, a rule naming one layer where it should name two passes, and no
@@ -784,7 +828,7 @@ def _leave_the_requirement_unallocated(model_root: Path) -> None:
     dangling, which is ``trace.link-unknown-requirement``'s error.
     """
     for swc in ("ExampleSWC", "ExampleConsumerSWC"):
-        path = Path(find_swc_file(str(model_root), swc))
+        path = Path(find_element_file(str(model_root), "swc", swc))
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
         document.pop("satisfies", None)
         path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8", newline="\n")

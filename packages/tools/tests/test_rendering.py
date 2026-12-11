@@ -16,7 +16,7 @@ and ``TestAnUnwritableIntegerIsAFinding``, `test_differ.py`'s
 and ``test_a_composite_identity_key_renders_through_the_same_policy``,
 `test_editing_delta.py`'s ``TestAValueTooWideToRenderIsDescribedInTheSummary``,
 `test_editing_validation.py`'s ``TestAnAddressRendersAModelValueThroughTheOnePolicy``
-and `test_component_import.py`'s
+and `test_component_import_divergence.py`'s
 ``TestAWideTargetInitIsDescribedRatherThanCrashingTheConflict`` — and that the
 *serializers* still raise is asserted in the differ case. **Nothing anywhere sees a
 message site that does not call the function at all**: no gate exists (`rendering.py`'s
@@ -30,7 +30,7 @@ import ast
 from pathlib import Path
 
 import pytest
-from conftest import DIGIT_LIMIT_FLOOR, int_max_str_digits
+from call_bounds import DIGIT_LIMIT_FLOOR, int_max_str_digits
 from swcraft_tools import rendering
 from swcraft_tools.rendering import render_model_scalar
 

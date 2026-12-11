@@ -22,9 +22,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from external_stubs_support import change
+from fixed_uuids import without_uuids
 from project_support import init_project
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.report import ImportReport
 from swcraft_tools.arxml_reader import SkipCategory, StandardRule, read_arxml
@@ -60,7 +61,8 @@ VERSION_CALL = "Call_rCalibration_GetVersion"
 
 
 def _committed() -> dict[str, Any]:
-    return yaml.safe_load((FIXTURE / CONTROLLER_FILE).read_text(encoding="utf-8"))
+    """The fixture's controller as committed, without its UUIDs, as :func:`_document` reads an import."""
+    return without_uuids(yaml.safe_load((FIXTURE / CONTROLLER_FILE).read_text(encoding="utf-8")))
 
 
 #: What the fixture's controller holds, as committed.
@@ -121,7 +123,7 @@ def _import(tmp_path: Path, source: Path) -> tuple[ImportReport, Path]:
 
 def _document(model_root: Path, name: str = CONTROLLER) -> dict[str, Any]:
     (path,) = list((model_root / "swc").rglob(f"{name}.yaml"))
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return without_uuids(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
 def _runnables(model_root: Path, name: str = CONTROLLER) -> dict[str, dict[str, Any]]:
@@ -647,6 +649,9 @@ def _result_has_no_reference(root: ET.Element) -> None:
 
 
 EVENT_PATH = f"{BEHAVIOUR}/{RETURNS}"
+
+#: The line a skipped element adds after its own where its source states a ``UUID``, as the fixture's events do.
+UUID_LINE = ("UUID", "UUID not carried: the model holds no UUID for this element -- not imported or preserved")
 EVENT_RESULT_PATH = f"{BEHAVIOUR}/{ON_WRITTEN}/{EVENT_RESULT}"
 
 
@@ -713,7 +718,8 @@ def test_an_event_or_result_point_the_model_cannot_represent_is_skipped_with_its
 ) -> None:
     report, model_root = _import(tmp_path, _export(tmp_path, edit))
 
-    (event_line,) = _at(report, EVENT_PATH)
+    (event_line, uuid_line) = _at(report, EVENT_PATH)
+    assert uuid_line == UUID_LINE
     assert event_line[0] == RETURNS_EVENT
     assert event_line[1].startswith(event_reason)
     (point_tag, point_reason) = _at(report, EVENT_RESULT_PATH)[0]
@@ -846,7 +852,7 @@ class TestAReturnsEventOfACallTwoRunnablesMake:
     def test_two_callers_and_one_returns_event(self, tmp_path: Path) -> None:
         report, model_root = _import(tmp_path, _export(tmp_path, _a_second_caller, version="4.3.0"))
 
-        assert _at(report, EVENT_PATH) == [(RETURNS_EVENT, AMBIGUOUS)]
+        assert _at(report, EVENT_PATH) == [(RETURNS_EVENT, AMBIGUOUS), UUID_LINE]
         assert _at(report, EVENT_RESULT_PATH) == [_chained_to(RETURNS, AMBIGUOUS)]
         runnables = _runnables(model_root)
         assert runnables[ON_WRITTEN]["events"] == []
@@ -861,7 +867,7 @@ class TestAReturnsEventOfACallTwoRunnablesMake:
     def test_one_caller_s_poll_and_the_other_s_returns_event(self, tmp_path: Path) -> None:
         report, model_root = _import(tmp_path, _export(tmp_path, _a_second_caller_with_a_result_point))
 
-        assert _at(report, EVENT_PATH) == [(RETURNS_EVENT, AMBIGUOUS)]
+        assert _at(report, EVENT_PATH) == [(RETURNS_EVENT, AMBIGUOUS), UUID_LINE]
         assert _at(report, EVENT_RESULT_PATH) == [_chained_to(RETURNS, AMBIGUOUS)]
         assert _at(report, DIAGNOSE_RESULT_PATH) == []
         runnables = _runnables(model_root)
@@ -876,8 +882,8 @@ class TestAReturnsEventOfACallTwoRunnablesMake:
         report, model_root = _import(tmp_path, _export(tmp_path, _two_returns_events))
 
         second = f"{BEHAVIOUR}/{SECOND_RETURNS}"
-        assert _at(report, EVENT_PATH) == [(RETURNS_EVENT, AMBIGUOUS)]
-        assert _at(report, second) == [(RETURNS_EVENT, AMBIGUOUS)]
+        assert _at(report, EVENT_PATH) == [(RETURNS_EVENT, AMBIGUOUS), UUID_LINE]
+        assert _at(report, second) == [(RETURNS_EVENT, AMBIGUOUS), UUID_LINE]
         assert _at(report, EVENT_RESULT_PATH) == [_chained_to(RETURNS, AMBIGUOUS)]
         # The event that starts the caller itself is no poll: the result point follows its event.
         assert _at(report, DIAGNOSE_RESULT_PATH) == [_chained_to(SECOND_RETURNS, AMBIGUOUS)]
@@ -912,7 +918,8 @@ def test_a_skipped_callback_chain_skips_its_result_point_and_its_event(tmp_path:
         (
             RETURNS_EVENT,
             f"chain-skipped: the runnable it starts, {BEHAVIOUR}/{ON_WRITTEN}, was skipped ({runnable_reason})",
-        )
+        ),
+        UUID_LINE,
     ]
     entries = {(e.path, e.tag): e for e in report.skip_entries}
     root = entries[(f"{BEHAVIOUR}/{ON_WRITTEN}", "RUNNABLE-ENTITY")]
@@ -935,7 +942,8 @@ def test_a_skipped_caller_chain_skips_its_poll_and_the_event_of_its_call(tmp_pat
     point_reason = f"chain-skipped: its call point {BEHAVIOUR}/{COMPUTE}/{WRITE_CALL} was not carried ({call_line})"
     assert _at(report, EVENT_RESULT_PATH) == [(RESULT_POINT, point_reason)]
     assert _at(report, EVENT_PATH) == [
-        (RETURNS_EVENT, f"chain-skipped: its result point '{EVENT_RESULT}' was not carried ({point_reason})")
+        (RETURNS_EVENT, f"chain-skipped: its result point '{EVENT_RESULT}' was not carried ({point_reason})"),
+        UUID_LINE,
     ]
     assert _runnables(model_root)[ON_WRITTEN]["events"] == []
 
@@ -1177,8 +1185,9 @@ def test_a_result_point_whose_every_returns_event_fails_is_chained_to_the_first(
 
     report, _model_root = _import(tmp_path, _export(tmp_path, edit))
 
-    (early,) = _at(report, f"{BEHAVIOUR}/ASRT_Early")
-    (later,) = _at(report, EVENT_PATH)
+    (early, early_uuid) = _at(report, f"{BEHAVIOUR}/ASRT_Early")
+    (later, later_uuid) = _at(report, EVENT_PATH)
+    assert early_uuid == later_uuid == UUID_LINE
     assert later[1].startswith("returns event has no START-ON-EVENT-REF")
     assert _at(report, EVENT_RESULT_PATH) == [
         (RESULT_POINT, f"chain-skipped: its returns event 'ASRT_Early' was not carried ({early[1]})")
@@ -1201,8 +1210,8 @@ def test_a_second_event_of_a_result_point_naming_no_call_is_chained_to_the_point
     point_line = "result point has no ASYNCHRONOUS-SERVER-CALL-POINT-REF"
     assert _at(report, EVENT_RESULT_PATH) == [(RESULT_POINT, point_line)]
     chained = f"chain-skipped: its result point '{EVENT_RESULT}' was not carried ({point_line})"
-    assert _at(report, EVENT_PATH) == [(RETURNS_EVENT, chained)]
-    assert _at(report, f"{BEHAVIOUR}/ASRT_Twin") == [(RETURNS_EVENT, chained)]
+    assert _at(report, EVENT_PATH) == [(RETURNS_EVENT, chained), UUID_LINE]
+    assert _at(report, f"{BEHAVIOUR}/ASRT_Twin") == [(RETURNS_EVENT, chained), UUID_LINE]
     assert all(event.get("type") != "call_returned" for event in _runnables(model_root)[ON_WRITTEN]["events"])
 
 

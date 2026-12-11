@@ -57,6 +57,12 @@ Generated report: <project>/dist/change-report/change-report.md
 the count and the run exits 1. Without it (or with `--fail-on never`, the default) the run succeeds
 whatever the change introduces.
 
+A finding counts as introduced when the new revision holds it and the old one does not: the same check
+about the same place of the model, and the same missing name where it names one. Its wording does not
+count, so an element still missing UUIDs, but fewer of them than before (`identity.missing-uuid` counts
+them in its message), is the warning the model already had. A finding about no place is compared by its
+message.
+
 The run fails, and writes nothing, when it cannot read the project or a revision (an unknown
 revision, a revision that does not hold the model directory, a model file that does not parse), when
 an element name is declared twice at either revision — the report cannot pair elements it cannot tell
@@ -232,9 +238,9 @@ and for the `full` text the `summary` too.
 
 - **Both revisions are read with today's manifest.** The report uses the `swcraft.yaml` of your
   working tree for both sides — its ARXML version and its `dist_root`.
-- **A finding is compared by its check and its message.** A finding whose message names an element
-  the change renamed, or carries a count the change moved, is listed as introduced although the model
-  had its like before.
+- **A finding is compared by its check and the place it is about.** A finding about an element the
+  change renamed is listed as introduced, because its place has a new name, although the model had its
+  like before; so is a finding about no place whose message changed.
 - **A line the overview does not draw moves no picture.** A delegation, or a connector the diagrams
   report as not drawn, is in *What changed* only.
 - **The pictures need Node.js.** Without it the report is written without them and says why; the

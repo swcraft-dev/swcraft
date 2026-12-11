@@ -1,0 +1,27 @@
+name: ExampleSWC
+type: application
+description: Example software component for testing and demonstration
+
+ports:
+  - name: pOut
+    direction: provide
+    interface: IExample
+    description: Example output port providing data
+    uuid: 7caf44d3-073d-47a7-8b42-cf8837f27149
+
+runnables:
+  - name: ExampleRun
+    min_start_interval: 0.01
+    events:
+      - type: timing
+        period: 0.01
+        uuid: 15191aad-679d-40fc-b602-a9fd0993e8ef
+    uuid: f853e9ab-5177-4454-82dc-b241a961a468
+
+memory:
+  RAM0: 2048
+
+handle_termination_and_restart: no_support
+satisfies:
+- REQ_EXAMPLE_001@1
+uuid: aa0d5e98-1722-4fda-b69f-84ee509abe30

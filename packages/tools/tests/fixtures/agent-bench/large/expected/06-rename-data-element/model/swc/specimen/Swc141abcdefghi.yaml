@@ -5,47 +5,61 @@ ports:
 - name: P1
   direction: require
   interface: If0001abcdefghij
+  uuid: 4a513ad0-d16f-40cf-b3bf-7a0c761c67df
 - name: P2
   direction: require
   interface: If0001abcdefghij
+  uuid: c357b6e2-c807-40ae-9bb7-30a9bd5096a2
 - name: P3
   direction: require
   interface: If0001abcdefghij
+  uuid: 787fa8b3-75dc-4c12-8b4a-8eb80a0968ab
 - name: P4
   direction: require
   interface: If0001abcdefghij
+  uuid: 8cfbef2a-8862-4f48-86a1-9426146f6b98
 - name: P5
   direction: require
   interface: If0001abcdefghij
+  uuid: af0cebbc-7b4f-47c2-ad8f-bb0dff68cd94
 - name: P6
   direction: require
   interface: If0001abcdefghij
+  uuid: 442dd6fe-584d-4084-80ef-25934f660330
 - name: P7
   direction: provide
   interface: If0234abcdefghij
+  uuid: e819cee1-0445-404c-b780-8cae402d1c1d
 - name: P8
   direction: provide
   interface: If0310abcdefghij
+  uuid: ef59ee5a-3621-48ef-9072-e32cb83a1548
 - name: P9
   direction: provide
   interface: If0386abcdefghij
+  uuid: ba0d2a49-25b7-4556-9cc3-d483b89b6b77
 - name: P10
   direction: provide
   interface: If0462abcdefghij
+  uuid: b32a3740-c65c-4eb7-848e-51522b970d0c
 - name: P11
   direction: provide
   interface: If0538abcdefghij
+  uuid: 22131990-070e-4f63-8539-72a3f88d5178
 - name: P12
   direction: provide
   interface: If0614abcdefghij
+  uuid: 40948aac-dca0-4e67-9fb9-542ed0d155bf
 - name: P13
   direction: provide
   interface: If0690abcdefghij
+  uuid: d4a362b1-4bf5-4b50-922f-a1ab3d52621f
 runnables:
 - name: R1
   events:
   - type: timing
     period: 0.04
+    uuid: b6528666-7492-41b3-94b1-e039919f5f44
   reads:
   - port: P1
     element: deShared
@@ -62,18 +76,26 @@ runnables:
   writes:
   - port: P7
     element: D1
+    uuid: 02293907-6c04-455b-8c7a-585a93b78830
   - port: P8
     element: D1
+    uuid: d1533783-af7e-4019-ace2-32a8ce8ff073
   - port: P9
     element: D1
+    uuid: bf1bbdab-912e-496a-b35f-49bfc8f964f8
   - port: P10
     element: D1
+    uuid: 667bbbc9-98c2-42f6-8208-b477afd40fba
   - port: P11
     element: D1
+    uuid: 981563b5-7a18-4495-941e-ed379be19af8
   - port: P12
     element: D1
+    uuid: a4a5ab47-6138-49a0-877e-a722d6b519d8
   - port: P13
     element: D1
+    uuid: 522ac3ee-686e-4a55-95c4-a658b56c42f0
+  uuid: e1fdfa6e-00ba-44fa-aa7b-831b587bc00b
   calls: []
 memory:
   Me1abc: 0
@@ -84,3 +106,4 @@ asil: QM
 handle_termination_and_restart: no_support
 satisfies:
 - Rq20abcdef@1
+uuid: 8aa1e243-5ce9-4903-a0d5-7c56a5423f00

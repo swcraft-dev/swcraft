@@ -35,10 +35,17 @@ from pathlib import Path
 import pytest
 import yaml
 from behaviour_losses_support import MINIMAL_SWC, NS, RUNNABLE, SWC_PATH, add_xml, snippet
-from conftest import ACCESS_POINTS_MODEL_ROOT
+from golden_models import ACCESS_POINTS_MODEL_ROOT
 from lxml import etree
 from project_support import init_project
-from swcraft_tools.arxml_import import map_data_types, map_interfaces, map_swcs, run_import
+from swcraft_tools.arxml_import import (
+    ExportDecisions,
+    MappedInterfaces,
+    map_data_types,
+    map_interfaces,
+    map_swcs,
+    run_import,
+)
 from swcraft_tools.arxml_reader import (
     SkipCategory,
     SkipEntry,
@@ -104,9 +111,12 @@ def _map(path: Path):
     model = read_arxml(str(path))
     forms: list = []
     data_types, registry, _type_log = map_data_types(model, elements=forms)
-    interfaces, iface_log = map_interfaces(model, registry, data_types, elements=forms)
+    interfaces, iface_log = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
     swcs, swc_log = map_swcs(
-        model, interfaces, iface_skip_log=iface_log, port_inits=registry.port_inits, variable_types={}
+        ExportDecisions(model),
+        MappedInterfaces(interfaces, iface_log),
+        port_inits=registry.port_inits,
+        variable_types={},
     )
     (swc,) = [imported.swc for imported in swcs]
     entries = [*model.skip_log, *swc_log]

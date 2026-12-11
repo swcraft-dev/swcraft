@@ -25,8 +25,8 @@ import ast
 from dataclasses import dataclass
 
 import pytest
-from conftest import REPO_ROOT
 from model_contract_fixtures import merged_contract
+from repo_paths import REPO_ROOT
 from swcraft_tools.model_registry import ModelRegistry, build_model_registry, production_registry
 from synthetic_support import merged_binding, merged_registry
 
@@ -159,7 +159,7 @@ def test_the_generated_block_carries_no_layer_the_contract_does_not_declare() ->
 
 # Gate B: the scanned scope
 
-TEST_TREES = ("packages/tools/tests", "packages/mcp/tests", "packages/agent/tests")
+TEST_TREES = ("packages/tools/tests", "packages/mcp/mcp_tests", "packages/agent/agent_tests")
 
 
 def _fixture_roots() -> tuple[str, ...]:

@@ -1269,7 +1269,7 @@ class TestTheClassificationIsShared:
     Those are the helpers the requirements layer's computed values read.
 
     Replacing a helper changes what the rule reports, which witnesses that the rule reads it;
-    the conformance gate (``test_model_contract_conformance.py``) holds that the emission
+    the conformance gate (``test_contract_rule_conformance.py``) holds that the emission
     stayed in the bound callable.
     """
 

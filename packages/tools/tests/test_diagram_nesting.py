@@ -1,7 +1,7 @@
 """The nesting overview: ``writer/diagrams/nesting.py``, boxes in boxes packed in Python (no ELK, no Node).
 
 Input is the nesting tree of ``fixtures/diagrams/model``; the golden ``fixtures/diagrams/svg/nesting.svg`` is written by
-``python packages/tools/tests/test_diagram_svg.py --freeze-svg``, never by hand.
+``.venv/bin/python scripts/diagram_goldens.py --freeze-svg``, never by hand.
 
 What these tests do not reach: whether the packing reads well on a real model. The golden is a change detector; the
 label widths are estimates.
@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools.writer.diagrams import graph, nesting, svg
 from typing_extensions import get_protocol_members
 

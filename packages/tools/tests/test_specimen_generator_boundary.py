@@ -26,7 +26,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 
 #: SWCraft's product trees, which must not import the generator.
 SWCRAFT_TREES = ("packages/tools/src", "packages/mcp/src", "packages/agent/src")
@@ -42,7 +42,7 @@ SWCRAFT_PACKAGES = frozenset({"swcraft_tools", "swcraft_mcp", "swcraft_agent"})
 
 #: SWCraft's open test trees and scripts, which start the generator and never import it (the closed
 #: tree is the closed half's).
-SWCRAFT_DRIVER_TREES = ("packages/tools/tests", "packages/mcp/tests", "packages/agent/tests", "scripts")
+SWCRAFT_DRIVER_TREES = ("packages/tools/tests", "packages/mcp/mcp_tests", "packages/agent/agent_tests", "scripts")
 
 #: The generator's test tree, its scenario runner included, which starts ``swcraft`` and never imports it.
 GENERATOR_DRIVER_TREES = ("packages/specimens/tests",)

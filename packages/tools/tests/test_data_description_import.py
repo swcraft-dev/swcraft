@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 import yaml
+from fixed_uuids import without_uuids
 from lxml import etree
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.report import ImportReport
@@ -205,7 +206,7 @@ def _layer(model_root: Path, layer: str) -> dict[str, dict[str, Any]]:
     """Every written element of *layer*, keyed by its name."""
     directory = model_root / current_registry().storage(layer).directory
     documents = (
-        yaml.safe_load(path.read_text(encoding="utf-8"))
+        without_uuids(yaml.safe_load(path.read_text(encoding="utf-8")))
         for path in sorted(directory.glob("*.yaml"), key=lambda path: path.as_posix())
     )
     return {document["name"]: document for document in documents}
@@ -1393,6 +1394,7 @@ class TestTheFixtureTreesBuildReadsBackWhole:
         expected, imported = elements(copy), elements(project / "model")
         assert set(imported) == set(expected)
         for key, element in expected.items():
+            # The source states each element's UUID; the import keeps it (test_import_uuid.py holds it).
             assert imported[key] == element, key
         assert {key: element.package for key, element in imported.items() if element.package} == {
             key: element.package for key, element in expected.items() if element.package

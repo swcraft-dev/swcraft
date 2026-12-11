@@ -27,9 +27,10 @@ import pytest
 import validator_package
 import yaml
 from committed_trees_support import PARTIAL_TREE_BASES, committed_model_roots, tree_id
-from conftest import REPO_ROOT, model_element_storage_name, write_model_element
 from model_contract_fixtures import load_binding, load_contract
+from model_files import model_element_storage_name, write_model_element
 from project_support import files_of
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import RULE_CODES
@@ -238,8 +239,8 @@ class TestTheRules:
     def test_the_contract_rule_counts_by_family(self) -> None:
         families = [entry["family"] for entry in load_contract()["rules"]]
         # Every rule the contract declares, by family; a rule added or removed moves them.
-        assert len(families) == 352
-        assert (families.count("cross-element"), families.count("element-local")) == (207, 144)
+        assert len(families) == 355
+        assert (families.count("cross-element"), families.count("element-local")) == (209, 144)
 
     def test_the_conversion_field_descriptions_say_a_conversion_needs_a_unit(self) -> None:
         (layer,) = [layer for layer in load_contract()["layers"] if layer["id"] == "layer:application_types"]

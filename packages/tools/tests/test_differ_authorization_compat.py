@@ -16,9 +16,19 @@ refuses the same delta, or a gate that stopped reading the delta would pass.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
-from swcraft_tools import writer
+from engine_model import (
+    commit,
+    commit_on_scaffold,
+    complete_component,
+    create,
+    remove,
+    requirement,
+    root_member,
+    sender_receiver,
+)
 from swcraft_tools.differ import ChangedItem, LayerDiff, ModelDiff, ModelStateDiff, diff_snapshots
 from swcraft_tools.editing.address import Address, FieldStep, ScopeEntry
 from swcraft_tools.editing.authorization import UNAUTHORIZED_DELTA, gate_delta
@@ -30,26 +40,55 @@ from swcraft_tools.snapshot import ModelSnapshot, load_snapshot
 # Fixture model and the real-diff harness.
 
 
+_UINT32_BASE = {"name": "uint32", "kind": "base_type", "size": 32, "encoding": "NONE", "native_declaration": "uint32_t"}
+#: The implementation type the interfaces name: the fixture declared only the base type of that name.
+_UINT32 = {"name": "uint32", "kind": "value_type", "base": "uint32"}
+_PORT_PATH = [{"field": "ports"}, {"member": "pTorqueLimit"}]
+_TORQUE_LIMIT_PORT = {"name": "pTorqueLimit", "direction": "provide", "interface": "ISpeed"}
+
+
+def _component(name: str, group: str, ports: list[dict[str, str]], runnables: list[dict[str, Any]]) -> dict[str, Any]:
+    value = {"name": name, "group": group, "type": "application", "ports": ports, "runnables": runnables}
+    return create("swc", name, complete_component(value))
+
+
 def _build_model(model_root: Path) -> None:
-    """A small model carrying both collection shapes pinned here."""
-    root = str(model_root)
-    writer.create_data_type(root, "uint32", "base_type", size=32, encoding="NONE", native_declaration="uint32_t")
-    writer.create_interface(root, "ISpeed", [{"name": "speed", "implementation_type": "uint32"}])
-    writer.create_cs_interface(
-        root,
-        "IDiag",
-        [{"name": "ReadDtc", "arguments": [{"name": "aDtc", "direction": "out", "implementation_type": "uint32"}]}],
+    """Commit a small model carrying both collection shapes pinned here through the engine."""
+    diag = {
+        "name": "IDiag",
+        "kind": "client_server",
+        "operations": [
+            {"name": "ReadDtc", "arguments": [{"name": "aDtc", "direction": "out", "implementation_type": "uint32"}]}
+        ],
+    }
+    connector = {
+        "name": "CSpeed",
+        "from": {"swc": "EngineController", "port": "pSpeed"},
+        "to": {"swc": "Dashboard", "port": "rSpeed"},
+    }
+    commit_on_scaffold(
+        model_root,
+        create("base_types", "uint32", _UINT32_BASE),
+        create("implementation_types", "uint32", _UINT32),
+        sender_receiver("ISpeed", "speed", "uint32"),
+        create("interfaces", "IDiag", diag),
+        _component(
+            "EngineController",
+            "powertrain",
+            [{"name": "pSpeed", "direction": "provide", "interface": "ISpeed"}],
+            [{"name": "RunEngine", "events": []}],
+        ),
+        _component("Dashboard", "body", [{"name": "rSpeed", "direction": "require", "interface": "ISpeed"}], []),
+        root_member("EngineController"),
+        root_member("Dashboard"),
+        create("connectors", "CSpeed", connector),
+        requirement("REQ-1", "Speed", "The speed shall be published"),
     )
 
-    writer.create_swc(root, "EngineController", "powertrain")
-    writer.add_port(root, "EngineController", "pSpeed", "provide", "ISpeed")
-    writer.add_runnable(root, "EngineController", "RunEngine")
 
-    writer.create_swc(root, "Dashboard", "body")
-    writer.add_port(root, "Dashboard", "rSpeed", "require", "ISpeed")
-
-    writer.create_connector(root, "CSpeed", "EngineController", "pSpeed", "Dashboard", "rSpeed")
-    writer.create_requirement(root, "REQ-1", "Speed", "The speed shall be published")
+def _gain_port(model_root: Path) -> None:
+    """Commit ``EngineController``'s new provide port ``pTorqueLimit``."""
+    commit(model_root.parent, create("swc", "EngineController", _TORQUE_LIMIT_PORT, _PORT_PATH))
 
 
 @pytest.fixture
@@ -108,9 +147,9 @@ def _the_one_changed(layer_diff):
 # A gained port: the per-item detail is additive.
 
 
-def test_a_gained_port_reports_ports_as_the_one_changed_field_and_the_port_beside_it(model_root, delta):
+def test_a_gained_port_reports_ports_as_the_one_changed_field_and_the_port_beside_it(model_root, delta, fixed_uuids):
     """The changed-field tuple still names ``ports``, and the added port sits beside it."""
-    writer.add_port(str(model_root), "EngineController", "pTorqueLimit", "provide", "ISpeed")
+    _gain_port(model_root)
 
     changed = _the_one_changed(delta.diff().swcs)
     assert changed.key == "EngineController"
@@ -128,15 +167,16 @@ def test_a_gained_port_reports_ports_as_the_one_changed_field_and_the_port_besid
             "description": "",
             "measures": {},
             "com_specs": [],
-            # The port's trace link, the last field.
+            # The port's trace link, then the UUID the engine minted for the port.
             "satisfies": [],
+            "uuid": fixed_uuids[-1],
         }
     ]
 
 
 def test_the_gained_ports_delta_address_is_the_field_name_plus_the_member(model_root, delta):
     """The delta address the gate sees starts with the differ's field name, then the member."""
-    writer.add_port(str(model_root), "EngineController", "pTorqueLimit", "provide", "ISpeed")
+    _gain_port(model_root)
 
     entries = delta.entries()
     assert [entry.operation for entry in entries] == ["create"]
@@ -148,14 +188,14 @@ def test_the_gained_ports_delta_address_is_the_field_name_plus_the_member(model_
 
 
 def test_gate_delta_accepts_the_gained_port_for_a_scope_that_allows_ports(model_root, delta):
-    writer.add_port(str(model_root), "EngineController", "pTorqueLimit", "provide", "ISpeed")
+    _gain_port(model_root)
 
     assert gate_delta(delta.entries(), _scope("swc", "EngineController", "ports")) is None
 
 
 def test_gate_delta_refuses_the_same_gained_port_when_the_scope_does_not_allow_ports(model_root, delta):
     """The non-vacuity half: a scope naming the same element but not ``ports`` refuses it."""
-    writer.add_port(str(model_root), "EngineController", "pTorqueLimit", "provide", "ISpeed")
+    _gain_port(model_root)
 
     violation = _refusal(gate_delta(delta.entries(), _scope("swc", "EngineController", "description")))
 
@@ -166,26 +206,18 @@ def test_gate_delta_refuses_the_same_gained_port_when_the_scope_does_not_allow_p
 # An argument added to an operation: only the top-level field name is pinned.
 
 
-def _replace_cs_interface(model_root: Path, name: str, operations: list[dict]) -> None:
-    """Rewrite one client-server interface (no writer adds an argument to an existing operation)."""
-    (model_root / "interfaces" / f"{name}.yaml").unlink()
-    writer.create_cs_interface(str(model_root), name, operations)
+_STATUS_ARGUMENT = {"name": "aStatus", "direction": "out", "implementation_type": "uint32"}
+_ARGUMENT_PATH = [{"field": "operations"}, {"member": "ReadDtc"}, {"field": "arguments"}, {"member": "aStatus"}]
 
 
-_TWO_ARGUMENT_OPERATIONS = [
-    {
-        "name": "ReadDtc",
-        "arguments": [
-            {"name": "aDtc", "direction": "out", "implementation_type": "uint32"},
-            {"name": "aStatus", "direction": "out", "implementation_type": "uint32"},
-        ],
-    }
-]
+def _add_argument(model_root: Path) -> None:
+    """Commit ``ReadDtc``'s second argument ``aStatus`` on ``IDiag``."""
+    commit(model_root.parent, create("interfaces", "IDiag", _STATUS_ARGUMENT, _ARGUMENT_PATH))
 
 
 def test_an_added_argument_still_reports_the_interfaces_operations_field(model_root, delta):
     """A nested change reports the interface's top-level ``operations`` field."""
-    _replace_cs_interface(model_root, "IDiag", _TWO_ARGUMENT_OPERATIONS)
+    _add_argument(model_root)
 
     changed = _the_one_changed(delta.diff().interfaces)
     assert changed.key == "IDiag"
@@ -194,7 +226,7 @@ def test_an_added_argument_still_reports_the_interfaces_operations_field(model_r
 
 def test_the_added_arguments_delta_address_still_begins_with_operations(model_root, delta):
     """The nested delta address still begins with ``operations``, the prefix coverage reads."""
-    _replace_cs_interface(model_root, "IDiag", _TWO_ARGUMENT_OPERATIONS)
+    _add_argument(model_root)
 
     entries = delta.entries()
     assert [entry.operation for entry in entries] == ["create"]
@@ -211,13 +243,13 @@ def test_the_added_arguments_delta_address_still_begins_with_operations(model_ro
 
 
 def test_gate_delta_accepts_the_added_argument_for_a_scope_that_allows_operations(model_root, delta):
-    _replace_cs_interface(model_root, "IDiag", _TWO_ARGUMENT_OPERATIONS)
+    _add_argument(model_root)
 
     assert gate_delta(delta.entries(), _scope("interfaces", "IDiag", "operations")) is None
 
 
 def test_gate_delta_refuses_the_added_argument_when_the_scope_does_not_allow_operations(model_root, delta):
-    _replace_cs_interface(model_root, "IDiag", _TWO_ARGUMENT_OPERATIONS)
+    _add_argument(model_root)
 
     violation = _refusal(gate_delta(delta.entries(), _scope("interfaces", "IDiag", "description")))
 
@@ -230,11 +262,13 @@ def test_gate_delta_refuses_the_added_argument_when_the_scope_does_not_allow_ope
 
 def test_touched_identities_reports_the_same_elements_as_before_this_phase(model_root, delta):
     """The session's view of a diff is identities only, untouched by the per-item detail."""
-    root = str(model_root)
-    writer.add_port(root, "EngineController", "pTorqueLimit", "provide", "ISpeed")
-    writer.create_swc(root, "BodyControl", "body")
-    (model_root / "connectors" / "CSpeed.yaml").unlink()
-    _replace_cs_interface(model_root, "IDiag", _TWO_ARGUMENT_OPERATIONS)
+    commit(
+        model_root.parent,
+        create("swc", "EngineController", _TORQUE_LIMIT_PORT, _PORT_PATH),
+        _component("BodyControl", "body", [], []),
+        remove("connectors", "CSpeed"),
+        create("interfaces", "IDiag", _STATUS_ARGUMENT, _ARGUMENT_PATH),
+    )
 
     assert _touched_identities(delta.diff()) == {
         "compositions": set(),

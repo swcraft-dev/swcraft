@@ -6,8 +6,10 @@ place and code that imports the leaf agree on identity (an ``except`` clause, an
 a ``dict`` key). Then the import-linter contracts ``packages/tools/pyproject.toml`` declares, run on a
 copy of the package in ``tmp_path``: silent on the copy as it is, and failing on each planted edge.
 
-Each package-shape contract (``guide_reference/``, ``query/``, ``cli/``) names its submodules by hand, so a test
-holds that list to the package's files: a new submodule cannot escape the contract by being left off it.
+Each package-shape contract (``guide_reference/``, ``query/``, ``cli/``, ``arxml_reader/``, ``copilot_guard/``,
+``allocation/``) names its submodules by hand, so a test holds that list to the package's files: a new submodule
+cannot escape the contract by being left off it. Each ``layers`` contract that orders a package's modules
+(``arxml_reader/``, ``copilot_guard/``, ``allocation/``) is held the same way, and fails on a planted upward import.
 
 **What these do not reach:** an importer of a moved name that no test exercises, and the
 contracts' own blind spots (``packages/tools/pyproject.toml`` names them: an import spelled through
@@ -24,7 +26,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from conftest import dev_module
+from repo_scripts import dev_module
 from swcraft_tools import cli, guide_reference, toolchain_pin, trace_address, trace_search
 from swcraft_tools.component_exchange import capabilities, report, report_lines
 from swcraft_tools.guide_reference import catalogue
@@ -144,12 +146,35 @@ def test_the_acyclic_contract_breaks_on_a_cycle_hidden_in_a_function_body(packag
     assert ".trace_records" in broken
 
 
-#: (package, a submodule to plant the forbidden import in, a name the package's ``__init__`` binds).
+#: (package, dotted below ``swcraft_tools``; a submodule to plant the forbidden import in; a name the package's
+#: ``__init__`` binds).
 SHAPED_PACKAGES = (
+    ("allocation", "report", "run_allocation"),
+    ("arxml_reader", "walk", "read_arxml"),
     ("cli", "guard_command", "main"),
+    ("copilot_guard", "shell", "HOSTS"),
     ("guide_reference", "cli", "INDEX_PATH"),
     ("query", "slicing", "integral"),
+    ("writer.arxml_generation", "document", "generate_arxml"),
 )
+
+#: (package, dotted below ``swcraft_tools``; its lowest layer; its highest layer) of each ``layers`` contract.
+LAYERED_PACKAGES = (
+    ("allocation", "config", "report"),
+    ("arxml_reader", "number_grammar", "walk"),
+    ("copilot_guard", "shared", "hook"),
+    ("writer.arxml_generation", "naming", "document"),
+)
+
+
+def _unwrapped(report: str) -> str:
+    """*report* with every run of whitespace one space: ``lint-imports`` wraps a long import chain."""
+    return " ".join(report.split())
+
+
+def _directory(root: Path, package: str) -> Path:
+    """The directory of the dotted *package* under *root*, the ``swcraft_tools`` source directory or a copy."""
+    return root.joinpath(*package.split("."))
 
 
 def _shape_contract(package: str) -> dict:
@@ -166,21 +191,55 @@ def _shape_contract(package: str) -> dict:
 def test_the_package_shape_contract_breaks_on_a_submodule_taking_a_name_from_the_package(
     package_copy: Path, tmp_path: Path, package: str, submodule: str, name: str
 ) -> None:
-    _plant(package_copy / package / f"{submodule}.py", f"from swcraft_tools.{package} import {name}")
+    _plant(_directory(package_copy, package) / f"{submodule}.py", f"from swcraft_tools.{package} import {name}")
     run = _lint_imports(tmp_path)
     assert run.returncode == 1
     assert f"{_shape_contract(package)['name']} BROKEN" in run.stdout
-    assert f"swcraft_tools.{package}.{submodule} -> swcraft_tools.{package}" in run.stdout
+    assert f"swcraft_tools.{package}.{submodule} -> swcraft_tools.{package}" in _unwrapped(run.stdout)
 
 
 @pytest.mark.parametrize("package", [package for package, _, _ in SHAPED_PACKAGES])
 def test_the_package_shape_contract_names_every_submodule(package: str) -> None:
     """``source_modules`` is exactly the package's submodules: a new one cannot be left off the contract."""
-    directory = PACKAGE / package
+    directory = _directory(PACKAGE, package)
     on_disk = {f"swcraft_tools.{package}.{path.stem}" for path in directory.glob("*.py") if path.stem != "__init__"} | {
         f"swcraft_tools.{package}.{path.name}" for path in directory.iterdir() if (path / "__init__.py").is_file()
     }
     assert set(_shape_contract(package)["source_modules"]) == on_disk
+
+
+def _layers_contract(package: str) -> dict:
+    """The ``layers`` contract that orders the dotted *package*'s modules."""
+    (layers,) = [
+        contract
+        for contract in _contracts()
+        if contract["type"] == "layers" and contract["containers"] == [f"swcraft_tools.{package}"]
+    ]
+    return layers
+
+
+@pytest.mark.parametrize(("package", "lowest", "highest"), LAYERED_PACKAGES)
+def test_the_layers_contract_names_every_module(package: str, lowest: str, highest: str) -> None:
+    """``layers`` is exactly the package's modules, and its ends are the ones the upward-import witness plants."""
+    on_disk = {path.stem for path in _directory(PACKAGE, package).glob("*.py") if path.stem != "__init__"}
+    layers = _layers_contract(package)["layers"]
+    assert sorted(layers) == sorted(on_disk)
+    assert (layers[-1], layers[0]) == (lowest, highest)
+
+
+@pytest.mark.parametrize(("package", "lowest", "highest"), LAYERED_PACKAGES)
+def test_the_layers_contract_breaks_on_an_upward_import(
+    package_copy: Path, tmp_path: Path, package: str, lowest: str, highest: str
+) -> None:
+    """The lowest layer importing the highest, inside a function body: grimp counts it."""
+    _plant(
+        _directory(package_copy, package) / f"{lowest}.py",
+        f"def _planted():\n    import swcraft_tools.{package}.{highest}",
+    )
+    run = _lint_imports(tmp_path)
+    assert run.returncode == 1
+    assert f"{_layers_contract(package)['name']} BROKEN" in run.stdout
+    assert f"swcraft_tools.{package}.{lowest} -> swcraft_tools.{package}.{highest}" in _unwrapped(run.stdout)
 
 
 def test_every_package_with_a_shape_contract_is_held_by_the_tests_above() -> None:
@@ -192,3 +251,14 @@ def test_every_package_with_a_shape_contract_is_held_by_the_tests_above() -> Non
         for module in contract["forbidden_modules"]
     }
     assert forbidden == {package for package, _, _ in SHAPED_PACKAGES}
+
+
+def test_every_package_with_a_layers_contract_is_held_by_the_tests_above() -> None:
+    """A new ``layers`` contract is added to ``LAYERED_PACKAGES``, so its witness and its order are held."""
+    layered = {
+        container.removeprefix("swcraft_tools.")
+        for contract in _contracts()
+        if contract["type"] == "layers"
+        for container in contract["containers"]
+    }
+    assert layered == {package for package, _, _ in LAYERED_PACKAGES}

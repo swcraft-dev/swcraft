@@ -2,7 +2,7 @@
 
 Also the project, the guard inputs, the hand-off directory, the path fallbacks, Node's path readings, the payloads
 kiro-cli 3.1.0 sent (``fixtures/kiro_hook/``), the rendering and the command. The helpers the dialects share are
-``copilot_guard_support``'s, their project fixtures ``conftest.py``'s.
+``copilot_guard_support``'s, their project fixtures ``tools_plugin.py``'s.
 
 What this does not reach: whether Kiro honours the answer; no host runs here. Every case that makes a link goes
 through ``symlink_or_skip``, so on a Windows runner without the symbolic-link privilege those cases skip and prove
@@ -18,9 +18,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import package_patch
 import pytest
 import yaml
-from conftest import _write_manifest
 from copilot_guard_support import (
     BY_HAND,
     CLAUDE_EDIT_REASON,
@@ -55,6 +55,7 @@ from copilot_guard_support import (
     write_unreadable_manifest,
 )
 from filesystem_support import accepts_path_segment
+from model_files import write_project_manifest
 from swcraft_tools import cli, copilot_guard, entry, guard_model_paths, kiro_paths, tilde_paths
 from symlink_support import symlink_or_skip
 
@@ -144,7 +145,7 @@ class TestKiroDialect:
         assert decide_kiro_tool(tool, kiro_dir, **outside).allow
 
     def test_a_read_file_of_a_model_file_is_denied(self, kiro_dir: Path) -> None:
-        """``read_file`` is no Copilot read name, so an unchanged ``_decide_call`` would have allowed it."""
+        """``read_file`` is no Copilot read name, so an unchanged ``decide_call`` would have allowed it."""
         assert decide_kiro_tool("read_file", kiro_dir, path="model/x.yaml") == copilot_guard.Decision(
             allow=False, reason=MODEL_READ_REASON
         )
@@ -490,7 +491,7 @@ class TestKiroDialect:
         name_key = "tool_name" if key == "tool_input" else "toolName"
         payload = {name_key: tool, key: envelope, "hook_event_name": "PreToolUse", "cwd": str(kiro_dir)}
         assert decide_kiro(payload, kiro_dir) == copilot_guard.Decision(
-            allow=False, reason=copilot_guard._KIRO_ENVELOPE_REASON
+            allow=False, reason=copilot_guard.shared.KIRO_ENVELOPE_REASON
         )
         outside = {**payload, "cwd": str(elsewhere)}
         assert decide_kiro(outside, elsewhere).allow  # outside every project nothing is guarded
@@ -518,7 +519,7 @@ class TestKiroDialect:
         ).encode("utf-8")
         code, out, err = _run_kiro(stdin, monkeypatch, capsys, kiro_dir)
         assert (code, out) == (2, "")
-        assert kiro_deny_line(err) == copilot_guard._KIRO_ENVELOPE_REASON
+        assert kiro_deny_line(err) == copilot_guard.shared.KIRO_ENVELOPE_REASON
         # The object form of the same call is allowed: only the envelope decides here.
         stdin = json.dumps(
             {"tool_name": "fs_write", "tool_input": {"path": "notes.txt", "text": "x"}, "cwd": str(kiro_dir)}
@@ -786,7 +787,7 @@ class TestKiroHandOff:
         assert decide_kiro_tool("fs_write", kiro_dir, path=str(home / "notes.md"), text="x") == home_denied
 
     def test_a_home_that_cannot_be_determined_denies(self, kiro_dir: Path, monkeypatch) -> None:
-        monkeypatch.setattr(copilot_guard, "_handoff_directory", lambda: None)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "handoff_directory", lambda: None)
         for decision in (
             decide_kiro_tool("read_file", kiro_dir, path="notes.md"),
             decide_kiro_tool("fs_write", kiro_dir, path="notes.md", text="x"),
@@ -812,7 +813,7 @@ _WRITTEN_PATH_REASONS = {
 
 @pytest.fixture
 def readings_alone(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
-    """The rules on the written path (:func:`copilot_guard._model_path_decision`) switched off.
+    """The rules on the written path (:func:`copilot_guard.shared.model_path_decision`) switched off.
 
     A denial then comes from a reading the guard gives the path: those rules refuse every path below the model
     folder's name, whatever its readings, and would hide a reading that is lost. Gives the calls the stand-in took,
@@ -823,7 +824,7 @@ def readings_alone(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
         calls.append(args)
         return copilot_guard.Decision(True)
 
-    monkeypatch.setattr(copilot_guard, "_model_path_decision", allow)
+    package_patch.patch_everywhere(monkeypatch, copilot_guard, "model_path_decision", allow)
     return calls
 
 
@@ -898,7 +899,7 @@ class TestKiroPathFallbacks:
     def test_the_folder_names_are_the_project_and_the_payload_cwd(self, kiro_dir: Path) -> None:
         guarded = copilot_guard.read_project(kiro_dir)
         payload = {"cwd": str(kiro_dir / "notes")}
-        names = copilot_guard._kiro_folder_names(payload, kiro_dir, guarded)
+        names = copilot_guard.kiro._kiro_folder_names(payload, kiro_dir, guarded)
         assert names == frozenset({"proj", "notes"})
         assert kiro_paths.workspace_folder_readings("Notes/../x.md", names) == ()
         assert kiro_paths.workspace_folder_readings("Notes/x.md", names) == ("x.md",)
@@ -976,7 +977,7 @@ class TestKiroPathFallbacks:
         link = kiro_dir.parent / "linkproj"
         symlink_or_skip(link, kiro_dir)
         guarded = copilot_guard.read_project(link)
-        names = copilot_guard._kiro_folder_names({"cwd": str(link)}, link, guarded)
+        names = copilot_guard.kiro._kiro_folder_names({"cwd": str(link)}, link, guarded)
         assert names == frozenset({"linkproj", "proj"})
 
     @pytest.mark.parametrize(
@@ -1081,18 +1082,20 @@ class TestNodeReadings:
         assert readings_alone
 
     def test_a_dot_dot_reading_is_joined_to_the_call_directory(self) -> None:
-        forms = copilot_guard._kiro_forms(copilot_guard._KIRO_JUDGED_FOLDED["list_directory"], frozenset(), "/w/p")
+        forms = copilot_guard.kiro._kiro_forms(
+            copilot_guard.kiro._KIRO_JUDGED_FOLDED["list_directory"], frozenset(), "/w/p"
+        )
         assert forms("path", "hop/../model/x") == ("hop/../model/x", kiro_paths.node_join("/w/p", "hop/../model/x"))
         assert forms("path", "notes/x") == ("notes/x",)
 
     def test_the_uri_reading_drops_the_slash_before_a_drive(self) -> None:
-        forms = copilot_guard._kiro_forms(copilot_guard._KIRO_JUDGED_FOLDED["read_file"], frozenset(), "/w")
+        forms = copilot_guard.kiro._kiro_forms(copilot_guard.kiro._KIRO_JUDGED_FOLDED["read_file"], frozenset(), "/w")
         assert "C:/x/y" in (forms("path", "/C:/x/y") or ())
         assert forms("path", "/Cx/y") == ("/Cx/y",)
 
     def test_the_uri_reading_is_given_a_fallbacks_path_too(self) -> None:
         """A context file's retry can open with ``/C:``; its URI reading is judged like the written path's."""
-        forms = copilot_guard._kiro_forms(copilot_guard._KIRO_JUDGED_FOLDED["read_file"], frozenset(), "/w")
+        forms = copilot_guard.kiro._kiro_forms(copilot_guard.kiro._KIRO_JUDGED_FOLDED["read_file"], frozenset(), "/w")
         assert "C:/../alias/x" in (forms(None, "zz//C:/../alias/x") or ())
 
     @pytest.mark.skipif(NATIVE_DRIVES, reason="needs a host without drive letters (a capability probe, Rule U)")
@@ -1113,13 +1116,13 @@ class TestNodeReadings:
     @pytest.mark.skipif(NATIVE_DRIVES, reason="needs a host without drive letters (a capability probe, Rule U)")
     def test_the_uri_reading_is_given_a_dot_dot_reading_too(self) -> None:
         """``..`` applied first can leave ``/c:/...``, whose ``fsPath`` drops the slash before the drive."""
-        forms = copilot_guard._kiro_forms(copilot_guard._KIRO_JUDGED_FOLDED["fs_write"], frozenset(), "/w/p")
+        forms = copilot_guard.kiro._kiro_forms(copilot_guard.kiro._KIRO_JUDGED_FOLDED["fs_write"], frozenset(), "/w/p")
         assert "c:/alias/x" in (forms("path", "../../c:/alias/x") or ())
 
     @pytest.mark.skipif(NATIVE_DRIVES, reason="needs a host without drive letters (a capability probe, Rule U)")
     def test_the_uri_reading_is_given_a_tilde_reading_too(self, user_home: Path) -> None:
         """``~`` expanded and ``..`` applied can leave ``/c:/...`` as well."""
-        forms = copilot_guard._kiro_forms(copilot_guard._KIRO_JUDGED_FOLDED["fs_write"], frozenset(), "/w/p")
+        forms = copilot_guard.kiro._kiro_forms(copilot_guard.kiro._KIRO_JUDGED_FOLDED["fs_write"], frozenset(), "/w/p")
         climb = "../" * (len(user_home.parts) - 1)
         assert "c:/alias/x" in (forms("path", f"~/{climb}c:/alias/x") or ())
 
@@ -1177,7 +1180,7 @@ class TestNodeReadings:
     @pytest.mark.skipif(not _BACKSLASH_IS_A_NAME, reason="a backslash separates here (a capability probe, Rule U)")
     def test_a_workspace_folder_named_with_a_backslash_is_matched(self, tmp_path: Path) -> None:
         root = tmp_path / "pro\\j"
-        _write_manifest(root)
+        write_project_manifest(root)
         (root / "model" / "swc").mkdir(parents=True)
         write_kiro_hooks(root)
         assert _is_model_denial(decide_kiro_tool("fs_write", root, path="pro\\j/model/x.yaml", text="x"))
@@ -1263,7 +1266,7 @@ class TestKiroCapturedPayloads:
         for path in _KIRO_FIXTURES.glob("*.json"):
             tool = json.loads(path.read_text(encoding="utf-8")).get("tool_name")
             if tool is not None:
-                assert tool in copilot_guard.KIRO_JUDGED_TOOLS or copilot_guard._kiro_allowed(tool), tool
+                assert tool in copilot_guard.KIRO_JUDGED_TOOLS or copilot_guard.kiro._kiro_allowed(tool), tool
 
     def test_every_captured_argument_key_is_declared(self) -> None:
         """The table's closed schemas accept every key the capture recorded (or the capture would be denied)."""
@@ -1271,7 +1274,7 @@ class TestKiroCapturedPayloads:
             payload = json.loads(path.read_text(encoding="utf-8"))
             spec = copilot_guard.KIRO_JUDGED_TOOLS.get(payload.get("tool_name"))
             if spec is not None:
-                assert copilot_guard._kiro_arguments_judgeable(spec, payload["tool_input"]), path.name
+                assert copilot_guard.kiro._kiro_arguments_judgeable(spec, payload["tool_input"]), path.name
 
 
 class TestKiroRender:
@@ -1396,7 +1399,7 @@ class TestKiroCommand:
                 raise RuntimeError(f"broken at {kiro_dir}")
             return original(directory)
 
-        monkeypatch.setattr(copilot_guard, "kiro_project_directory", broken)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "kiro_project_directory", broken)
         stdin = json.dumps(guard_payload(tool, payload_cwd, path="../notes.md", text="x")).encode("utf-8")
         code, out, err = _run_kiro(stdin, monkeypatch, capsys, process_cwd)
         assert (code, out) == (2, "")
@@ -1412,7 +1415,7 @@ class TestKiroCommand:
         def broken(directory: Path) -> Path | None:
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(copilot_guard, "kiro_project_directory", broken)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "kiro_project_directory", broken)
         stdin = json.dumps(guard_payload("mcp_swcraft_read", kiro_dir)).encode("utf-8")
         code, out, err = _run_kiro(stdin, monkeypatch, capsys, kiro_dir)
         assert (code, out) == (0, "")
@@ -1430,7 +1433,7 @@ class TestKiroCommand:
         def broken(directory: Path) -> Path | None:
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(copilot_guard, discovery, broken)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, discovery, broken)
         stdin = json.dumps(guard_payload("Read", kiro_dir, path="model/swc/Engine.yaml")).encode("utf-8")
         code, out, err = _run_kiro(stdin, monkeypatch, capsys, kiro_dir, entry.main, ("guard", "--host", host))
         assert (code, out.strip()) == (0, "{}")
@@ -1445,7 +1448,7 @@ class TestKiroCommand:
         def fail(*_: object) -> copilot_guard.Decision:
             raise RuntimeError(f"broken at {kiro_dir}")
 
-        monkeypatch.setattr(copilot_guard, "decide", fail)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "decide", fail)
         stdin = json.dumps(guard_payload(tool, kiro_dir, path="notes.md")).encode("utf-8")
         code, out, err = _run_kiro(stdin, monkeypatch, capsys, kiro_dir)
         assert out == ""
@@ -1487,7 +1490,9 @@ class TestKiroCommand:
             assert "; Warning: this project's swcraft.yaml pins toolchain_version 0.0.1" in line
 
     def test_a_reason_holding_a_line_break_is_one_line(self, kiro_dir: Path, monkeypatch, capsys) -> None:
-        monkeypatch.setattr(copilot_guard, "decide_all", lambda *_: copilot_guard.Decision(False, "SWCraft: a\nb"))
+        package_patch.patch_everywhere(
+            monkeypatch, copilot_guard, "decide_all", lambda *_: copilot_guard.Decision(False, "SWCraft: a\nb")
+        )
         stdin = json.dumps(guard_payload("read_file", kiro_dir, path="notes.md")).encode("utf-8")
         code, out, err = _run_kiro(stdin, monkeypatch, capsys, kiro_dir)
         assert (code, out, err) == (2, "", "SWCraft: a b\n")

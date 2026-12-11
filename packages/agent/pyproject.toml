@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "swcraft-agent"
-version = "0.24.0"
+version = "0.25.0"
 description = "SWCraft agent: LLM-driven MCP client for SWCraft architecture tasks."
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -17,8 +17,8 @@ license = "Apache-2.0"
 dependencies = [
     "openai>=1.30",
     "mcp[cli]",
-    "swcraft-mcp==0.24.0",
-    "swcraft-tools==0.24.0",
+    "swcraft-mcp==0.25.0",
+    "swcraft-tools==0.25.0",
 ]
 
 [dependency-groups]
@@ -30,7 +30,7 @@ dev = [
     # The per-test timeout.
     "pytest-timeout>=2.3",
     # The tests write and read scenario and project YAML with `yaml` directly.
-    "pyyaml>=6.0",
+    "pyyaml>=6.0,<6.0.4",
     "ruff>=0.6",
     # `lint`'s type check (the [tool.mypy] table below); the bound is the tools project's.
     "mypy>=1.10,<2",
@@ -43,10 +43,14 @@ swcraft-agent = "swcraft_agent.cli:main"
 packages = ["src/swcraft_agent"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-# The helper modules the tests import by their top-level names (`node_on_path`, `real_home`) live
-# in tests/support/, out of the test root; pytest's declared `pythonpath` makes them importable.
-pythonpath = ["tests/support"]
+testpaths = ["agent_tests"]
+# The helper modules the tests import by their top-level names (`real_home`, `agent_fakes`) live
+# in agent_tests/support/, out of the test root; pytest's declared `pythonpath` makes them importable.
+# The `tools` tree's support directory gives `model_files`, `model_builders`, `node_on_path` and
+# `tools_helpers`. This tree's own directory comes first, so its `scratch_git` shadows the `tools` one here: a `tools`
+# helper that imports `scratch_git` (`standalone_project`, `tools_plugin`) does not import in this
+# tree, and no gate checks the two directories for a shared module name.
+pythonpath = ["agent_tests/support", "../tools/tests/support"]
 # pytest-timeout's stage ceiling and the plugin it requires.
 timeout = 1200
 required_plugins = ["pytest-timeout>=2.3"]

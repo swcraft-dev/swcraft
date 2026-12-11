@@ -10,8 +10,8 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import INIT_VALUES_MODEL_ROOT
-from swcraft_tools.arxml_import import map_data_types, map_interfaces
+from golden_models import INIT_VALUES_MODEL_ROOT
+from swcraft_tools.arxml_import import ExportDecisions, MappedInterfaces, map_data_types, map_interfaces
 from swcraft_tools.arxml_import.type_mapping import NOT_AN_ENUMERATION_TEXT, _map_init_value
 from swcraft_tools.arxml_reader import (
     AppArrayDataTypeInfo,
@@ -95,7 +95,7 @@ def _map(model: ImportModel):
     """Map the data types, then the interfaces, of one ImportModel."""
     forms: list = []
     data_types, registry, type_skip_log = map_data_types(model, elements=forms)
-    interfaces, iface_skip_log = map_interfaces(model, registry, data_types, elements=forms)
+    interfaces, iface_skip_log = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
     return data_types, registry, type_skip_log, interfaces, iface_skip_log
 
 
@@ -878,7 +878,7 @@ def test_every_mapped_interface_is_a_schema_pydantic_instance(minimal_swc_mapped
 
 
 # The element-level init value: the mapping itself (shape walk, by-value enum rule, skip-with-reason);
-# the written-YAML assertions live in test_arxml_import_cli.py.
+# the written-YAML assertions live in test_arxml_import_init_values.py.
 
 
 def _model_with_types() -> ImportModel:
@@ -968,7 +968,8 @@ def _one_init(model: ImportModel, **kwargs):
 def _map_with(model: ImportModel, **kwargs):
     forms: list = []
     data_types, registry, type_skip_log = map_data_types(model, elements=forms)
-    interfaces, iface_skip_log = map_interfaces(model, registry, data_types, elements=forms, **kwargs)
+    decisions = ExportDecisions(model, merges=kwargs.pop("merges", None), unresolved=kwargs.pop("unresolved", None))
+    interfaces, iface_skip_log = map_interfaces(decisions, registry, data_types, elements=forms, **kwargs)
     return data_types, registry, type_skip_log, interfaces, iface_skip_log
 
 
@@ -1233,7 +1234,7 @@ class TestTheEnumInitIsMatchedByValue:
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, merges=merges, unresolved=unresolved, elements=forms)
         interfaces, skips = map_interfaces(
-            model, registry, data_types, merges=merges, unresolved=unresolved, elements=forms
+            ExportDecisions(model, merges=merges, unresolved=unresolved), registry, data_types, elements=forms
         )
 
         assert [str(group.key) for group in merges.groups] == ["compu_methods/COMPU-METHOD/Gear_CompuMethod"]
@@ -1550,14 +1551,16 @@ class TestTheRadixNormalizationIsRecordedRatherThanHidden:
     def _registry_lines(self, model: ImportModel, **kwargs) -> list[str]:
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, elements=forms)
-        map_interfaces(model, registry, data_types, elements=forms, **kwargs)
+        decisions = ExportDecisions(model, merges=kwargs.pop("merges", None), unresolved=kwargs.pop("unresolved", None))
+        map_interfaces(decisions, registry, data_types, elements=forms, **kwargs)
         return [entry.line for entry in registry.init_radix_normalizations]
 
     def _registry_owners(self, model: ImportModel, **kwargs) -> list[str]:
         """The interface each held line belongs to, which `orchestrator.py`'s `--packages` filter reads."""
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, elements=forms)
-        map_interfaces(model, registry, data_types, elements=forms, **kwargs)
+        decisions = ExportDecisions(model, merges=kwargs.pop("merges", None), unresolved=kwargs.pop("unresolved", None))
+        map_interfaces(decisions, registry, data_types, elements=forms, **kwargs)
         return [entry.interface for entry in registry.init_radix_normalizations]
 
     def test_each_line_names_the_interface_that_committed_it(self):
@@ -1634,7 +1637,7 @@ class TestTheRadixNormalizationIsRecordedRatherThanHidden:
 
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, elements=forms)
-        interfaces, skip_log = map_interfaces(model, registry, data_types, elements=forms)
+        interfaces, skip_log = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
 
         assert interfaces == []
         reason = (
@@ -1675,7 +1678,7 @@ class TestTheRadixNormalizationIsRecordedRatherThanHidden:
 
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, elements=forms)
-        interfaces, skips = map_interfaces(model, registry, data_types, elements=forms)
+        interfaces, skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
 
         assert _by_name(interfaces, "IValue").data_elements[0].init == "GEAR_REVERSE"
         assert [(entry.rule, entry.reason) for entry in skips] == [
@@ -1733,7 +1736,7 @@ class TestTheRadixNormalizationIsRecordedRatherThanHidden:
 
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, elements=forms)
-        interfaces, skips = map_interfaces(model, registry, data_types, elements=forms)
+        interfaces, skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
 
         assert _by_name(interfaces, "IValue").data_elements[0].init == {"gear": "GEAR_REVERSE", "count": 16}
         assert len(skips) == 0
@@ -1847,7 +1850,10 @@ class TestThePortLevelInitIsThePortsOwnValue:
         from swcraft_tools.arxml_import import map_swcs
 
         swcs, swc_skips = map_swcs(
-            model, interfaces, iface_skip_log=iface_skips, port_inits=registry.port_inits, variable_types={}
+            ExportDecisions(model),
+            MappedInterfaces(interfaces, iface_skips),
+            port_inits=registry.port_inits,
+            variable_types={},
         )
         (imported,) = swcs
         (port,) = imported.swc.ports
@@ -1874,7 +1880,7 @@ class TestThePortLevelInitIsThePortsOwnValue:
 
     def test_a_composition_s_port_carries_none_and_names_it(self):
         """A composition's port carries no ``com_specs``, so its override is one F4 line at the port's key."""
-        from swcraft_tools.arxml_import.swc_mapping import map_ports
+        from swcraft_tools.arxml_import.port_mapping import PortScope, map_ports
 
         model = self._with_port(self._valued(), constant_ref="/Pkg/Constants/Other_Init", owner="composition")
         _data_types, registry, _type_skips, interfaces, skips = _map(model)
@@ -1882,15 +1888,20 @@ class TestThePortLevelInitIsThePortsOwnValue:
         assert len(skips) == 0
         log = SkipLog()
         map_ports(
-            "Comp",
+            PortScope(
+                owner_name="Comp",
+                interface_path_to_name={"/Pkg/Interfaces/IValue": "IValue"},
+                skip_log=log,
+                unresolved=None,
+                field_id="swc.port.interface",
+                variant_rich=False,
+                declared=frozenset(),
+                chain_logs=(),
+                interface_by_name=None,
+                report_interfaces={iface.name: iface for iface in interfaces},
+                port_inits=registry.port_inits,
+            ),
             model.compositions[0].ports,
-            {"/Pkg/Interfaces/IValue": "IValue"},
-            log,
-            variant_rich=False,
-            declared=frozenset(),
-            chain_logs=(),
-            report_interfaces={iface.name: iface for iface in interfaces},
-            port_inits=registry.port_inits,
         )
         (entry,) = list(log)
         assert (entry.path, entry.tag, entry.effect) == (
@@ -2117,7 +2128,7 @@ def _map_the_writers_own_output(arxml_path: str):
     model = read_arxml(arxml_path)
     forms: list = []
     data_types, registry, type_skips = map_data_types(model, elements=forms)
-    interfaces, iface_skips = map_interfaces(model, registry, data_types, elements=forms)
+    interfaces, iface_skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
     skips = [f"{e.tag} at {e.path}: {e.reason}" for log in (model.skip_log, type_skips, iface_skips) for e in log]
     return data_types, interfaces, skips
 
@@ -2322,9 +2333,14 @@ class TestAPortSurvivesAnOperationLevelSkipOnItsInterface:
         merges = decide_merges(model) if merges is None else merges
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, merges=merges, elements=forms)
-        interfaces, iface_skips = map_interfaces(model, registry, data_types, merges=merges, elements=forms)
+        interfaces, iface_skips = map_interfaces(
+            ExportDecisions(model, merges=merges), registry, data_types, elements=forms
+        )
         swcs, swc_skips = map_swcs(
-            model, interfaces, iface_skip_log=iface_skips, merges=merges, port_inits={}, variable_types={}
+            ExportDecisions(model, merges=merges),
+            MappedInterfaces(interfaces, iface_skips),
+            port_inits={},
+            variable_types={},
         )
         return interfaces, iface_skips, swcs, swc_skips
 
@@ -2410,7 +2426,7 @@ class TestAnOperationTheMapperDroppedPromotesNoUnresolvedRecord:
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, merges=merges, unresolved=unresolved, elements=forms)
         interfaces, iface_skips = map_interfaces(
-            model, registry, data_types, merges=merges, unresolved=unresolved, elements=forms
+            ExportDecisions(model, merges=merges, unresolved=unresolved), registry, data_types, elements=forms
         )
         return interfaces, iface_skips, unresolved
 
@@ -2533,12 +2549,12 @@ class TestAMergedAliasIsNamedAmongTheComSpecCauses:
         merges = decide_merges(model)
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, merges=merges, elements=forms)
-        interfaces, iface_skips = map_interfaces(model, registry, data_types, merges=merges, elements=forms)
+        interfaces, iface_skips = map_interfaces(
+            ExportDecisions(model, merges=merges), registry, data_types, elements=forms
+        )
         swcs, swc_skips = map_swcs(
-            model,
-            interfaces,
-            iface_skip_log=iface_skips,
-            merges=merges,
+            ExportDecisions(model, merges=merges),
+            MappedInterfaces(interfaces, iface_skips),
             port_inits=registry.port_inits,
             variable_types={},
         )

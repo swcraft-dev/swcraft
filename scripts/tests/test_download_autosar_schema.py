@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import download_autosar_schema_module
+from repo_scripts import download_autosar_schema_module
 from swcraft_tools.arxml_version import SCHEMA_FILENAMES, ArxmlVersion
 
 

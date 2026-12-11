@@ -18,7 +18,7 @@ and :func:`carry` lets the refusal of ``ctx.refuse_event_collisions`` pass.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from .. import capability_markers as markers
@@ -449,60 +449,109 @@ def _carry_target_events(
     finding ``check-model`` reports.
     """
     target_runnables = {runnable.name: runnable for runnable in existing.runnables}
-    runnables: list[Runnable] = []
-    preserved_operations: dict[str, dict[str, int | bool]] = {}
-    preserved_data: dict[str, int] = {}
-    preserved_returned: dict[str, int] = {}
+    kinds = _CarriedEventKinds(
+        operation_events=operation_events, data_events=data_events, call_returned_events=call_returned_events
+    )
+    tally = _EventCarryTally()
     for runnable in imported.runnables:
-        target = target_runnables.get(runnable.name)
-        if target is None:
-            runnables.append(runnable)
-            continue
-        carry_operations = operation_events and not _speaks_about_operation_events(runnable)
-        kept: dict[str, int | bool] = {}
-        if carry_operations:
-            operation_count = sum(isinstance(event, OperationEvent) for event in target.events)
-            if operation_count:
-                kept["operation_events"] = operation_count
-            if target.concurrent:
-                kept["concurrent"] = True
-        data_count = sum(isinstance(event, DataEvent) for event in target.events) if data_events else 0
-        returned_count = (
-            sum(isinstance(event, CallReturnedEvent) for event in target.events) if call_returned_events else 0
-        )
-        if not kept and not data_count and not returned_count:
-            runnables.append(runnable)
-            continue
-        if kept:
-            preserved_operations[runnable.name] = kept
-        if data_count:
-            preserved_data[runnable.name] = data_count
-        if returned_count:
-            preserved_returned[runnable.name] = returned_count
-        incoming = iter(runnable.events)
-        events: list[Any] = []
-        for event in target.events:
-            if (
-                (carry_operations and isinstance(event, OperationEvent))
-                or (data_events and isinstance(event, DataEvent))
-                or (call_returned_events and isinstance(event, CallReturnedEvent))
-            ):
-                events.append(event)
-            elif (following := next(incoming, None)) is not None:
-                events.append(following)
-        events.extend(incoming)
-        update: dict[str, Any] = {"events": events}
-        if carry_operations:
-            update["concurrent"] = target.concurrent
-        runnables.append(runnable.model_copy(update=update))
-    if not preserved_operations and not preserved_data and not preserved_returned:
+        _carry_runnable_events(runnable, target_runnables, kinds, tally)
+    if not tally.preserved_operations and not tally.preserved_data and not tally.preserved_returned:
         return imported, {}, {}, {}
     return (
-        imported.model_copy(update={"runnables": runnables}),
-        preserved_operations,
-        preserved_data,
-        preserved_returned,
+        imported.model_copy(update={"runnables": tally.runnables}),
+        tally.preserved_operations,
+        tally.preserved_data,
+        tally.preserved_returned,
     )
+
+
+@dataclass(frozen=True, kw_only=True)
+class _CarriedEventKinds:
+    """The kinds of event :func:`_carry_target_events` carries: its three keyword flags."""
+
+    operation_events: bool
+    data_events: bool
+    call_returned_events: bool
+
+
+@dataclass
+class _EventCarryTally:
+    """What :func:`_carry_target_events` builds over the export's runnables: the new list and the three counts."""
+
+    runnables: list[Runnable] = field(default_factory=list)
+    preserved_operations: dict[str, dict[str, int | bool]] = field(default_factory=dict)
+    preserved_data: dict[str, int] = field(default_factory=dict)
+    preserved_returned: dict[str, int] = field(default_factory=dict)
+
+
+def _carry_runnable_events(
+    runnable: Runnable, target_runnables: Mapping[str, Runnable], kinds: _CarriedEventKinds, tally: _EventCarryTally
+) -> None:
+    """One export runnable of :func:`_carry_target_events`: appended as it is, or with the target's events carried."""
+    target = target_runnables.get(runnable.name)
+    if target is None:
+        tally.runnables.append(runnable)
+        return
+    carry_operations = kinds.operation_events and not _speaks_about_operation_events(runnable)
+    kept = _kept_operation_events(target, carry_operations)
+    data_count = sum(isinstance(event, DataEvent) for event in target.events) if kinds.data_events else 0
+    returned_count = (
+        sum(isinstance(event, CallReturnedEvent) for event in target.events) if kinds.call_returned_events else 0
+    )
+    if not kept and not data_count and not returned_count:
+        tally.runnables.append(runnable)
+        return
+    if kept:
+        tally.preserved_operations[runnable.name] = kept
+    if data_count:
+        tally.preserved_data[runnable.name] = data_count
+    if returned_count:
+        tally.preserved_returned[runnable.name] = returned_count
+    events = _merged_events(
+        runnable,
+        target,
+        carry_operations,
+        data_events=kinds.data_events,
+        call_returned_events=kinds.call_returned_events,
+    )
+    update: dict[str, Any] = {"events": events}
+    if carry_operations:
+        update["concurrent"] = target.concurrent
+    tally.runnables.append(runnable.model_copy(update=update))
+
+
+def _kept_operation_events(target: Runnable, carry_operations: bool) -> dict[str, int | bool]:
+    """The target runnable's operation event count and ``concurrent``, when they are carried and it has them."""
+    kept: dict[str, int | bool] = {}
+    if carry_operations:
+        operation_count = sum(isinstance(event, OperationEvent) for event in target.events)
+        if operation_count:
+            kept["operation_events"] = operation_count
+        if target.concurrent:
+            kept["concurrent"] = True
+    return kept
+
+
+def _merged_events(
+    runnable: Runnable, target: Runnable, carry_operations: bool, *, data_events: bool, call_returned_events: bool
+) -> list[Any]:
+    """The target's carried events in their places, the export's events filling the other slots in order.
+
+    Each flag says whether the target's events of that kind are carried.
+    """
+    incoming = iter(runnable.events)
+    events: list[Any] = []
+    for event in target.events:
+        if (
+            (carry_operations and isinstance(event, OperationEvent))
+            or (data_events and isinstance(event, DataEvent))
+            or (call_returned_events and isinstance(event, CallReturnedEvent))
+        ):
+            events.append(event)
+        elif (following := next(incoming, None)) is not None:
+            events.append(following)
+    events.extend(incoming)
+    return events
 
 
 def _carry_target_implicit_forms(

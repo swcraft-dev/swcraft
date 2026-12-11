@@ -25,28 +25,17 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import (
-    GOLDEN_MODEL_ROOTS,
-    REPO_ROOT,
-    golden_slice,
-    make_empty_model_root,
-    read_golden,
-    write_model_element,
-)
+from golden_models import GOLDEN_MODEL_ROOTS, golden_slice, read_golden
 from lxml import etree
+from model_files import make_empty_model_root, write_model_element
+from repo_paths import REPO_ROOT
 from swcraft_tools.capability_markers import SDG_GID
 from swcraft_tools.reader import read_interfaces, read_swc_model
 from swcraft_tools.schema import CSInterface, Port, Runnable, SRInterface, SWComponent
 from swcraft_tools.validator import check_cross_layer_consistency
-from swcraft_tools.writer.arxml_generation import (
-    _ACCESS_CONTAINER_ORDER,
-    _check_swc_type,
-    _emit_swc,
-    _emit_swcs,
-    _unique_event_names,
-    build_workspace,
-    generate_arxml,
-)
+from swcraft_tools.writer.arxml_generation import build_workspace, generate_arxml
+from swcraft_tools.writer.arxml_generation.components import _check_swc_type, _emit_swc, _unique_event_names, emit_swcs
+from swcraft_tools.writer.arxml_generation.naming import ACCESS_CONTAINER_ORDER
 from swcraft_tools.writer.arxml_xml import AR_NAMESPACE, ArxmlDocument, serialize_document, serialize_fragment
 
 #: The type every ad-hoc (non-golden) interface in this module references: a value type over a
@@ -699,7 +688,7 @@ class TestTheDeltaOfAnAccessIsExactlyTheNodesThatCarryIt:
 
     def test_the_added_tags_are_the_writers_own_container_set(self) -> None:
         """Non-vacuity: the strip is over the containers the writer places, not a set covering today's two."""
-        assert set(_ACCESS_CONTAINER_ORDER) | {"ADMIN-DATA"} == set(ADDED_TAGS)
+        assert set(ACCESS_CONTAINER_ORDER) | {"ADMIN-DATA"} == set(ADDED_TAGS)
 
     @pytest.mark.parametrize("version", ["4.2.2", "4.3.0"])
     def test_the_declaring_document_carries_the_two_containers_and_the_marker(
@@ -908,7 +897,7 @@ class TestSwcImplementation:
         _text, swcs, interfaces = component_shapes
         document = ArxmlDocument()
         ordered = [swcs[swc["name"]] for swc in _SHAPE_SWCS]
-        _emit_swcs(document.component_types, ordered, interfaces)
+        emit_swcs(document.component_types, ordered, interfaces)
         expected = []
         for swc in ordered:
             expected += [swc.name, f"{swc.name}_Implementation"]
@@ -958,14 +947,14 @@ class TestNonApplicationSwc:
 
 
 class TestComponentDispatcher:
-    """``_emit_swcs()`` — the twin of ``build_workspace()``'s SWC pass."""
+    """``emit_swcs()`` — the twin of ``build_workspace()``'s SWC pass."""
 
     @pytest.mark.parametrize("golden", list(GOLDEN_MODEL_ROOTS))
     def test_every_component_of_a_golden_model_is_emitted_in_read_order(self, golden):
         model_root = str(GOLDEN_MODEL_ROOTS[golden])
         document = ArxmlDocument()
         swcs = read_swc_model(model_root)
-        _emit_swcs(document.component_types, swcs, _model_interfaces(model_root))
+        emit_swcs(document.component_types, swcs, _model_interfaces(model_root))
         expected = []
         for swc in swcs:
             expected += [swc.name, f"{swc.name}_Implementation"]
@@ -975,17 +964,17 @@ class TestComponentDispatcher:
     def test_every_emitted_component_matches_its_golden_slice(self, golden):
         model_root = str(GOLDEN_MODEL_ROOTS[golden])
         document = ArxmlDocument()
-        _emit_swcs(document.component_types, read_swc_model(model_root), _model_interfaces(model_root))
+        emit_swcs(document.component_types, read_swc_model(model_root), _model_interfaces(model_root))
         text = read_golden(golden)
         for element in document.component_types.elements:
             fragment = serialize_fragment(element)
             short_name = element.find(f"{{{AR_NAMESPACE}}}SHORT-NAME").text
-            tag = fragment.splitlines()[0].strip("<>")
+            tag = fragment.splitlines()[0].strip("<>").split(" ")[0]
             assert fragment == golden_slice(text, short_name, tag=tag)
 
     def test_a_model_with_no_components_emits_nothing(self):
         document = ArxmlDocument()
-        assert _emit_swcs(document.component_types, [], {}) == []
+        assert emit_swcs(document.component_types, [], {}) == []
         assert not document.component_types.has_elements
 
     def test_a_non_application_component_aborts_the_pass(self):
@@ -995,4 +984,4 @@ class TestComponentDispatcher:
             SWComponent(name="Odd", type="service"),
         ]
         with pytest.raises(ValueError, match="only 'application' SWCs are generated"):
-            _emit_swcs(document.component_types, swcs, {})
+            emit_swcs(document.component_types, swcs, {})

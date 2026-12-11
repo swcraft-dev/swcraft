@@ -1,7 +1,7 @@
 """The names-free checks' sentinel model: a specimen's model rewritten with sentinels.
 
 Shared by the passport's names-free check and the benchmark runner's privacy test
-(``test_agent_task_run_private.py``); kept out of ``conftest.py``, which holds fixtures only.
+(``test_agent_task_run_private.py``); kept out of ``tools_plugin.py``, which holds fixtures only.
 
 The rewrite walks every element with the model contract's registry: each identity and each value a declared
 reference, relation or member reference names gains :data:`NAME_SENTINEL` as a prefix, so a name and everything

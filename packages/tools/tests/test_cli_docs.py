@@ -17,8 +17,10 @@ from pathlib import Path
 
 import pytest
 import swcraft_tools.env as env_module
-from conftest import REPO_ROOT, build_artifacts_module, make_guide_site, neutralise_guide_site_search
 from guide_fixtures import FORBIDDEN_VOCABULARY
+from guide_site_support import make_guide_site, neutralise_guide_site_search
+from repo_paths import REPO_ROOT
+from repo_scripts import build_artifacts_module
 from swcraft_tools import cli
 from swcraft_tools.cli import docs_command, main
 from swcraft_tools.cli.dispatch import build_parser
@@ -31,7 +33,7 @@ from swcraft_tools.guide_site import GUIDE_SITE_ENV, PACKAGE_SITE_DIRNAME, archi
 def _fixture_site(root: Path) -> Path:
     """The smallest tree that is a site, shaped like the three requests that matter.
 
-    `conftest.make_guide_site` writes the `index.html`. Added here: a search index under
+    `guide_site_support.make_guide_site` writes the `index.html`. Added here: a search index under
     `search/` and a *directory* URL with its own `index.html` (the two ways `file://`
     breaks), and one asset per entry in `cli.DOCS_CONTENT_TYPES` (whose comment names what it misses).
     """

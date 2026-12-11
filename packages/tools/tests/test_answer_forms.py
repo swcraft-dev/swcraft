@@ -18,8 +18,8 @@ import pytest
 import swcraft_tools.editing.engine as engine
 import swcraft_tools.editing.registry as reg
 import yaml
-from conftest import AGENT_TASK_BENCH, agent_task_check_module, copy_agent_task_bench
 from editing_vector_fixtures import response_validator
+from repo_scripts import AGENT_TASK_BENCH, agent_task_check_module, copy_agent_task_bench
 from swcraft_tools.auditor import AuditLog
 from swcraft_tools.editing.address import Address, FieldStep, MemberStep
 from swcraft_tools.editing.audit import AUDIT_FILENAME, CHANGE_SET_STAGED
@@ -2365,9 +2365,10 @@ class TestConfirmLinks:
         from swcraft_tools.snapshot import load_snapshot
 
         cluster = bench / "model" / "swc" / "application" / "InstrumentCluster.yaml"
-        text = cluster.read_text(encoding="utf-8")
+        # The three members close the `satisfies` list, before the element's own trailing `uuid` line.
+        head, own_uuid = cluster.read_text(encoding="utf-8").rsplit("uuid: ", 1)
         cluster.write_text(
-            text + "- REQ_BTP_CORE_LOAD@x\n- swc:REQ_BTP_CORE_LOAD\n- REQ_BTP_CORE_LOAD@1\n",
+            head + "- REQ_BTP_CORE_LOAD@x\n- swc:REQ_BTP_CORE_LOAD\n- REQ_BTP_CORE_LOAD@1\nuuid: " + own_uuid,
             encoding="utf-8",
             newline="\n",
         )
@@ -2660,7 +2661,7 @@ class TestTheThreeExpansionsInOrder:
     def basic(self, tmp_path: Path) -> Path:
         import shutil
 
-        from conftest import REPO_ROOT
+        from repo_paths import REPO_ROOT
 
         root = tmp_path / "basic"
         shutil.copytree(REPO_ROOT / "examples" / "basic", root, ignore=shutil.ignore_patterns("dist", "views"))

@@ -35,7 +35,7 @@ import json
 import os
 import shlex
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path, PureWindowsPath
 from typing import Annotated, Any, Literal
@@ -97,6 +97,7 @@ from swcraft_tools.project import (
 from swcraft_tools.query import integral
 
 from swcraft_mcp import panel_review
+from swcraft_mcp.panel_review import PanelQuestion
 
 
 def _as_protocol_integer(value: Any) -> Any:
@@ -636,15 +637,17 @@ def _review_boundary(ctx: Context | None, notes: NoteSink) -> ReviewBoundary | N
             # The manifest `_get_project()` loaded from; the panel shows the
             # record in the window whose workspace manifest this names.
             return panel_review.ask(
-                question,
-                kind=kind,
-                proposal=proposal,
-                project_name=_get_project().name,
+                PanelQuestion(
+                    question=question,
+                    kind=kind,
+                    proposal=proposal,
+                    project_name=_get_project().name,
+                    client=client,
+                    warning_lines=warning_lines,
+                ),
                 manifest=Path(os.environ.get("SWCRAFT_MANIFEST", "")),
                 notes=notes,
                 cancelled_exc=cancelled,
-                client=client,
-                warning_lines=warning_lines,
                 progress=progress,
                 session_closed=session_closed,
             )
@@ -1042,6 +1045,17 @@ _IMPACT_FORMS = ("count", "summary", "full")
 _IMPACT_SUMMARY_PAGE = 20
 
 
+@dataclass(frozen=True, kw_only=True)
+class _ImpactAsk:
+    """The walk ``impact_of`` was asked for, which a size refusal names back in the command and the narrower request."""
+
+    name: str
+    direction: str
+    depth: int | None
+    form: str
+    after: str | None
+
+
 # A wire ``null`` is read against the declared type: ``form`` and ``direction``
 # declare ``str``, so the transport refuses ``null`` before this body runs (the
 # ``ERROR:`` lines below serve a Python caller), while ``depth``/``limit``/``after``
@@ -1125,7 +1139,7 @@ def impact_of(
     if scope:
         text = f"{text}\n\n{scope}"
     rows = sum(len(dependents) for dependents in result.values())
-    return _within_budget(text, form, rows, name=name, direction=direction, depth=depth, after=after)
+    return _within_budget(text, rows, _ImpactAsk(name=name, direction=direction, depth=depth, form=form, after=after))
 
 
 def _direction_choices() -> str:
@@ -1145,16 +1159,7 @@ def _text_wire_bytes(text: str) -> int:
     return read_mod.escaped_bytes(text)
 
 
-def _within_budget(
-    text: str,
-    form: str,
-    elements: int,
-    *,
-    name: str,
-    direction: str,
-    depth: int | None = None,
-    after: str | None = None,
-) -> str:
+def _within_budget(text: str, elements: int, ask: _ImpactAsk) -> str:
     """*text*, or the refusal that replaces it above the server's budget.
 
     ``impact_of`` is a plain-text tool, so its refusal is text: how big, against
@@ -1172,9 +1177,9 @@ def _within_budget(
         return text
     return _budget_refusal(
         size,
-        _impact_command(name, direction, depth),
+        _impact_command(ask.name, ask.direction, ask.depth),
         over=f" over {elements} dependent(s)",
-        narrower=_narrower_impact_request(form, depth, after),
+        narrower=_narrower_impact_request(ask.form, ask.depth, ask.after),
     )
 
 
@@ -1565,6 +1570,37 @@ def _finding_entries(records: Sequence[validator.ConsistencyIssue]) -> list[dict
     return [{"message": record.message, "path": ""} for record in records]
 
 
+#: The ``identity.missing-uuid`` warnings a ``validate`` or ``build`` reply lists one by one; the rest are one entry.
+MISSING_UUID_WARNINGS_SHOWN = 20
+
+#: The rule whose warnings :func:`_warning_entries` bounds: one per element of a model without UUIDs, unbounded.
+_MISSING_UUID_RULE = "identity.missing-uuid"
+
+
+def _warning_entries(records: Sequence[validator.ConsistencyIssue]) -> list[dict]:
+    """*records*, the composer's warnings, as :func:`_finding_entries` gives them, with the missing UUIDs bounded.
+
+    The first :data:`MISSING_UUID_WARNINGS_SHOWN` ``identity.missing-uuid`` warnings are kept; the rest become one
+    entry, after the last one kept, counting them and naming ``swcraft uuid assign``. Every other warning is kept, in
+    order. A model written before UUIDs warns once per element, so its reply would otherwise grow with the model.
+    """
+    entries: list[dict] = []
+    missing = 0
+    summary_at = 0
+    for record in records:
+        if record.rule == _MISSING_UUID_RULE:
+            missing += 1
+            if missing > MISSING_UUID_WARNINGS_SHOWN:
+                continue
+            summary_at = len(entries) + 1
+        entries.append({"message": record.message, "path": ""})
+    rest = missing - MISSING_UUID_WARNINGS_SHOWN
+    if rest > 0:
+        summary = f"… and {rest} more elements lack UUIDs; run `swcraft uuid assign`"
+        entries.insert(summary_at, {"message": summary, "path": ""})
+    return entries
+
+
 def _with_warnings(result: dict) -> dict:
     """*result* as ``validate``/``build`` answer it: ``{"success", "errors", "warnings", "output"}``.
 
@@ -1589,7 +1625,7 @@ def build() -> dict:
     By default runs the checks and generators `swcraft validate` and `swcraft generate` use, for the ARXML
     version the manifest declares (no per-call override). Returns `{"success", "errors", "warnings", "output"}`,
     each finding `{"message", "path"}`: `success` means no error finding and an ARXML that passed its check, so
-    a model with warnings alone builds.
+    a model with warnings alone builds. Past 20 missing-UUID warnings, the rest are one entry with their count.
     """
     override_command = os.environ.get("SWCRAFT_MCP_BUILD_COMMAND")
     if override_command:
@@ -1603,7 +1639,7 @@ def build() -> dict:
         with single_read():
             # Judged at the manifest's version, as `check-model` judges it.
             consistency = validator.check_cross_layer_consistency(model_root, project.resolved_arxml_version)
-            warnings = _finding_entries(consistency.warnings)
+            warnings = _warning_entries(consistency.warnings)
             if not consistency.consistent:
                 return {
                     "success": False,
@@ -1664,7 +1700,7 @@ def validate() -> dict:
     the XSD (structurally, saying so, when no licensed XSD is configured); the ARXML is generated only for a
     valid model. Returns `{"success", "errors", "warnings", "output"}`, each finding `{"message", "path"}`:
     `success` means no error finding and an ARXML that passed its check, so a model with warnings alone
-    validates.
+    validates. Past 20 missing-UUID warnings, the rest are one entry with their count.
     """
     override_command = os.environ.get("SWCRAFT_MCP_VALIDATE_COMMAND")
     if override_command:
@@ -1678,7 +1714,7 @@ def validate() -> dict:
         with single_read():
             # Judged at the manifest's version, as `check-model` judges it.
             consistency = validator.check_cross_layer_consistency(model_root, project.resolved_arxml_version)
-            warnings = _finding_entries(consistency.warnings)
+            warnings = _warning_entries(consistency.warnings)
             if not consistency.consistent:
                 return {
                     "success": False,

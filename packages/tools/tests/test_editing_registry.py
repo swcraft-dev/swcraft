@@ -24,8 +24,8 @@ from pathlib import Path
 
 import editing_vector_fixtures as fixtures
 import pytest
-from conftest import REPO_ROOT
 from model_contract_fixtures import merged_binding, merged_contract
+from repo_paths import REPO_ROOT
 from swcraft_tools import model_registry as kernel
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import attribute_for
@@ -363,6 +363,7 @@ def test_swc_field_order_places_the_placement_field_after_the_identity() -> None
         "behavior_name",
         "package",
         "satisfies",
+        "uuid",
     )
 
 
@@ -538,7 +539,7 @@ def _immutable_pairs() -> set[tuple[str, str]]:
 
 #: The immutable set, written out rather than derived: the layer identity
 #: fields, the identity of every nested collection member, every field of a
-#: `whole_value` LIST member kind, the `kind` discriminators and `swc.group`.
+#: `whole_value` LIST member kind, the `kind` discriminators, `swc.group` and every `uuid`.
 RECORDED_IMMUTABLE = {
     # the layer identity fields (`name`, `id`)
     ("swc", "name"),
@@ -669,6 +670,51 @@ RECORDED_IMMUTABLE = {
     ("exclusive_area", "name"),
     ("can_enter_area", "area"),
     ("runs_inside_area", "area"),
+    # the AUTOSAR UUID of every kind written as an Identifiable: held, it never changes
+    ("swc", "uuid"),
+    ("port", "uuid"),
+    ("runnable", "uuid"),
+    ("timing_event", "uuid"),
+    ("init_event", "uuid"),
+    ("operation_event", "uuid"),
+    ("data_event", "uuid"),
+    ("call_returned_event", "uuid"),
+    ("data_read", "uuid"),
+    ("data_write", "uuid"),
+    ("operation_call", "uuid"),
+    ("variable", "uuid"),
+    ("variable_read", "uuid"),
+    ("variable_write", "uuid"),
+    ("exclusive_area", "uuid"),
+    ("sender_receiver", "uuid"),
+    ("client_server", "uuid"),
+    ("data_element", "uuid"),
+    ("operation", "uuid"),
+    ("argument", "uuid"),
+    ("connector", "uuid"),
+    ("enum", "uuid"),
+    ("record", "uuid"),
+    ("array", "uuid"),
+    ("application_type", "uuid"),
+    ("record_field", "uuid"),
+    ("value_type", "uuid"),
+    ("reference_type", "uuid"),
+    ("implementation_record", "uuid"),
+    ("implementation_array", "uuid"),
+    ("pointer", "uuid"),
+    ("implementation_element", "uuid"),
+    ("base_type", "uuid"),
+    ("composition", "uuid"),
+    ("composition_port", "uuid"),
+    ("composition_member", "uuid"),
+    ("delegation", "uuid"),
+    ("task", "uuid"),
+    ("task_runnable_ref", "uuid"),
+    ("mapping_set", "uuid"),
+    ("unit", "uuid"),
+    ("texttable", "uuid"),
+    ("linear", "uuid"),
+    ("data_constr", "uuid"),
 }
 
 
@@ -839,18 +885,6 @@ def test_the_bound_is_exactly_what_the_staged_file_name_leaves() -> None:
 def test_a_non_string_identity_is_refused_rather_than_coerced() -> None:
     with pytest.raises(reg.PathSegmentError):
         reg.REGISTRY.compose_path("implementation_types", 17)  # type: ignore[arg-type]
-
-
-def test_the_segment_rule_is_at_least_as_strict_as_the_writers_own_guard() -> None:
-    """The registry may be stricter than ``check_path_segment`` but never accepts what it refuses."""
-    from swcraft_tools.writer.mutations import check_path_segment
-
-    for candidate in ("sensors", "a/b", "a\\b", "..", "a..b", "../x", "group.1"):
-        try:
-            check_path_segment(candidate, "group")
-        except ValueError:
-            with pytest.raises(reg.PathSegmentError):
-                reg.REGISTRY.compose_path("swc", "Foo", {"group": candidate})
 
 
 # Three shipped discovery vectors, compared structurally: the registry can publish
@@ -1241,6 +1275,7 @@ def test_the_maximal_address_chains_are_the_ten_the_docstring_names() -> None:
             "direction",
             "implementation_type",
             "name",
+            "uuid",
         ),
         "swc/X.ports[member ...].com_specs[member ...].<field>": (
             "alive_timeout",
@@ -1261,6 +1296,7 @@ def test_the_maximal_address_chains_are_the_ten_the_docstring_names() -> None:
             "port",
             "result",
             "timeout",
+            "uuid",
         ),
         "swc/X.runnables[member ...].events[member ...].<field>": (
             "disabled_modes",
@@ -1271,11 +1307,12 @@ def test_the_maximal_address_chains_are_the_ten_the_docstring_names() -> None:
             "port",
             "result",
             "type",
+            "uuid",
         ),
-        "swc/X.runnables[member ...].reads[member ...].<field>": ("by", "element", "name", "port"),
-        "swc/X.runnables[member ...].writes[member ...].<field>": ("by", "element", "name", "port"),
-        "swc/X.runnables[member ...].reads_variables[member ...].<field>": ("name", "variable"),
-        "swc/X.runnables[member ...].writes_variables[member ...].<field>": ("name", "variable"),
+        "swc/X.runnables[member ...].reads[member ...].<field>": ("by", "element", "name", "port", "uuid"),
+        "swc/X.runnables[member ...].writes[member ...].<field>": ("by", "element", "name", "port", "uuid"),
+        "swc/X.runnables[member ...].reads_variables[member ...].<field>": ("name", "uuid", "variable"),
+        "swc/X.runnables[member ...].writes_variables[member ...].<field>": ("name", "uuid", "variable"),
         "swc/X.runnables[member ...].can_enter[member ...].<field>": ("area",),
         "swc/X.runnables[member ...].runs_inside[member ...].<field>": ("area",),
     }

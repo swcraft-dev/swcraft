@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import model_element_path, write_model_element
+from model_files import model_element_path, write_model_element
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.schema import (
     ApplicationDataType,
@@ -154,10 +154,10 @@ class TestTheTwoRetiredDataTypeNamesAreAcceptedByBothGates:
 class TestTheSharedReservationTableMatchesGeneration:
     """``RESERVED_DATA_TYPE_RULES`` is what the two write-path guards read.
 
-    ``writer/mutations.py``'s ``check_reserved_data_type_name`` and
+    ``writer/write_checks.py``'s ``check_reserved_data_type_name`` and
     ``component_exchange/name_policies.py``'s ``reserved_name_violations`` are
     *derived* from this table rather than restating it, so it has to be a
-    truthful statement of what ``_check_data_type_names`` enforces — including
+    truthful statement of what ``check_data_type_names`` enforces — including
     the kind scope, the half an un-scoped restatement gets wrong.
     """
 
@@ -908,7 +908,7 @@ class TestTheCompuMethodScopeIsOneScopeInBothGates:
     """``_CompuMethod`` is reserved for exactly the kind the writer emits a method for.
 
     It is the one kind-scoped reservation ``RESERVED_DATA_TYPE_RULES`` holds. The
-    writer's ``_check_data_type_names`` and ``check_data_type_references`` /
+    writer's ``check_data_type_names`` and ``check_data_type_references`` /
     ``check_identifier_conformance`` must move together, so the agreement is
     asserted per kind, on **both** the collision half and the overflow half. The
     application-type forms are scoped by a *declared field*, a different property

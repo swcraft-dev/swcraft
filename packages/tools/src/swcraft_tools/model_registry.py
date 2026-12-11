@@ -17,9 +17,9 @@ expression would pin the production registry at definition time; a few take it
 keyword-only and required (``model_state.free_storage_path``).
 
 :meth:`ModelRegistry.compose_path` validates nothing about the segments, on
-purpose: ``writer/mutations.py``'s public ``create_*`` functions accept segments
-the editing protocol refuses (a bare ``.`` group, a control-character group),
-and a guarded composer would tighten their input validation. The segment rules
+purpose: the policy is a separate question, asked by the editing protocol's
+guarded ``compose_path`` and not by every composer (the ARXML import asks
+:func:`segment_refusal` of a group itself). The segment rules
 are stated as questions by :func:`segment_refusal` and :func:`path_refusal`;
 nothing here raises on them.
 
@@ -45,6 +45,7 @@ from pydantic import BaseModel
 from pydantic import Field as PydanticField
 
 from swcraft_tools.contract import load_binding, load_contract
+from swcraft_tools.element_identity import uuid_stripped
 
 __all__ = [
     "CollectionFacts",
@@ -63,6 +64,7 @@ __all__ = [
     "complete_composite_identity",
     "compose_storage_path",
     "current_registry",
+    "element_identity_of",
     "longest_directory_match",
     "path_refusal",
     "production_registry",
@@ -650,6 +652,34 @@ class ModelRegistry:
         return tuple(layer.name for layer in self.layers)
 
     @property
+    def open_layer_names(self) -> tuple[str, ...]:
+        """The layers that can load a key no field declares, in **contract** order.
+
+        A layer is open when one of its kinds, a member kind included, does not set ``extra="forbid"``: such a
+        file loads and drops the key, so ``model.unknown-key`` can report it. Every kind of any other layer
+        refuses the key at load. Read from :attr:`layers`, so a copy that swaps a layer's kinds answers for them.
+
+        Does not reach: only the declared kinds' ``model_config["extra"]`` is read, so a nested model that is no
+        contract kind, or a validator that strips a key, is not seen (``test_unknown_key_oracle.py`` plants the key
+        at every mapping of the other layers' corpus files); a layer whose only open kind no file reaches still counts.
+        """
+        return tuple(
+            layer.name
+            for layer in self.layers
+            if any(kind.model.model_config.get("extra") != "forbid" for kind in layer.kinds)
+        )
+
+    def layers_declaring(self, field_name: str) -> tuple[str, ...]:
+        """The layers one of whose kinds, a member kind included, declares a field named *field_name*.
+
+        In **contract** order, read from :attr:`layers`, so a copy that swaps a layer's kinds answers for them. The
+        field is matched by its published name; a layer whose declaring kind no file of a model reaches still counts.
+        """
+        return tuple(
+            layer.name for layer in self.layers if any(kind.get_field(field_name) is not None for kind in layer.kinds)
+        )
+
+    @property
     def adapter_order(self) -> tuple[str, ...]:
         """The layers that have a snapshot attribute, in ``binding.snapshotAttributes`` order.
 
@@ -965,15 +995,16 @@ def _collection_facts(field_decl: Mapping[str, Any], layer: str, kind: str) -> C
     )
 
 
-def _field_facts(
-    field_decl: Mapping[str, Any],
-    layer: str,
-    kind: str,
-    *,
-    relation_bindings: Mapping[str, Any],
-    field_names: Mapping[str, str],
-    declared_collections: Mapping[str, CollectionFacts],
-) -> FieldFacts:
+@dataclass(frozen=True, kw_only=True)
+class _ContractTables:
+    """The binding's and the contract's tables every field's facts are resolved against, the same for every kind."""
+
+    relation_bindings: Mapping[str, Any]
+    field_names: Mapping[str, str]
+    declared_collections: Mapping[str, CollectionFacts]
+
+
+def _field_facts(field_decl: Mapping[str, Any], layer: str, kind: str, tables: _ContractTables) -> FieldFacts:
     return FieldFacts(
         id=field_decl["id"],
         layer=layer,
@@ -992,10 +1023,12 @@ def _field_facts(
             field_decl,
             layer,
             kind,
-            relation_bindings=relation_bindings,
-            attribute=field_names.get(field_decl["id"], field_decl["name"]),
+            relation_bindings=tables.relation_bindings,
+            attribute=tables.field_names.get(field_decl["id"], field_decl["name"]),
         ),
-        member_reference=_member_reference_edge(field_decl, layer, kind, declared_collections=declared_collections),
+        member_reference=_member_reference_edge(
+            field_decl, layer, kind, declared_collections=tables.declared_collections
+        ),
         collection=_collection_facts(field_decl, layer, kind),
         has_default="default" in field_decl,
         default=field_decl.get("default"),
@@ -1421,6 +1454,9 @@ def build_model_registry(*, contract: Mapping[str, Any], binding: Mapping[str, A
     member_references: list[MemberReferenceEdge] = []
     collections: list[CollectionFacts] = []
     declared_collections = _declared_collections(contract["layers"])
+    tables = _ContractTables(
+        relation_bindings=relation_bindings, field_names=field_names, declared_collections=declared_collections
+    )
 
     for layer_decl in contract["layers"]:
         layer_name = layer_decl["name"]
@@ -1433,17 +1469,7 @@ def build_model_registry(*, contract: Mapping[str, Any], binding: Mapping[str, A
                 raise ModelRegistryError(
                     f"{kind_id}: the contract declares this element kind and binding.json binds no class to it"
                 )
-            fields = tuple(
-                _field_facts(
-                    decl,
-                    layer_name,
-                    kind_decl["kind"],
-                    relation_bindings=relation_bindings,
-                    field_names=field_names,
-                    declared_collections=declared_collections,
-                )
-                for decl in kind_decl["fields"]
-            )
+            fields = tuple(_field_facts(decl, layer_name, kind_decl["kind"], tables) for decl in kind_decl["fields"])
             references += [facts.reference for facts in fields if facts.reference is not None]
             relations += [facts.relation for facts in fields if facts.relation is not None]
             member_references += [facts.member_reference for facts in fields if facts.member_reference is not None]
@@ -1585,6 +1611,11 @@ def published_value(model: BaseModel, name: str) -> Any:
     return None
 
 
+def element_identity_of(layer: str, element: BaseModel, registry: ModelRegistry) -> str:
+    """Return *element*'s identity in *layer*: the value of the layer's identity field, as text."""
+    return str(published_value(element, registry.layer(layer).identity_field))
+
+
 def loaded_member_identity(
     member: BaseModel, collection: CollectionFacts, registry: ModelRegistry | None = None
 ) -> Any:
@@ -1592,10 +1623,10 @@ def loaded_member_identity(
 
     ``field``: the identity field's value. ``composite``: the identity tuple as an
     object, completed by :func:`complete_composite_identity`. ``whole_value``: the
-    member's JSON dump without every field equal to its member kind's declared
-    default (so ``name: null`` and ``disabled_modes: []`` are left out, as the
-    editing protocol leaves them out); when no member kind matches
-    (:func:`kind_of_loaded`), the dump whole.
+    member's JSON dump without its ``uuid`` at any depth and without every field
+    equal to its member kind's declared default (so ``name: null`` and
+    ``disabled_modes: []`` are left out, as the editing protocol leaves them out);
+    when no member kind matches (:func:`kind_of_loaded`), that dump whole.
     """
     registry = registry or current_registry()
     if collection.member_identity == "field" and collection.identity_field:
@@ -1606,7 +1637,7 @@ def loaded_member_identity(
             collection.identity_fields,
             registry.optional_identity_fields(collection.identity_fields, collection.member_kinds),
         )
-    dumped = member.model_dump(mode="json", by_alias=True)
+    dumped = uuid_stripped(member.model_dump(mode="json", by_alias=True))
     kind = kind_of_loaded(member, [registry.kind(name) for name in collection.member_kinds])
     if kind is None:
         return dumped

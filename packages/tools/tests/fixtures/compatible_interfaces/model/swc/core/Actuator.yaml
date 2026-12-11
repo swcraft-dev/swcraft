@@ -5,6 +5,8 @@ ports:
   - name: pCommand
     direction: provide
     interface: ICommandFull
+    uuid: 603dfffa-1b31-4ad9-9518-d9ca8c647925
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_COMPATIBLE_001@1
+uuid: 3f72e57b-6c3b-4b2e-b4e4-9f2f8f6dfaa0

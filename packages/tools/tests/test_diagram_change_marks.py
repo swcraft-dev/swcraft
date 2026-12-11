@@ -17,9 +17,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, model_element_path, write_model_element
 from lxml import etree
+from model_files import model_element_path, write_model_element
 from node_support import requires_node
+from repo_paths import REPO_ROOT
 from swcraft_tools.writer.diagrams import change, graph, svg
 from swcraft_tools.writer.diagrams.layout import DiagramLayoutError
 

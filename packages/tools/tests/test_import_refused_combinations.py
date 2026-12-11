@@ -32,6 +32,7 @@ from typing import Any
 
 import pytest
 import yaml
+from fixed_uuids import without_uuids
 from lxml import etree
 from project_support import init_project
 from swcraft_tools.arxml_import import run_import
@@ -301,7 +302,7 @@ class TestAByValueReadOfAQueuedElement:
             )
             if document["name"] == "ActuatorSwc"
         ]
-        assert swc["runnables"][0]["reads"] == [{"port": "rSpeed", "element": "speed", "by": "value"}]
+        assert without_uuids(swc["runnables"][0]["reads"]) == [{"port": "rSpeed", "element": "speed", "by": "value"}]
         assert _reported(model_root) == {READ_RULE}
 
     def test_a_by_value_read_of_a_non_queued_element_is_no_line(self, source: Path, tmp_path: Path) -> None:

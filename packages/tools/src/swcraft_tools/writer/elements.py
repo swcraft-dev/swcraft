@@ -14,7 +14,7 @@ declaration order; the fields omitted at a default the derived rule does not cov
 compares it strictly with the element; a refusal, a mismatch or any exception falls back to dumping the whole
 file. The read-back proves **values only**: it sees no comment, no undeclared key and no layout.
 
-**Emitted ``SHORT-NAME``s are refused before anything is written**, by ``mutations.py``'s guards; an element class
+**Emitted ``SHORT-NAME``s are refused before anything is written**, by ``write_checks.py``'s guards; an element class
 neither :data:`_NAME_GUARDS` nor :data:`_NO_EMITTED_SHORT_NAME` classifies is a ``TypeError``.
 """
 
@@ -29,6 +29,7 @@ import yaml
 from pydantic import BaseModel
 
 from swcraft_tools.model_registry import current_registry
+from swcraft_tools.model_view import ModelInput, ModelView
 from swcraft_tools.schema import (
     ApplicationDataType,
     ArrayDataType,
@@ -78,8 +79,7 @@ from swcraft_tools.writer.arxml_generation import (
     emits_swc_timing,
     event_element,
 )
-from swcraft_tools.writer.mutations import (
-    audit,
+from swcraft_tools.writer.write_checks import (
     check_call_returned_event_identifier,
     check_data_event_identifier,
     check_data_type_identifiers,
@@ -95,6 +95,17 @@ from swcraft_tools.writer.mutations import (
 )
 from swcraft_tools.yaml_load import load_yaml_document
 from swcraft_tools.yaml_text_edit import FormRefused, edit_element_text, same_value
+
+# ---------------------------------------------------------------------------
+# Audit helper — the writer logs through any object with ``log_write``, so it imports nothing of auditor.py
+# ---------------------------------------------------------------------------
+
+
+def audit(auditor: Any, operation: str, args: dict[str, Any], result: str) -> None:
+    """Record one write through *auditor*'s ``log_write``; a ``None`` auditor records nothing."""
+    if auditor is not None:
+        auditor.log_write(operation, args, result)
+
 
 # ---------------------------------------------------------------------------
 # The two refusals a caller can act on
@@ -226,13 +237,13 @@ def element_to_dict(element: BaseModel) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _check_swc_names(model_root: str, swc: SWComponent) -> None:
+def _check_swc_names(model_root: ModelInput, swc: SWComponent) -> None:
     """Every ``SHORT-NAME`` writing one component file emits.
 
     The declared name, its generated component-side forms, one per port, variable, exclusive area and runnable, one
     per event in the **final** shape the retroactive counter gives it, and one per entry of every runnable's access
-    lists (through the shared :func:`~swcraft_tools.writer.mutations.check_runnable_access_names`, so this path and
-    ``add_runnable`` cannot disagree). A variable's or port's ``init`` the dump could not write is refused too.
+    lists (through :func:`~swcraft_tools.writer.write_checks.check_runnable_access_names`). A variable's or port's
+    ``init`` the dump could not write is refused too.
 
     A stated behaviour or event name is written as it is, so it is checked as a declared name, and the generated form
     it replaces is not checked.
@@ -316,13 +327,13 @@ def _check_swc_names(model_root: str, swc: SWComponent) -> None:
     check_variable_init_values_writable(swc)
 
 
-def _check_sr_interface_names(model_root: str, iface: SRInterface) -> None:
+def _check_sr_interface_names(model_root: ModelInput, iface: SRInterface) -> None:
     """The interface name, every data element name, and the generated ``{Interface}_{Element}_Init`` form.
 
-    That form's budget belongs to a *pair* of declared names. The shared
-    :func:`~swcraft_tools.writer.mutations.check_interface_init_constants` keeps this path and ``create_interface``
-    in agreement; it takes the **elements** because it also refuses an ``init`` ``yaml.safe_dump`` cannot write,
-    which must be refused before the dump on both write paths.
+    That form's budget belongs to a *pair* of declared names, checked by
+    :func:`~swcraft_tools.writer.write_checks.check_interface_init_constants`. It takes the **elements** because
+    it also refuses an ``init`` ``yaml.safe_dump`` cannot write,
+    which must be refused before the dump.
     """
     require_identifier(iface.name, "Interface name")
     for element in iface.data_elements:
@@ -330,7 +341,7 @@ def _check_sr_interface_names(model_root: str, iface: SRInterface) -> None:
     check_interface_init_constants(model_root, iface.name, iface.data_elements)
 
 
-def _check_cs_interface_names(model_root: str, iface: CSInterface) -> None:
+def _check_cs_interface_names(model_root: ModelInput, iface: CSInterface) -> None:
     """The interface name, every operation name and every argument name.
 
     A client-server interface derives no init constant, but its name is a sibling of every constant in
@@ -344,7 +355,7 @@ def _check_cs_interface_names(model_root: str, iface: CSInterface) -> None:
     check_interface_init_constants(model_root, iface.name, [])
 
 
-def _check_connector_names(model_root: str, connector: Connector) -> None:
+def _check_connector_names(model_root: ModelInput, connector: Connector) -> None:
     """The connector name, which becomes an ``ASSEMBLY-SW-CONNECTOR`` ``SHORT-NAME``.
 
     The endpoints are ``*-REF`` paths into names other files declare, so they are
@@ -354,7 +365,7 @@ def _check_connector_names(model_root: str, connector: Connector) -> None:
     require_identifier(connector.name, "Connector name")
 
 
-def _check_composition_names(model_root: str, composition: Composition) -> None:
+def _check_composition_names(model_root: ModelInput, composition: Composition) -> None:
     """Every ``SHORT-NAME`` writing one composition file emits.
 
     The composition, one per boundary port, one per member and one per delegation. A member's ``type`` and a
@@ -371,14 +382,14 @@ def _check_composition_names(model_root: str, composition: Composition) -> None:
         require_identifier(delegation.name, f"Composition '{composition.name}' delegation name")
 
 
-def _check_data_type_names(model_root: str, dt: Any) -> None:
+def _check_data_type_names(model_root: ModelInput, dt: Any) -> None:
     """The declared name, the kind-scoped generated forms and every member name."""
     require_identifier(dt.name, "Data type name")
     check_data_type_identifiers(dt)
     check_reserved_data_type_name(model_root, dt)
 
 
-def _check_mapping_set_names(model_root: str, mapping_set: MappingSet) -> None:
+def _check_mapping_set_names(model_root: ModelInput, mapping_set: MappingSet) -> None:
     """The set's own name, which becomes a ``DATA-TYPE-MAPPING-SET`` ``SHORT-NAME``.
 
     No generated form lengthens it; a map's ``application`` and ``implementation`` are ``*-REF`` paths checked where
@@ -398,7 +409,7 @@ _DATA_DESCRIPTION_ELEMENT_LABELS: dict[type[BaseModel], str] = {
 }
 
 
-def _check_data_description_element_names(model_root: str, element: DataDescriptionElement) -> None:
+def _check_data_description_element_names(model_root: ModelInput, element: DataDescriptionElement) -> None:
     """A unit's, a compu method's or a data constraint's own name, and a table's entry names.
 
     Each element is a ``UNIT``, a ``COMPU-METHOD`` or a ``DATA-CONSTR`` whose ``SHORT-NAME`` is its ``name``. A
@@ -417,7 +428,7 @@ def _check_data_description_element_names(model_root: str, element: DataDescript
 
 #: One guard per element kind that writes an AUTOSAR ``SHORT-NAME``, keyed by the
 #: exact Pydantic class so a discriminated union's members are separate rows.
-_NAME_GUARDS: dict[type[BaseModel], Callable[[str, Any], None]] = {
+_NAME_GUARDS: dict[type[BaseModel], Callable[[ModelInput, Any], None]] = {
     SWComponent: _check_swc_names,
     Composition: _check_composition_names,
     SRInterface: _check_sr_interface_names,
@@ -464,7 +475,7 @@ _NO_EMITTED_SHORT_NAME: tuple[type[BaseModel], ...] = (
 )
 
 
-def _check_emitted_short_names(model_root: str, element: BaseModel) -> None:
+def _check_emitted_short_names(model_root: ModelInput, element: BaseModel) -> None:
     """The name policy for *element*'s kind, run, or the kind refused outright.
 
     Fail-closed on purpose: an element class in neither table is a ``TypeError`` rather than an unchecked write.
@@ -515,9 +526,9 @@ UNEXPECTED_EXCEPTION = "the line edit stopped on an unexpected {}"
 def _dump_element(data: dict[str, Any]) -> str:
     """The one statement of an element file's dump: the whole write's text, and ``written``."""
     # `allow_unicode` is deliberately left at its default (False): non-ASCII text
-    # comes back as `\uXXXX` escapes, the intended output. One dialect for both
-    # write paths (`mutations.py`'s dumps match it), so an element written either
-    # way has the same bytes; and the escaped form reads back to the identical
+    # comes back as `\uXXXX` escapes, the intended output. One dialect for every
+    # dump site (the importers' and the exchange's match it), so an element written
+    # by any of them has the same bytes; and the escaped form reads back to the identical
     # string -- except a lone surrogate, which the reader refuses. Turning it on is
     # a repo-wide decision covering every dump site and the byte-identity fixtures.
     return yaml.safe_dump(data, default_flow_style=False, sort_keys=False)
@@ -613,7 +624,7 @@ def edited_text(
 
 
 def write_element(
-    model_root: str,
+    model_root: str | ModelView,
     target: str,
     element: BaseModel,
     auditor: Any = None,
@@ -627,6 +638,8 @@ def write_element(
     run either way.
 
     Args:
+        model_root: the model root; or a view of it the name guards read, held by a caller writing many elements,
+            which keeps it equal to the files after each write. Given the root, the guards read the files afresh.
         target: the model-root-relative path the caller placed the element at, e.g. ``swc/sensors/Foo.yaml``, a
             collision-suffixed one (``swc/sensors/Foo~1.yaml``), or the file a re-written element was found in.
         element: the already-validated Pydantic element (a dict is not accepted).
@@ -647,8 +660,13 @@ def write_element(
     if not isinstance(element, BaseModel):
         raise TypeError(f"element must be a schema model instance, not {type(element).__name__}")
 
+    guarded = model_root
+    if isinstance(model_root, ModelView):
+        model_root = model_root.model_root
     path = _resolve_target(model_root, target)
-    _check_emitted_short_names(model_root, element)
+    # A change set's later write is judged on the files its earlier writes left: a held view must be one its caller
+    # keeps equal to the files after each write (the editing engine's materialization), else the root is read.
+    _check_emitted_short_names(guarded, element)
 
     if create and path.exists():
         # The model-root-relative target, never the absolute path: an absolute path

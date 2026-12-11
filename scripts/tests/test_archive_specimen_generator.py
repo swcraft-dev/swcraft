@@ -3,11 +3,12 @@
 The workstation archive installs ``swcraft-specimens``, built from ``packages/specimens/``, beside
 ``swcraft``, so a release is red when the generator it ships does not work with the SWCraft it ships.
 The ``artifact`` half (:class:`TestTheArchivesGeneratorWorksWithTheArchivesSwcraft`, in ``dev.py
-test-artifacts`` after ``workstation-archive``) takes the session's archive install (``conftest.py``'s
-``archive_install``, shared with ``test_workstation_install.py``) and:
+test-artifacts`` after ``workstation-archive``) takes the session's archive install (``tools_plugin.py``'s
+``archive_install``, shared with ``test_workstation_install_console.py``) and:
 
 1. runs ``packages/specimens/tests -m integration`` with ``.venv``'s pytest, ``SWCRAFT_BIN`` and the pin
-   file's ``generator.bin_variable`` naming the installed executables, and a start log of its own;
+   file's ``generator.bin_variable`` naming the installed executables: one child over the whole suite, with
+   one deadline, one report and one start log, printing each case's time;
 2. runs ``packages/specimens/tests/scenarios/run_scenarios.py --all-presets`` against the installed
    ``swcraft`` and ``swcraft-specimens``;
 3. fails on an integration run that passed no case or skipped one for want of either variable, and on a
@@ -43,21 +44,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from conftest import (
-    CONFTEST_PATH,
-    LOADER_MODULES,
-    REPO_ROOT,
-    installed_executable,
-    load_repo_script,
-    no_skip_offenders,
-    output_text,
-    specimen_generator_module,
-)
+from process_support import output_text
+from repo_paths import REPO_ROOT
+from repo_scripts import load_repo_script, specimen_generator_module
+from skip_scan import acceptance_scan_modules, no_skip_offenders
+from toolchain_install import installed_executable
 
 _GENERATOR = specimen_generator_module()
 
 #: The generator's project, whose integration suite and scenario runner the run starts.
 PROJECT = Path("packages") / "specimens"
+
+#: The integration child prints every case with its time, and the slowest after them, so a run shows where its
+#: time went.
+DURATION_OPTIONS = ("-vv", "-o", "console_output_style=times", "--durations=0", "--durations-min=1")
 
 #: The variable the generator's integration suite reads for the SWCraft it gates.
 SWCRAFT_BIN = "SWCRAFT_BIN"
@@ -166,6 +166,7 @@ def plan_run(repo_root: Path, home: Path, work: Path, environ: Mapping[str, str]
             "-p",
             "no:cacheprovider",
             "-rfE",
+            *DURATION_OPTIONS,
             "--junitxml",
             os.fspath(suite_report),
             os.fspath(project / "tests"),
@@ -403,6 +404,11 @@ def suite_finding(run: ArchiveRun, completed: subprocess.CompletedProcess) -> st
     return failure_message(failures, output)
 
 
+def run_integration_suite(run: ArchiveRun) -> subprocess.CompletedProcess:
+    """Run the generator's whole ``-m integration`` suite as one child of *run*, under one deadline."""
+    return run_child(run, run.suite_argv, "the integration suite")
+
+
 def scenarios_finding(completed: subprocess.CompletedProcess) -> str | None:
     """``None`` for a green scenario suite; else :func:`failure_message` over its error line."""
     if completed.returncode == 0:
@@ -431,9 +437,12 @@ class TestTheArchivesGeneratorWorksWithTheArchivesSwcraft:
     """The run on the real installation; each case is one child, so each has its own deadline."""
 
     def test_the_generators_integration_suite_passes_through_the_installed_executable(
-        self, archive_run: ArchiveRun
+        self, archive_run: ArchiveRun, capsys: pytest.CaptureFixture
     ) -> None:
-        completed = run_child(archive_run, archive_run.suite_argv, "the integration suite")
+        completed = run_integration_suite(archive_run)
+        with capsys.disabled():
+            # Shown on a pass too, so every run records each case's time on its platform.
+            print(f"\n--- the integration suite: each case's time ---\n{output_text(completed)}")
         finding = suite_finding(archive_run, completed)
         assert finding is None, finding
 
@@ -501,6 +510,7 @@ class TestTheRunsPlan:
             "-p",
             "no:cacheprovider",
             "-rfE",
+            *DURATION_OPTIONS,
             "--junitxml",
             os.fspath(fake.work / "r" / "suite.xml"),
             os.fspath(fake.repo / PROJECT / "tests"),
@@ -610,6 +620,23 @@ class TestTheRunsPlan:
         ]
 
 
+class TestTheIntegrationRun:
+    def test_the_whole_integration_suite_is_one_child(self, fake: _Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The execution layer starts exactly one child, over the whole ``-m integration`` suite."""
+        run = fake.plan()
+        calls: list[tuple[list[str], str]] = []
+
+        def fake_run_child(child: ArchiveRun, argv: Sequence[str], where: str) -> subprocess.CompletedProcess:
+            calls.append((list(argv), where))
+            return _completed(0)
+
+        monkeypatch.setattr(sys.modules[__name__], "run_child", fake_run_child)
+        run_integration_suite(run)
+        assert calls == [(run.suite_argv, "the integration suite")]
+        assert run.suite_argv[-1] == os.fspath(fake.repo / PROJECT / "tests")
+        assert run.suite_argv[4:6] == ["-m", "integration"]
+
+
 class TestAMissingPreconditionFails:
     """Each precondition is an :class:`Unavailable`, which the fixture turns into ``pytest.fail``."""
 
@@ -631,12 +658,11 @@ class TestAMissingPreconditionFails:
             fake.plan()
 
     def test_this_module_never_skips(self) -> None:
-        """The release's gate may not turn into a skip here or in the ``tools`` conftest's modules.
+        """The release's gate may not turn into a skip here or in the files that hold its fixtures and helpers.
 
-        That covers this module, the ``tools`` ``conftest.py`` and the modules that load that conftest under this
-        root.
+        The files are :func:`acceptance_scan_modules`'.
         """
-        for module in (Path(__file__), CONFTEST_PATH, *LOADER_MODULES):
+        for module in acceptance_scan_modules(Path(__file__)):
             offenders = no_skip_offenders(module)
             assert not offenders, f"the archive's generator test may never be skipped ({module.name}): {offenders}"
 

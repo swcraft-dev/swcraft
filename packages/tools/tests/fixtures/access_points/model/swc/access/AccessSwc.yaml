@@ -5,36 +5,49 @@ ports:
 - name: rSignals
   direction: require
   interface: ISignals
+  uuid: 1afceee7-3d79-4c50-a038-08e536df07c8
 - name: pSignals
   direction: provide
   interface: ISignals
+  uuid: ed8f7186-799d-4c04-a9e2-af9455f1d486
 - name: rControl
   direction: require
   interface: IControl
+  uuid: fbbffe8d-71e1-4e85-9f11-c1f63bbd4fcb
 - name: rSpare
   direction: require
   interface: ISignals
+  uuid: 4b9062de-98d2-4034-8309-f04fc9e38ed9
 runnables:
 - name: AccessMain
   events:
   - type: timing
     period: 0.01
+    uuid: bb436dde-eaab-446e-a16e-b096b0281bd1
   reads:
   - port: rSignals
     element: speed
+    uuid: f261f199-95a9-444e-8261-59482e2c3a29
   - port: rSignals
     element: level
     by: value
+    uuid: 377db24e-1bef-4cdc-8075-f5f881d85f15
   writes:
   - port: pSignals
     element: speed
+    uuid: 5400f477-939b-4420-94c3-6b56a6242a98
   calls:
   - port: rControl
     operation: Apply
+    uuid: 55e07dc6-e683-438d-906d-723c04ddfea0
+  uuid: 0b336361-c0ee-44f9-832e-461a003dc45e
 - name: QuietRun
   events:
   - type: timing
     period: 0.02
+    uuid: 56d27e23-2f55-4e84-ab0a-9d8c38b0f1ef
+  uuid: 23139650-6386-42bc-a152-452bd2eee7c3
 handle_termination_and_restart: no_support
 satisfies:
 - REQ-ACC-001@1
+uuid: 8784e641-93cf-4b7c-9712-d458c7c8918c

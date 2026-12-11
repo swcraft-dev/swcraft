@@ -4,8 +4,11 @@ fields:
 - name: temperature
   type: BrakeTemperature_C
   description: The brake temperature the state was decided on.
+  uuid: 3a6b8f7e-8cc8-4ff9-a4fe-889bd5544642
 - name: state
   type: ThermalProtectionState
   description: The thermal protection state.
+  uuid: f200de44-9444-44cc-8b7c-f610ee9adcb9
 description: The brake temperature and the thermal protection state, reported together.
 package: Brake
+uuid: d2b20bee-f2a4-4269-9edd-a9f758d0a9a4

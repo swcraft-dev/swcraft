@@ -12,6 +12,7 @@ from collections.abc import Mapping
 
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.diagnostics import Subject, field_step
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.scheduling_identity import composition_index as _composition_index
 from swcraft_tools.schema import (
     Composition,
@@ -29,7 +30,6 @@ from swcraft_tools.schema import (
 )
 from swcraft_tools.validator.compatibility import interface_compatibility, interface_index, interface_mismatch_reason
 from swcraft_tools.validator.description_elements import chain_text, implementation_end
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import CompatibilityResult, ConsistencyIssue, ConsistencyResult, consistency_result
 
 

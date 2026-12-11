@@ -10,17 +10,19 @@
 // Why `false` and not `"limited"` is the subject of the tests below. No `vscode` import: this
 // runs under plain `node --test`, over the manifest and the sources as text.
 import assert from "node:assert/strict";
+import * as path from "node:path";
 import { test } from "node:test";
 import { DIAGRAM_EDITOR_COMMANDS } from "./diagramsTab";
 import { IMPACT_NON_SPAWNING_COMMANDS } from "./impactCore";
 import { RESOURCE_NON_SPAWNING_COMMANDS } from "./resourceCore";
 import { REVIEW_VIEW_COMMANDS } from "./reviewCore";
 import {
+  adapterModules,
   type CapabilityDeclaration,
-  functionBody,
   readManifest,
   readSource,
-  withoutCommentLines,
+  sweptModules,
+  tableReach,
 } from "./testSupport";
 import { TRACE_NON_SPAWNING_COMMANDS } from "./traceCore";
 
@@ -34,9 +36,6 @@ import { TRACE_NON_SPAWNING_COMMANDS } from "./traceCore";
  * asserted in both directions below.
  */
 const TRUST_GUARD_APIS = ["workspace.isTrusted", "onDidGrantWorkspaceTrust"];
-
-/** The two VS Code adapter files — the only ones that may `import "vscode"`. */
-const ADAPTER_FILES = ["src/commands.ts", "src/extension.ts"];
 
 function untrustedWorkspaces(): CapabilityDeclaration {
   const declaration = readManifest().capabilities?.untrustedWorkspaces;
@@ -117,22 +116,44 @@ test("restrictedConfigurations is absent, because supported is false and not 'li
   assert.equal(untrustedWorkspaces().restrictedConfigurations, undefined);
 });
 
+/**
+ * The modules the trust-guard scan reads: every production module but the tests' own support
+ * modules, so a fake can neither satisfy nor trip it. A trust guard is a `vscode` call, which only
+ * an adapter makes today; scanning them all keeps the reach if one moves.
+ */
+function trustScannedModules(): string[] {
+  return sweptModules();
+}
+
+test("the trust-guard scan reads every adapter module", () => {
+  const scanned = trustScannedModules();
+  const adapters = adapterModules();
+  const missing = adapters.filter((module) => !scanned.includes(module));
+  assert.deepEqual(
+    missing,
+    [],
+    `the trust-guard scan misses the adapter modules ${missing.join(", ")}`,
+  );
+});
+
 test('"limited" is refused while the sources carry no trust guard', () => {
   // The two-sided invariant. `"limited"` keeps the extension *enabled* in an untrusted window:
   // every command stays registered and the tree view clickable, so a `"limited"` declaration
   // with no guard would spawn the workspace's own Python in a folder the user declined to
   // trust. So the declaration and the guards move together: flip to `"limited"` and this test
   // demands the guards first; add the guards and it demands the declaration be reconsidered.
-  const sources = ADAPTER_FILES.map(readSource).join("\n");
-  const guarded = TRUST_GUARD_APIS.filter((api) => sources.includes(api));
+  const carriers = trustScannedModules().flatMap((module) => {
+    const source = readSource(path.posix.join("src", module));
+    return TRUST_GUARD_APIS.filter((api) => source.includes(api)).map((api) => `${module}: ${api}`);
+  });
   const supported = untrustedWorkspaces().supported;
 
-  if (guarded.length === 0) {
+  if (carriers.length === 0) {
     assert.equal(
       supported,
       false,
       `capabilities.untrustedWorkspaces.supported is ${JSON.stringify(supported)}, but neither ` +
-        `${TRUST_GUARD_APIS.join(" nor ")} appears in ${ADAPTER_FILES.join(" / ")}. Nothing in ` +
+        `${TRUST_GUARD_APIS.join(" nor ")} appears in any production module. Nothing in ` +
         "the extension refuses to spawn in an untrusted folder, so anything other than `false` " +
         "is a claim the code does not honour.",
     );
@@ -141,7 +162,7 @@ test('"limited" is refused while the sources carry no trust guard', () => {
   assert.notEqual(
     supported,
     false,
-    `${ADAPTER_FILES.join(" / ")} now uses ${guarded.join(", ")}, so the extension can behave ` +
+    `the sources now use a trust guard (${carriers.join("; ")}), so the extension can behave ` +
       "differently in an untrusted folder. Revisit supported:false — and if it should stay, say " +
       "here why the guard exists for something else.",
   );
@@ -173,75 +194,41 @@ const NON_SPAWNING_COMMANDS: readonly string[] = [
   ...DIAGRAM_EDITOR_COMMANDS,
 ];
 
-test("every command that spawns nothing is named, and none of them keeps limited support alive", () => {
+test("every command that spawns nothing is named, and none of them keeps limited support alive", async () => {
   // The argument weighed and rejected: commands that spawn nothing (the Trace Links view's,
   // which write decisions into the proposals file or open files) could in principle be kept
   // alive by `"limited"`. It buys nothing: they edit what a search wrote, no search runs in a
   // restricted window, and an enabled extension would leave a surface where the next command
   // added inherits trust-free spawn rights by default.
   //
-  // What this asserts is the fact that rests on, for every registered command: each handler
-  // reaches, through the top-level functions of commands.ts, a `spawn(` or the
-  // `resolveSwcraftExecutable(` a spawn runs — or is named in NON_SPAWNING_COMMANDS, which
-  // must then really reach neither.
+  // What this asserts is the fact that rests on, for every registered command: its one
+  // controller call reaches a spawn when that controller's reach table says so (`tableReach()`,
+  // the tables held by each controller's own tests) — or the command is named in
+  // NON_SPAWNING_COMMANDS, which must then really reach none.
   //
-  // What it does NOT reach: it is a text call graph, not a type-checked one. A call through a
-  // method, a variable or an imported function is not followed (so `openGuideCommand` counts
-  // through its `resolveSwcraftExecutable(`, not through the session that spawns), a reachable
-  // call on a branch that never runs counts all the same, and a handler registered in any
-  // shape but `registerCommand("id", () => name(…))`, `registerCommand("id", (arg) =>
-  // name(…, arg))` or the *impact* lens's `(arg, lensUri) => name(…, arg, lensUri)` fails the
-  // count below rather than being read.
-  const code = withoutCommentLines(readSource("src/commands.ts"));
-  const declarations = new Map<string, string>();
-  for (const match of code.matchAll(/^(?:export )?(?:async )?function (\w+)\(/gm)) {
-    declarations.set(match[1], functionBody(code, match[0]));
-  }
-  assert.ok(declarations.size > 10, `only ${declarations.size} functions read from commands.ts`);
-
-  // `notifyWithHelp` is not followed: the one spawn it reaches is the guide's
-  // (`openGuidePage` → `swcraft docs`), started only when the reader presses a
-  // refusal's *Learn more* — the same spawn the folder-less `swcraft.openGuide`
-  // makes, which is listed as spawning below. Followed, it would make every
-  // command that refuses without a project "reach a spawn" through its own
-  // refusal, and the list above would say nothing about the command's work.
-  const NOT_FOLLOWED = new Set(["notifyWithHelp"]);
-  const reaches = (name: string, seen = new Set<string>()): boolean => {
-    if (seen.has(name) || NOT_FOLLOWED.has(name)) {
-      return false;
-    }
-    seen.add(name);
-    const body = declarations.get(name) ?? "";
-    if (/\bspawn\(|\bresolveSwcraftExecutable\(/.test(body.slice(body.indexOf("{")))) {
-      return true;
-    }
-    return [...declarations.keys()].some(
-      (callee) =>
-        callee !== name && new RegExp(`\\b${callee}\\(`).test(body) && reaches(callee, seen),
-    );
-  };
-
-  const handlers = [
-    ...code.matchAll(/registerCommand\(\s*"([^"]+)",\s*\((?:\w+(?:,\s*\w+)?)?\)\s*=>\s*(\w+)\(/g),
-  ].map((match) => ({ id: match[1], handler: match[2] }));
-  assert.equal(
-    handlers.length,
-    (code.match(/registerCommand\(/g) ?? []).length,
-    "every registration is read in the `() => handler(…)` or `(arg) => handler(…, arg)` shape",
-  );
-  assert.ok(handlers.length > 0);
-  for (const { id, handler } of handlers) {
-    assert.ok(
-      declarations.has(handler),
-      `${id}'s handler ${handler} is not declared in commands.ts`,
-    );
+  // What it does NOT reach: a reach table that misstates its method (that controller's test
+  // holds it), and a spawn on a branch that never runs, which counts all the same. A refusal's
+  // *Learn more* (the guide's spawn, started only when the reader presses it) is in no
+  // method's `spawns`, as the tables state them; `swcraft.openGuide` spawns through
+  // `extensionLinks.openGuide`'s own row and is listed as spawning.
+  const reach = await tableReach();
+  assert.ok(reach.size > 0);
+  for (const [id, { member, reach: method }] of reach) {
     assert.equal(
-      reaches(handler),
+      method.spawns,
       !NON_SPAWNING_COMMANDS.includes(id),
       NON_SPAWNING_COMMANDS.includes(id)
         ? `${id} is listed as spawning nothing but reaches a spawn — take it off the list`
-        : `${id} (${handler}) reaches no spawn; the "no command only opens a file" argument in this ` +
+        : `${id} (${member}) reaches no spawn; the "no command only opens a file" argument in this ` +
             "file is stale — list it in NON_SPAWNING_COMMANDS and revisit supported:false",
     );
   }
+  assert.deepEqual(
+    [...reach]
+      .filter(([, { reach: method }]) => !method.spawns)
+      .map(([id]) => id)
+      .sort(),
+    [...NON_SPAWNING_COMMANDS].sort(),
+    "NON_SPAWNING_COMMANDS names commands of the table alone",
+  );
 });

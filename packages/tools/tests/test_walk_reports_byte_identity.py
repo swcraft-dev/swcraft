@@ -21,7 +21,7 @@ removes component by component; ``test_termination_refreeze.py`` gates the helpe
 What it does not reach: a model tree that is not committed (the real tool exports); the component
 exports of ``generate arxml --component`` / ``--all-components``, which the component-exchange
 suites pin; ``validate``, which generates through the same ``generate_arxml`` call and is pinned by
-``test_cli.py``; an edited writer whose bytes happened not to move; and the RST column of the
+``test_cli_validate.py``; an edited writer whose bytes happened not to move; and the RST column of the
 borrowed record, which no CLI command generates any more and stays unread.
 """
 
@@ -32,7 +32,8 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, _write_manifest
+from model_files import write_project_manifest
+from repo_paths import REPO_ROOT
 from swcraft_tools.cli import main
 from termination_strip_support import strip_recorded
 from test_diagram_switch_byte_identity import RECORDED
@@ -45,7 +46,7 @@ _CASES = [(tree, artifact, RECORDED[tree][index]) for tree in RECORDED for index
 def _project(tmp_path: Path, tree: str, arxml_version: str) -> Path:
     """A manifest over a copy of *tree*, declaring *arxml_version* so no override warning is printed."""
     shutil.copytree(REPO_ROOT / tree, tmp_path / "model")
-    return _write_manifest(
+    return write_project_manifest(
         tmp_path,
         {
             "name": "byte-identity",

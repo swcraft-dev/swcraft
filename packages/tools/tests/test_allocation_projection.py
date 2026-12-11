@@ -54,7 +54,6 @@ from swcraft_tools.allocation import (
     ExperimentError,
     Projection,
     load_config,
-    model_digest,
     parse_config,
     read_projection,
     runnable_kind,
@@ -1412,33 +1411,3 @@ class TestAConfigurationRefusal:
         with pytest.raises(ExperimentError) as caught:
             read_projection(root, _experiment(**overrides))
         assert str(caught.value) == message
-
-
-# The model digest
-
-
-class TestTheModelDigest:
-    def test_it_counts_the_layer_files(self, tmp_path: Path) -> None:
-        root = three_cores().write(tmp_path / "model")
-        _digest, files = model_digest(root)
-        assert files == sum(1 for path in root.rglob("*.yaml"))
-
-    def test_a_content_change_or_a_rename_changes_it(self, tmp_path: Path) -> None:
-        root = three_cores().write(tmp_path / "model")
-        before, _files = model_digest(root)
-        task = root / "tasks" / "T_P1_10ms.yaml"
-        text = task.read_text(encoding="utf-8")
-        task.write_text(text.replace("wcet: 1000us", "wcet: 1001us"), encoding="utf-8", newline="\n")
-        changed, _files = model_digest(root)
-        assert changed != before
-        task.write_text(text, encoding="utf-8", newline="\n")
-        assert model_digest(root)[0] == before
-        task.rename(task.with_name("T_P1_10ms_renamed.yaml"))
-        assert model_digest(root)[0] not in (before, changed)
-
-    def test_a_file_beside_the_model_is_not_read(self, tmp_path: Path) -> None:
-        root = three_cores().write(tmp_path / "model")
-        before = model_digest(root)
-        (root / "notes.txt").write_text("not a layer file\n", encoding="utf-8", newline="\n")
-        (root / "tasks" / "README.md").write_text("neither\n", encoding="utf-8", newline="\n")
-        assert model_digest(root) == before

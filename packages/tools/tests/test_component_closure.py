@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path, write_model_element
+from model_files import model_element_path, write_model_element
 from swcraft_tools.component_exchange import (
     AmbiguousComponentError,
     AmbiguousReferenceError,
@@ -23,6 +23,8 @@ from swcraft_tools.component_exchange import (
     compute_closure,
 )
 from swcraft_tools.model_registry import production_registry
+from swcraft_tools.model_view import ModelView
+from view_reads import count_view_reads_by_root
 
 #: The layers the closure reads through ``read_data_description``: the three type layers its
 #: ``data_types`` field carries and the three element layers its ``elements`` field carries.
@@ -318,6 +320,26 @@ class TestTheClosureFollowsEveryLinkOfATypeChain:
 
 
 # Target SWC resolution errors
+
+
+class TestAViewIn:
+    def test_on_a_view_the_closure_is_the_roots_and_a_second_call_reads_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        root = _build_model(tmp_path)
+        view = ModelView(root)
+
+        first = compute_closure(view, "TargetSwc")
+        reads = count_view_reads_by_root(monkeypatch)
+        second = compute_closure(view, "TargetSwc")
+
+        assert reads == {}
+        from_root = compute_closure(root, "TargetSwc")
+        assert reads == {
+            root: dict.fromkeys(("read_swc_model", "read_interfaces", "read_data_description", "read_mapping_sets"), 1)
+        }
+        assert first == second == from_root
+        assert first.mapping_sets
 
 
 class TestTargetSwcResolution:

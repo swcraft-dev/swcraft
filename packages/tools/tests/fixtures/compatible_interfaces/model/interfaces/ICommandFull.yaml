@@ -3,11 +3,16 @@ kind: client_server
 description: >-
   The wider client-server interface: three operations, of which the narrower one
   asks for two, and `Reset`'s one argument written in `Count`.
+uuid: 9c9f5d1c-e7f2-402b-847f-468db4c1dc7a
 operations:
   - name: Start
+    uuid: eaebea9d-1478-44a6-a9c0-b45f6322723d
   - name: Stop
+    uuid: 37ea2b4e-c473-44f7-8809-5a3960a60c3c
   - name: Reset
     arguments:
       - name: code
         direction: in
         implementation_type: Count
+        uuid: 53dc6101-a60f-4ec1-b52a-87e72e3dcbcc
+    uuid: 97ddd5b6-5a86-47b2-9d66-2a2603c9b58c

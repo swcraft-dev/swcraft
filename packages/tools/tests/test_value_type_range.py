@@ -13,8 +13,8 @@ On the writer's side, the reader's, every reserved-name site's and ``import comp
   as closed bounds, an ``INFINITE`` limit as an absent one; everything else is one F17 line keyed
   ``({type}/SW-DATA-DEF-PROPS, DATA-CONSTR-REF)``;
 * **the reservation**: ``{name}_Range`` is reserved for a bounded value type at every site that reserves an
-  application type's forms (the writer's guards, ``check-model``, the ``create_*`` mutations, pass D, ``import
-  model`` with a case-only spelling, ``import component``);
+  application type's forms (the writer's guards, ``check-model``, the editing engine's write path and its pass D,
+  ``import model`` with a case-only spelling, ``import component``);
 * **import component** compares the bounds, and still ignores the ``unit``.
 
 What it does **not** reach: the constraint's XSD validity (``TestTheValueTypeRangesConform``) and real tool exports.
@@ -29,8 +29,10 @@ from typing import Any
 import pytest
 import yaml
 from behaviour_losses_support import snippet
-from conftest import model_element_path
+from engine_model import commit, commit_on_scaffold, create, float32_types
+from engine_refusal import refused
 from lxml import etree
+from model_files import model_element_path
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.merge import CONFLICTING, MERGED
@@ -42,7 +44,6 @@ from swcraft_tools.component_exchange import ComponentImportConflictError, expor
 from swcraft_tools.schema import SWComponent, ValueDataType
 from swcraft_tools.validator import check_cross_layer_consistency, data_description_package_path
 from swcraft_tools.writer.arxml_generation import generate_arxml, generated_data_type_forms
-from swcraft_tools.writer.mutations import ReservedNameError, create_data_type
 
 NS = f"{{{NAMESPACE}}}"
 TESTS = Path(__file__).resolve().parent
@@ -516,6 +517,28 @@ def _occupant(name: str) -> dict[str, Any]:
     return {"name": name, "kind": "value_type", "base": "uint8_base"}
 
 
+def _value_type_create(document: dict[str, Any]) -> dict[str, Any]:
+    return create("implementation_types", document["name"], document)
+
+
+def _engine_project(model_parent: Path, *documents: dict[str, Any]) -> Path:
+    """A project built through the editing engine: ``float32_base``, ``uint8_base`` and the value types *documents*."""
+    uint8_base = {
+        "name": "uint8_base",
+        "kind": "base_type",
+        "size": 8,
+        "encoding": "NONE",
+        "native_declaration": "uint8",
+    }
+    commit_on_scaffold(
+        model_parent / "model",
+        *float32_types(),
+        create("base_types", "uint8_base", uint8_base),
+        *(_value_type_create(document) for document in documents),
+    )
+    return model_parent
+
+
 def _rules(model_root: Path) -> list[tuple[str, str]]:
     return [(record.rule, record.message) for record in check_cross_layer_consistency(str(model_root)).records]
 
@@ -578,17 +601,19 @@ class TestTheRangeIsReserved:
         assert application.getparent().getparent().findtext(f"{NS}SHORT-NAME") == "Application"
 
     def test_the_write_path_refuses_both_directions(self, tmp_path: Path) -> None:
-        model_root = _types_model(tmp_path, _ratio(value_max=1.0))
-        with pytest.raises(ReservedNameError, match="DATA-CONSTR auto-generated for 'Ratio'") as claimed:
-            create_data_type(str(model_root), "Ratio_Range", "value_type", base="uint8_base")
-        # The refusal names the element it is about in its own layer.
-        assert (claimed.value.layer, claimed.value.element) == ("implementation_types", "Ratio_Range")
+        claimed = _engine_project(tmp_path / "claimed", _ratio(value_max=1.0))
+        response = refused(claimed, _value_type_create(_occupant("Ratio_Range")))
+        assert response["error"] == "consistency-violation"
+        # The refusal names the element it is about in its own layer, and the form's owner.
+        assert response["addresses"] == [{"layer": "implementation_types", "element": "Ratio_Range"}]
+        assert "DATA-CONSTR auto-generated for 'Ratio'" in response["message"]
 
-        other = _types_model(tmp_path / "other", _occupant("Level_Range"))
-        with pytest.raises(ReservedNameError, match="auto-generated DATA-CONSTR") as owner:
-            create_data_type(str(other), "Level", "value_type", base="float32_base", value_min=0.0)
-        assert (owner.value.layer, owner.value.element) == ("implementation_types", "Level")
-        create_data_type(str(other), "Level", "value_type", base="float32_base")
+        other = _engine_project(tmp_path / "other", _occupant("Level_Range"))
+        response = refused(other, _value_type_create({**_ratio(value_min=0.0), "name": "Level"}))
+        assert response["error"] == "consistency-violation"
+        assert response["addresses"] == [{"layer": "implementation_types", "element": "Level"}]
+        assert "auto-generated DATA-CONSTR" in response["message"]
+        commit(other, _value_type_create({**_ratio(), "name": "Level"}))
 
     def test_import_model_renames_the_exact_and_the_case_only_spelling(self) -> None:
         bounded = ValueDataType(**_ratio(value_min=0.0))

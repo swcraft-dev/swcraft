@@ -4,19 +4,26 @@ ports:
 - name: pSpeed
   direction: provide
   interface: IVehicleSpeed
+  uuid: a7a98d91-236a-4098-af1b-71c588897920
 - name: pPose
   direction: provide
   interface: IPose
+  uuid: 06e7f7db-62c1-433b-92e8-c6a08886a94b
 - name: rCalib
   direction: require
   interface: ICalibration
+  uuid: d8d70a3b-3286-45ed-bab6-8b4caf64c149
 runnables:
 - name: SensorMain
   min_start_interval: 0.005
   events:
   - type: timing
     period: 0.01
+    uuid: ba1641ed-74e0-43b4-ab47-d9f744a52679
   - type: init
+    uuid: 4ab7a814-c6bb-4028-a970-084256d68988
+  uuid: 0e91c132-627f-4d7b-bb99-57fcb6b53c2b
 handle_termination_and_restart: no_support
 satisfies:
 - REQ-EXCH-001@1
+uuid: 38ccf1d0-160f-4195-93fd-a113a5262cfe

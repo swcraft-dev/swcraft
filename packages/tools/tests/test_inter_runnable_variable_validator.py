@@ -19,6 +19,7 @@ from typing import Any
 
 import editing_vector_fixtures as fixtures
 import pytest
+from engine_model import assign_uuids
 from external_stubs_support import change, put
 from inter_runnable_variable_support import (
     COMPONENT,
@@ -237,6 +238,7 @@ class TestPointerType:
     def test_a_reference_chain_ending_at_a_value_type_is_silent(self, model: Path) -> None:
         _type(model, {"name": "Count_Alias", "kind": "reference_type", "base": "uint8"})
         _retype(model, SPARE, implementation_type="Count_Alias")
+        assign_uuids(model)
 
         assert _rules(model) == []
 
@@ -401,6 +403,7 @@ class TestReadWithoutInit:
 
     def test_a_write_only_variable_with_no_init_is_silent(self, model: Path) -> None:
         _component(model, lambda d: _runnable(d, WRITER)["writes_variables"].append({"variable": SPARE}))
+        assign_uuids(model)
 
         assert _rules(model) == []
 
@@ -422,6 +425,7 @@ class TestReadWithoutInit:
             runnable.setdefault("reads_variables", []).append({"variable": "Shared"})
 
         change(project / "model", f"swc/example/{CONSUMER}.yaml", mutate)
+        assign_uuids(project / "model")
         result = _all(project / "model")
         assert [warning.rule for warning in result.warnings] == ["swc.variable.read-without-init"]
         assert result.consistent
@@ -553,6 +557,7 @@ class TestTheWidenedRules:
             _runnable(document, MONITOR)["reads_variables"].append({"variable": on_budget})
 
         _component(model, mutate)
+        assign_uuids(model)
 
         assert _rules(model) == []
 

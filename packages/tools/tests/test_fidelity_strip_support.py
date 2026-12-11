@@ -7,8 +7,9 @@ a digest match after the strip would prove nothing.
 
 Then one test per reversal class on a hand-built fragment, each with the neighbour it must leave
 alone, and the refusals a reversal raises rather than guessing. Last, on a document in the old
-writer's form the chained strip (``termination_strip_support.strip_recorded``: the fidelity strip,
-then the termination strip) changes nothing but the termination lines.
+writer's form the chained strip (``termination_strip_support.strip_recorded``: the UUID strip where a tree was
+given UUIDs, the fidelity strip, then the termination strip) changes nothing but the termination lines; a tree given
+UUIDs has no such document the chain accepts, so its old form is refused and its output chains to the same bytes.
 
 **Not reached:** the fragments are hand-built to the shapes the writer was designed to emit; a writer
 change of another shape is caught by ``test_writer_fidelity_refreeze.py``'s digests, not here. The
@@ -22,7 +23,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import INIT_VALUES_MODEL_ROOT, REPO_ROOT, make_empty_model_root
 from fidelity_strip_support import (
     REVERSALS,
     FidelityStripError,
@@ -33,10 +33,20 @@ from fidelity_strip_support import (
     strip_counts,
     strip_fidelity,
 )
+from golden_models import INIT_VALUES_MODEL_ROOT
 from lxml import etree
+from model_files import make_empty_model_root
+from repo_paths import REPO_ROOT
 from swcraft_tools.writer import generate_arxml
 from swcraft_tools.writer.arxml_xml import AR_NAMESPACE, INDENT, format_init_number
-from termination_strip_support import TERMINATION_ADDED, strip_recorded, strip_tree
+from termination_strip_support import (
+    TERMINATION_ADDED,
+    UUIDS_ADDED,
+    UuidStripError,
+    strip_recorded,
+    strip_tree,
+    strip_uuids_where_added,
+)
 from test_writer_fidelity_refreeze import CASES
 
 GOLDEN_DIR = REPO_ROOT / "packages/tools/tests/fixtures/arxml_golden"
@@ -135,14 +145,21 @@ def test_the_package_flattening_moves_every_layer_packages_element_of_a_committe
 def test_on_an_old_form_document_the_chained_strip_changes_nothing(tree: str, version: str, tmp_path: Path) -> None:
     """The stripped output is the old writer's form; stripping it again moves nothing.
 
-    The chained strip then removes the termination lines alone.
+    The chained strip then removes the termination lines alone. A tree given UUIDs states none in its old form,
+    which the chain refuses; its output, UUIDs included, chains to the same bytes.
     """
-    old_form = strip_fidelity(_generated(tree, version, tmp_path))
+    generated = _generated(tree, version, tmp_path)
+    old_form = strip_fidelity(strip_uuids_where_added(tree, generated))
     again, counts = strip_counts(old_form)
     assert again == old_form
     assert counts == dict.fromkeys(counts, 0)
     termination_only = strip_tree(tree, old_form) if tree in TERMINATION_ADDED else old_form
-    assert strip_recorded(tree, f"arxml-{version}", old_form) == termination_only
+    if tree in UUIDS_ADDED:
+        with pytest.raises(UuidStripError):
+            strip_recorded(tree, f"arxml-{version}", old_form)
+        assert strip_recorded(tree, f"arxml-{version}", generated) == termination_only
+    else:
+        assert strip_recorded(tree, f"arxml-{version}", old_form) == termination_only
 
 
 def test_the_chained_strip_leaves_every_other_artifact_alone() -> None:

@@ -16,6 +16,7 @@ import pytest
 from arxml_import_shapes_support import read_shape_model, shape_path
 from swcraft_tools.arxml_import import (
     RENAME_SUFFIX,
+    ExportDecisions,
     NameCollisionError,
     PathRegistry,
     fit_identifier,
@@ -1689,7 +1690,7 @@ class TestABaseTypeNamedWhereAnImplementationTypeBelongsIsSkippedAndReported:
         forms: list = []
         data_types, registry, _skip_log = map_data_types(model, elements=forms)
 
-        interfaces, skip_log = map_interfaces(model, registry, data_types, elements=forms)
+        interfaces, skip_log = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
 
         assert interfaces == []
         assert "references the SW-BASE-TYPE /Pkg/Base/float32 directly" in (
@@ -1871,7 +1872,7 @@ class TestTheSameNameBaseTypeAndImplementationTypeAreBothImported:
 
         forms: list = []
         data_types, registry, _skip_log = map_data_types(model, elements=forms)
-        interfaces, iface_skips = map_interfaces(model, registry, data_types, elements=forms)
+        interfaces, iface_skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
 
         assert [(i.name, [e.implementation_type for e in i.data_elements]) for i in interfaces] == [
             ("ISample", ["Sample"])

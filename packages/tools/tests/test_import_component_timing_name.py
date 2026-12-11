@@ -23,7 +23,7 @@ class TestImportComponentReservesTheTimingNameWhereItIsEmitted:
     alone, which a component dropping every budgeted runnable does not write. The
     carry cases compose ``plan_component_import``'s own functions
     (``behaviour_overlay``, ``carry_target_costs``); the end-to-end refusal is
-    ``test_component_import.py``'s.
+    ``test_component_import_carry.py``'s.
     """
 
     @staticmethod

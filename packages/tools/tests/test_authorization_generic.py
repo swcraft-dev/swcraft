@@ -5,7 +5,7 @@ was recorded from its hand-written rows and is never re-recorded, which would co
 The rows it cannot grade (replaced, removed and added layers) are a scope derived from the two vocabularies, so
 a scope that grows fails :func:`test_the_frozen_exclusion_is_exactly_the_replaced_layers`. The ``data_types``
 row was re-recorded for the data type kind rename; its added ``ReferenceDataType`` has no before-state, and
-``test_model_registry.py::test_a_multi_kind_layer_publishes_its_top_level_kinds`` is its oracle.
+``test_model_registry_layers.py::test_a_multi_kind_layer_publishes_its_top_level_kinds`` is its oracle.
 :data:`~swcraft_tools.authorization.DELETE_ELEMENT_LAYERS` stays declared: it is a safety classifier's
 vocabulary, and :func:`test_no_structural_rule_over_the_contract_yields_the_classifier_vocabulary` shows that a
 derivation would widen it.
@@ -211,6 +211,15 @@ ADDED_FIELDS_12_1: dict[str, frozenset[str]] = {"swcs": frozenset({"variables"})
 #: A component's `exclusive_areas`; the runnable's area lists are member fields.
 ADDED_FIELDS_12_2: dict[str, frozenset[str]] = {"swcs": frozenset({"exclusive_areas"})}
 
+#: The element's AUTOSAR `uuid`, a top-level field of every kind of these layers that SWCraft writes as an
+#: Identifiable; the members' are member fields.
+ADDED_FIELDS_12_10: dict[str, frozenset[str]] = dict.fromkeys(
+    ("swcs", "interfaces", "connectors", "implementation_types"), frozenset({"uuid"})
+)
+
+#: The task's `uuid`, a model identity with no ARXML implied; its entries' are member fields.
+ADDED_FIELDS_12_11: dict[str, frozenset[str]] = {"tasks": frozenset({"uuid"})}
+
 #: A requirement's removed fields, gone rather than moved; subtracted on the frozen side only
 #: (:func:`test_what_contract_11_removed_is_exactly_what_the_frozen_row_loses` derives the set).
 REMOVED_FIELDS_11_0: dict[str, frozenset[str]] = {"requirements": frozenset({"links", "status"})}
@@ -232,6 +241,8 @@ ADDED_FIELDS: dict[str, frozenset[str]] = {
     | ADDED_FIELDS_11_1.get(layer, frozenset())
     | ADDED_FIELDS_12_1.get(layer, frozenset())
     | ADDED_FIELDS_12_2.get(layer, frozenset())
+    | ADDED_FIELDS_12_10.get(layer, frozenset())
+    | ADDED_FIELDS_12_11.get(layer, frozenset())
     for layer in (
         ADDED_FIELDS_4_0.keys()
         | ADDED_FIELDS_4_4.keys()
@@ -248,6 +259,8 @@ ADDED_FIELDS: dict[str, frozenset[str]] = {
         | ADDED_FIELDS_11_1.keys()
         | ADDED_FIELDS_12_1.keys()
         | ADDED_FIELDS_12_2.keys()
+        | ADDED_FIELDS_12_10.keys()
+        | ADDED_FIELDS_12_11.keys()
     )
 }
 
@@ -439,6 +452,7 @@ def test_the_layer_vocabulary_reproduces_the_frozen_table() -> None:
         "root",
         "satisfies",
         "title",
+        "uuid",
     ]
     # ...and the fields the scope drops INSIDE a graded layer, for the same
     # reason: `_graded` hides them, so nothing above would notice them missing.

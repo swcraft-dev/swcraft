@@ -188,7 +188,8 @@
           },
           "after": {
             "variable": "ExampleState",
-            "name": null
+            "name": null,
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleSWC: + runnables[ExampleRun].reads_variables[ExampleState]"
         },
@@ -214,7 +215,8 @@
           },
           "after": {
             "variable": "ExampleState",
-            "name": "WV_State"
+            "name": "WV_State",
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "swc/ExampleSWC: + runnables[ExampleRun].writes_variables[ExampleState]"
         },
@@ -239,7 +241,8 @@
             "implementation_type": "uint8",
             "init": 0,
             "description": "The last value ExampleRun wrote, read back on its next run.",
-            "sw_calibration_access": null
+            "sw_calibration_access": null,
+            "uuid": "00000000-0000-4000-8000-000000000003"
           },
           "summary": "swc/ExampleSWC: + variables[ExampleState]"
         }

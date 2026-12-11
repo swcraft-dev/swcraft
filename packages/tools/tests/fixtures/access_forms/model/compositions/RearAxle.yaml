@@ -4,3 +4,5 @@ description: The second occurrence of the wheel sensor; no task maps its runnabl
 members:
 - name: Sensor
   type: WheelSensor
+  uuid: 7e711706-e86b-4a1d-b470-5610bfc9908e
+uuid: d9dfb5b3-b774-4feb-85af-5523ceecf536

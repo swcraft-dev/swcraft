@@ -95,7 +95,7 @@ export interface ImpactTree {
   nodes: ImpactNode[];
 }
 
-/** The view's state as the description reads it; `commands.ts` decides *outOfDate*. */
+/** The view's state as the description reads it; `impactView.ts` decides *outOfDate*. */
 export interface ImpactViewState {
   /** The name asked; the document's own `name` is preferred when it carries one. */
   question?: string;
@@ -320,7 +320,7 @@ export function impactRunLine(
 
 // --- The view's state across runs and folder changes --------------------------------
 
-/** What the view keeps between runs; `commands.ts` holds it beside its busy flag and stamp. */
+/** What the view keeps between runs; `impactView.ts` holds it beside its busy flag and stamp. */
 export interface ImpactAnswer {
   /** The last document the view could read; kept across a failed run. */
   document?: ImpactDocument;
@@ -357,7 +357,7 @@ export interface ImpactRunResult {
 }
 
 /**
- * The view's state after *run* (`commands.ts` drops a run that ended after a folder change). A
+ * The view's state after *run* (`impactView.ts` drops a run that ended after a folder change). A
  * read document replaces the answer and takes the run's start as its stamp. A failure keeps the
  * last good document, its question and stamp, and marks the view failed; with no document yet it
  * holds the failed name, so Refresh retries it. Either way the run's folder is recorded.

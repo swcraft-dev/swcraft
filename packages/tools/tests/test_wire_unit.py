@@ -9,7 +9,7 @@ Two claims, each pinned here:
   are the leaf's own functions, not copies, so every caller that kept its
   ``read`` import measures with the same code.
 
-What the formula answers is ``packages/mcp/tests/test_response_budget.py``'s, which reads
+What the formula answers is ``packages/mcp/mcp_tests/test_response_budget.py``'s, which reads
 the one block off a live in-memory client result and holds ``read.measure`` to it; this
 file does not restate it. What this file does not reach: a module that imports the
 formula's building blocks (``json``) and spells the formula again by hand -- no scan

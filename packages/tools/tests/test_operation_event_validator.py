@@ -18,7 +18,7 @@ interface; ``schema.py`` refuses only a blank name. This module covers:
 
 Mixed event kinds are not judged (the RTE specification calls mixing unsupported in explanatory text only).
 
-What this module does **not** reach: the ARXML writer, the importer, component exchange and ``runnable_to_dict``;
+What this module does **not** reach: the ARXML writer, the importer, component exchange and the serializer;
 possible errors, the return value, ``errorHandling``, ``serverArgumentImplPolicy`` and
 ``PortDefinedArgumentValues``; an unserved provided operation; any model shape outside the examples below.
 """
@@ -32,7 +32,8 @@ import editing_vector_fixtures as fixtures
 import pytest
 import swcraft_tools.editing.registry as reg
 import yaml
-from conftest import model_element_path, write_model_element
+from fixed_uuids import without_uuids
+from model_files import model_element_path, write_model_element
 from operation_event_support import (
     INTERFACE,
     INTERFACE_FILE,
@@ -188,7 +189,10 @@ def _two_operations(root: Path, first: list[dict[str, str]], second: list[dict[s
 class TestTheMixedEventFixtureIsNotJudged:
     def test_the_runnable_carries_both_kinds(self, model: Path) -> None:
         (runnable,) = load(model, SERVER_FILE)["runnables"]
-        assert runnable["events"] == [TIMING_EVENT, OPERATION_EVENT]
+        assert runnable["events"] == [
+            {**TIMING_EVENT, "uuid": "bae470a0-21cc-4ec4-97cc-3eda4869827f"},
+            {**OPERATION_EVENT, "uuid": "3e7c21d5-e24d-4a58-8557-4ef520366a9a"},
+        ]
 
     def test_the_committed_tree_declares_no_compositions_layer(self) -> None:
         from operation_event_support import MIXED_EVENT_MODEL_ROOT
@@ -1130,4 +1134,4 @@ class TestPassDMapsEachFinding:
         )
         assert response["status"] == "committed", response
         events = load(project / "model", SERVER_FILE)["runnables"][0]["events"]
-        assert events == [TIMING_EVENT, OPERATION_EVENT, _event(operation="OpA")]
+        assert without_uuids(events) == [TIMING_EVENT, OPERATION_EVENT, _event(operation="OpA")]

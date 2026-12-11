@@ -12,9 +12,9 @@
           "title": "Example requirement for ExampleSWC",
           "type": "arch_req"
         },
-        "SWC-ExampleConsumerSWC": {
+        "SWC-892a771e-4bdb-4be4-8a8a-f38c4952e24d": {
           "content": "Example software component consuming data from ExampleSWC",
-          "id": "SWC-ExampleConsumerSWC",
+          "id": "SWC-892a771e-4bdb-4be4-8a8a-f38c4952e24d",
           "satisfies": [
             "REQ_EXAMPLE_001"
           ],
@@ -23,11 +23,12 @@
             "swc"
           ],
           "title": "ExampleConsumerSWC",
-          "type": "arch_element"
+          "type": "arch_element",
+          "uuid": "892a771e-4bdb-4be4-8a8a-f38c4952e24d"
         },
-        "SWC-ExampleSWC": {
+        "SWC-9919fc1b-0a3b-4896-adc0-7c0bbe25bcd0": {
           "content": "Example software component for testing and demonstration",
-          "id": "SWC-ExampleSWC",
+          "id": "SWC-9919fc1b-0a3b-4896-adc0-7c0bbe25bcd0",
           "satisfies": [
             "REQ_EXAMPLE_001"
           ],
@@ -36,7 +37,8 @@
             "swc"
           ],
           "title": "ExampleSWC",
-          "type": "arch_element"
+          "type": "arch_element",
+          "uuid": "9919fc1b-0a3b-4896-adc0-7c0bbe25bcd0"
         }
       },
       "needs_amount": 3

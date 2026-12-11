@@ -27,7 +27,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools.contract import load_contract
 from swcraft_tools.yaml_load import load_yaml_document
 from termination_strip_support import strip_recorded

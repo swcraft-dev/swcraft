@@ -5,9 +5,8 @@
 ``relations.resolve_versioned_list_values`` and the extension's
 ``resolveRelation`` -- and they are held to **one table of values** here:
 :data:`SPLIT_TABLE`. The two Python spellings are checked on every row; the
-TypeScript test in ``vscode_extension/src/navigationCore.test.ts`` repeats the
-``id`` column by hand, element rows included, and
-``test_the_typescript_copy_of_the_id_column_is_this_tables`` holds that copy equal.
+extension's ``navigationCore.definition.test.ts`` reads the ``id`` column, element rows
+included, from the parity vector ``test_extension_parity_vector.py`` writes.
 """
 
 from __future__ import annotations
@@ -20,32 +19,20 @@ from types import SimpleNamespace
 
 import pytest
 import validator_package
-from conftest import AGENT_TASK_BENCH, DIGIT_LIMIT_FLOOR, REPO_ROOT, int_max_str_digits
+from call_bounds import DIGIT_LIMIT_FLOOR, int_max_str_digits
+from repo_paths import REPO_ROOT
+from repo_scripts import AGENT_TASK_BENCH
+from swcraft_tools import model_view
 from swcraft_tools import trace as leaf
 from swcraft_tools.diagnostics import field_step, member_step
+from swcraft_tools.model_view import ModelView
+from swcraft_tools.reader import read_compositions, read_hardware, read_interfaces, read_swc_model, read_tasks
 from swcraft_tools.relations import RelationResolutionError, resolve_versioned_list_values
 from swcraft_tools.schema import Port, Runnable, SWComponent
+from trace_split_table import SPLIT_TABLE
+from view_reads import count_view_reads, view_members_read
 
 LEAF_SOURCE = Path(leaf.__file__)
-
-#: ``member -> (id the resolver yields or None, version, suffix)``. The ``id``
-#: column is what both Python spellings and the extension's strip agree on: the
-#: text before the first ``@``, and nothing for a member holding ``:`` (the
-#: element form, which is not a member of the relation). The two other columns
-#: are ``parse_link``'s alone. ``navigationCore.test.ts`` repeats the id column.
-SPLIT_TABLE: tuple[tuple[str, str | None, int | None, str | None], ...] = (
-    ("REQ-12@3", "REQ-12", 3, "3"),
-    ("REQ-12", "REQ-12", None, None),
-    ("REQ-12@0", "REQ-12", None, "0"),
-    ("REQ-12@01", "REQ-12", None, "01"),
-    ("REQ-12@x", "REQ-12", None, "x"),
-    ("REQ-12@3@4", "REQ-12", None, "3@4"),
-    ("REQ-12@", "REQ-12", None, ""),
-    ("REQ_EXAMPLE_001@12", "REQ_EXAMPLE_001", 12, "12"),
-    ("hardware:Core0", None, None, None),
-    ("swc:SpeedCtrlSWC", None, None, None),
-    ("connectors:X", None, None, None),
-)
 
 
 @pytest.mark.parametrize(
@@ -80,19 +67,6 @@ def test_a_version_wider_than_the_int_digit_limit_is_converted_exactly() -> None
     assert resolved == ("REQ-12",)
 
 
-_TS_TEST = Path(__file__).resolve().parents[3] / "vscode_extension" / "src" / "navigationCore.test.ts"
-
-
-def test_the_typescript_copy_of_the_id_column_is_this_tables() -> None:
-    """``navigationCore.test.ts``'s ``SPLIT_TABLE_IDS`` repeats the id column by hand: held equal here."""
-    source = _TS_TEST.read_text(encoding="utf-8")
-    block = re.search(r"const SPLIT_TABLE_IDS[^=]*=\s*\[(.*?)\n\];", source, re.DOTALL)
-    assert block is not None, "SPLIT_TABLE_IDS not found in navigationCore.test.ts"
-    rows = re.findall(r'\[\s*"([^"]*)",\s*(?:"([^"]*)"|(undefined))\s*\]', block.group(1))
-    typescript = [(member, None if undefined else expected) for member, expected, undefined in rows]
-    assert typescript == [(member, expected_id) for member, expected_id, *_ in SPLIT_TABLE]
-
-
 _TS_NAVIGATION = Path(__file__).resolve().parents[3] / "vscode_extension" / "src" / "navigationCore.ts"
 _REFERENCES = Path(__file__).resolve().parents[3] / "vscode_extension" / "schemas" / "references.json"
 
@@ -105,20 +79,6 @@ def _walk_outside_loops(node: ast.AST) -> list[ast.AST]:
     for child in ast.iter_child_nodes(node):
         found.extend(_walk_outside_loops(child))
     return found
-
-
-def test_the_typescript_copy_of_the_linkable_layers_is_this_leafs() -> None:
-    """``navigationCore.ts``'s ``LINKABLE_LAYERS`` repeats the layer names by hand: held equal here.
-
-    Either side changing alone fails: a sixth linkable layer here, or one dropped
-    there, would make Go to Definition on ``<token>:<name>`` resolve nothing.
-    """
-    source = _TS_NAVIGATION.read_text(encoding="utf-8")
-    block = re.search(r"const LINKABLE_LAYERS: ReadonlySet<string> = new Set\(\[(.*?)\]\);", source, re.DOTALL)
-    assert block is not None, "LINKABLE_LAYERS not found in navigationCore.ts"
-    typescript = re.findall(r'"([^"]*)"', block.group(1))
-    assert sorted(typescript) == sorted(leaf.LINKABLE_LAYERS.values())
-    assert len(typescript) == len(set(typescript))
 
 
 def test_the_typescript_element_form_relation_is_the_field_the_validator_reads_the_element_form_in() -> None:
@@ -316,11 +276,11 @@ def test_satisfying_elements_is_the_inverse_by_top_level_name(tmp_path: Path) ->
 def _layers(root: str) -> tuple[list, list, list, list, list]:
     """The five linkable layers of *root*, in ``satisfying_elements_of``'s parameter order."""
     return (
-        leaf.read_swc_model(root),
-        leaf.read_interfaces(root),
-        leaf.read_compositions(root),
-        leaf.read_tasks(root),
-        leaf.read_hardware(root),
+        read_swc_model(root),
+        read_interfaces(root),
+        read_compositions(root),
+        read_tasks(root),
+        read_hardware(root),
     )
 
 
@@ -354,7 +314,7 @@ def test_satisfying_elements_reads_the_five_layers_once_each_in_the_contract_ord
 ) -> None:
     read: list[str] = []
     for name in ("read_swc_model", "read_interfaces", "read_compositions", "read_tasks", "read_hardware"):
-        monkeypatch.setattr(leaf, name, lambda root, name=name: read.append(f"{name}:{root}") or [])
+        monkeypatch.setattr(model_view, name, lambda root, name=name: read.append(f"{name}:{root}") or [])
 
     assert leaf.satisfying_elements("model") == {}
     assert read == [
@@ -366,7 +326,7 @@ def test_satisfying_elements_reads_the_five_layers_once_each_in_the_contract_ord
     ]
 
 
-def test_the_leaf_imports_the_schema_the_step_constructors_and_five_readers_and_nothing_else() -> None:
+def test_the_leaf_imports_the_schema_the_step_constructors_and_the_model_view_and_nothing_else() -> None:
     """The leaf's ``swcraft_tools`` imports, pinned as a set (standard-library imports are not collected).
 
     ``schema.Requirement`` is here so the Sphinx-Needs writer reads the confirmation without importing the
@@ -383,11 +343,8 @@ def test_the_leaf_imports_the_schema_the_step_constructors_and_five_readers_and_
         "swcraft_tools.diagnostics.SubjectStep",
         "swcraft_tools.diagnostics.field_step",
         "swcraft_tools.diagnostics.member_step",
-        "swcraft_tools.reader.read_compositions",
-        "swcraft_tools.reader.read_hardware",
-        "swcraft_tools.reader.read_interfaces",
-        "swcraft_tools.reader.read_swc_model",
-        "swcraft_tools.reader.read_tasks",
+        "swcraft_tools.model_view.ModelInput",
+        "swcraft_tools.model_view.as_view",
         "swcraft_tools.schema.Composition",
         "swcraft_tools.schema.Core",
         "swcraft_tools.schema.CSInterface",
@@ -400,6 +357,24 @@ def test_the_leaf_imports_the_schema_the_step_constructors_and_five_readers_and_
         "swcraft_tools.schema.SWComponent",
         "swcraft_tools.schema.Task",
     }
+
+
+def test_the_leaf_reads_the_five_linkable_layers_alone_of_the_view() -> None:
+    assert view_members_read(LEAF_SOURCE) == {"swcs", "interfaces", "compositions", "tasks", "hardware"}
+
+
+def test_a_view_gives_the_root_s_answer_and_a_second_call_on_it_reads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _linked_model(tmp_path)
+    view = ModelView(root)
+    reads = count_view_reads(monkeypatch)
+
+    assert leaf.satisfying_elements(view) == leaf.satisfying_elements(str(root)) != {}
+    readers = ("read_swc_model", "read_interfaces", "read_compositions", "read_tasks", "read_hardware")
+    assert reads == {name: 2 for name in readers}
+    leaf.satisfying_elements(view)
+    assert reads == {name: 2 for name in readers}
 
 
 def test_the_leaf_is_named_as_not_generic_core() -> None:

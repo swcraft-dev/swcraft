@@ -3,3 +3,4 @@ kind: value_type
 base: float32_base
 value_min: 0.0
 value_max: 100.0
+uuid: b3c7c505-d2d2-466e-96ae-35a1eafe6a54

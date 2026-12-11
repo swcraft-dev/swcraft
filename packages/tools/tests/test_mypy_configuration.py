@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 
 PROJECTS_ROOT = REPO_ROOT / "packages"
 

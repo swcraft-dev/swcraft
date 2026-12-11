@@ -24,26 +24,19 @@ from pathlib import Path
 
 import pytest
 
-# Shared with test_template_acceptance.py through conftest.py, so the setup exists once.
-from conftest import (
-    CONFTEST_PATH,
-    LOADER_MODULES,
-    REPO_ROOT,
-    build_artifacts_module,
-    declared_outputs,
-    dev_module,
-    moon_build,
-    no_skip_offenders,
-    output_text,
-    run_captured,
-    seed_valid_model,
-)
+# Shared with test_template_acceptance.py through the helper modules below, so the setup exists once.
+from process_support import output_text, run_captured
+from repo_paths import REPO_ROOT
+from repo_scripts import artifact_base_module, build_artifacts_module, dev_module
+from skip_scan import acceptance_scan_modules, no_skip_offenders
+from standalone_project import declared_outputs, moon_build, seed_valid_model
 
 _DEV_SCRIPT = REPO_ROOT / "scripts" / "dev.py"
 
 
 _DEV = dev_module()
 _ARTIFACTS = build_artifacts_module()
+_BASE = artifact_base_module()
 
 
 # ---------------------------------------------------------------------------
@@ -68,7 +61,7 @@ def read_outputs(paths: Iterable[Path]) -> dict[str, bytes]:
 def digests(directory: Path) -> dict[str, str]:
     """SHA-256 of every file in *directory*, keyed by filename."""
     return {
-        path.name: _ARTIFACTS.sha256_file(path)
+        path.name: _BASE.sha256_file(path)
         for path in sorted(directory.iterdir(), key=lambda path: path.as_posix())
         if path.is_file()
     }
@@ -316,9 +309,8 @@ class TestThePerformanceBaselineIsDocumented:
 def test_this_module_never_skips():
     """A reproducibility gate that quietly disappears is not a gate.
 
-    Also scanned: the ``tools`` ``conftest.py``, where the preconditions live, and the
-    two modules that load it under this root.
+    Also scanned: the files that hold its fixtures, hooks and preconditions (:func:`acceptance_scan_modules`).
     """
-    for module in (Path(__file__), CONFTEST_PATH, *LOADER_MODULES):
+    for module in acceptance_scan_modules(Path(__file__)):
         offenders = no_skip_offenders(module)
         assert not offenders, f"the reproducibility gate may never be skipped ({module.name}): {offenders}"

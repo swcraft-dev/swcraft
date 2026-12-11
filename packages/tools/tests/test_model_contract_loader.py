@@ -4,7 +4,7 @@ Three properties carry the weight:
 
 * **The loader and the test fixtures see the same bytes.**
   ``packages/tools/tests/support/model_contract_fixtures.py`` resolves the contract from
-  ``conftest.REPO_ROOT``; the production loader goes through ``importlib.resources``, as
+  ``repo_paths.REPO_ROOT``; the production loader goes through ``importlib.resources``, as
   ``cli/init_command.py::_template_file_plan`` reaches the project template. Comparing the two
   canonically serialized is therefore a real assertion about this checkout's install. The
   installed-wheel half lives in ``test_model_contract_packaging.py`` (``artifact``), because

@@ -6,3 +6,4 @@ wcet: 1000us
 description: A second 100 ms task in the vehicle partition, below Task_100ms in priority, with no runnable mapped yet; it gives a runnable of the partition somewhere to move without leaving its partition.
 satisfies:
 - REQ_BTP_CORE_LOAD@2
+uuid: 8b2ce60a-3aef-4f95-82ee-6ebeccabc185

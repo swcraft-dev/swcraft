@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import GOLDEN_MODEL_ROOTS
+from golden_models import GOLDEN_MODEL_ROOTS
 from swcraft_tools import validator
 from swcraft_tools.diagnostics import Subject, field_step, key_step, member_step
 from swcraft_tools.validator import CONSISTENCY_RULES, check_hardware_topology

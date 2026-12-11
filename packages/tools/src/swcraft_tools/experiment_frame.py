@@ -4,8 +4,8 @@ Every experiment kind shares one frame: a configuration file read as bytes,
 digested and parsed by the one YAML reader; a refusal that names its dotted key
 and never a path; a report directory named by one directory segment; a digest of
 the model's layer files; and a report written whole or not at all.
-:mod:`swcraft_tools.allocation` keeps its own copies of these pieces; this module
-holds them for every other kind, so a second kind never imports the first.
+Every kind takes these pieces from this module, so a second kind never imports
+the first.
 
 **What this does not reach:** the configuration's *shape* is each kind's own
 pydantic model, and each kind wraps the exceptions raised here in its own error

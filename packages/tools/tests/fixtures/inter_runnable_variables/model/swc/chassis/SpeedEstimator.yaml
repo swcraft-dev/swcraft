@@ -8,36 +8,51 @@ variables:
   init: 0
   description: Speed after the 10 ms filter, read by the 50 ms and the 100 ms runnables.
   sw_calibration_access: read_only
+  uuid: 35c6504e-d7e2-41ac-ad6c-98459008192b
 - name: PeakSpeed
   access: explicit
   implementation_type: uint16
   init: 0
+  uuid: 7253b7e1-fabb-4ebe-8a73-77cac70d8bdd
 - name: SpareCounter
   access: explicit
   implementation_type: uint8
+  uuid: 8362dad5-14d3-416d-b88b-ea815ba33390
 runnables:
 - name: FilterSpeed
   events:
   - type: timing
     period: 0.01
+    uuid: ed2e32e8-b52e-4ee5-9f50-f14a16c3660f
   writes_variables:
   - variable: FilteredSpeed
+    uuid: 08a88179-d7bf-4938-86b2-e2387762db51
+  uuid: bfd6f211-119b-4d04-8ac4-153104eb439e
 - name: LogSpeed
   events:
   - type: timing
     period: 0.05
+    uuid: f771ea0b-82d9-4bee-9912-28cfc7550570
   reads_variables:
   - variable: FilteredSpeed
     name: RV_Logged
+    uuid: 40fe081c-54b1-471b-951a-dc86acf7a573
+  uuid: 9c2288d8-c5d2-45b3-a513-a7c3a703c65f
 - name: MonitorSpeed
   events:
   - type: timing
     period: 0.1
+    uuid: 5b696e5b-bd89-4087-bddf-2198d84cf0a6
   reads_variables:
   - variable: FilteredSpeed
+    uuid: 72e6cdd3-ba59-400c-baa7-042f61e0d673
   - variable: PeakSpeed
+    uuid: 5f442270-53ed-483a-bb66-232b3b9358c5
   writes_variables:
   - variable: PeakSpeed
+    uuid: 0660a975-ee0a-43f2-a7ad-ed7aee4a6312
+  uuid: 6340e92c-071c-48d0-af9b-614c6c30e1ca
 data_type_mappings:
 - SpeedMapping
+uuid: d01f0533-2eab-4698-87c6-6c862cfcda93
 handle_termination_and_restart: no_support

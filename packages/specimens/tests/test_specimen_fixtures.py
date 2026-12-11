@@ -50,7 +50,7 @@ from swcraft_specimens.specimen.preset import (
 )
 from swcraft_specimens.specimen.shape import Shape, specimen_shape
 from swcraft_specimens.specimen.vocabulary import VERSION
-from tests.oracle.sidecar_golden import sidecar_golden_sha256
+from tests.oracle.sidecar_golden import sidecar_golden_sha256, tree_sha256_without_uuids
 from tests.oracle.specimen_helpers import (
     clear_search_caches,
     load_specimen,
@@ -76,6 +76,15 @@ EXPECTED_SPECIMEN_TREE_SHA256 = {
     # reviewed regeneration; the recorded `swcraft passport` is re-recorded unless the change keeps
     # every leaf (a renaming moves the trees, not the recordings). Taken with no SWCraft found (the
     # autouse fixture).
+    "minimal": "0e9a2efde41f40fa3dd1e1834e62f56bbf58d1a88e25df7db66bfa4ab60d7667",
+    "topology": "3034f4672e9953b5af3ef06dfe95b464c2fb3946de793b184b99f63dfbd4e85c",
+    "large-scale-topology": "8a25393b8faf2c309eeb6199cdc8986ec01f99ac12d79734db41307086d81dee",
+    "shapes": "688f11f47f6897e27fc805633c9230acdc22649f168c634e08179dfd5f93ca27",
+    "chain-empty": "e7e28fde98823e9ff40f9cd1adf597628dde1cf0f1d01bf0062ad904532b4adb",
+    "large-scale-shapes": "f10ba13b205346fa421e50e69f90053325ec984951122add48550b52aa9b0667",
+}
+EXPECTED_SPECIMEN_TREE_SHA256_WITHOUT_UUIDS = {
+    # The trees before the generator wrote UUIDs: with every `uuid` line removed, a tree is still this one.
     "minimal": "cf17d320581986520ad08d62ca7146797962288e060f1cff0c868076c4581138",
     "topology": "d27a2da2ad411b2ab86db843b4d0b5ff768f5547033ebb29ce884a7f955177e6",
     "large-scale-topology": "4eb1142d8022919394f5ba0f4aec875536200060457888a5730643faa4548264",
@@ -86,12 +95,12 @@ EXPECTED_SPECIMEN_TREE_SHA256 = {
 EXPECTED_SPECIMEN_SIDECAR_SHA256 = {
     # Taken with `generator.version` read back to GOLDEN_GENERATOR_VERSION (tests/oracle/sidecar_golden.py),
     # so a SWCraft version bump moves none of them.
-    "minimal": "dac9acccc510074442cda3441fdc0d7b4a652f9d59984cede2815213f20ec57a",
-    "topology": "f2344630cba71e2447c0c006fb28b4d406fd5c1d5bc35722587e32368dc5c00d",
-    "large-scale-topology": "21d165fba57b5dd050ee7c1a95bdcdbb8badf8d30d877154bcaa7be2cb889a6f",
-    "shapes": "ce1e86f9a3e76e2e429b029981bfa5ac535fa9a0ad32ddc0a906ea38eb94c4d7",
-    "chain-empty": "940790ca3c854f5627bd8be873440f49d836dfb570529c2da1d8afd2448c1e8a",
-    "large-scale-shapes": "5a0fc418f7f8867d9bb09af6b647910550f26aa3205b2d551b135dced88a9e41",
+    "minimal": "960d707c665e1c80ae94311b21cc60a55539b0c98501f4698c41dd3c3a0d70ac",
+    "topology": "46b89b8a635c00c20dbe2bb48eeb6e48c407dae3f99274b85d79abb0dd4a98cb",
+    "large-scale-topology": "4e2636945ecc86f6d74f448be679479053b50133d07e4652707dca69487fe17e",
+    "shapes": "479a13a05b4d0b862433878019fcfc27beadfbe0fe0039c0d9d78575a7036941",
+    "chain-empty": "3aeb9109783a97d8bcdaab97ecf4ba13146e8437d2dd07fc159d8ecdc6a91441",
+    "large-scale-shapes": "01365365d0c7662dc5dabf39a601666fc50f3bcbb1d79c00934fa4b5d66524dc",
 }
 
 #: The recorded SWCraft passports' file digests: a renaming that keeps every stated length moves the
@@ -178,6 +187,9 @@ class TestFixtures:
         assert sidecar_digest == EXPECTED_SPECIMEN_SIDECAR_SHA256[name]
         sidecar = json.loads(files["generation.json"])
         assert sidecar["project"]["project_tree_sha256"] == EXPECTED_SPECIMEN_TREE_SHA256[name]
+
+    def test_without_its_uuid_lines_the_tree_is_the_one_before_uuids(self, name: str) -> None:
+        assert tree_sha256_without_uuids(built(name)) == EXPECTED_SPECIMEN_TREE_SHA256_WITHOUT_UUIDS[name]
 
     def test_the_recorded_passport_is_not_re_recorded(self, name: str) -> None:
         data = (RECORDED / f"{name}.swcraft-passport.json").read_bytes()

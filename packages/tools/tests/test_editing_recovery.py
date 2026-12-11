@@ -18,7 +18,7 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import pytest
 import swcraft_tools.session as session_mod
-from conftest import model_element_path
+from model_files import model_element_path
 from swcraft_tools.auditor import AuditLog
 from swcraft_tools.editing.audit import (
     AUDIT_FILENAME,

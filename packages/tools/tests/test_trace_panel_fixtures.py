@@ -20,9 +20,10 @@ unseen.
 output with it on every run, and the strict reader reads it here.
 
 The generated files are **change detectors, never correctness proofs**: regenerate them deliberately, after
-reading the difference, with ``python packages/tools/tests/test_trace_panel_fixtures.py`` -- never to make a
-red run green. The generation fixes ``model.digest`` and ``model.swcraftVersion``, so neither a release nor
-the YAML writer's bytes move them. Every model is synthetic.
+reading the difference, with ``.venv/bin/python -m pytest packages/tools/tests/test_trace_panel_fixtures.py
+--regenerate-fixtures`` (which then fails by design) -- never to make a red run green. The generation fixes
+``model.digest`` and ``model.swcraftVersion``, so neither a release nor the YAML writer's bytes move them. Every
+model is synthetic.
 """
 
 from __future__ import annotations
@@ -404,7 +405,8 @@ class TestTheCliAnswers:
         assert "No change." in answers["applyNoChange"]["stdout"].splitlines()
 
 
-if __name__ == "__main__":
+def regenerate() -> None:
+    """Rewrite the generated files under :data:`FIXTURES`; ``--regenerate-fixtures`` calls it."""
     FIXTURES.mkdir(parents=True, exist_ok=True)
     for path, text in generated().items():
         path.write_text(text, encoding="utf-8", newline="\n")

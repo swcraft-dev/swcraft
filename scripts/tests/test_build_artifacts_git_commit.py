@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import build_artifacts_module
+from repo_scripts import build_artifacts_module
 from scratch_git import quiet_maintenance
 
 _ARTIFACTS = build_artifacts_module()

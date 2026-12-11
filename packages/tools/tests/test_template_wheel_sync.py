@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, TEMPLATE_ROOT
+from repo_paths import REPO_ROOT, TEMPLATE_ROOT
 
 #: Where the template must land inside the wheel. It is package data under the
 #: package directory, so hatchling's ``packages = ["src/swcraft_tools"]`` ships

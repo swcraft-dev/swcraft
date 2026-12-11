@@ -10,15 +10,21 @@ members:
   - name: VehicleStateManager
     type: VehicleStateManager
     description: Publishes the vehicle operating state the other components read.
+    uuid: a9841f7b-ac62-4f26-9b80-916368f061b5
   - name: BrakeTemperatureSensor
     type: BrakeTemperatureSensor
     description: Provides the brake temperature.
+    uuid: 391086d8-f5ca-4d93-9921-3095c0456306
   - name: BrakeController
     type: BrakeController
     description: Issues the brake request and reads the permitted brake action.
+    uuid: a9585e76-8e5f-482e-a6b8-9a2d8ed69b22
   - name: DiagnosticManager
     type: DiagnosticManager
     description: Receives the thermal-protection events.
+    uuid: 059b1c76-fcec-40b0-beb7-fb57f7cc62a4
   - name: InstrumentCluster
     type: InstrumentCluster
     description: Shows the thermal-protection status to the driver.
+    uuid: ee44e1cb-2064-499f-b08c-9ac4fe62ef67
+uuid: 39f73f3c-a7f8-432a-8ca3-d5f45daaf421

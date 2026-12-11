@@ -6,7 +6,11 @@ wcet: 8000us
 runnables:
 - swc: BrakeTemperatureSensor
   runnable: PublishBrakeTemperature
+  uuid: 3e8433fe-dbe9-4bce-80b6-82860b772915
 - swc: BrakeController
   runnable: ProcessBrakeRequest
+  uuid: b7fadeff-637f-4a37-be05-f7e29ff0eeb8
 - swc: VehicleStateManager
   runnable: PublishOperatingState
+  uuid: d85f6418-036a-4f2c-8631-e9e0881ef753
+uuid: ffaf38de-a882-400c-b10f-aae8a3e11a8e

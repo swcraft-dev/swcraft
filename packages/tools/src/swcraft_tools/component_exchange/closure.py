@@ -16,8 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from swcraft_tools.data_description import DataDescription, read_data_description
-from swcraft_tools.reader import read_interfaces, read_mapping_sets, read_swc_model
+from swcraft_tools.data_description import DataDescription
+from swcraft_tools.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.schema import (
     ApplicationDataType,
     ArrayDataType,
@@ -177,21 +177,21 @@ class _ElementWalk:
             self.visit(named)
 
 
-def _target_swc(model_root: str, swc_name: str) -> SWComponent:
+def _target_swc(view: ModelView, swc_name: str) -> SWComponent:
     """The one component declaring *swc_name*; none or several raise."""
-    swc_matches = [s for s in read_swc_model(model_root) if s.name == swc_name]
+    swc_matches = [s for s in view.swcs if s.name == swc_name]
     if not swc_matches:
-        raise ComponentNotFoundError(swc_name, model_root)
+        raise ComponentNotFoundError(swc_name, view.model_root)
     if len(swc_matches) > 1:
-        raise AmbiguousComponentError(swc_name, model_root, count=len(swc_matches))
+        raise AmbiguousComponentError(swc_name, view.model_root, count=len(swc_matches))
     swc = swc_matches[0]
     return swc
 
 
-def _port_interfaces(model_root: str, swc: SWComponent, swc_name: str) -> list[Interface]:
+def _port_interfaces(view: ModelView, swc: SWComponent, swc_name: str) -> list[Interface]:
     """The interfaces the component's ports name, in name order; an ambiguous or undeclared one raises."""
     iface_groups: dict[str, list[Interface]] = {}
-    for iface in read_interfaces(model_root):
+    for iface in view.interfaces:
         iface_groups.setdefault(iface.name, []).append(iface)
 
     # A port without an interface carries nothing (the export refuses it later), and a `None`
@@ -214,11 +214,11 @@ def _port_interfaces(model_root: str, swc: SWComponent, swc_name: str) -> list[I
 
 
 def _walk_data_types(
-    model_root: str, swc: SWComponent, interfaces: list[Interface]
+    view: ModelView, swc: SWComponent, interfaces: list[Interface]
 ) -> tuple[_TypeWalk, DataDescription]:
     """The data types the interfaces and the variables reach, transitively, and the description they were read from."""
     # Keyed by `(layer, name)`: a name may exist in several layers.
-    description = read_data_description(model_root)
+    description = view.data_description
     dt_groups: dict[tuple[str, str], list[DataType]] = {}
     for dt in description.data_types:
         dt_groups.setdefault((data_type_layer(dt), dt.name), []).append(dt)
@@ -234,7 +234,7 @@ def _walk_data_types(
     return types, description
 
 
-def _narrowed_mapping_sets(model_root: str, swc: SWComponent, swc_name: str, types: _TypeWalk) -> list[MappingSet]:
+def _narrowed_mapping_sets(view: ModelView, swc: SWComponent, swc_name: str, types: _TypeWalk) -> list[MappingSet]:
     """The sets the component names, each narrowed to the maps whose application side the walk reached.
 
     The implementation side of every kept map joins the walk. An ambiguous or undeclared set raises.
@@ -243,7 +243,7 @@ def _narrowed_mapping_sets(model_root: str, swc: SWComponent, swc_name: str, typ
     # `types.required`, and a store pulled in for one map must never make another map reachable.
     reached = frozenset(name for layer, name in types.required if layer == _APPLICATION_TYPES)
     set_groups: dict[str, list[MappingSet]] = {}
-    for mapping_set in read_mapping_sets(model_root):
+    for mapping_set in view.mapping_sets:
         set_groups.setdefault(mapping_set.name, []).append(mapping_set)
 
     named_set_names = sorted(set(swc.data_type_mappings))
@@ -332,7 +332,7 @@ def _carried_elements(
     return elements
 
 
-def compute_closure(model_root: str, swc_name: str) -> ComponentClosure:
+def compute_closure(model_root: ModelInput, swc_name: str) -> ComponentClosure:
     """The forward dependency closure of one SWC.
 
     Returns:
@@ -350,10 +350,11 @@ def compute_closure(model_root: str, swc_name: str) -> ComponentClosure:
     subset of a wider declared one, so a re-import compares a subset; a set the component does not
     name; whether a compu method's category fits its referrer.
     """
-    swc = _target_swc(model_root, swc_name)
-    interfaces = _port_interfaces(model_root, swc, swc_name)
-    types, description = _walk_data_types(model_root, swc, interfaces)
-    mapping_sets = _narrowed_mapping_sets(model_root, swc, swc_name, types)
+    view = as_view(model_root)
+    swc = _target_swc(view, swc_name)
+    interfaces = _port_interfaces(view, swc, swc_name)
+    types, description = _walk_data_types(view, swc, interfaces)
+    mapping_sets = _narrowed_mapping_sets(view, swc, swc_name, types)
     data_types = _settled_data_types(swc_name, types)
     elements = _carried_elements(description, data_types, swc_name)
     return ComponentClosure(

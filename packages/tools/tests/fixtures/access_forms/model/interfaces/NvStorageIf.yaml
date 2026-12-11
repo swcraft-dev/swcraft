@@ -1,9 +1,12 @@
 name: NvStorageIf
 kind: client_server
 description: Writes a block to non-volatile storage.
+uuid: f65fce7d-6a78-4d69-b6b0-a4db9a36cf99
 operations:
 - name: WriteBlock
   arguments:
   - name: block
     direction: in
     implementation_type: uint16
+    uuid: 2b8e3eee-a2a9-4df6-8572-3dce1e600aea
+  uuid: 0769f710-1435-49fd-8086-0627c31fb2a5

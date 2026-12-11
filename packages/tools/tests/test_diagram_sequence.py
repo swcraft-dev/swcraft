@@ -1,7 +1,7 @@
 """The sequence view: ``writer/diagrams/sequence.py``, a grid laid out in Python (no ELK, no Node).
 
 Input is the one scenario of ``fixtures/diagrams/model``; the golden ``fixtures/diagrams/svg/sequence-speed_cycle.svg``
-is written by ``python packages/tools/tests/test_diagram_svg.py --freeze-svg``, never by hand.
+is written by ``.venv/bin/python scripts/diagram_goldens.py --freeze-svg``, never by hand.
 
 What these tests do not reach: whether the picture reads well. The golden is a change detector, and the label widths are
 the extractor's per-character estimate, not measured text.
@@ -15,7 +15,7 @@ import re
 import xml.etree.ElementTree as ET
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools.writer.diagrams import graph, page, sequence, svg
 from typing_extensions import get_protocol_members
 

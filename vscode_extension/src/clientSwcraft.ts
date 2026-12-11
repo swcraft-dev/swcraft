@@ -6,7 +6,7 @@
 // not observed, for Claude Code and Kiro). An older `swcraft` first on that `PATH` refuses
 // the project's `toolchain_version` pin, and the chat says only that the tools are
 // unavailable. This module decides whether to say so, in ONE warning. Pure: every reading is
-// handed in by `commands.ts` (`checkClientSwcraftOnPath()`).
+// handed in by editorHealth.ts (`EditorHealth.checkClientSwcraftOnPath()`).
 //
 // **Which files trigger it.** The client table's `server` files naming a bare `swcraft`
 // (`namesBareSwcraft()`; the TOML check is textual, so a `command` spelled another way draws

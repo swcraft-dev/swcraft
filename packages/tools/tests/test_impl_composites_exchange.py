@@ -28,8 +28,9 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path, write_model_element
+from fixed_uuids import remove_uuid_lines, without_uuids
 from impl_composites_support import impl_composites_model_root
+from model_files import model_element_path, write_model_element
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.cli import main
 from swcraft_tools.component_exchange import (
@@ -360,8 +361,10 @@ NEW_KIND_TYPES = [
 
 @pytest.fixture(scope="module")
 def impl_model_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """``impl_composites_support``'s model, built once and only read."""
-    return impl_composites_model_root(tmp_path_factory.mktemp("impl-composites") / "project")
+    """``impl_composites_support``'s model without its UUIDs, built once and only read: the import mints them."""
+    model_root = impl_composites_model_root(tmp_path_factory.mktemp("impl-composites") / "project")
+    remove_uuid_lines(model_root)
+    return model_root
 
 
 def _implementation_types(arxml: Path) -> dict[str, bytes]:
@@ -466,13 +469,13 @@ class TestTheRoundTrip:
         source_types = {d.name: d for d in _both_type_layers(str(impl_model_root))}
         a_types = {d.name: d for d in _both_type_layers(str(a_root))}
         assert sorted(a_types) == EXAMPLE_SWC_TYPES
-        assert all(a_types[n] == source_types[n] for n in EXAMPLE_SWC_TYPES)
+        assert all(without_uuids(a_types[n]) == source_types[n] for n in EXAMPLE_SWC_TYPES)
         source_ifaces = {i.name: i for i in read_interfaces(str(impl_model_root))}
         a_ifaces = {i.name: i for i in read_interfaces(str(a_root))}
         source_swc = next(s for s in read_swc_model(str(impl_model_root)) if s.name == "ExampleSWC")
         # Every interface the component's ports speak came back, before each is compared.
         assert set(a_ifaces) == {port.interface for port in source_swc.ports}
-        assert all(a_ifaces[n] == source_ifaces[n] for n in a_ifaces)
+        assert all(without_uuids(a_ifaces[n]) == source_ifaces[n] for n in a_ifaces)
         (a_swc,) = read_swc_model(str(a_root))
         assert projected_swc(a_swc) == projected_swc(source_swc)
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -61,6 +62,54 @@ def test_invalid_contracts_are_rejected(tmp_path: Path, mutation: Callable[[dict
     mutation(value)
     with pytest.raises(run_scenarios.ScenarioError):
         load_one(tmp_path, value)
+
+
+def _second_assertion(s: dict[str, Any], **change: Any) -> None:
+    s["assertions"].append({**s["assertions"][0], **change})
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        pytest.param(lambda s: s.update(description=""), r"^scenario valid: description\b", id="description"),
+        pytest.param(lambda s: s.update(command=[]), r"^scenario valid: command\b", id="command"),
+        pytest.param(
+            lambda s: s.update(expected_exit_code=-1), r"^scenario valid: expected_exit_code\b", id="exit-code"
+        ),
+        pytest.param(lambda s: s.update(format="xml"), r"^scenario valid: format\b", id="format"),
+        pytest.param(lambda s: s.update(assertions=[]), r"^scenario valid: .*\bone assertion\b", id="no-assertion"),
+        pytest.param(
+            lambda s: _second_assertion(s), r"^scenario valid: .*\bduplicate assertion\b", id="duplicate-assertion"
+        ),
+        pytest.param(lambda s: s["assertions"][0].pop("path"), r"^scenario valid\.clean: path\b", id="no-path"),
+    ],
+)
+def test_each_scenario_rule_is_refused_with_its_own_message(
+    tmp_path: Path, mutation: Callable[[dict[str, Any]], object], message: str
+) -> None:
+    value = valid_scenario()
+    mutation(value)
+    with pytest.raises(run_scenarios.ScenarioError, match=message):
+        load_one(tmp_path, value)
+
+
+@pytest.mark.parametrize(
+    ("text", "fragment"),
+    [
+        pytest.param(None, "cannot read scenarios", id="unreadable"),
+        pytest.param(
+            scenario_document([valid_scenario()]).replace("'1.0'", "'0'", 1), "schema_version", id="schema-version"
+        ),
+    ],
+)
+def test_a_scenario_document_that_cannot_be_read_or_names_another_schema_is_refused(
+    tmp_path: Path, text: str | None, fragment: str
+) -> None:
+    path = tmp_path / "scenarios.yaml"
+    if text is not None:
+        path.write_text(text, encoding="utf-8", newline="\n")
+    with pytest.raises(run_scenarios.ScenarioError, match=fragment):
+        run_scenarios.load_scenarios(path)
 
 
 def _production(scenario_id: str) -> dict[str, Any]:
@@ -240,6 +289,42 @@ def test_the_generator_is_handed_the_preset_file_whose_digest_is_recorded(tmp_pa
         )
     argv = json.loads(argv_log.read_text(encoding="utf-8"))
     assert argv[:2] == ["generate", str(preset_path("small"))]
+
+
+def test_the_runner_runs_no_uuid_assign_on_a_generated_preset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The generated model holds its UUIDs: after the generation the first command is a scenario's, never an assign."""
+    from importlib import metadata
+
+    version = metadata.version("swcraft-specimens")
+    commands: list[list[str]] = []
+
+    def recording_run(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+        commands.append(list(args))
+        if args[1:2] == ["generate"]:
+            out = Path(args[args.index("--out") + 1])
+            out.mkdir(parents=True)
+            generation = {
+                "generator": {"name": "swcraft-specimens", "version": version},
+                "preset": {"seed": 1},
+                "project": {"project_tree_sha256": "0" * 64},
+            }
+            (out / "generation.json").write_text(json.dumps(generation), encoding="utf-8", newline="\n")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[1:2] == ["--version"]:
+            return subprocess.CompletedProcess(args, 0, "swcraft 0.0.0\n", "")
+        # Every scenario fails at once, so the run stops at the first command after the generation.
+        return subprocess.CompletedProcess(args, 99, "{}", "stopped by the test")
+
+    monkeypatch.setattr(run_scenarios, "_run", recording_run)
+    build = tmp_path / "build"
+    with pytest.raises(run_scenarios.ScenarioError, match=r"^small/"):
+        run_scenarios.run_suite(["small"], "/opt/swcraft", build / "scenarios", build / "results.json", ["gen"])
+    generation_index = next(index for index, args in enumerate(commands) if args[1:2] == ["generate"])
+    after = commands[generation_index + 1 :]
+    assert after, commands
+    assert not any(args[1:3] == ["uuid", "assign"] for args in commands), commands
+    first = run_scenarios.load_scenarios(run_scenarios.ROOT / "production.yaml")[0]
+    assert after[0][1] == first["command"][1], after[0]
 
 
 def test_the_results_document_is_schema_2_since_its_keys_were_renamed() -> None:

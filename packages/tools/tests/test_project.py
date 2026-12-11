@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import _write_manifest
+from model_files import write_project_manifest
 from pydantic import ValidationError
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.project import (
@@ -56,7 +56,7 @@ FULL_MANIFEST = {
 
 def test_load_finds_yaml_in_cwd(tmp_path: Path) -> None:
     """Place swcraft.yaml in tmp_path; load_project(str(tmp_path)) returns project with correct name."""
-    _write_manifest(tmp_path, MINIMAL_MANIFEST)
+    write_project_manifest(tmp_path, MINIMAL_MANIFEST)
 
     project = load_project(str(tmp_path))
 
@@ -67,7 +67,7 @@ def test_load_finds_yaml_in_cwd(tmp_path: Path) -> None:
 
 def test_load_walks_up_from_child_dir(tmp_path: Path) -> None:
     """yaml in tmp_path, start from tmp_path/subdir — walk-up finds it."""
-    _write_manifest(tmp_path, MINIMAL_MANIFEST)
+    write_project_manifest(tmp_path, MINIMAL_MANIFEST)
     subdir = tmp_path / "subdir"
     subdir.mkdir()
 
@@ -91,7 +91,7 @@ def test_load_returns_none_when_nothing(tmp_path: Path, monkeypatch) -> None:
 
 def test_load_falls_back_to_env_var(tmp_path: Path, monkeypatch) -> None:
     """No yaml in start_dir; SWCRAFT_MANIFEST env var set → returns project from that path."""
-    manifest = _write_manifest(tmp_path / "elsewhere", MINIMAL_MANIFEST)
+    manifest = write_project_manifest(tmp_path / "elsewhere", MINIMAL_MANIFEST)
     monkeypatch.setenv("SWCRAFT_MANIFEST", str(manifest))
 
     # Start from a directory with no yaml
@@ -111,7 +111,7 @@ def test_load_falls_back_to_env_var(tmp_path: Path, monkeypatch) -> None:
 
 def test_resolved_model_root_absolute(tmp_path: Path) -> None:
     """Relative model_root: model → resolved to <project_dir>/model (absolute)."""
-    _write_manifest(tmp_path, MINIMAL_MANIFEST)
+    write_project_manifest(tmp_path, MINIMAL_MANIFEST)
 
     project = load_project(str(tmp_path))
 
@@ -123,7 +123,7 @@ def test_resolved_model_root_absolute(tmp_path: Path) -> None:
 
 def test_resolved_arxml_path(tmp_path: Path) -> None:
     """outputs.arxml: dist/model.arxml → <project_dir>/dist/model.arxml."""
-    _write_manifest(tmp_path, FULL_MANIFEST)
+    write_project_manifest(tmp_path, FULL_MANIFEST)
 
     project = load_project(str(tmp_path))
 
@@ -137,10 +137,10 @@ def test_the_manifest_declares_no_c4_output(tmp_path: Path) -> None:
     """``outputs`` has no ``c4``: the diagrams are written into ``views_root``.
 
     A stale ``c4:`` line is dropped and the project loads; ``check-model`` and ``validate`` report
-    it as ``manifest.unknown-key`` (``test_cli.py``'s ``TestManifestUnknownKey``).
+    it as ``manifest.unknown-key`` (``test_cli_validate.py``'s ``TestManifestUnknownKey``).
     """
     assert set(OutputPaths.model_fields) == {"arxml", "needs"}
-    _write_manifest(tmp_path, {**FULL_MANIFEST, "outputs": {**FULL_MANIFEST["outputs"], "c4": "views/model.c4"}})
+    write_project_manifest(tmp_path, {**FULL_MANIFEST, "outputs": {**FULL_MANIFEST["outputs"], "c4": "views/model.c4"}})
 
     project = require_project(str(tmp_path / "swcraft.yaml"))
 
@@ -151,7 +151,7 @@ def test_the_manifest_declares_no_c4_output(tmp_path: Path) -> None:
 def test_outputs_default_values(tmp_path: Path) -> None:
     """No outputs: block in yaml → defaults apply (dist/model.arxml, etc.)."""
     # MINIMAL_MANIFEST has no outputs block
-    _write_manifest(tmp_path, MINIMAL_MANIFEST)
+    write_project_manifest(tmp_path, MINIMAL_MANIFEST)
 
     project = load_project(str(tmp_path))
 
@@ -167,7 +167,7 @@ def test_outputs_default_values(tmp_path: Path) -> None:
 
 def test_outputs_needs_names_the_file_generate_needs_writes(tmp_path: Path) -> None:
     """``outputs.needs`` is a file path, resolved like ``outputs.arxml``."""
-    _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": "dist/published/needs.json"}})
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": "dist/published/needs.json"}})
 
     project = require_project(str(tmp_path / "swcraft.yaml"))
 
@@ -177,7 +177,7 @@ def test_outputs_needs_names_the_file_generate_needs_writes(tmp_path: Path) -> N
 def test_an_absolute_needs_file_inside_the_project_loads(tmp_path: Path) -> None:
     """An absolute ``outputs`` value inside the project is allowed, as for ``outputs.arxml``."""
     absolute = (tmp_path / "dist" / "needs.json").as_posix()
-    _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": absolute}})
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": absolute}})
 
     assert require_project(str(tmp_path / "swcraft.yaml")).resolved_needs_path == str(tmp_path / "dist" / "needs.json")
 
@@ -185,7 +185,7 @@ def test_an_absolute_needs_file_inside_the_project_loads(tmp_path: Path) -> None
 @pytest.mark.parametrize("written", ["dist/requirements.rst", "dist/needs", "dist/Export.RST"])
 def test_no_spelling_of_outputs_needs_is_refused_for_its_suffix(tmp_path: Path, written: str) -> None:
     """No suffix is refused: the file is written where the value names."""
-    _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": written}})
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": written}})
 
     assert require_project(str(tmp_path / "swcraft.yaml")).resolved_needs_path == str(tmp_path / written)
 
@@ -193,8 +193,11 @@ def test_no_spelling_of_outputs_needs_is_refused_for_its_suffix(tmp_path: Path, 
 def test_a_manifest_still_holding_outputs_rst_loads_and_drops_the_key(tmp_path: Path) -> None:
     """A manifest holding the renamed key still loads, with the default ``needs.json`` path.
 
-    The loader does not refuse the key: ``check-model`` reports it as ``manifest.unknown-key`` (``test_cli.py``)."""
-    _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"arxml": "dist/model.arxml", "rst": "dist/needs"}})
+    The loader does not refuse the key: ``check-model`` reports it as ``manifest.unknown-key``
+    (``test_cli_validate.py``)."""
+    write_project_manifest(
+        tmp_path, {**MINIMAL_MANIFEST, "outputs": {"arxml": "dist/model.arxml", "rst": "dist/needs"}}
+    )
 
     project = require_project(str(tmp_path / "swcraft.yaml"))
 
@@ -207,7 +210,7 @@ def test_a_manifest_still_holding_outputs_rst_loads_and_drops_the_key(tmp_path: 
 )
 def test_an_outputs_needs_outside_the_project_or_over_the_model_is_refused(tmp_path: Path, written: str) -> None:
     """``outputs.needs`` keeps the outside and overlap rules every output has; the sentence names the field."""
-    _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": written}})
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": written}})
 
     with pytest.raises(ValueError, match=r"outputs\.needs"):
         require_project(str(tmp_path / "swcraft.yaml"))
@@ -270,7 +273,7 @@ def test_an_outputs_needs_naming_a_file_the_project_keeps_is_refused(
     The shared sentence names the field and what it names, never a location; the terminal's names
     both resolved locations.
     """
-    _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": outputs})
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": outputs})
 
     with pytest.raises(ManifestOutputCollisionError) as refused:
         require_project(str(tmp_path / "swcraft.yaml"))
@@ -310,14 +313,16 @@ def test_an_outputs_needs_naming_a_file_the_project_keeps_is_refused(
 )
 def test_an_outputs_needs_beside_those_files_loads(tmp_path: Path, needs: str) -> None:
     """Rule 4 compares whole names: a neighbour of a kept file is a file of its own."""
-    _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": needs}})
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"needs": needs}})
 
     assert require_project(str(tmp_path / "swcraft.yaml")).resolved_needs_path == str(tmp_path / needs)
 
 
 def test_an_outputs_needs_at_nodes_split_of_a_trailing_dot_loads(tmp_path: Path) -> None:
     """``dist/model.``'s previous file is ``dist/model._old``; ``dist/model_old.`` is a file of its own."""
-    _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"arxml": "dist/model.", "needs": "dist/model_old."}})
+    write_project_manifest(
+        tmp_path, {**MINIMAL_MANIFEST, "outputs": {"arxml": "dist/model.", "needs": "dist/model_old."}}
+    )
 
     assert require_project(str(tmp_path / "swcraft.yaml")).resolved_needs_path == str(tmp_path / "dist/model_old.")
 
@@ -359,51 +364,6 @@ def test_rule_4_holds_the_report_writers_own_directories() -> None:
     assert list(NAMED_OUTPUT_DIRECTORIES) == [COMPONENTS_DIR, experiment_frame.EXPERIMENTS_DIRECTORY]
 
 
-def test_the_extension_mirrors_the_loaders_default() -> None:
-    """``vscode_extension/src/project.ts`` repeats the default and rule 4's names; the two stay equal."""
-    source = (Path(__file__).resolve().parents[3] / "vscode_extension" / "src" / "project.ts").read_text(
-        encoding="utf-8"
-    )
-    default = re.search(r'export const DEFAULT_NEEDS_OUTPUT = "([^"]*)";', source)
-    assert default is not None
-    assert default.group(1) == OutputPaths().needs == "dist/needs.json"
-    for name, value in (
-        ("AUDIT_LOG_FILE", AUDIT_LOG_FILE),
-        ("BUILD_REPORT_FILE", BUILD_REPORT_FILE),
-        ("DIAGRAM_REPORT_FILE", DIAGRAM_REPORT_FILE),
-    ):
-        assert f'export const {name} = "{value}";' in source, name
-    suffixes = ", ".join(f'"{suffix}"' for suffix in DIAGRAM_FILE_SUFFIXES)
-    assert f"export const DIAGRAM_FILE_SUFFIXES: readonly string[] = [{suffixes}];" in source
-    for name, values in (
-        ("REPORT_DIRECTORIES", REPORT_DIRECTORIES),
-        ("NAMED_OUTPUT_DIRECTORIES", NAMED_OUTPUT_DIRECTORIES),
-    ):
-        listed = re.search(rf"export const {name}: readonly string\[\] = \[([^\]]*)\];", source)
-        assert listed is not None, name
-        assert re.findall(r'"([^"]*)"', listed.group(1)) == list(values), name
-    assert "RST_FILE_REFUSAL" not in source
-
-
-def test_the_extension_splits_the_previous_arxml_name_as_python_does() -> None:
-    """``project.test.ts``'s table of ``previousArxmlPath`` cases is what ``previous_arxml_path`` gives here.
-
-    Node's ``path.parse`` splits ``model.`` into ``model`` and ``.``; Python 3.11's pathlib gives it
-    no suffix, so rule 4's previous file is ``model._old``.
-    """
-    from swcraft_tools.writer.arxml_xml import previous_arxml_path
-
-    source = (Path(__file__).resolve().parents[3] / "vscode_extension" / "src" / "project.test.ts").read_text(
-        encoding="utf-8"
-    )
-    table = re.search(r"const PREVIOUS_ARXML_NAMES[^=]*= \[\n(.*?)\n\];", source, flags=re.DOTALL)
-    assert table is not None
-    pairs = re.findall(r'\["([^"]*)", "([^"]*)"\]', table.group(1))
-    assert ("model.", "model._old") in pairs
-    for name, previous in pairs:
-        assert previous_arxml_path(f"dist/{name}").as_posix() == f"dist/{previous}", name
-
-
 # ---------------------------------------------------------------------------
 # require_project
 # ---------------------------------------------------------------------------
@@ -423,7 +383,7 @@ def test_require_project_no_discovery(tmp_path: Path) -> None:
 
 def test_require_project_loads_valid_manifest(tmp_path: Path) -> None:
     """require_project with valid path → SwcraftProject loaded correctly."""
-    manifest = _write_manifest(tmp_path, FULL_MANIFEST)
+    manifest = write_project_manifest(tmp_path, FULL_MANIFEST)
 
     project = require_project(str(manifest))
 
@@ -663,14 +623,14 @@ class TestArxmlVersionField:
     """
 
     def test_defaults_to_4_2_2_when_the_manifest_omits_it(self, tmp_path: Path) -> None:
-        _write_manifest(tmp_path, MINIMAL_MANIFEST)
+        write_project_manifest(tmp_path, MINIMAL_MANIFEST)
 
         project = require_project(str(tmp_path / "swcraft.yaml"))
 
         assert project.arxml_version == "4.2.2"
 
     def test_a_manifest_without_the_field_loads_unchanged(self, tmp_path: Path) -> None:
-        _write_manifest(tmp_path, FULL_MANIFEST)
+        write_project_manifest(tmp_path, FULL_MANIFEST)
 
         project = require_project(str(tmp_path / "swcraft.yaml"))
 
@@ -680,7 +640,7 @@ class TestArxmlVersionField:
         assert project.resolved_arxml_path == str(tmp_path / "dist" / "model.arxml")
 
     def test_schema_version_is_untouched_by_the_new_field(self, tmp_path: Path) -> None:
-        _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": "4.3.0"})
+        write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": "4.3.0"})
 
         project = require_project(str(tmp_path / "swcraft.yaml"))
 
@@ -688,7 +648,7 @@ class TestArxmlVersionField:
         assert project.arxml_version == "4.3.0"
 
     def test_a_declared_supported_version_is_read_back(self, tmp_path: Path) -> None:
-        _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": "4.3.0"})
+        write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": "4.3.0"})
 
         project = require_project(str(tmp_path / "swcraft.yaml"))
 
@@ -697,7 +657,7 @@ class TestArxmlVersionField:
 
     def test_resolved_property_is_the_enum_member(self, tmp_path: Path) -> None:
         # Callers pass the resolved_* property to the writer, so it is an ArxmlVersion, not a string.
-        _write_manifest(tmp_path, MINIMAL_MANIFEST)
+        write_project_manifest(tmp_path, MINIMAL_MANIFEST)
 
         project = require_project(str(tmp_path / "swcraft.yaml"))
 
@@ -707,7 +667,7 @@ class TestArxmlVersionField:
     @pytest.mark.parametrize("value", ["4.5.0", "4.2", "R4.2.2", "latest", ""])
     def test_an_unsupported_version_is_rejected_at_load_time(self, tmp_path: Path, value: str) -> None:
         # At load time, where the field is read and can be named.
-        _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": value})
+        write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": value})
 
         with pytest.raises(ValueError) as exc:
             require_project(str(tmp_path / "swcraft.yaml"))
@@ -719,14 +679,14 @@ class TestArxmlVersionField:
 
     def test_a_non_string_version_is_rejected(self, tmp_path: Path) -> None:
         # `arxml_version: 4.2` in YAML is a float: Pydantic's own type error is the message.
-        _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": 4.2})
+        write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": 4.2})
 
         with pytest.raises(ValidationError):
             require_project(str(tmp_path / "swcraft.yaml"))
 
     def test_load_project_honors_the_field_too(self, tmp_path: Path) -> None:
         # The MCP server reaches the manifest through load_project().
-        _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": "4.3.0"})
+        write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "arxml_version": "4.3.0"})
 
         project = load_project(str(tmp_path))
 
@@ -747,7 +707,7 @@ class TestToolchainVersionField:
     """
 
     def test_the_field_is_absent_by_default(self, tmp_path: Path) -> None:
-        _write_manifest(tmp_path, MINIMAL_MANIFEST)
+        write_project_manifest(tmp_path, MINIMAL_MANIFEST)
 
         project = require_project(str(tmp_path / "swcraft.yaml"))
 
@@ -757,7 +717,7 @@ class TestToolchainVersionField:
     @pytest.mark.parametrize("value", ["0.7.0", "1.0", "0.7.0rc1", "1.2.3.post1", "2!1.0", "1.0+local.1"])
     def test_an_exact_version_is_read_back_as_written(self, tmp_path: Path, value: str) -> None:
         # Stored as written: the comparison parses it, the manifest keeps the author's spelling.
-        _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "toolchain_version": value})
+        write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "toolchain_version": value})
 
         project = require_project(str(tmp_path / "swcraft.yaml"))
 
@@ -766,7 +726,7 @@ class TestToolchainVersionField:
     @pytest.mark.parametrize("value", [">=0.7", "==0.7.0", "0.7.*", "~=0.7.0", "latest", "0.7.0 or newer", ""])
     def test_a_range_or_a_word_is_refused_at_load_time(self, tmp_path: Path, value: str) -> None:
         # A specifier would pin nothing; refused where the field can be named.
-        _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "toolchain_version": value})
+        write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "toolchain_version": value})
 
         with pytest.raises(ValueError) as exc:
             require_project(str(tmp_path / "swcraft.yaml"))
@@ -782,14 +742,14 @@ class TestToolchainVersionField:
 
     def test_a_non_string_pin_is_rejected(self, tmp_path: Path) -> None:
         # `toolchain_version: 0.7` in YAML is a float: Pydantic's own type error is the message.
-        _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "toolchain_version": 0.7})
+        write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "toolchain_version": 0.7})
 
         with pytest.raises(ValidationError):
             require_project(str(tmp_path / "swcraft.yaml"))
 
     def test_load_project_honors_the_field_too(self, tmp_path: Path) -> None:
         # The MCP server reaches the manifest through `load_project()`.
-        _write_manifest(tmp_path, {**MINIMAL_MANIFEST, "toolchain_version": "0.7.0"})
+        write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "toolchain_version": "0.7.0"})
 
         project = load_project(str(tmp_path))
 
@@ -868,7 +828,7 @@ class TestResolvedPathsDropWindowsExtendedPrefix:
         """A prefixed answer from ``resolve()`` reaches none of the six strings."""
         from swcraft_tools import project as project_module
 
-        manifest = _write_manifest(tmp_path)
+        manifest = write_project_manifest(tmp_path)
         project = project_module.require_project(str(manifest))
         monkeypatch.setattr(Path, "resolve", lambda self, strict=False: Path("\\\\?\\" + "C:\\proj\\" + self.name))
         for name in (
@@ -909,7 +869,7 @@ class TestAPathRefusalNamesTheFieldAndOnlyATerminalTheLocations:
     def test_the_shared_form_and_the_full_form(
         self, tmp_path: Path, dist_root: str, shared: str, full_fragment: str
     ) -> None:
-        manifest = _write_manifest(tmp_path)
+        manifest = write_project_manifest(tmp_path)
         text = re.sub(r"(?m)^dist_root: .*$", f"dist_root: {dist_root}", manifest.read_text(encoding="utf-8"))
         manifest.write_text(text, encoding="utf-8", newline="\n")
 

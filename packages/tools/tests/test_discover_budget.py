@@ -48,7 +48,12 @@ from swcraft_tools.project import require_project
 #: or a reference fact, or a compact field string in place of the descriptor.
 #: Omitting a declared default drops none (absence means ``false``), which the
 #: restoration half of the oracle in ``test_editing_discovery.py`` shows.
-SUMMARY_MARGIN = 0.47
+#:
+#: The measurement it stands on: the ``summary`` at 44 542 wire bytes, 67 kinds
+#: priced 202 to 2 420 bytes, median 537. ``0.44`` would set the tripwire at
+#: 44 800 and leave 258 bytes, under one median kind; ``0.43`` sets it at 45 600
+#: and leaves 1 058.
+SUMMARY_MARGIN = 0.43
 
 #: The live engine's measurement on the seed every test here reads, as a RECORD
 #: and not a bound. :func:`test_the_recorded_figures_are_the_live_measurement`
@@ -58,26 +63,26 @@ SUMMARY_MARGIN = 0.47
 #: ``[TPS_SAFEX_00201]`` did). Re-measuring is the whole answer to that red; the
 #: margin decision is :data:`SUMMARY_MARGIN`'s, taken only when its own tripwire
 #: fires.
-RECORDED_SUMMARY_WIRE_BYTES = 42_064
-RECORDED_PROJECT_FULL_WIRE_BYTES = 185_986
+RECORDED_SUMMARY_WIRE_BYTES = 44_660
+RECORDED_PROJECT_FULL_WIRE_BYTES = 216_395
 #: The per-layer ``full`` figures, the WIDEST first. The
 #: first key is asserted to be the widest of every declared layer.
 RECORDED_LAYER_FULL_WIRE_BYTES = {
-    "swc": 57_817,
-    "implementation_types": 22_694,
-    "application_types": 23_289,
-    "compositions": 13_418,
+    "swc": 68_227,
+    "implementation_types": 26_858,
+    "application_types": 26_759,
+    "compositions": 16_194,
     "hardware": 16_769,
-    "compu_methods": 11_468,
-    "data_constraints": 5_023,
-    "units": 4_537,
+    "compu_methods": 12_856,
+    "data_constraints": 5_717,
+    "units": 5_231,
 }
 
 #: The project-wide ``discover`` the MCP host is served when it names no form
 #: (``handle_request(discover_default="baseline")``, the server's one dispatch
 #: site), in the unit :func:`read.measure` counts — the escaped one-block copy.
 #: It equals the host's text block because
-#: ``packages/mcp/tests/test_response_budget.py`` holds :func:`read.measure` to
+#: ``packages/mcp/mcp_tests/test_response_budget.py`` holds :func:`read.measure` to
 #: the live block. The answer is the passport, the token and the ``reads`` block,
 #: and no layer descriptor: on a fixed project the ``reads`` block moves it, and so
 #: does the length of a passport spelling (the project name, ``arxml_version``, the

@@ -4,12 +4,15 @@ ports:
 - name: rThermalProtectionStatus
   direction: require
   interface: IThermalProtectionStatus
+  uuid: 16645a82-5788-434d-86bd-8a065affd5ee
 - name: rBrakeDiagnostics
   direction: require
   interface: IBrakeDiagnostics
+  uuid: 476e0547-fbaa-4d0d-af10-4fb5d345b9a0
 - name: rOdometer
   direction: require
   interface: IOdometer
+  uuid: 5fafbebe-c3d8-4ea9-96d0-57a076509834
 - name: rForwardedThermalStatus
   direction: require
   interface: IThermalProtectionStatus
@@ -18,14 +21,19 @@ runnables:
   events:
   - type: timing
     period: 0.1
+    uuid: 8196b2f0-819c-49b8-9572-e65ac56155bd
   reads:
   - port: rThermalProtectionStatus
     element: status
+    uuid: bd068ddb-8570-48d9-a655-f6e2ff8b9b3b
   - port: rOdometer
     element: distance
+    uuid: be591a56-9cef-41f8-b91b-0de0bb4547e5
   calls:
   - port: rBrakeDiagnostics
     operation: ReadSnapshot
+    uuid: 7532943c-b4b7-4b1c-9758-147a07d4a3e4
+  uuid: db76c699-49e2-4d54-862d-976cd5ca1f08
 memory:
   RAM: 1536
 handle_termination_and_restart: can_be_terminated_and_restarted
@@ -33,3 +41,4 @@ data_type_mappings:
 - BrakeThermalMappings
 satisfies:
 - REQ_SHOWCASE_BASELINE_002@1
+uuid: a84b068f-cee7-4470-ac07-96fc75427841

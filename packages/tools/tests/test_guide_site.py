@@ -24,7 +24,8 @@ import os
 from pathlib import Path
 
 import pytest
-from conftest import build_artifacts_module, make_guide_site, neutralise_guide_site_search
+from guide_site_support import make_guide_site, neutralise_guide_site_search
+from repo_scripts import build_artifacts_module
 from swcraft_tools import guide_site as guide_site_module
 from swcraft_tools._version import __version__
 from swcraft_tools.env import load_env_file

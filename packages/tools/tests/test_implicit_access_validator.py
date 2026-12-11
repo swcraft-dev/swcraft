@@ -25,8 +25,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, _write_manifest
 from external_stubs_support import change
+from model_files import write_project_manifest
+from repo_paths import REPO_ROOT
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, RULE_CODES
 from swcraft_tools.editing.engine import handle_request
@@ -219,7 +220,7 @@ def _dispatch(project_root: Path, *operations: dict[str, Any]) -> dict[str, Any]
 def project(tmp_path: Path) -> Path:
     root = tmp_path / "project"
     shutil.copytree(FIXTURE, root / "model")
-    _write_manifest(root)
+    write_project_manifest(root)
     return root
 
 

@@ -43,6 +43,7 @@ from swcraft_tools.arxml_reader import (
     ComSpecInfo,
     DataConstrInfo,
     DataElementComSpecInfo,
+    ImplDataTypeInfo,
     ImportModel,
     SkipCategory,
     SkipEntry,
@@ -897,49 +898,20 @@ def inline_forms(model: ImportModel) -> frozenset[str]:
     is read the same way, and its author's form loses its identity as an element in the
     model, though not in the output.
     """
-    referrers: dict[str, set[str]] = {}
-
-    def refer(target: str | None, referrer: str) -> None:
-        if target:
-            referrers.setdefault(target, set()).add(referrer)
-
-    for app in model.app_primitive_data_types:
-        refer(app.unit_ref, app.path)
-        refer(app.compu_method_ref, app.path)
-        refer(app.data_constr_ref, app.path)
-    for impl in model.impl_data_types:
-        refer(impl.compu_method_ref, impl.path)
-        refer(impl.data_constr_ref, impl.path)
-    for method in model.compu_methods:
-        refer(method.unit_ref, method.path)
+    referrers = _form_referrers(model)
     compu_by_path = {method.path: method for method in model.compu_methods}
     unit_by_path = {unit.path: unit for unit in model.units}
     constr_by_path = {constr.path: constr for constr in model.data_constrs}
-
-    def own(type_path: str, form_path: str, suffix: str, also: str | None = None) -> bool:
-        package, _, name = type_path.rpartition("/")
-        return (
-            _in_private_form_home(package)
-            and form_path == f"{package}/{name}{suffix}"
-            and referrers.get(form_path, set()) - {also} == {type_path}
-        )
 
     inline: set[str] = set()
     # The writer generates no unit and no range form for a type naming a `TEXTTABLE`, so a
     # `_Unit` or a `_Range` beside one is another author's and an element.
     names_a_table: set[str] = set()
     for app in model.app_primitive_data_types:
-        compu = compu_by_path.get(app.compu_method_ref or "")
-        if compu is not None and compu.category == "TEXTTABLE":
+        forms, table = _app_method_and_range_inline(app, referrers, compu_by_path, constr_by_path)
+        inline.update(forms)
+        if table:
             names_a_table.add(app.path)
-            if own(app.path, compu.path, COMPU_METHOD_SUFFIX) and _texttable_inline(compu):
-                inline.add(compu.path)
-            continue
-        if compu is not None and own(app.path, compu.path, COMPU_SUFFIX) and _linear_inline(compu, app.unit_ref):
-            inline.add(compu.path)
-        constr = constr_by_path.get(app.data_constr_ref or "")
-        if constr is not None and own(app.path, constr.path, RANGE_SUFFIX) and _range_inline(constr, physical=True):
-            inline.add(constr.path)
     # The units after the compu methods: a type's own `_Compu` names its `_Unit`, and is no
     # second referrer exactly when it is itself read inline.
     for app in model.app_primitive_data_types:
@@ -947,21 +919,98 @@ def inline_forms(model: ImportModel) -> frozenset[str]:
             continue
         unit = unit_by_path.get(app.unit_ref or "")
         own_compu = app.compu_method_ref if app.compu_method_ref in inline else None
-        if unit is not None and own(app.path, unit.path, UNIT_SUFFIX, also=own_compu) and _unit_inline(unit):
+        if (
+            unit is not None
+            and _own_form(referrers, app.path, unit.path, UNIT_SUFFIX, also=own_compu)
+            and _unit_inline(unit)
+        ):
             inline.add(unit.path)
     for impl in model.impl_data_types:
         constr = constr_by_path.get(impl.data_constr_ref or "")
-        if (
-            impl.category == "VALUE"
-            and constr is not None
-            and own(impl.path, constr.path, RANGE_SUFFIX)
-            and _range_inline(constr, physical=False)
-            # Every stated internal limit carried as the value type's bound.
-            and (constr.internal_lower_text is None) == (impl.value_min is None)
-            and (constr.internal_upper_text is None) == (impl.value_max is None)
-        ):
+        if impl.category == "VALUE" and constr is not None and _value_range_inline(impl, constr, referrers):
             inline.add(constr.path)
     return frozenset(inline)
+
+
+def _refer(referrers: dict[str, set[str]], target: str | None, referrer: str) -> None:
+    """Add *referrer* to *target*'s referrers, unless *target* is blank."""
+    if target:
+        referrers.setdefault(target, set()).add(referrer)
+
+
+def _form_referrers(model: ImportModel) -> dict[str, set[str]]:
+    """Every form's referrers: the types naming a unit, compu method or constraint, and the methods naming a unit."""
+    referrers: dict[str, set[str]] = {}
+    for app in model.app_primitive_data_types:
+        _refer(referrers, app.unit_ref, app.path)
+        _refer(referrers, app.compu_method_ref, app.path)
+        _refer(referrers, app.data_constr_ref, app.path)
+    for impl in model.impl_data_types:
+        _refer(referrers, impl.compu_method_ref, impl.path)
+        _refer(referrers, impl.data_constr_ref, impl.path)
+    for method in model.compu_methods:
+        _refer(referrers, method.unit_ref, method.path)
+    return referrers
+
+
+def _own_form(
+    referrers: dict[str, set[str]],
+    type_path: str,
+    form_path: str,
+    suffix: str,
+    also: str | None = None,
+) -> bool:
+    """Whether *form_path* is *type_path*'s private form named with *suffix*, referred to by that type alone."""
+    package, _, name = type_path.rpartition("/")
+    return (
+        _in_private_form_home(package)
+        and form_path == f"{package}/{name}{suffix}"
+        and referrers.get(form_path, set()) - {also} == {type_path}
+    )
+
+
+def _app_method_and_range_inline(
+    app: AppPrimitiveDataTypeInfo,
+    referrers: dict[str, set[str]],
+    compu_by_path: dict[str, CompuMethodInfo],
+    constr_by_path: dict[str, DataConstrInfo],
+) -> tuple[list[str], bool]:
+    """Return the paths of *app*'s own compu method and range read inline, and whether it names a ``TEXTTABLE``."""
+    inline: list[str] = []
+    compu = compu_by_path.get(app.compu_method_ref or "")
+    if compu is not None and compu.category == "TEXTTABLE":
+        if _own_form(referrers, app.path, compu.path, COMPU_METHOD_SUFFIX) and _texttable_inline(compu):
+            inline.append(compu.path)
+        return inline, True
+    if (
+        compu is not None
+        and _own_form(referrers, app.path, compu.path, COMPU_SUFFIX)
+        and _linear_inline(compu, app.unit_ref)
+    ):
+        inline.append(compu.path)
+    constr = constr_by_path.get(app.data_constr_ref or "")
+    if (
+        constr is not None
+        and _own_form(referrers, app.path, constr.path, RANGE_SUFFIX)
+        and _range_inline(constr, physical=True)
+    ):
+        inline.append(constr.path)
+    return inline, False
+
+
+def _value_range_inline(
+    impl: ImplDataTypeInfo,
+    constr: DataConstrInfo,
+    referrers: dict[str, set[str]],
+) -> bool:
+    """Whether *constr* is value type *impl*'s own ``_Range``, its every stated internal limit carried as a bound."""
+    return (
+        _own_form(referrers, impl.path, constr.path, RANGE_SUFFIX)
+        and _range_inline(constr, physical=False)
+        # Every stated internal limit carried as the value type's bound.
+        and (constr.internal_lower_text is None) == (impl.value_min is None)
+        and (constr.internal_upper_text is None) == (impl.value_max is None)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1318,16 +1367,24 @@ def _one_group(groups: dict[str, frozenset[str]], left: str, right: str) -> bool
     return right in groups.get(left, frozenset())
 
 
-def _walked_chain(
-    groups: dict[str, frozenset[str]],
-    decisions: MergeDecisions,
-    package_selected: frozenset[str],
-    twin: str | None,
-    fallback: str | None,
-    *,
-    certain: bool,
-    certain_set: frozenset[str],
-) -> tuple[str | None, ...]:
+@dataclass(frozen=True)
+class _ChainWalk:
+    """What :func:`reachable_mapping_targets` passes unchanged to :func:`_walked_chain` for every row of its walk.
+
+    Attributes:
+        groups: the implementation merge groups, by member path.
+        decisions: the un-narrowed merge verdict.
+        package_selected: the ``--packages`` selection, restricted to implementation types.
+        certain_set: the implementation types the declarations say certainly register.
+    """
+
+    groups: dict[str, frozenset[str]]
+    decisions: MergeDecisions
+    package_selected: frozenset[str]
+    certain_set: frozenset[str]
+
+
+def _walked_chain(walk: _ChainWalk, twin: str | None, fallback: str | None, *, certain: bool) -> tuple[str | None, ...]:
     """The chain entries :func:`reachable_mapping_targets` declares; the one reader of the selection here.
 
     Both entries, except where they are members of one group
@@ -1349,23 +1406,23 @@ def _walked_chain(
       member of it is mapped.
 
     Resting on nothing is no edge. A path in no group of *decisions* takes the
-    selection branch, where the answer is the twin. *decisions* is the
+    selection branch, where the answer is the twin. The walk's *decisions* is the
     un-narrowed verdict, because this walk feeds :func:`narrow_to_selection`.
-    *package_selected* is that function's *selected*, restricted to
+    Its *package_selected* is that function's *selected*, restricted to
     implementation types; *certain* is :func:`_mapping_chain`'s fourth element
-    for this row and *certain_set* the predicate's whole answer.
+    for this row and the walk's *certain_set* the predicate's whole answer.
     """
-    if twin is None or fallback is None or not _one_group(groups, twin, fallback):
+    if twin is None or fallback is None or not _one_group(walk.groups, twin, fallback):
         # `_mapped` drops an absent or a repeated entry.
         return (twin, fallback)
-    group = decisions.group_of(twin)
+    group = walk.decisions.group_of(twin)
     if group is not None and group.verdict == MERGED:
         return (group.primary,)
-    kept = groups[twin] & package_selected
+    kept = walk.groups[twin] & walk.package_selected
     if not kept:
         # The member declared here is the one the group is narrowed to; *not
         # certain* covers *unknown*, so the twin stays the default.
-        if not certain and fallback in certain_set:
+        if not certain and fallback in walk.certain_set:
             return (fallback,)
         return (twin,)
     if len(kept) > 1:
@@ -1429,19 +1486,8 @@ def reachable_mapping_targets(
     """
     groups = _implementation_groups(model)
     certain_set = _implementation_types_that_certainly_register(model)
+    walk = _ChainWalk(groups, decisions, package_selected, certain_set)
     targets: dict[str, tuple[str, ...]] = {}
     for app_path, twin, fallback, certain in _mapping_chain(model):
-        _mapped(
-            targets,
-            app_path,
-            _walked_chain(
-                groups,
-                decisions,
-                package_selected,
-                twin,
-                fallback,
-                certain=certain,
-                certain_set=certain_set,
-            ),
-        )
+        _mapped(targets, app_path, _walked_chain(walk, twin, fallback, certain=certain))
     return targets

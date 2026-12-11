@@ -26,12 +26,13 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, is_data_fixture_tree
 from external_stubs_support import component_stub_ports_model_root, external_stubs_model_root
+from golden_models import COMPOSITIONS_MODEL_ROOT
 from node_support import requires_node
+from repo_paths import REPO_ROOT, is_data_fixture_tree
 from swcraft_tools.contract import load_contract
 from swcraft_tools.writer import generate_arxml, generate_diagrams
-from termination_strip_support import strip_recorded
+from termination_strip_support import strip_recorded, strip_uuids_where_added
 from test_application_types_byte_identity import MIGRATED, WITHOUT_THE_FEATURE
 from test_diagram_switch_byte_identity import RECORDED
 
@@ -162,6 +163,12 @@ WITH_A_STUB_THAT_LISTS_NOTHING: dict[str, tuple[str, str]] = {
     ),
 }
 
+#: The committed tree each builder copies its base project from.
+_STUB_BASES = {
+    "external_stubs_model_root": "examples/basic/model",
+    "component_stub_ports_model_root": COMPOSITIONS_MODEL_ROOT.relative_to(REPO_ROOT).as_posix(),
+}
+
 _STUB_BUILDERS = {
     "external_stubs_model_root": external_stubs_model_root,
     "component_stub_ports_model_root": component_stub_ports_model_root,
@@ -269,7 +276,7 @@ def test_every_committed_model_tree_is_recorded() -> None:
     """Every committed tree is in this record; a tree committed later without one fails here.
 
     A tree is a YAML file's ``compositions/`` directory under the three places named below;
-    the gitignored guide payload, trees elsewhere and ``conftest.DATA_FIXTURE_ROOTS`` are not reached.
+    the gitignored guide payload, trees elsewhere and ``repo_paths.DATA_FIXTURE_ROOTS`` are not reached.
     """
     bases = (
         REPO_ROOT / "examples",
@@ -307,7 +314,9 @@ def test_a_stub_that_lists_nothing_writes_what_it_wrote_before(builder: str, ind
     output = tmp_path / "model.arxml"
     _generate(model_root, _ARTIFACTS[index], output)
 
-    assert _sha(output.read_bytes()) == WITH_A_STUB_THAT_LISTS_NOTHING[builder][index]
+    # A builder's base tree given UUIDs later has them reversed exactly; a base without any must write none.
+    stripped = strip_uuids_where_added(_STUB_BASES[builder], output.read_bytes())
+    assert _sha(stripped) == WITH_A_STUB_THAT_LISTS_NOTHING[builder][index]
 
 
 def test_the_stub_models_list_nothing(tmp_path: Path) -> None:

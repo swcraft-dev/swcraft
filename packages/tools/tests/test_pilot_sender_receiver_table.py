@@ -14,7 +14,7 @@ The model, built in ``tmp_path``, holds every case the request has to get right 
 
 The request is answered through ``swcraft query --request`` and through ``engine.handle_request`` (the
 call the MCP ``read`` tool makes; the tool itself is driven in
-``packages/mcp/tests/test_protocol_discover_read.py``); the rows, the echo and the page block must be
+``packages/mcp/mcp_tests/test_protocol_discover_read.py``); the rows, the echo and the page block must be
 equal, and equal to the table written out here.
 
 **What it does not reach.** A model ``check-model`` accepts: the fixture carries no requirement, no
@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from conftest import _write_manifest, write_model_element
+from model_files import write_model_element, write_project_manifest
 from swcraft_tools import query
 from swcraft_tools.cli import main
 from swcraft_tools.editing import engine
@@ -81,7 +81,7 @@ def _runnable(name: str, accesses: str, port: str, element: str) -> dict[str, An
 
 def _write_pilot_project(project_dir: Path) -> Path:
     """The synthetic model of the module docstring; returns the manifest."""
-    manifest = _write_manifest(project_dir)
+    manifest = write_project_manifest(project_dir)
     model_root = project_dir / "model"
     write_model_element(model_root, {"name": "f32", "kind": "base_type", "size": 32, "encoding": "IEEE754"})
     write_model_element(model_root, {"name": "u16", "kind": "base_type", "size": 16, "encoding": "NONE"})

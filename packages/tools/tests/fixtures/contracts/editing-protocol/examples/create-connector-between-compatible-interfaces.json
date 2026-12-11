@@ -216,7 +216,8 @@
             "description": "Consumes the narrow status",
             "measures": {},
             "com_specs": [],
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleConsumerSWC: + ports[rStatus]"
         },
@@ -242,7 +243,8 @@
             "description": "Publishes the wide status",
             "measures": {},
             "com_specs": [],
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "swc/ExampleSWC: + ports[pStatus]"
         },
@@ -264,13 +266,15 @@
                 "asil": null,
                 "description": "",
                 "sw_impl_policy": null,
-                "sw_calibration_access": null
+                "sw_calibration_access": null,
+                "uuid": "00000000-0000-4000-8000-000000000007"
               }
             ],
             "description": "Just the speed",
             "package": null,
             "is_service": false,
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000006"
           },
           "summary": "interfaces: + IStatusNarrow"
         },
@@ -292,7 +296,8 @@
                 "asil": null,
                 "description": "",
                 "sw_impl_policy": null,
-                "sw_calibration_access": null
+                "sw_calibration_access": null,
+                "uuid": "00000000-0000-4000-8000-000000000004"
               },
               {
                 "name": "level",
@@ -302,13 +307,15 @@
                 "asil": null,
                 "description": "",
                 "sw_impl_policy": null,
-                "sw_calibration_access": null
+                "sw_calibration_access": null,
+                "uuid": "00000000-0000-4000-8000-000000000005"
               }
             ],
             "description": "Speed with the level beside it",
             "package": null,
             "is_service": false,
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000003"
           },
           "summary": "interfaces: + IStatusWide"
         },
@@ -331,7 +338,8 @@
               "port": "rStatus"
             },
             "composition": null,
-            "description": "ExampleSWC satisfies IStatusNarrow with IStatusWide"
+            "description": "ExampleSWC satisfies IStatusNarrow with IStatusWide",
+            "uuid": "00000000-0000-4000-8000-000000000008"
           },
           "summary": "connectors: + Status_Wide_to_Narrow"
         }

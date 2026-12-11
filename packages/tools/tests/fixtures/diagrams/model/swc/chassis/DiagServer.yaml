@@ -5,11 +5,15 @@ ports:
   - name: pDiag
     direction: provide
     interface: IDiag
+    uuid: ee0b2bff-1e31-4a83-8f7c-e2e64c894b65
 runnables:
   - name: ServeRun
     events:
       - type: timing
         period: 0.01
+        uuid: 2ca83b95-c6b3-4ec5-be32-f72b8655b9d5
+    uuid: 4e8036a7-9134-476f-a5f4-59b771d856b5
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_DIAGRAMS_001@1
+uuid: 8f0d925f-8b08-4a86-a511-12c5e8badc65

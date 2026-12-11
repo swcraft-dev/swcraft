@@ -8,7 +8,7 @@ run on the shape corpus (``fixtures/arxml_import_shapes/``) through
 Does not cover:
 
 * the rendered report beyond the category's own lines; the summary counts, the ``--dry-run``
-  identity and the path-free rule are ``test_arxml_import_cli.py``'s;
+  identity and the path-free rule are ``test_arxml_import_report.py``'s;
 * ``CAUSE_SELECTION``'s producer, the ``--packages`` narrowing;
 * a target the export **does** declare and SWCraft did not import for a reason of its own: not
   one of the three causes, it keeps the chain skip;
@@ -23,7 +23,10 @@ from pathlib import Path
 import pytest
 import yaml
 from arxml_import_shapes_support import raw_element, read_shape_model, shape_path
+from fixed_uuids import without_uuids
 from swcraft_tools.arxml_import import (
+    ExportDecisions,
+    MappedInterfaces,
     map_compositions,
     map_data_types,
     map_interfaces,
@@ -76,12 +79,21 @@ def _map(model: ImportModel):
     unresolved = UnresolvedReferences(model)
     forms: list = []
     data_types, registry, dt_skips = map_data_types(model, unresolved=unresolved, elements=forms)
-    interfaces, iface_skips = map_interfaces(model, registry, data_types, unresolved=unresolved, elements=forms)
+    interfaces, iface_skips = map_interfaces(
+        ExportDecisions(model, unresolved=unresolved), registry, data_types, elements=forms
+    )
     swcs, swc_skips = map_swcs(
-        model, interfaces, iface_skip_log=iface_skips, unresolved=unresolved, port_inits={}, variable_types={}
+        ExportDecisions(model, unresolved=unresolved),
+        MappedInterfaces(interfaces, iface_skips),
+        port_inits={},
+        variable_types={},
     )
     mapped, comp_skips = map_compositions(
-        model, swcs, interfaces, iface_skips, registry, unresolved=unresolved, swc_skip_log=swc_skips
+        ExportDecisions(model, unresolved=unresolved),
+        swcs,
+        MappedInterfaces(interfaces, iface_skips),
+        registry,
+        swc_skip_log=swc_skips,
     )
     return {
         "data_types": data_types,
@@ -714,9 +726,13 @@ class TestTheRecoveryBehindAKeptPort:
         # skipped and the connector falls with them.
         forms: list = []
         data_types, registry, _ = map_data_types(model, elements=forms)
-        interfaces, iface_skips = map_interfaces(model, registry, data_types, elements=forms)
-        swcs, swc_skips = map_swcs(model, interfaces, iface_skip_log=iface_skips, port_inits={}, variable_types={})
-        before, _ = map_compositions(model, swcs, interfaces, iface_skips, registry, swc_skip_log=swc_skips)
+        interfaces, iface_skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
+        swcs, swc_skips = map_swcs(
+            ExportDecisions(model), MappedInterfaces(interfaces, iface_skips), port_inits={}, variable_types={}
+        )
+        before, _ = map_compositions(
+            ExportDecisions(model), swcs, MappedInterfaces(interfaces, iface_skips), registry, swc_skip_log=swc_skips
+        )
         assert [imported.swc.ports for imported in swcs] == [[], []]
         assert before.connectors == []
 
@@ -804,25 +820,19 @@ class TestReconcileIsUnchanged:
         forms: list = []
         data_types, registry, _ = map_data_types(model, merges=merges, unresolved=unresolved, elements=forms)
         interfaces, iface_skips = map_interfaces(
-            model, registry, data_types, merges=merges, unresolved=unresolved, elements=forms
+            ExportDecisions(model, merges=merges, unresolved=unresolved), registry, data_types, elements=forms
         )
         swcs, swc_skips = map_swcs(
-            model,
-            interfaces,
-            iface_skip_log=iface_skips,
-            merges=merges,
-            unresolved=unresolved,
+            ExportDecisions(model, merges=merges, unresolved=unresolved),
+            MappedInterfaces(interfaces, iface_skips),
             port_inits={},
             variable_types={},
         )
         mapped, _ = map_compositions(
-            model,
+            ExportDecisions(model, merges=merges, unresolved=unresolved),
             swcs,
-            interfaces,
-            iface_skips,
+            MappedInterfaces(interfaces, iface_skips),
             registry,
-            merges=merges,
-            unresolved=unresolved,
             swc_skip_log=swc_skips,
         )
 
@@ -856,8 +866,12 @@ class TestImportComponentTakesItsOwnPolicy:
     def test_the_seam_takes_no_policy(self):
         """No mapper call of ``import component`` passes a merge verdict, and only ``map_swcs`` an unresolved policy.
 
-        Read off the module's AST; the call count is asserted first, so a renamed, re-indented or
-        deleted call site fails instead of passing vacuously.
+        Read off the module's AST; the call counts are asserted first, so a renamed, re-indented or
+        deleted call site fails instead of passing vacuously. A mapper that takes ``ExportDecisions``
+        must receive it as an inline call to the bare name, as its first positional argument: a record
+        bound to a local, passed by keyword or built through a qualified name fails rather than
+        hiding its policies, and no ``ExportDecisions`` construction in the module, bare or qualified,
+        passes a merge verdict.
 
         Does not reach: a call through an alias or a ``getattr``, a policy threaded through a wrapper
         ``import_.py`` defines, or a mapper call in a sibling module of ``component_exchange`` -- only
@@ -872,16 +886,46 @@ class TestImportComponentTakesItsOwnPolicy:
         # `map_mapping_sets` takes BOTH parameters, so threading a verdict or an
         # unresolved policy into `import component` through it must be caught too.
         wanted = {"map_data_types", "map_interfaces", "map_swcs", "map_mapping_sets"}
+        record_mappers = {"map_interfaces", "map_swcs"}
         found: dict[str, list[ast.Call]] = {name: [] for name in wanted}
+        records: list[ast.Call] = []
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in wanted:
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Name) and node.func.id in wanted:
                 found[node.func.id].append(node)
+            func = node.func
+            if (isinstance(func, ast.Name) and func.id == "ExportDecisions") or (
+                isinstance(func, ast.Attribute) and func.attr == "ExportDecisions"
+            ):
+                records.append(node)
 
         # Non-vacuity: the calls really are in this module.
         assert {name: len(calls) for name, calls in found.items()} == {name: 1 for name in sorted(wanted)}
+        assert len(records) == len(record_mappers)
+        # No record built anywhere in the module carries a merge verdict, by keyword or as its second
+        # positional argument.
+        for record in records:
+            assert len(record.args) < 2, "an ExportDecisions in import_.py passes a merge verdict by position"
+            assert "merges" not in {keyword.arg for keyword in record.keywords}, (
+                "an ExportDecisions in import_.py passes a merge verdict"
+            )
+        record_fields = ("model", "merges", "unresolved")
         for name, calls in found.items():
             for call in calls:
                 keywords = {keyword.arg for keyword in call.keywords}
+                if name in record_mappers:
+                    # The record is the first positional argument, an inline call to the bare name.
+                    assert "decisions" not in keywords, f"{name}() in import_.py passes its record by keyword"
+                    assert call.args, f"{name}() in import_.py passes no record"
+                    record = call.args[0]
+                    assert isinstance(record, ast.Call), f"{name}() in import_.py passes a record not built inline"
+                    assert isinstance(record.func, ast.Name), (
+                        f"{name}() in import_.py builds its record by a qualified name"
+                    )
+                    assert record.func.id == "ExportDecisions", f"{name}() in import_.py passes no ExportDecisions"
+                    keywords |= {keyword.arg for keyword in record.keywords}
+                    keywords |= set(record_fields[: len(record.args)])
                 assert "merges" not in keywords, f"{name}() in import_.py passes a merge verdict"
                 if name == "map_swcs":
                     assert "unresolved" in keywords, "map_swcs() in import_.py lost the component policy"
@@ -926,7 +970,7 @@ class TestImportComponentTakesItsOwnPolicy:
             ("/Vendor/Interfaces/IStatus", "SENDER-RECEIVER-INTERFACE")
         ]
         (written,) = list((Path(model_root) / "swc").rglob("*.yaml"))
-        ports = yaml.safe_load(written.read_text(encoding="utf-8"))["ports"]
+        ports = without_uuids(yaml.safe_load(written.read_text(encoding="utf-8"))["ports"])
         assert {"name": "rStatus", "direction": "require", "interface": stubs[0]["name"]} in ports
 
 
@@ -1001,7 +1045,7 @@ class TestTheUnresolvedReferenceReportCategory:
 
     Not covered here: the ``outside the selected packages`` case renders a hand-built record; the
     merge and conflict categories are ``test_arxml_import_merges.py``'s; the summary counts, the
-    ``--dry-run`` identity and the path-free rule are ``test_arxml_import_cli.py``'s.
+    ``--dry-run`` identity and the path-free rule are ``test_arxml_import_report.py``'s.
     """
 
     SELECTION_CONFLICT = "packages_selection_conflict.arxml"
@@ -1233,9 +1277,14 @@ class TestARunnableAccessThroughAKeptPort:
         unresolved = UnresolvedReferences(model)
         forms: list = []
         data_types, registry, _ = map_data_types(model, unresolved=unresolved, elements=forms)
-        interfaces, iface_skips = map_interfaces(model, registry, data_types, unresolved=unresolved, elements=forms)
+        interfaces, iface_skips = map_interfaces(
+            ExportDecisions(model, unresolved=unresolved), registry, data_types, elements=forms
+        )
         swcs, swc_skips = map_swcs(
-            model, interfaces, iface_skip_log=iface_skips, unresolved=unresolved, port_inits={}, variable_types={}
+            ExportDecisions(model, unresolved=unresolved),
+            MappedInterfaces(interfaces, iface_skips),
+            port_inits={},
+            variable_types={},
         )
 
         assert [imported.swc.name for imported in swcs] == ["Sensor"]
@@ -1266,8 +1315,10 @@ class TestARunnableAccessThroughAKeptPort:
         model = self._model()
         forms: list = []
         data_types, registry, _ = map_data_types(model, elements=forms)
-        interfaces, iface_skips = map_interfaces(model, registry, data_types, elements=forms)
-        swcs, swc_skips = map_swcs(model, interfaces, iface_skip_log=iface_skips, port_inits={}, variable_types={})
+        interfaces, iface_skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
+        swcs, swc_skips = map_swcs(
+            ExportDecisions(model), MappedInterfaces(interfaces, iface_skips), port_inits={}, variable_types={}
+        )
 
         assert [port.name for port in swcs[0].swc.ports] == []
         assert [entry.reason for entry in swc_skips if entry.path.endswith("/rAbsent")] == [

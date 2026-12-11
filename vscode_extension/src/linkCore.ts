@@ -1,6 +1,7 @@
 // Pure logic of the document links: a storage name or an element name in a model file's
 // `description` values, and in an import report, as a link to the element's file. No `vscode`
-// import: it runs under plain `node --test`; the providers live in commands.ts.
+// import: it runs under plain `node --test`; the providers live in navigationAdapter.ts
+// (`registerNavigationProviders()`), over navigationFlow.ts.
 //
 // Discovery (`descriptionLinks`, `reportLinks`) answers **candidates** from one directory scan of
 // the model root (`ModelScan`) and the document's own text, reading no file, so a report of a

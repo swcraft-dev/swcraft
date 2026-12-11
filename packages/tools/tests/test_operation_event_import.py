@@ -18,7 +18,7 @@ What this module does **not** cover:
 * ``import component`` (``test_operation_event_exchange.py``), which maps through the same
   ``map_swcs`` but passes no stub policy, so a stub-port event there is a non-deferred skip;
 * real tool exports (the closed acceptance oracle);
-* the import merge's signature over the new reader values (``test_arxml_import_merges.py``).
+* the import merge's signature over the new reader values (``test_arxml_import_merge_signatures.py``).
 
 **Mixed event kinds are not judged.** The RTE specification describes mixing as unsupported in
 explanatory text, with no tagged requirement. The mixed shape is imported as written, and nothing in
@@ -31,8 +31,16 @@ from pathlib import Path
 
 import pytest
 import yaml
+from fixed_uuids import without_uuids
 from operation_event_support import every_event_shape_model, mixed_event_model
-from swcraft_tools.arxml_import import map_data_types, map_interfaces, map_swcs, run_import
+from swcraft_tools.arxml_import import (
+    ExportDecisions,
+    MappedInterfaces,
+    map_data_types,
+    map_interfaces,
+    map_swcs,
+    run_import,
+)
 from swcraft_tools.arxml_import.report import QUEUE_LENGTH_HEADING, ImportReport
 from swcraft_tools.arxml_reader import read_arxml
 from swcraft_tools.cli import main
@@ -66,7 +74,7 @@ def import_into_fresh_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def _swcs(model_root: Path) -> dict:
-    return {swc.name: swc for swc in read_swc_model(str(model_root))}
+    return {swc.name: without_uuids(swc) for swc in read_swc_model(str(model_root))}
 
 
 def _runnables(model_root: Path, swc: str) -> dict:
@@ -201,9 +209,11 @@ class TestConcurrencyIsRead:
         model = read_arxml(str(source))
         forms: list = []
         data_types, registry, _ = map_data_types(model, elements=forms)
-        interfaces, iface_skips = map_interfaces(model, registry, data_types, elements=forms)
+        interfaces, iface_skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
 
-        swcs, skip_log = map_swcs(model, interfaces, iface_skip_log=iface_skips, port_inits={}, variable_types={})
+        swcs, skip_log = map_swcs(
+            ExportDecisions(model), MappedInterfaces(interfaces, iface_skips), port_inits={}, variable_types={}
+        )
 
         (server,) = [imported for imported in swcs if imported.swc.name == "ServerSwc"]
         (runnable,) = [r for r in server.swc.runnables if r.name == "ServeRecords"]
@@ -438,9 +448,11 @@ class TestAQueueLengthOtherThanOneIsReported:
         model = read_arxml(str(source))
         forms: list = []
         data_types, registry, _ = map_data_types(model, elements=forms)
-        interfaces, iface_skips = map_interfaces(model, registry, data_types, elements=forms)
+        interfaces, iface_skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
 
-        swcs, _ = map_swcs(model, interfaces, iface_skip_log=iface_skips, port_inits={}, variable_types={})
+        swcs, _ = map_swcs(
+            ExportDecisions(model), MappedInterfaces(interfaces, iface_skips), port_inits={}, variable_types={}
+        )
 
         (server,) = [imported for imported in swcs if imported.swc.name == "ServerSwc"]
         assert server.queue_length_losses == expected

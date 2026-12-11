@@ -36,12 +36,11 @@ from typing import Any
 
 import editing_vector_fixtures as fixtures
 import yaml
-from conftest import write_model_element
+from model_files import write_model_element
 from swcraft_tools.authorization import SafetyChangeKind
 from swcraft_tools.validator import check_cross_layer_consistency
 
-#: ``conftest.COMPOSITIONS_MODEL_ROOT``, spelled from this file rather than imported: ``mcp_server``'s
-#: suites import this module too, and there ``conftest`` is their own.
+#: ``golden_models.COMPOSITIONS_MODEL_ROOT``'s directory, spelled from this file.
 COMPOSITIONS_MODEL_ROOT = Path(__file__).resolve().parents[1] / "fixtures" / "compositions" / "model"
 
 #: ``(stub name, external_ref, external_dest)`` for every interface stub the model declares.

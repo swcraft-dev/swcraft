@@ -22,6 +22,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+import package_patch
 import pytest
 import scipy.optimize
 import scipy.sparse
@@ -50,6 +51,7 @@ from carma_models import (
     write_project,
     zero_rule,
 )
+from engine_model import assign_uuids
 from swcraft_tools import allocation
 from swcraft_tools.allocation import (
     BUDGET_CAP_REASON,
@@ -357,6 +359,7 @@ class TestAWarningRefusesNothing:
     ) -> None:
         model = _with_an_unsatisfied_requirement()
         manifest, file = write_project(model, tmp_path)
+        assign_uuids(tmp_path / "model")
         gate = check_cross_layer_consistency(str(tmp_path / "model"))
         assert gate.consistent and gate.issues == []
         assert [(record.rule, record.subjects) for record in gate.warnings] == [
@@ -377,10 +380,12 @@ class TestAWarningRefusesNothing:
     def test_a_candidate_whose_copy_carries_the_warning_alone_is_a_solution(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        root, projection, _parsed = _setup(_with_an_unsatisfied_requirement(), tmp_path)
+        root = _with_an_unsatisfied_requirement().write(tmp_path / "model")
+        assign_uuids(root)
+        projection = read_projection(root, parse_config(full_run_document()))
         assignment = {"B1": "P3"}  # one move, joining L0 on P3
 
-        answer = allocation._Checker(root, projection)(assignment)
+        answer = allocation.search._Checker(root, projection)(assignment)
 
         assert isinstance(answer, allocation.Solution)
         assert _names(answer.moves) == {("B1", "P2", "P3")}
@@ -392,7 +397,7 @@ class TestAWarningRefusesNothing:
         ]
         # The control: with the rule an error the same copy is a RefusedSet under that rule, the table missed.
         validator_package.patch_everywhere(monkeypatch, "WARNING_RULES", frozenset())
-        refused = allocation._Checker(root, projection)(assignment)
+        refused = allocation.search._Checker(root, projection)(assignment)
         assert isinstance(refused, allocation.RefusedSet)
         assert refused.rules == (f"rule:{_WARNING_RULE}",)
         assert refused.reason == TABLE_MISSED_REASON
@@ -637,7 +642,7 @@ class TestTheFormulation:
             assignment = dict(zip(components, chosen, strict=True))
             search = SearchModel(scipy, projection, projection.sets, 3)
             for name, partition in assignment.items():
-                search.rows.append(allocation._Row(((search.x[(name, partition)], 1),), 1, 1))
+                search.rows.append(allocation.search._Row(((search.x[(name, partition)], 1),), 1, 1))
             result = search.solve(UNREACHABLE_TIME_LIMIT_S)
             assert result.status == 0, result.message
             values = search.exact_values(result.x)
@@ -692,7 +697,7 @@ class TestTheIntegersRange:
         def never(*_args: object) -> object:
             raise AssertionError("no solve may run")
 
-        monkeypatch.setattr(allocation, "_run_solver", never)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_run_solver", never)
         with pytest.raises(NotRepresentableError, match=NOT_REPRESENTABLE) as raised:
             solve_curve(root, projection, parsed)
         assert refused in str(raised.value)
@@ -704,13 +709,13 @@ class TestTheIntegersRange:
 
 def _forcing(monkeypatch, answer):
     """Replace the solver's status by *answer(name, assignment, search)*, keeping its real solve underneath."""
-    real = allocation._run_solver
+    real = allocation.search._run_solver
 
     def fake(search, max_time_in_seconds):
         name, assignment = real(search, max_time_in_seconds)
         return answer(name, assignment, search)
 
-    monkeypatch.setattr(allocation, "_run_solver", fake)
+    package_patch.patch_everywhere(monkeypatch, allocation, "_run_solver", fake)
 
 
 def _answering(monkeypatch, answer):
@@ -836,7 +841,7 @@ class TestTheStatuses:
 
     def test_an_error_while_enumerating_is_an_execution_failure(self, tmp_path: Path, monkeypatch) -> None:
         """The chosen point's own solve answers; the enumeration's first re-solve is the one that fails."""
-        real = allocation._run_solver
+        real = allocation.search._run_solver
         calls: list[int] = []
 
         def fake(search, max_time_in_seconds):
@@ -845,7 +850,7 @@ class TestTheStatuses:
                 return "status 4 (Solve error)", None
             return real(search, max_time_in_seconds)
 
-        monkeypatch.setattr(allocation, "_run_solver", fake)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_run_solver", fake)
         root, projection, parsed = _setup(three_cores(), tmp_path)
         with pytest.raises(SolverExecutionError, match="enumerating the candidates at N = 3"):
             solve_curve(root, projection, parsed)
@@ -855,9 +860,9 @@ class TestTheStatuses:
     ) -> None:
         """Each solve costs one second on a clock the test owns: the limits it receives count down from the point's."""
         now = [0.0]
-        monkeypatch.setattr(allocation, "_monotonic", lambda: now[0])
+        package_patch.patch_everywhere(monkeypatch, allocation, "_monotonic", lambda: now[0])
         received: dict[int, list[float]] = {}
-        real = allocation._run_solver
+        real = allocation.search._run_solver
 
         def recording(search, max_time_in_seconds):
             received.setdefault(search.n, []).append(max_time_in_seconds)
@@ -865,7 +870,7 @@ class TestTheStatuses:
             now[0] += 1
             return answer
 
-        monkeypatch.setattr(allocation, "_run_solver", recording)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_run_solver", recording)
         _run(three_cores(), tmp_path, candidates=10, time_limit_s=1000)
         chosen = received[3]
         assert len(chosen) >= 5  # the point's solve and the enumeration's
@@ -881,19 +886,19 @@ class TestTheStatuses:
         """
         frozen = 8388564.178766354
         assert (frozen + 45) - frozen > 45  # the rounding this case stands on
-        monkeypatch.setattr(allocation, "_monotonic", lambda: frozen)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_monotonic", lambda: frozen)
         received: list[float] = []
-        real = allocation._run_solver
+        real = allocation.search._run_solver
         made = [0]
 
         def recording(search, max_time_in_seconds):
             received.append(max_time_in_seconds)
             made[0] += 1
             if made[0] > 20:  # the frozen clock never spends the deadline: end the point here
-                monkeypatch.setattr(allocation, "_monotonic", lambda: frozen + 1_000)
+                package_patch.patch_everywhere(monkeypatch, allocation, "_monotonic", lambda: frozen + 1_000)
             return real(search, max_time_in_seconds)
 
-        monkeypatch.setattr(allocation, "_run_solver", recording)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_run_solver", recording)
         _run(three_cores(), tmp_path, time_limit_s=45)
         assert received and all(0 < limit <= 45 for limit in received)
 
@@ -901,8 +906,8 @@ class TestTheStatuses:
     def test_a_spent_deadline_cuts_the_enumeration_short(self, tmp_path: Path, monkeypatch, solves: int) -> None:
         """The clock jumps past the point's deadline after the *solves*-th solve: one candidate per earlier solve."""
         now = [0.0]
-        monkeypatch.setattr(allocation, "_monotonic", lambda: now[0])
-        real = allocation._run_solver
+        package_patch.patch_everywhere(monkeypatch, allocation, "_monotonic", lambda: now[0])
+        real = allocation.search._run_solver
         made: list[int] = []
 
         def fake(search, max_time_in_seconds):
@@ -913,7 +918,7 @@ class TestTheStatuses:
                     now[0] += 10_000
             return answer
 
-        monkeypatch.setattr(allocation, "_run_solver", fake)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_run_solver", fake)
         _root, projection, curve = _run(three_cores(), tmp_path, candidates=10, time_limit_s=45)
         assert curve.point(3).status == STATUS_OPTIMAL
         assert curve.enumeration == allocation.ENUMERATION_CUT_SHORT
@@ -929,7 +934,7 @@ class TestTheStatuses:
 
         No further solve runs and no superset no-good is drawn from it.
         """
-        real = allocation._run_solver
+        real = allocation.search._run_solver
         made: list[int] = []
 
         def fake(search, max_time_in_seconds):
@@ -949,7 +954,7 @@ class TestTheStatuses:
             supersets.append(dict(assignment))
             return real_superset(search, assignment)
 
-        monkeypatch.setattr(allocation, "_run_solver", fake)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_run_solver", fake)
         monkeypatch.setattr(allocation.SearchModel, "add_superset_no_good", recording)
         _root, projection, curve = _run(three_cores(), tmp_path, candidates=candidates, time_limit_s=1000)
         assert curve.point(3).status == STATUS_OPTIMAL
@@ -1034,11 +1039,11 @@ class TestTheLexicographicObjective:
         only_a = {**SearchModel(scipy, projection, projection.sets, 2).current, "A": "P2"}
         exact = SearchModel(scipy, projection, projection.sets, 2)
         exact.add_no_good(only_a)
-        _status, padded = allocation._run_solver(exact, UNREACHABLE_TIME_LIMIT_S)
+        _status, padded = allocation.search._run_solver(exact, UNREACHABLE_TIME_LIMIT_S)
         assert padded is not None and padded["A"] == "P2" and padded != only_a
         superset = SearchModel(scipy, projection, projection.sets, 2)
         superset.add_superset_no_good(only_a)
-        _status, answer = allocation._run_solver(superset, UNREACHABLE_TIME_LIMIT_S)
+        _status, answer = allocation.search._run_solver(superset, UNREACHABLE_TIME_LIMIT_S)
         assert answer is not None and answer["A"] == "P1"
 
     def test_the_candidates_are_ordered_by_volume_then_by_move_count(self, tmp_path: Path) -> None:
@@ -1058,7 +1063,7 @@ class TestTheLexicographicObjective:
 
 class TestThePointsAboveTheSearchComponents:
     def test_they_are_neither_solved_nor_built(self, tmp_path: Path, monkeypatch) -> None:
-        real = allocation._run_solver
+        real = allocation.search._run_solver
         solved: list[int] = []
         built: list[int] = []
 
@@ -1073,8 +1078,8 @@ class TestThePointsAboveTheSearchComponents:
             built.append(point.n)
             return point
 
-        monkeypatch.setattr(allocation, "_run_solver", recording)
-        monkeypatch.setattr(allocation, "CurvePoint", counting)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_run_solver", recording)
+        package_patch.patch_everywhere(monkeypatch, allocation, "CurvePoint", counting)
         _root, projection, curve = _run(tolerance_exact(), tmp_path, locked=["X", "Y"], max_moves=6, candidates=5)
         assert len(projection.sets.domains) == 2
         assert set(solved) == {1, 2} and built == [1, 2]
@@ -1091,13 +1096,13 @@ class TestThePointsAboveTheSearchComponents:
         experiment = {"locked": ["X", "Y"], "candidates": 5}
         _root, projection, bounded = _run(tolerance_exact(), tmp_path / "bounded", max_moves=2, **experiment)
         solved: list[int] = []
-        real = allocation._run_solver
+        real = allocation.search._run_solver
 
         def recording(search, max_time_in_seconds):
             solved.append(search.n)
             return real(search, max_time_in_seconds)
 
-        monkeypatch.setattr(allocation, "_run_solver", recording)
+        package_patch.patch_everywhere(monkeypatch, allocation, "_run_solver", recording)
         _root, projection, huge = _run(tolerance_exact(), tmp_path / "huge", max_moves=10**9, **experiment)
         assert set(solved) == {1, 2} and len(huge.points) == 2
         small = _document(projection, bounded, max_moves=2, **experiment)
@@ -1146,16 +1151,16 @@ class TestARefusedSetAtEveryLaterN:
 
 def _refusal_with(monkeypatch, tmp_path: Path, extra) -> allocation.RefusedSet:
     """``{X -> PB}`` on :func:`zero_rule`, the gate's real answer edited by *extra(records)*."""
-    real = allocation.check_cross_layer_consistency
+    real = allocation.search.check_cross_layer_consistency
 
     def edited(model_root: str, arxml_version: str | None = None):
         result = real(model_root, arxml_version)
         records = extra(result.records)
         return dataclasses.replace(result, consistent=not records, records=tuple(records))
 
-    monkeypatch.setattr(allocation, "check_cross_layer_consistency", edited)
+    package_patch.patch_everywhere(monkeypatch, allocation, "check_cross_layer_consistency", edited)
     root, projection, _parsed = _setup(zero_rule(), tmp_path, locked=["Y", "W"])
-    refused = allocation._Checker(root, projection)({"X": "PB", "Z": "PA"})
+    refused = allocation.search._Checker(root, projection)({"X": "PB", "Z": "PA"})
     assert isinstance(refused, allocation.RefusedSet)
     return refused
 
@@ -1305,7 +1310,7 @@ class TestInitializationAndServerRunnables:
         assert projection.row("Q1").domain == ("P1", "P3")
         assert [each.runnable for each in caller.runnables] == ["Q1_Run"]
         assert caller.share == projection.placements["Q2"].share
-        assert allocation._crossing_calls(projection, projection.sets, {"Q1": "P3"}) == 1
+        assert allocation.projection.crossing_calls(projection, projection.sets, {"Q1": "P3"}) == 1
 
 
 # The report's document, beyond the all-optimal run
@@ -1361,7 +1366,7 @@ class TestTheReportDocument:
     def test_a_dropped_set_is_listed_once_wherever_it_was_found(self, tmp_path: Path) -> None:
         _root, _projection, curve = _run(mixed_task(), tmp_path, max_moves=2)
         doubled = dataclasses.replace(curve, refused=curve.point(2).refused)
-        assert len(allocation._dropped(doubled)) == 1
+        assert len(allocation.report._dropped(doubled)) == 1
 
     def test_the_zero_rule_edit_is_stated_as_the_budget_it_frees(self, tmp_path: Path) -> None:
         experiment = {"locked": ["Y", "W"], "max_moves": 2, "candidates": 1}

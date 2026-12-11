@@ -1,6 +1,6 @@
 // The diagrams' VS Code tab — the pure half. `swcraft generate diagrams` writes
 // one HTML page per view and `index.html` under `views_root`; the tab shows them
-// in one webview panel per window (the adapter in commands.ts), and every
+// in one webview panel per window (diagramsTabPanel.ts, created by diagramsAdapter.ts), and every
 // decision about them is made here:
 //
 // - the rewrite (`webviewDocument()`): the page's text, rewritten in memory, with
@@ -22,7 +22,7 @@
 //
 // What it does not reach: whether VS Code's webview honours the policy and the
 // nonces (measured once, VS Code 1.145.2 on macOS), the panel and message
-// delivery (commands.ts), and the page script's own behaviour
+// delivery (diagramsTabPanel.ts's `DiagramsTabPanel`), and the page script's own behaviour
 // (`packages/tools/tests/test_diagram_page_script.py`).
 
 import { createHash } from "node:crypto";

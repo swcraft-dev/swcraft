@@ -1,7 +1,8 @@
 # The frozen oracles of the generic model kernel
 
 Six values recorded from the **un-restructured** code, before the generic model kernel replaced
-it. They are the kernel's evidence baseline: the tests that grade it **read** them and never record. **A frozen value is never regenerated from
+it; four remain, since `writer_paths.json` and `writer_refusals.json` were deleted with their subject
+(the section below the table). They are the kernel's evidence baseline: the tests that grade it **read** them and never record. **A frozen value is never regenerated from
 the new code** — a fixture that disagrees with the rewritten kernel is a defect in the kernel, and
 the recorder that produced these was deliberately not committed so no one can re-run it.
 
@@ -310,7 +311,7 @@ because re-recording decided them.
 
 - `ReferenceDataType`, the third member written into both `annotation.members` lists. The whole-row
   comparisons cannot omit it. Its oracle is
-  `test_model_registry.py::test_a_multi_kind_layer_publishes_its_top_level_kinds`, which writes the six
+  `test_model_registry_layers.py::test_a_multi_kind_layer_publishes_its_top_level_kinds`, which writes the six
   kinds out by hand.
 - The `reference_type` kind's own rows. They are **not** written into `registry_tables.json`: they are
   excluded by name, `ADDED_KINDS_5_0`, the seventh exclusion category. They are graded positively by
@@ -957,7 +958,7 @@ The recorder (scratch, not committed) refused to write unless every check held. 
 | every other node, every other dependent, their order | **unmoved**, asserted |
 | the four `impact_of` starts and the four `format_impact` texts | **unmoved**, asserted byte for byte |
 
-`test_query.py`'s layer-slice pins over the same model were **edited**: the `implementation_types`
+`test_query_slice.py`'s layer-slice pins over the same model were **edited**: the `implementation_types`
 slice gains `ProbeGearValue` and `ProbeGearRef` in the kind rank the contract declares (its page
 total moves from 8 to 10), `base_types` gains `ProbeGearBase` (3 to 4) and `application_types` gains
 `ProbeGear` and `ProbeSpeedPhys`. `impact_model/` still generates no ARXML at either version, for the
@@ -1202,7 +1203,7 @@ The recorder (scratch, not committed) refused to write unless every check held. 
 | `graph` dependents `uint16 -> SpeedFrame`, `uint8 -> SpeedFrame` | **addition**, appended: the emission plan walks the new rows last |
 | the four `impact_of` starts and the four `format_impact` texts | **unmoved**, asserted byte for byte |
 
-`test_query.py`'s layer-slice pins over the same model were **edited**: the `data_types` slice gains
+`test_query_slice.py`'s layer-slice pins over the same model were **edited**: the `data_types` slice gains
 the three names at its end, in the kind rank the contract declares, and its page total moves from 12
 to 15. `impact_model/` generates no ARXML at either version (a `service` component is refused before
 any data type is emitted) and its RST and diagrams read no data type, so the byte-identity records
@@ -1281,10 +1282,8 @@ extension — both connectors naming their endpoints owner first, `Powertrain` i
 |---|---|---|
 | `registry_tables.json` | the six declared tables of `editing/registry.py` — `KIND_NAMES`, `LAYER_SPECS`, `PLACEMENT_FIELDS`, `KIND_DESCRIPTIONS`, `FIELD_ANNOTATIONS`, `COLLECTION_SPECS`. The kernel deleted all six as **names**; the file keeps them as its own keys, because an oracle records the state it was taken in and renaming its keys would make the frozen comparison compare something else. `packages/tools/tests/test_model_registry.py` now reads the private projection those names were published from. | `test_model_registry.py` |
 | `impact_edges.json` | the reference graph in **emission order** (per node, its dependents in insertion order, each with its rendered `detail` and its structured `details`), the ordered `impact_of` results and the rendered `format_impact` text for four starts | `test_model_relations.py`, `test_query.py` |
-| `writer_paths.json` | the eleven model-root-relative targets the ten public `create_*` compose (twelve and eleven until contract `6.0.0` removed `create_system`) | `test_writer_mutations_storage.py` |
-| `writer_refusals.json` | what every public `create_*` accepts and refuses today, **with the exception type** | `test_writer_mutations_storage.py`, `test_reserved_device_names.py` (its SHA-256) |
 | `authorization_vocabulary.json` | `LAYER_NAMES`, `_LAYER_MODELS`, `LAYER_IDENTITY_FIELDS`, `LAYER_FIELDS`, `DELETE_ELEMENT_LAYERS` | `test_authorization_generic.py`, `test_authorization_scope.py` |
-| `scaffold_directories.json` | `cli._MODEL_SUBDIRS` and the directories `swcraft init` really creates | `test_cli_scaffold_generic.py`, `test_session.py` |
+| `scaffold_directories.json` | the model layer directories the kernel registry declares (`model_registry.py::ModelRegistry`) and the directories `swcraft init` really creates | `test_cli_scaffold_generic.py`, `test_session.py` |
 
 `impact_model/` is the model the edge oracle was recorded over: a `tmp`-copyable fifteen-layer project
 exercising **every** declared `reference` and **all three** relations, plus the shapes the oracle
@@ -1296,30 +1295,14 @@ one edge whose source and target layer are the same. It is deliberately **not** 
 the undeclared memory is a `hardware.undeclared-memory` finding, and it is an edge the graph must
 still emit. The "two `cpu_core`s sharing a `core`" shape (`Core0`, `Core0Mirror`) was the fourth
 until the hardware layer: a task's `core` is a reference to a hardware element's identity now, so two
-elements answering to one key is not a model state that exists. `writer_paths.json` and `writer_refusals.json` were recorded
-against a fresh copy of the same model, which is why their prerequisites (`SpeedSensor.pOut`,
-`SpeedControl.rIn`, `Task_10ms`) resolve.
+elements answering to one key is not a model state that exists.
 
-Two facts about `writer_refusals.json` worth reading before rewriting anything:
-
-- `create_swc` **accepts** a bare `.` group and a control-character group, which the guarded
-  `editing.Registry.compose_path` refuses; and it lets an over-long one reach the filesystem, which
-  that composer refuses before staging. That asymmetry is the reason the kernel's `compose_path` is
-  pure composition and the segment guards stay in `editing/` — routing mutations through the
-  guarded composer would tighten public validation.
-- `identity_over_long` and `group_over_long` are 300 characters, past the filesystem's own
-  component limit, so several of them are an `OSError` out of `mkdir`/`write_text` rather than a
-  refusal. That is the recorded behaviour, and a rewrite must reproduce it — including the exception type.
-
-**A later change added a declaration to that file and changed no verdict in it.** Thirteen of its rows
-record a property of the *recording host's* filesystem rather than one of SWCraft — six that a
-component carrying U+0001 became a real directory or file, seven that a 300-character component
-failed as `ENAMETOOLONG` — and neither holds on Windows, where the first is `WinError 123`
-(measured 2026-08-27) and the second has never been observed at all, because the first aborts the
-replay before it. Each such row now carries a `filesystem_dependent` key naming which property, the
-two properties are described in the new top-level `filesystem_dependent_properties`, and
-`test_writer_mutations_storage.py` branches on both by *asking the live filesystem*
-(`packages/tools/tests/support/filesystem_support.py`, a real `mkdir`, never a `sys.platform` check and never a
-skip). The verdicts themselves are untouched: this file is the record of what the recorder
-measured, and a row whose subject turned out to be the filesystem says so beside itself instead of
-being rewritten.
+**`writer_paths.json` and `writer_refusals.json`, deleted with their subject.** They recorded what the public `create_*`
+of `writer/mutations.py` composed, accepted and refused, and a row could move only when its function changed or
+went. The module and its narrow writers were deleted, so both files went with their subject and with the tests that
+replayed them. The sections above
+that name them are the record of their day. The one property they held that is the kernel's and not a narrow
+writer's, that `model_registry.compose_storage_path` composes a `.`, a control-character and an over-long group
+that `path_refusal` refuses, is held by
+`packages/tools/tests/test_element_storage_editing.py::test_the_kernel_composes_a_group_its_path_policy_refuses_and_the_engine_refuses_it`,
+with the engine refusing each.

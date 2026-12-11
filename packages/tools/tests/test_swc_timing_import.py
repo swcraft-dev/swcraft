@@ -28,9 +28,9 @@ from swcraft_tools.arxml_reader import (
     MultidimensionalTimeInfo,
     SkipCategory,
     SkipEntry,
-    _read_cse_code,
     read_arxml,
 )
+from swcraft_tools.arxml_reader.component_readers import _read_cse_code
 from swcraft_tools.arxml_version import NAMESPACE, ArxmlVersion
 from swcraft_tools.component_exchange import LossyComponentImportError, export_component, import_component
 from swcraft_tools.validator import check_identifier_conformance

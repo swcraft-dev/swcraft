@@ -6,5 +6,8 @@ wcet: 2000us
 runnables:
   - swc: SensorA
     runnable: Init
+    uuid: 1b4cc708-42a5-4c8c-8bd5-4555e66b7e70
   - swc: SensorB
     runnable: Init
+    uuid: 9a71ba08-dabe-461c-8ad8-3f273f61b755
+uuid: d8880c88-fab8-4bf9-a3fa-d19b75933f4d

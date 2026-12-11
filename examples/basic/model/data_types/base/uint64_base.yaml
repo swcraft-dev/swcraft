@@ -3,3 +3,4 @@ kind: base_type
 size: 64
 encoding: NONE
 native_declaration: uint64_t
+uuid: d7c11251-9341-4370-9e7f-5b37aa83eade

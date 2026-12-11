@@ -11,6 +11,9 @@ members:
   - name: ExampleSWC
     type: ExampleSWC
     description: The provider of IExample.
+    uuid: c55c76a2-116a-42b4-b9f9-655b9cd6aad1
   - name: ExampleConsumerSWC
     type: ExampleConsumerSWC
     description: The consumer of IExample.
+    uuid: dec20890-f98f-4f77-b6f8-3d4e81a5c348
+uuid: db3e3c85-e4bf-4784-a8cb-8703543ae1e1

@@ -5,11 +5,15 @@ ports:
   - name: rLog
     direction: require
     interface: ISpeed
+    uuid: 9bb6c362-ce8c-4b0f-b024-2acd4b97ee56
 runnables:
   - name: LogRun
     events:
       - type: timing
         period: 0.01
+        uuid: 59d2caaf-d789-4359-9e70-ba22acc20b97
+    uuid: 7e114b56-45d8-45cf-954c-cdd7f672017c
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_DIAGRAMS_001@1
+uuid: 153dc491-bc6c-4248-8846-5990f7e6d7a4

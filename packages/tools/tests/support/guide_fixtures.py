@@ -8,19 +8,19 @@ the gates cannot drift apart. Each gate's filters stay at its call sites.
 makes the import across the two projects work.
 
 **The vocabulary.** The guide (`docs/guide/`) is written for an architect modelling
-in SWCraft; the engineering record (`README.md`, the concept documents, decision
+in SWCraft; the engineering record (the concept documents, decision
 records, plans) has its own vocabulary — phase numbers, decision-record citations,
 declaration-file names, internal mechanisms — which reads to the guide's reader as
 a dangling reference. `FORBIDDEN_VOCABULARY` is that list, read by
 :mod:`tools.tests.test_model_contract` (no `description` of the shipped contract may
 contain it: those strings are rendered into a user-facing page and the editor's
 hover), by the guide's narrative and generated-page gates and by other suites
-(`test_cli.py`, `test_public_tree_hygiene.py`, `packages/mcp/tests/test_tool_reference.py`).
+(`test_cli_docs.py`, `test_public_tree_hygiene.py`, `packages/mcp/mcp_tests/test_tool_reference.py`).
 
 **What the list does not reach:** prose free of every term and still wrong or
 written for the wrong reader; a string a generator begins rendering later that no
 gate scans; and the bare word "contract", deliberately absent because the guide uses
-it legitimately. `packages/mcp/tests/test_removed_tool_names.py` and
+it legitimately. `packages/mcp/mcp_tests/test_removed_tool_names.py` and
 `test_generic_core_gate.py`'s documentation scan reach `docs/guide/` independently.
 """
 
@@ -52,9 +52,7 @@ __all__ = [
     "vocabulary_hits",
 ]
 
-#: The repository root, from this file's own location: derived rather than imported
-#: from a ``conftest``, which resolves to a different module depending on which
-#: project's suite is running.
+#: The repository root, from this file's own location.
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 #: The guide's source tree — ``mkdocs.yml``'s ``docs_dir`` — and the generated

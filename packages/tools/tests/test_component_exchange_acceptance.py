@@ -6,15 +6,18 @@ input rejected before any write, and the target AUTOSAR version (default 4.2.2; 
 differs at 4.3.0; ``export-summary.json`` byte-identical across versions; an unsupported version writes
 nothing; the round trip re-run at 4.3.0). An identical shared definition is reused and a divergent one
 rejected, ``update=True`` included; an existing component's name is rejected by default and accepted only
-through ``update=True``, with a diff preview, changing only that component's file. The reference type and
-a direct enum-typed data element round-trip in ``test_component_import.py``.
+through ``update=True``, with a diff preview, changing only that component's file. The reference type
+round-trips in ``test_component_import_data_types.py``, a direct enum-typed data element in
+``test_component_import.py``.
 
 The fixture is read-only: anything that needs mutation lives under ``tmp_path``.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -22,7 +25,7 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_storage_name, write_model_element
+from model_files import model_element_storage_name, write_model_element
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.cli import main
 from swcraft_tools.component_exchange import (
@@ -32,10 +35,13 @@ from swcraft_tools.component_exchange import (
     export_all_components,
     export_component,
     import_component,
+    validate_component_closure,
 )
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.reader import read_data_types, read_interfaces, read_layer, read_swc_model
 from swcraft_tools.schema import SWComponent
 from swcraft_tools.writer import generate_arxml
+from view_reads import count_view_reads_by_root
 
 FIXTURE_MODEL = Path(__file__).parent / "fixtures" / "component_exchange" / "model"
 
@@ -977,7 +983,7 @@ def _access_entries(model_root: str, swc_name: str = "SensorSwc") -> dict[str, l
 class TestAccessListsSurviveTheRoundTrip:
     """Every declared access entry survives two exchanges; the committed fixture declares none.
 
-    **What it does not reach:** the regime (`test_component_import.py`'s; every export here is
+    **What it does not reach:** the regime (`test_component_import_regimes.py`'s; every export here is
     SWCraft's own and therefore marked) and the AUTOSAR shapes (`test_arxml_access_writer.py`'s).
     """
 
@@ -1069,7 +1075,7 @@ class TestStatedNamesSurviveTwoExchanges:
     """Stated names survive two exchanges, with a byte-identical re-export.
 
     **What it does not reach:** a stated name equal to the derived one (it reads back as none --
-    ``test_component_import.py``'s limit case), a name the settling pass declines
+    ``test_component_import_names.py``'s limit case), a name the settling pass declines
     (``test_stated_names_import.py``) and the closure check on a stated name
     (``test_component_export.py``).
     """
@@ -1093,7 +1099,12 @@ class TestStatedNamesSurviveTwoExchanges:
 
         exported_again = tmp_path / "SensorSwc.reexport.arxml"
         export_component(a_root, "SensorSwc", str(exported_again))
-        assert exported_again.read_bytes() == exported_once.read_bytes()
+        # The UUIDs the first import minted, for the access entries the copy added without one, are the only bytes
+        # added: every UUID the first export carried is written again in its place.
+        once, again = exported_once.read_bytes(), exported_again.read_bytes()
+        minted = re.compile(rb' UUID="[^"]*"')
+        assert minted.sub(lambda found: found.group(0) if found.group(0) in once else b"", again) == once
+        assert len(minted.findall(again)) > len(minted.findall(once)) > 0
         project_b = _init_project(tmp_path, "projB")
         import_component(str(exported_again), str(project_b / "model"))
 
@@ -1112,3 +1123,77 @@ class TestStatedNamesSurviveTwoExchanges:
 
         assert report.swc_action == "unchanged"
         assert swc_file.read_bytes() == before
+
+
+# One view per export: the model root's layers once, each temporary tree's once
+
+#: The readers the closure calls over the model root, once each.
+_CLOSURE_READERS = ("read_data_description", "read_interfaces", "read_mapping_sets", "read_swc_model")
+#: The readers the scoped validation and the generation call over a temporary tree, once each between them.
+_TREE_READERS = (
+    *_CLOSURE_READERS,
+    "read_compositions",
+    "read_connectors",
+    "read_hardware",
+    "read_requirements",
+    "read_tasks",
+)
+
+
+class TestOneViewPerExport:
+    """An export reads the model through one view and its temporary tree through a second, outside a block."""
+
+    def test_a_single_export_reads_each_layer_of_the_model_and_of_its_tree_once(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        reads = count_view_reads_by_root(monkeypatch)
+
+        export_component(str(FIXTURE_MODEL), "SensorSwc", str(tmp_path / "SensorSwc.arxml"))
+
+        trees = [counts for root, counts in reads.items() if root != str(FIXTURE_MODEL)]
+        assert reads[str(FIXTURE_MODEL)] == dict.fromkeys(_CLOSURE_READERS, 1)
+        assert trees == [dict.fromkeys(_TREE_READERS, 1)]
+
+    def test_a_batch_reads_each_layer_of_the_model_once_and_each_tree_once(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        reads = count_view_reads_by_root(monkeypatch)
+
+        reports = export_all_components(str(FIXTURE_MODEL), str(tmp_path / "batch"))
+
+        trees = [counts for root, counts in reads.items() if root != str(FIXTURE_MODEL)]
+        assert [report.status for report in reports] == ["ok", "ok"]
+        assert reads[str(FIXTURE_MODEL)] == dict.fromkeys(_CLOSURE_READERS, 1)
+        assert trees == [dict.fromkeys(_TREE_READERS, 1)] * 2
+
+
+class TestTheExportTakesAView:
+    """Each export entry point takes a view and answers as it does for the root."""
+
+    def test_the_scoped_validation_on_a_view_passes_as_on_the_root_and_reads_nothing_twice(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        view = ModelView(str(FIXTURE_MODEL))
+        assert validate_component_closure(str(FIXTURE_MODEL)) is None
+        assert validate_component_closure(view) is None
+        reads = count_view_reads_by_root(monkeypatch)
+
+        validate_component_closure(view)
+
+        assert reads == {}
+
+    def test_a_single_export_on_a_view_writes_the_roots_bytes_and_report(self, tmp_path: Path) -> None:
+        from_root = export_component(str(FIXTURE_MODEL), "SensorSwc", str(tmp_path / "root.arxml"))
+        from_view = export_component(ModelView(str(FIXTURE_MODEL)), "SensorSwc", str(tmp_path / "view.arxml"))
+
+        assert (tmp_path / "view.arxml").read_bytes() == (tmp_path / "root.arxml").read_bytes()
+        assert dataclasses.replace(from_view, output_path=None) == dataclasses.replace(from_root, output_path=None)
+
+    def test_a_batch_on_a_view_writes_the_roots_files_and_reports(self, tmp_path: Path) -> None:
+        from_root = export_all_components(str(FIXTURE_MODEL), str(tmp_path / "root"))
+        from_view = export_all_components(ModelView(str(FIXTURE_MODEL)), str(tmp_path / "view"))
+
+        assert _tree_snapshot(tmp_path / "view") == _tree_snapshot(tmp_path / "root")
+        assert [dataclasses.replace(report, output_path=None) for report in from_view] == [
+            dataclasses.replace(report, output_path=None) for report in from_root
+        ]

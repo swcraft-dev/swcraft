@@ -1,17 +1,26 @@
 """The emission scan: one module's source, read for where each consistency rule is reported.
 
 Test support, never part of the product. The model contract's conformance gate
-(``test_model_contract_conformance.py::emission_layers``) builds one scan per emitting
-module and asks it for the layers each emission site's subjects name.
+(:func:`emission_layers`, below) builds one scan per emitting module and asks it for the
+layers each emission site's subjects name.
 """
 
 from __future__ import annotations
 
 import ast
+import importlib
+import inspect
 import symtable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+
+from model_contract_fixtures import (
+    load_binding,
+    load_contract,
+    rules_of,
+)
+from swcraft_tools.model_registry import current_registry
 
 _FUNCTIONS = ast.FunctionDef | ast.AsyncFunctionDef
 _COMPREHENSIONS = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
@@ -515,9 +524,18 @@ class EmissionScan:
         namespace: Mapping[str, Any],
         *,
         declared_layers: frozenset[str] | None = None,
+        open_layers: frozenset[str] | None = None,
+        field_layers: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
+        """Read *source*, the module whose globals are *namespace*.
+
+        *field_layers* maps a field name to the layers a contract kind of which declares it: what
+        `for layer in registry.layers_declaring(NAME):` answers, *NAME* a global holding that name.
+        """
         self.namespace = namespace
         self.declared_layers = declared_layers
+        self.open_layers = open_layers
+        self.field_layers = field_layers
         self.tree = ast.parse(source)
         self.parents: dict[ast.AST, ast.AST] = {}
         self._index(self.tree)
@@ -1348,6 +1366,10 @@ class EmissionScan:
             first, _ = self._passed(expr.args[0] if expr.args else self.keyword(expr, "layer"), frames)
             readings = self._binding_of(first.id, first) if isinstance(first, ast.Name) else None
             if readings is not None and any(isinstance(reading, _Element) for reading in readings):
+                if (open_layers := self._open_loop_layers(first, readings)) is not None:  # type: ignore[arg-type]
+                    return open_layers
+                if (declaring := self._declaring_loop_layers(first, readings)) is not None:  # type: ignore[arg-type]
+                    return declaring
                 return self._registry_loop_layers(first, readings)  # type: ignore[arg-type]
             return frozenset(self.strings(first) or ()) or None
         if function.id in _COPYING_CALLS and self.scopes.is_builtin(function.id, expr):
@@ -1401,3 +1423,239 @@ class EmissionScan:
             and not resolved.args
         )
         return frozenset(self.declared_layers) if is_registry and self.declared_layers else None
+
+    def _open_loop_layers(self, name: ast.Name, readings: list[_Reading]) -> frozenset[str] | None:
+        """Return *open_layers* when *name* is the target of a `for` over the resolved registry's `.open_layer_names`.
+
+        The same conditions as :meth:`_registry_loop_layers`; anything else, or no *open_layers*, is `None`. The
+        body repeats that method's rather than sharing it, so the `.layer_names` reading stays as it was written.
+        """
+        if self.open_layers is None or len(readings) != 1:
+            return None
+        (reading,) = readings
+        loop = reading.loop if isinstance(reading, _Element) and not reading.path else None
+        iterable = loop.iter if isinstance(loop, ast.For) and self._in_body(name, loop) else None
+        if not (
+            isinstance(iterable, ast.Attribute)
+            and iterable.attr == "open_layer_names"
+            and isinstance(iterable.value, ast.Name)
+        ):
+            return None
+        bound = self._binding_of(iterable.value.id, iterable.value)
+        if bound is None or len(bound) != 1 or not isinstance(bound[0], ast.expr):
+            return None
+        value = bound[0]
+        resolved = value.values[-1] if isinstance(value, ast.BoolOp) and isinstance(value.op, ast.Or) else value
+        is_registry = (
+            isinstance(resolved, ast.Call)
+            and isinstance(resolved.func, ast.Name)
+            and self.scopes.import_of(resolved.func.id, resolved.func) == CURRENT_REGISTRY
+            and not resolved.args
+        )
+        return frozenset(self.open_layers) if is_registry and self.open_layers else None
+
+    def _declaring_loop_layers(self, name: ast.Name, readings: list[_Reading]) -> frozenset[str] | None:
+        """Return *field_layers*' entry when *name* is the target of a `for` over `registry.layers_declaring(NAME)`.
+
+        The registry as :meth:`_registry_loop_layers` requires it; *NAME* one positional argument, a name this
+        module's globals bind to a string *field_layers* holds. Anything else is `None`.
+        """
+        if self.field_layers is None or len(readings) != 1:
+            return None
+        (reading,) = readings
+        loop = reading.loop if isinstance(reading, _Element) and not reading.path else None
+        iterable = loop.iter if isinstance(loop, ast.For) and self._in_body(name, loop) else None
+        if not (
+            isinstance(iterable, ast.Call)
+            and isinstance(iterable.func, ast.Attribute)
+            and iterable.func.attr == "layers_declaring"
+            and isinstance(iterable.func.value, ast.Name)
+            and len(iterable.args) == 1
+            and isinstance(iterable.args[0], ast.Name)
+            and not iterable.keywords
+        ):
+            return None
+        field_name = self.namespace.get(iterable.args[0].id)
+        if not isinstance(field_name, str) or field_name not in self.field_layers:
+            return None
+        bound = self._binding_of(iterable.func.value.id, iterable.func.value)
+        if bound is None or len(bound) != 1 or not isinstance(bound[0], ast.expr):
+            return None
+        value = bound[0]
+        resolved = value.values[-1] if isinstance(value, ast.BoolOp) and isinstance(value.op, ast.Or) else value
+        is_registry = (
+            isinstance(resolved, ast.Call)
+            and isinstance(resolved.func, ast.Name)
+            and self.scopes.import_of(resolved.func.id, resolved.func) == CURRENT_REGISTRY
+            and not resolved.args
+        )
+        return self.field_layers[field_name] if is_registry else None
+
+
+def field_layers(contract: Mapping[str, Any]) -> dict[str, frozenset[str]]:
+    """Return `field name -> the layers one of whose kinds declares a field of that name`, read from *contract*."""
+    layers: dict[str, set[str]] = {}
+    for layer in contract["layers"]:
+        for kind in layer["kinds"]:
+            for field in kind["fields"]:
+                layers.setdefault(field["name"], set()).add(layer["name"])
+    return {name: frozenset(names) for name, names in layers.items()}
+
+
+# --- Shared by test_contract_rule_conformance.py and the test_validator_*.py modules: begin ---
+
+
+def _rule_translations(binding: dict[str, Any]) -> dict[str, str]:
+    """`finding code -> rule key`, from every binding that names a table.
+
+    The budget rules are emitted under `resource_analysis`'s finding codes and
+    translated through a table `binding.json` declares as `{module, table, key}`.
+    Flat rather than per-module, because the table and the construction site
+    are in different modules.
+    """
+    translations: dict[str, str] = {}
+    for bound in binding["rules"].values():
+        if "table" in bound:
+            table = getattr(importlib.import_module(bound["module"]), bound["table"])
+            translations.update(dict(table.items()))
+    return translations
+
+
+def emission_modules(binding: dict[str, Any], contract: dict[str, Any]) -> list[str]:
+    """Every module a cross-element rule can be emitted from, derived from the binding.
+
+    The bindings name their own module directly. A `{module, table, key}`
+    binding names the module the *translation* lives in, not where the finding
+    is built; that module is recovered from the table's own keys, which are
+    imported names whose `ImportFrom` says where from.
+    """
+
+    modules = {
+        binding["rules"][rule["id"]]["module"]
+        for rule in rules_of(contract, "cross-element")
+        if rule["id"] in binding["rules"]
+    }
+    for bound in list(binding["rules"].values()):
+        if "table" not in bound:
+            continue
+        tree = ast.parse(inspect.getsource(importlib.import_module(bound["module"])))
+        keys: set[str] = set()
+        for node in ast.walk(tree):
+            target = node.target if isinstance(node, ast.AnnAssign) else None
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id == bound["table"] and isinstance(node.value, ast.Dict):
+                keys = {key.id for key in node.value.keys if isinstance(key, ast.Name)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and {alias.name for alias in node.names} & keys:
+                modules.add(node.module)
+    return sorted(modules)
+
+
+def _identified(strings: set[str], translation: Mapping[str, str], declared: set[str]) -> set[str]:
+    """*strings*, and their translations, narrowed to the rule keys the contract declares."""
+    return {translation.get(value, value) for value in strings} & declared
+
+
+def emission_layers(
+    contract: dict[str, Any] | None = None,
+    binding: dict[str, Any] | None = None,
+    *,
+    open_layers: frozenset[str] | None = None,
+) -> dict[str, list[frozenset[str] | None]]:
+    """`rule id -> one entry per emission site`: the layers it reports at, or `None`.
+
+    A rule with no entry at all is emitted nowhere the scan can see. A `None` entry is a site the scan could not
+    read, or read and found no layer in; both are failures of the gate rather than silent passes. A site attributed
+    to no declared rule (its keywords and tables name none, or a keyword is read in part) is keyed
+    `unattributed:<module>:<line>`, which no rule id matches, so the derivation gate fails it by name.
+
+    **The `or None` on the append is the second half.** :meth:`EmissionScan.layers` answers `frozenset()` for a
+    readable expression naming no `Subject` (a list bound empty and never filled, a literal `subjects=()`), and an
+    empty set is contained in every declaration, so without it such a refactor would make the gate vacuous for its
+    rule. What the collapse does NOT recover is a site that resolves to *fewer* layers than it really reports at
+    through a shape `EmissionScan` names as not reached: the answer is non-empty and passes. That residue is the
+    `completeness` limit named in :func:`cross_element_layer_failures`, and no gate here closes it.
+
+    A site whose `subjects=` argument is another finding's own `.subjects` is a **re-emission**, not an emission:
+    `check_resource_budgets` copies the subjects `resource_analysis` built. Those are skipped, and the rules they
+    carry are attributed to the module the finding was really constructed in.
+
+    *open_layers* is what a loop over the registry's ``open_layer_names`` reads; ``None`` reads the registry in effect.
+    It never comes from *contract*: a modified contract still meets the open layers of `current_registry()`.
+    """
+    contract = load_contract() if contract is None else contract
+    binding = load_binding() if binding is None else binding
+    declared = {rule["id"][len("rule:") :] for rule in rules_of(contract, "cross-element")}
+    declared_layers = frozenset(layer["name"] for layer in contract["layers"])
+    if open_layers is None:
+        open_layers = frozenset(current_registry().open_layer_names)
+    translation = _rule_translations(binding)
+
+    observed: dict[str, list[frozenset[str] | None]] = {}
+    for module_name in emission_modules(binding, contract):
+        module = importlib.import_module(module_name)
+        scan = EmissionScan(
+            inspect.getsource(module),
+            vars(module),
+            declared_layers=declared_layers,
+            field_layers=field_layers(contract),
+        )
+        scan.open_layers = open_layers
+        for call in scan.sites():
+            subjects = EmissionScan.keyword(call, "subjects")
+            if isinstance(subjects, ast.Attribute) and subjects.attr == "subjects":
+                continue
+            own = scan.keyword_strings(call)
+            identified = _identified(own or set(), translation, declared)
+            if own is not None and not identified:
+                identified = _identified(scan.table_strings(call), translation, declared)
+            keys = [f"rule:{key}" for key in sorted(identified)] or [f"unattributed:{module_name}:{call.lineno}"]
+            for key in keys:
+                observed.setdefault(key, []).append(scan.layers(subjects) or None)
+    return observed
+
+
+def cross_element_layer_failures(
+    contract: dict[str, Any],
+    observed: dict[str, list[frozenset[str] | None]] | None = None,
+) -> list[str]:
+    """Every layer a cross-element rule is reported at must be a layer it declares.
+
+    **This is a containment check, and only one way.** A rule's `appliesTo` may
+    legitimately name more than its subjects do — the side of a broken reference
+    that is *missing* is named by the rule and pointed at by no subject
+    (`port.undeclared-interface` reports at the referring port and declares
+    `layer:interfaces` too), so a declared layer that is never reported at is not
+    an error and is not checked. What it does prove is that no rule has been
+    pointed at a part of the model it demonstrably has nothing to do with.
+
+    **Three things it does not prove**, and no gate in this module does:
+
+    * *the field*. `appliesTo` entries are field identifiers and this reads
+      layers, so `field:connectors.connector.from` and
+      `field:connectors.connector.to` are indistinguishable here;
+    * *completeness*. A rule that should name a second layer and names one is
+      contained in its own declaration and passes;
+    * *the entries the subjects cannot reach at all*, which is every entry
+      naming the far side of a reference.
+
+    Those remain hand-authored data, and human review is the only control over them.
+    """
+    observed = emission_layers(contract) if observed is None else observed
+    failures: list[str] = []
+    for rule in rules_of(contract, "cross-element"):
+        sites = observed.get(rule["id"])
+        if not sites:
+            failures.append(f"{rule['id']}: no emission site names it, so nothing observes its appliesTo")
+            continue
+        if any(not site for site in sites):
+            failures.append(f"{rule['id']}: an emission site yields no layer, so its appliesTo is unobserved")
+            continue
+        declared = {entry.split(":", 1)[1].split(".")[0] for entry in rule["appliesTo"]}
+        for layer in sorted(frozenset().union(*sites) - declared):
+            failures.append(f"{rule['id']}: reported at layer {layer}, which its appliesTo does not name")
+    return failures
+
+
+# --- Shared by test_contract_rule_conformance.py and the test_validator_*.py modules: end ---

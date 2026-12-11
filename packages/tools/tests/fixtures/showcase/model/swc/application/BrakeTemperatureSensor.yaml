@@ -4,13 +4,17 @@ ports:
 - name: pBrakeTemperature
   direction: provide
   interface: IBrakeTemperature
+  uuid: e201c4bb-7415-4dcd-967d-64e6110ce37c
 runnables:
 - name: PublishBrakeTemperature
   events:
   - type: timing
     period: 0.05
+    uuid: 69d9f7df-fc7d-4e7c-a2d2-cce4cdaae242
+  uuid: 25e68171-3e8e-4b3c-98d0-3a24e8cd1664
 memory:
   RAM: 2048
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_SHOWCASE_BASELINE_001@1
+uuid: cac730ba-c9cc-4deb-936e-152b3759461e

@@ -1,48 +1,23 @@
 """The test helpers that write one element file, its directory derived from the registry.
 
 ``model_element_storage_name``, ``model_element_path`` and ``write_model_element``
-(``packages/tools/tests/conftest.py``) are how the suites build a data type or a mapping
-set without spelling its directory, so a layer that moves its directory, or a
+(``packages/tools/tests/support/model_files.py``) are how the suites build a data type or a
+mapping set without spelling its directory, so a layer that moves its directory, or a
 kind that moves to another layer, reaches every test built on them with no edit
-there. Three copies exist -- this suite's, ``mcp_server``'s and ``agent``'s,
-because no suite can import another's conftest -- and the first test holds them
-equal.
+there.
 """
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
+from types import SimpleNamespace
 
+import model_files
 import pytest
 import yaml
-from conftest import REPO_ROOT, model_element_path, model_element_storage_name, write_model_element
-from swcraft_tools.model_registry import current_registry, use_registry
+from model_files import model_element_path, model_element_storage_name, write_model_element
+from swcraft_tools.model_registry import ModelRegistryError, current_registry, production_registry, use_registry
 from synthetic_support import SIBLING_NESTED_LAYERS, nested_registry
-
-HELPERS = ("model_element_storage_name", "model_element_path", "write_model_element")
-
-CONFTESTS = (
-    REPO_ROOT / "packages" / "tools" / "tests" / "conftest.py",
-    REPO_ROOT / "packages" / "mcp" / "tests" / "conftest.py",
-    REPO_ROOT / "packages" / "agent" / "tests" / "conftest.py",
-)
-
-
-def _definitions(conftest: Path) -> dict[str, str]:
-    source = conftest.read_text(encoding="utf-8")
-    return {
-        node.name: ast.get_source_segment(source, node)
-        for node in ast.parse(source).body
-        if isinstance(node, ast.FunctionDef) and node.name in HELPERS
-    }
-
-
-def test_the_three_copies_are_equal() -> None:
-    tools, *others = (_definitions(conftest) for conftest in CONFTESTS)
-    assert sorted(tools) == sorted(HELPERS)
-    for conftest, copy in zip(CONFTESTS[1:], others, strict=True):
-        assert copy == tools, conftest.relative_to(REPO_ROOT).as_posix()
 
 
 def _kinds_by_declaring_layer() -> list[tuple[str, str]]:
@@ -131,3 +106,28 @@ def test_a_payload_without_a_kind_is_written_into_the_named_layer(tmp_path: Path
 def test_a_payload_without_a_kind_and_no_layer_is_a_test_defect(tmp_path: Path) -> None:
     with pytest.raises(KeyError):
         write_model_element(tmp_path, {"name": "ProbeMaps", "maps": []})
+
+
+def test_an_element_path_is_the_registry_s_composed_path_under_the_root(tmp_path: Path) -> None:
+    registry = production_registry()
+    assert model_files.element_path(tmp_path, "interfaces", "IProbe") == tmp_path / registry.compose_path(
+        "interfaces", "IProbe"
+    )
+    assert model_files.element_path(str(tmp_path), "swc", "ProbeSWC", group="sensors") == tmp_path / (
+        registry.compose_path("swc", "ProbeSWC", {"group": "sensors"})
+    )
+
+
+def test_an_element_path_of_a_nesting_layer_without_its_placement_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ModelRegistryError, match="needs a 'group' placement value"):
+        model_files.element_path(tmp_path, "swc", "ProbeSWC")
+
+
+def test_the_required_layer_directories_leave_out_an_optional_layer(monkeypatch: pytest.MonkeyPatch) -> None:
+    layers = [
+        SimpleNamespace(storage=SimpleNamespace(directory=directory), optional=optional)
+        for directory, optional in (("kept", False), ("optional", True), ("also_kept", False))
+    ]
+    monkeypatch.setattr(model_files, "production_registry", lambda: SimpleNamespace(layers=layers))
+    assert model_files.layer_directories() == ("kept", "optional", "also_kept")
+    assert model_files.layer_directories(required_only=True) == ("kept", "also_kept")

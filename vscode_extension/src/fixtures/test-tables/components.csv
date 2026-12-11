@@ -1,5 +1,15 @@
-"row_id","component","kind","external","asil_declared","asil_effective","memory","satisfies","occurrences","runnables","description","source_ref","facts_hash","verification_method","comment","accepted","accepted_facts_hash","review_state"
-"component:ExampleConsumerSWC","ExampleConsumerSWC","application","false","","QM","{""RAM0"":1536}","[""REQ_EXAMPLE_001@1""]","1","1","A plain description","swc/example/ExampleConsumerSWC.yaml","3530bb7789909c6c","","Budget too tight","no","3530bb7789909c6c","rejected"
-"component:ExampleSWC","ExampleSWC","application","false","","QM","{""RAM0"":2048}","[""REQ_EXAMPLE_001@1""]","1","1","Publishes, ""quoted"" stateafter a CR
+"row_id","row_uuid","kind","external","asil_declared","asil_effective","memory","satisfies","occurrences","symbol","events","min_start_interval_s","concurrent","wcet","wcet_type","mapped","description","source_ref","facts_hash","verification_method","comment","accepted","accepted_facts_hash","review_state"
+"component:ExampleConsumerSWC","892a771e-4bdb-4be4-8a8a-f38c4952e24d","application","false","","QM","{""RAM0"":1536}","[""REQ_EXAMPLE_001@1""]","ExampleConsumerSWC","","","","","","","","Consumer note 1
+Consumer note 2
+Consumer note 3
+Consumer note 4
+Consumer note 5
+Consumer note 6
+Consumer note 7","swc/example/ExampleConsumerSWC.yaml","d6cc82cc31afa0d4","","Budget too tight","no","d6cc82cc31afa0d4","rejected"
+"runnable:ExampleConsumerSWC:ExampleConsumerRun","ed564e9d-3f2e-4ce7-9bff-9c1f4565a800","","","","","","","","","[{""disabled_modes"":[],""period_s"":0.01,""type"":""timing""}]","0.01","false","","","ExampleConsumerSWC → Task_10ms","Consumes, then ""stores""","","a6181858ed039c9f","","","","","not-reviewed"
+"component:ExampleSWC","9919fc1b-0a3b-4896-adc0-7c0bbe25bcd0","application","false","","QM","{""RAM0"":2048}","[]","ExampleSWC","","","","","","","","Publishes, ""quoted"" stateafter a CR
 after an LF
-after a CRLF","swc/example/ExampleSWC.yaml","e1eeadaa49177bc8","","","yes","e1eeadaa49177bc8","accepted"
+after a CRLF","swc/example/ExampleSWC.yaml","47effba73fb7b46c","","","yes","47effba73fb7b46c","accepted"
+"runnable:ExampleSWC:ExampleRun","13180ceb-16cf-4c83-a9a3-1e0961cb2f63","","","","","","","","","[{""disabled_modes"":[],""period_s"":0.01,""type"":""timing""}]","0.01","false","","","ExampleSWC → Task_10ms","Publishes, ""quoted"" stateafter a CR
+after an LF
+after a CRLF","","7d2cdf66751bb981","HIL","Reviewed before the rename","yes","0000000000000000","stale"

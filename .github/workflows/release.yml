@@ -31,9 +31,11 @@
 #     behaves as the tag push when `draft` is off, and it never replaces a published
 #     release's assets while `draft` is on.
 #
-# The release body is docs/release-notes/<version>.md from the tree; a tag without its note,
-# or one that does not name the tree's version, fails by name. A note longer than a release
-# page holds is replaced by a link to it.
+# The release body opens with a short install pointer (the three archives' names and the
+# guide's Getting started page at the tag), then docs/release-notes/<version>.md from the tree,
+# composed by scripts/release_body.py; a tag without its note, or one that does not name the
+# tree's version, fails by name. A body longer than a release page holds keeps the pointer and
+# links the note instead.
 #
 # Hygiene: top-level `permissions: contents: read`, and `contents: write` for `publish` alone,
 # which uses the run's own token; no repository secret is read; no cache step. Every action is
@@ -686,15 +688,7 @@ jobs:
           NOTE: ${{ steps.version.outputs.note }}
         run: |
           set -euo pipefail
-          # A release page holds at most 125 000 characters; a longer note is linked instead.
-          python3 - "$NOTE" "$TAG" "$GH_REPO" release-body.md <<'PY'
-          import sys
-          note, tag, repo, out = sys.argv[1:]
-          text = open(note, encoding="utf-8").read()
-          if len(text) > 125000:
-              text = f"The release note is too long for this page: https://github.com/{repo}/blob/{tag}/{note}\n"
-          open(out, "w", encoding="utf-8", newline="\n").write(text)
-          PY
+          python3 scripts/release_body.py "$NOTE" "$VERSION" "$TAG" "$GH_REPO" release-body.md
           err=$(mktemp)
           if is_draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>"$err"); then
             exists=true

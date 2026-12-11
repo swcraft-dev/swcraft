@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import _core, _root_composition, _swc, _task
+from model_builders import write_core, write_root_composition, write_swc, write_task
 from pydantic import ValidationError
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, RULE_CODES
@@ -42,7 +42,7 @@ def _model(
     root_members: tuple = ("Engine",),
 ) -> None:
     """One core and partition, a component ``Engine`` with two runnables, and ``Task_10ms`` running both."""
-    _core(root, "CORE0")
+    write_core(root, "CORE0")
     runnables = []
     for name, cost, wcet_type in zip(("RunA", "RunB"), costs, types, strict=True):
         runnable: dict = {"name": name, "events": [{"type": "timing", "period": 0.01}]}
@@ -50,15 +50,15 @@ def _model(
             runnable["wcet"] = cost
             runnable["wcet_type"] = wcet_type
         runnables.append(runnable)
-    _swc(root, "Engine", runnables=runnables)
+    write_swc(root, "Engine", runnables=runnables)
     extra = {} if budget is None else {"wcet": budget}
-    _task(
+    write_task(
         root,
         "Task_10ms",
         runnables=[{"swc": "Engine", "runnable": "RunA"}, {"swc": "Engine", "runnable": "RunB"}],
         **extra,
     )
-    _root_composition(root, root_members)
+    write_root_composition(root, root_members)
 
 
 def _findings(root: Path) -> list:
@@ -136,7 +136,7 @@ class TestTheField:
 
 
 def _swc_file(root: Path, runnable: dict) -> None:
-    _swc(root, "Engine", runnables=[{"name": "RunA", **runnable}])
+    write_swc(root, "Engine", runnables=[{"name": "RunA", **runnable}])
 
 
 class TestTheLoadRulesThroughAFile:
@@ -247,7 +247,7 @@ class TestTheRule:
 
     def test_an_instance_entry_is_costed_on_the_type_it_resolves_to(self, tmp_path: Path) -> None:
         _model(tmp_path, budget="400us", root_members=({"name": "engine", "type": "Engine"},))
-        _task(
+        write_task(
             tmp_path,
             "Task_10ms",
             wcet="400us",
@@ -261,7 +261,7 @@ class TestTheRule:
 
     def test_one_runnable_reached_by_two_spellings_is_counted_once(self, tmp_path: Path) -> None:
         _model(tmp_path, budget="300us", root_members=({"name": "engine", "type": "Engine"},))
-        _task(
+        write_task(
             tmp_path,
             "Task_10ms",
             wcet="300us",
@@ -273,7 +273,7 @@ class TestTheRule:
         """The task runs ``RunA`` once for each placed ``Engine``: 200us twice is over a 300us budget."""
         members = ({"name": "engine1", "type": "Engine"}, {"name": "engine2", "type": "Engine"})
         _model(tmp_path, budget="300us", root_members=members)
-        _task(
+        write_task(
             tmp_path,
             "Task_10ms",
             wcet="300us",
@@ -284,7 +284,7 @@ class TestTheRule:
 
     def test_an_unresolved_entry_adds_nothing(self, tmp_path: Path) -> None:
         _model(tmp_path, budget="100us")
-        _task(
+        write_task(
             tmp_path,
             "Task_10ms",
             wcet="100us",

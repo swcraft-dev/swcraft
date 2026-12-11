@@ -4,5 +4,8 @@ root: true
 members:
 - name: ProbeSender
   type: ProbeSender
+  uuid: 994cb850-3599-44f4-ae25-6c37ca09c83c
 - name: ProbeReceiver
   type: ProbeReceiver
+  uuid: 7c3ffd0c-a9bc-47e1-957d-918b09f06c93
+uuid: 665da191-5ae2-4342-b4d6-4b86c572f153

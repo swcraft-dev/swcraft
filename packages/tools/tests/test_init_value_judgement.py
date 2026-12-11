@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 from project_support import init_project as _init_project
-from swcraft_tools.arxml_import import map_data_types, map_interfaces, run_import
+from swcraft_tools.arxml_import import ExportDecisions, map_data_types, map_interfaces, run_import
 from swcraft_tools.arxml_import.type_mapping import (
     INIT_CAUSES,
     INIT_LINE_PATTERNS,
@@ -33,6 +33,8 @@ from swcraft_tools.arxml_import.type_mapping import (
     TEXT_VALUE_UNDER_AN_APPLICATION_TYPE,
     TEXT_VALUE_WITHOUT_A_TABLE,
     TWIN_TABLE_SENTENCE,
+    InitTables,
+    InitTarget,
     SourceTypes,
     init_line_reason,
     init_value_unit_differs,
@@ -155,7 +157,7 @@ def _mapped(model: ImportModel):
     """Map *model*; the one data element's init, its INIT-VALUE lines, and every line the mapping recorded."""
     forms: list = []
     data_types, registry, _type_skips = map_data_types(model, elements=forms)
-    interfaces, skips = map_interfaces(model, registry, data_types, elements=forms)
+    interfaces, skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
     (interface,) = [i for i in interfaces if i.name == "I"]
     lines = [entry for entry in skips if entry.path == "/P/I/I/e" and entry.tag == "INIT-VALUE"]
     return interface.data_elements[0].init, lines, skips
@@ -192,12 +194,14 @@ def _port_outcome(model: ImportModel, type_ref: str, value):
             value=value,
         ),
         None,
-        type_ref.rsplit("/", 1)[-1],
-        {},
-        DataDescription.last_declared([*data_types, *forms]),
-        application=type_ref.startswith("/P/A/"),
-        source_type_ref=type_ref,
-        source_types=SourceTypes(model),
+        InitTarget(
+            type_name=type_ref.rsplit("/", 1)[-1], source_type_ref=type_ref, application=type_ref.startswith("/P/A/")
+        ),
+        InitTables(
+            data_types_by_name=DataDescription.last_declared([*data_types, *forms]),
+            source_types=SourceTypes(model),
+            constants_by_path={},
+        ),
     )
 
 
@@ -588,12 +592,14 @@ class TestTheWalkPairsNothing:
                 value=value,
             ),
             None,
-            type_ref.rsplit("/", 1)[-1],
-            {},
-            DataDescription.last_declared([*data_types, *forms]),
-            application=type_ref == "/P/A/Gear",
-            source_type_ref=type_ref,
-            source_types=SourceTypes(model),
+            InitTarget(
+                type_name=type_ref.rsplit("/", 1)[-1], source_type_ref=type_ref, application=type_ref == "/P/A/Gear"
+            ),
+            InitTables(
+                data_types_by_name=DataDescription.last_declared([*data_types, *forms]),
+                source_types=SourceTypes(model),
+                constants_by_path={},
+            ),
         )
         assert outcome.value is None
         assert outcome.reason is not None and "names no" in outcome.reason.text
@@ -897,7 +903,8 @@ def table_typed_model_root(tmp_path: Path) -> Path:
     """
     import shutil
 
-    from conftest import REPO_ROOT, write_model_element
+    from model_files import write_model_element
+    from repo_paths import REPO_ROOT
 
     project = tmp_path / "table-typed"
     shutil.copytree(REPO_ROOT / "examples" / "basic", project, ignore=shutil.ignore_patterns("dist", "views"))

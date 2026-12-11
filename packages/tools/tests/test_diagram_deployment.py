@@ -2,8 +2,8 @@
 
 The processor, its cores, the partitions on each core, the tasks in each partition and the components each task runs,
 drawn by the nesting overview's renderer with this view's own id, heading, fills and leaf (no Node). The golden
-``fixtures/diagrams/svg/deployment.svg`` is written by ``python packages/tools/tests/test_diagram_svg.py --freeze-svg``,
-never by hand.
+``fixtures/diagrams/svg/deployment.svg`` is written by
+``.venv/bin/python scripts/diagram_goldens.py --freeze-svg``, never by hand.
 
 What these tests do not reach: whether the packing reads well on a real model. The golden is a change detector; the
 label widths are estimates.
@@ -16,7 +16,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, partition_on
+from model_builders import partition_on
+from repo_paths import REPO_ROOT
 from swcraft_tools.writer.diagrams import deployment, graph, nesting, report, svg
 
 FIXTURE_DIR = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "diagrams"
@@ -57,7 +58,7 @@ def _task(model: Path, name: str, core: str, refs: tuple[tuple[str, str], ...]) 
 
 
 def _core(model: Path, name: str, capability: str | None = None, partition_asil: str | None = None) -> None:
-    """A core and its partition (``conftest.partition_on``), which :func:`_task` names; rated *partition_asil*."""
+    """A core and its partition (``model_builders.partition_on``), which :func:`_task` names; rated *partition_asil*."""
     lines = [f"name: {name}", "kind: core", "threshold: 0.7"]
     if capability is not None:
         lines.append(f"asil_capability: {capability}")

@@ -1,4 +1,4 @@
-"""Tests for arxml_reader.py: package walker, path index, ImportModel skeleton.
+"""Tests for arxml_reader: package walker, path index, ImportModel skeleton.
 
 Written against the hand-crafted fixtures in fixtures/arxml/: packages walked recursively, every
 recognized element indexed by AUTOSAR path, DESC extraction, unknown-tag skip+report, the reader's error
@@ -16,7 +16,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
-from conftest import DIGIT_LIMIT_FLOOR, INIT_VALUES_MODEL_ROOT, int_max_str_digits
+from call_bounds import DIGIT_LIMIT_FLOOR, int_max_str_digits
+from golden_models import INIT_VALUES_MODEL_ROOT
 from swcraft_tools.arxml_reader import (
     ConstantArray,
     ConstantRecord,
@@ -27,13 +28,12 @@ from swcraft_tools.arxml_reader import (
     SkipEntry,
     StandardRule,
     ValueForm,
-    _read_init_value_ref,
-    _read_port_com_spec_inits,
-    _read_value_specification,
     parse_float_literal,
     parse_int_literal,
     read_arxml,
 )
+from swcraft_tools.arxml_reader.component_readers import _read_port_com_spec_inits
+from swcraft_tools.arxml_reader.type_readers import read_init_value_ref, read_value_specification
 from swcraft_tools.writer import generate_arxml
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures" / "arxml"
@@ -475,7 +475,7 @@ def test_no_ar_packages_element_is_valid_empty_model(tmp_path):
 # otherwise only the real-export suite outside the fast gate reaches them.
 
 
-#: Both grammars a number field is read by (``arxml_reader.NumberGrammar``).
+#: Both grammars a number field is read by (``arxml_reader.number_grammar.NumberGrammar``).
 GRAMMARS = ("pattern", "formula")
 
 
@@ -726,7 +726,7 @@ class TestReadsA4_3_0LabelledFile:
 
 def _value_spec(fragment: str):
     """Read one value-specification fragment, namespace and all."""
-    return _read_value_specification(ET.fromstring(fragment))
+    return read_value_specification(ET.fromstring(fragment))
 
 
 _NS_ATTR = ' xmlns="http://autosar.org/schema/r4.0"'
@@ -1487,7 +1487,7 @@ class TestRefusesAValueShapeItCannotRead:
 
 
 class TestRefusesAnInitValueReferenceItCannotFollow:
-    """`_read_init_value_ref`'s three answers, and the skip the caller makes of the reason.
+    """`read_init_value_ref`'s three answers, and the skip the caller makes of the reason.
 
     The refusals are the shapes a file writing values inline would most plausibly use, each skipped
     with a reason naming what was there, never guessed at.
@@ -1495,7 +1495,7 @@ class TestRefusesAnInitValueReferenceItCannotFollow:
 
     @staticmethod
     def _init_value_ref(fragment: str):
-        return _read_init_value_ref(ET.fromstring(fragment))
+        return read_init_value_ref(ET.fromstring(fragment))
 
     def test_no_init_value_at_all_is_neither_a_reference_nor_a_finding(self):
         """The ordinary case: an element without an init value.
@@ -1540,7 +1540,7 @@ class TestRefusesAnInitValueReferenceItCannotFollow:
 
 
 class TestTheSkipTheUnreadableInitValueFeeds:
-    """What `_read_sr_interface` does with that reason.
+    """What `read_sr_interface` does with that reason.
 
     One skip line naming the element, and the element itself still imported without its init."""
 
@@ -1718,7 +1718,7 @@ class TestABaseTypesComparisonOnlyProperties:
     **Does not reach:** whether the comparison consults the three (its own tests do), and an export
     whose ``MEM-ALIGNMENT`` differs only in spelling (``8`` against ``08``), which refuses the merge --
     fail-closed, at the price of **both** members and every reference into them; an exporter's
-    indentation, unlike spelling, is stripped by ``_declared_text``.
+    indentation, unlike spelling, is stripped by ``declared_text``.
     """
 
     _SOURCE = (
@@ -1824,7 +1824,7 @@ class TestABaseTypesComparisonOnlyProperties:
         """The two exceptions, ``NATIVE-DECLARATION`` and ``BASE-TYPE-ENCODING``, keep their whitespace.
 
         Both are schema *strings* in both licensed schemas, so XML preserves their whitespace, and they reach a written
-        model field. The reader carries each as written (``test_arxml_import_cli.py`` and
+        model field. The reader carries each as written (``test_arxml_import_names.py`` and
         ``test_encoding_round_trip.py`` pin that) and ``merge_verdict._signature`` strips both for itself; stripping on
         the way in would change a model value with no line."""
         source = tmp_path / "pretty_printed.arxml"
@@ -2046,7 +2046,7 @@ class TestTheReaderCarriesTheFormsWhole:
 
 
 # Every number field is read by the grammar of its XSD type, per call site
-# (arxml_reader.NumberGrammar): the pattern of NUMERICAL-VALUE and the integer
+# (arxml_reader.number_grammar.NumberGrammar): the pattern of NUMERICAL-VALUE and the integer
 # types, where an octal spelling is unsigned; the formula of LIMIT and the
 # *-VALUE-VARIATION-POINT types, whose one sign is the unary operator. Each case
 # goes through the field's own ARXML shape, never the helper alone.

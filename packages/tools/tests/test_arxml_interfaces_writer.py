@@ -1,7 +1,7 @@
 """First-party port-interface emitters -- both kinds.
 
 Each emitter is tested directly, against a named slice of a golden (``serialize_fragment()`` /
-``conftest.golden_slice()``). The emitters must write:
+``golden_models.golden_slice()``). The emitters must write:
 
 * ``IS-SERVICE false`` on both interface kinds;
 * ``SERVER-ARGUMENT-IMPL-POLICY USE-ARGUMENT-TYPE`` after every CS argument's ``DIRECTION``, except on an
@@ -19,16 +19,12 @@ assertion, but not an independent oracle. The three byte goldens and ``TestSeman
 
 from __future__ import annotations
 
+import re
+
 import pytest
 import yaml
-from conftest import (
-    GOLDEN_MODEL_ROOTS,
-    golden_slice,
-    make_empty_model_root,
-    model_element_storage_name,
-    read_golden,
-    write_model_element,
-)
+from golden_models import GOLDEN_MODEL_ROOTS, golden_slice, read_golden
+from model_files import make_empty_model_root, model_element_storage_name, write_model_element
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.reader import read_data_types, read_interfaces, read_layer
 from swcraft_tools.schema import (
@@ -38,13 +34,8 @@ from swcraft_tools.schema import (
     DataElement,
     SRInterface,
 )
-from swcraft_tools.writer.arxml_generation import (
-    _emit_cs_interface,
-    _emit_interfaces,
-    _emit_sr_interface,
-    build_workspace,
-    generate_arxml,
-)
+from swcraft_tools.writer.arxml_generation import build_workspace, generate_arxml
+from swcraft_tools.writer.arxml_generation.interfaces import _emit_cs_interface, _emit_sr_interface, emit_interfaces
 from swcraft_tools.writer.arxml_xml import AR_NAMESPACE, ArxmlDocument, serialize_fragment
 
 #: The type every ad-hoc (non-golden) interface in this module references: a value
@@ -290,7 +281,8 @@ class TestClientServerEmitter:
         # either golden declares.
         registry = _model_types("basic-4.2.2")
         fragment = _emit(_model_interfaces("basic-4.2.2")["IDiagnosticService"], registry)
-        assert fragment.count("<CLIENT-SERVER-OPERATION>") == 2
+        # An opening tag, bare or carrying the operation's `UUID` attribute.
+        assert len(re.findall(r"<CLIENT-SERVER-OPERATION[ >]", fragment)) == 2
         assert fragment.index("<SHORT-NAME>ReadDtc</SHORT-NAME>") < fragment.index("<SHORT-NAME>ClearDtc</SHORT-NAME>")
 
     @pytest.mark.parametrize(("kind", "expected"), FIVE_KIND_REFS)
@@ -429,7 +421,7 @@ class TestUndeclaredTypeMessage:
 
 
 class TestInterfaceDispatcher:
-    """``_emit_interfaces()`` — the twin of ``build_workspace()``'s interface pass."""
+    """``emit_interfaces()`` — the twin of ``build_workspace()``'s interface pass."""
 
     def test_both_kinds_are_emitted_in_read_order(self):
         # basic-4.2.2's golden emits its CS interface before its SR interface.
@@ -437,14 +429,14 @@ class TestInterfaceDispatcher:
         registry = _model_types(golden)
         document = ArxmlDocument()
         interfaces = read_interfaces(str(GOLDEN_MODEL_ROOTS[golden]))
-        _emit_interfaces(document.port_interfaces, interfaces, DataDescription.last_declared(registry.values()))
+        emit_interfaces(document.port_interfaces, interfaces, DataDescription.last_declared(registry.values()))
         assert _package_short_names(document.port_interfaces) == [iface.name for iface in interfaces]
 
     def test_the_whole_port_interfaces_package_matches_the_golden(self):
         for golden in GOLDEN_MODEL_ROOTS:
             model_root = str(GOLDEN_MODEL_ROOTS[golden])
             document = ArxmlDocument()
-            _emit_interfaces(
+            emit_interfaces(
                 document.port_interfaces,
                 read_interfaces(model_root),
                 DataDescription.last_declared(_model_types(golden).values()),
@@ -455,7 +447,7 @@ class TestInterfaceDispatcher:
 
     def test_a_model_with_no_interfaces_emits_nothing(self):
         document = ArxmlDocument()
-        assert _emit_interfaces(document.port_interfaces, [], DataDescription.last_declared([])) == []
+        assert emit_interfaces(document.port_interfaces, [], DataDescription.last_declared([])) == []
         assert not document.port_interfaces.has_elements
 
 

@@ -8,7 +8,7 @@
 // touches no filesystem; `applyOnboardingPlan()` copies from the assets
 // directory the caller passes (`dist/onboarding-assets/` at runtime,
 // `fixtures/agents/` in tests). Whether and how `swcraft init` runs is
-// `commandCore.ts`'s `planOnboardingSteps()` and commands.ts.
+// `commandCore.ts`'s `planOnboardingSteps()` and onboardProject.ts.
 //
 // It writes no `.vscode/mcp.json`: the extension publishes the MCP server itself
 // (`mcpProvider.ts`). Every copy is the template's file byte for byte, written
@@ -54,7 +54,7 @@ const CODEX_FOLDER_NAME = ".codex";
 // --- The five client files: Codex and Claude Code -----------------------------
 //
 // Each asset is a byte copy of the template's file (pinned by
-// `packageVsix.test.ts` and `packages/mcp/tests/test_vscode_agent_profile.py`),
+// `packageVsix.test.ts` and `packages/mcp/mcp_tests/test_vscode_agent_profile.py`),
 // named apart from its destination where that name would mean something here
 // (a `CLAUDE.md` would be loaded by a Claude Code session in this repository).
 // `AGENTS.md` keeps its name: `dev.py schemas` renders it under that name.

@@ -715,6 +715,7 @@ layer swc (identity name)
   behavior_name
   package
   satisfies: list[string]
+  uuid: string imm
  kind port in swc.ports
   name: string req imm
   direction: provide|require req
@@ -724,6 +725,7 @@ layer swc (identity name)
   measures: map[string, string]
   com_specs: list[port_com_spec] by data_element
   satisfies: list[string]
+  uuid: string imm
  kind runnable in swc.runnables
   name: string req imm
   min_start_interval: number seconds
@@ -741,6 +743,7 @@ layer swc (identity name)
   wcet
   wcet_type: gross|net
   satisfies: list[string]
+  uuid: string imm
  kind variable in swc.variables
   name: string req imm
   access: implicit|explicit req
@@ -749,9 +752,11 @@ layer swc (identity name)
   init: value
   description
   sw_calibration_access: not_accessible|read_only|read_write
+  uuid: string imm
  kind exclusive_area in swc.exclusive_areas
   name: string req imm
   description
+  uuid: string imm
  kind port_com_spec in port.com_specs
   data_element: string req imm
   enable_update: boolean
@@ -767,36 +772,43 @@ layer swc (identity name)
   period: number req imm seconds
   disabled_modes: list[disabled_mode] imm
   name: string imm
+  uuid: string imm
  kind init_event in runnable.events
   type: init req imm
   name: string imm
+  uuid: string imm
  kind operation_event in runnable.events
   type: operation req imm
   port: string req imm
   operation: string req imm
   name: string imm
+  uuid: string imm
  kind data_event in runnable.events
   type: data req imm
   port: string req imm
   element: string req imm
   disabled_modes: list[disabled_mode] imm
   name: string imm
+  uuid: string imm
  kind call_returned_event in runnable.events
   type: call_returned req imm
   port: string req imm
   operation: string req imm
   result: string imm
   name: string imm
+  uuid: string imm
  kind data_read in runnable.reads
   port: string req imm
   element: string req imm
   by: value|implicit
   name
+  uuid: string imm
  kind data_write in runnable.writes
   port: string req imm
   element: string req imm
   by: implicit
   name
+  uuid: string imm
  kind operation_call in runnable.calls
   port: string req imm
   operation: string req imm
@@ -805,12 +817,15 @@ layer swc (identity name)
   result
   timeout: number seconds
   name
+  uuid: string imm
  kind variable_read in runnable.reads_variables
   variable: string req imm
   name
+  uuid: string imm
  kind variable_write in runnable.writes_variables
   variable: string req imm
   name
+  uuid: string imm
  kind can_enter_area in runnable.can_enter
   area: string req imm
  kind runs_inside_area in runnable.runs_inside
@@ -829,6 +844,7 @@ layer interfaces (identity name, discriminator kind)
   package
   is_service: boolean
   satisfies: list[string]
+  uuid: string imm
  kind client_server
   name: string req imm
   kind: client_server req imm
@@ -837,6 +853,7 @@ layer interfaces (identity name, discriminator kind)
   package
   is_service: boolean
   satisfies: list[string]
+  uuid: string imm
  kind external_interface
   name: string req imm
   kind: external_interface req imm
@@ -855,16 +872,19 @@ layer interfaces (identity name, discriminator kind)
   description
   sw_impl_policy: standard|queued
   sw_calibration_access: not_accessible|read_only|read_write
+  uuid: string imm
  kind operation in client_server.operations
   name: string req imm
   arguments: list[argument] by name
   description
+  uuid: string imm
  kind argument in operation.arguments
   name: string req imm
   direction: in|out|inout req
   application_type: string -> application_types
   implementation_type: string -> implementation_types
   description
+  uuid: string imm
 
 layer connectors (identity name)
  kind connector
@@ -873,6 +893,7 @@ layer connectors (identity name)
   to: connector_endpoint req
   composition: string -> compositions
   description
+  uuid: string imm
  kind connector_endpoint in connector.from, connector.to
   swc: string -> swc
   composition: string -> compositions
@@ -886,12 +907,14 @@ layer application_types (identity name, discriminator kind)
   compu_method_ref: string -> compu_methods
   description
   package
+  uuid: string imm
  kind record
   name: string req imm
   kind: record req imm
   fields: list[record_field] req by name
   description
   package
+  uuid: string imm
  kind array
   name: string req imm
   kind: array req imm
@@ -899,6 +922,7 @@ layer application_types (identity name, discriminator kind)
   length: integer req
   description
   package
+  uuid: string imm
  kind application_type
   name: string req imm
   kind: application_type req imm
@@ -910,6 +934,7 @@ layer application_types (identity name, discriminator kind)
   data_constr_ref: string -> data_constraints
   description
   package
+  uuid: string imm
  kind enum_literal in enum.literals
   name: string req imm
   value: integer req
@@ -918,6 +943,7 @@ layer application_types (identity name, discriminator kind)
   name: string req imm
   type: string req -> application_types
   description
+  uuid: string imm
  kind conversion in application_type.conversion
   factor: number
   offset: number
@@ -943,6 +969,7 @@ layer implementation_types (identity name, discriminator kind)
   compu_method_ref: string -> compu_methods
   description
   package
+  uuid: string imm
  kind reference_type
   name: string req imm
   kind: reference_type req imm
@@ -950,6 +977,7 @@ layer implementation_types (identity name, discriminator kind)
   compu_method_ref: string -> compu_methods
   description
   package
+  uuid: string imm
  kind external_type
   name: string req imm
   kind: external_type req imm
@@ -962,6 +990,7 @@ layer implementation_types (identity name, discriminator kind)
   elements: list[implementation_element] req by name
   description
   package
+  uuid: string imm
  kind implementation_array
   name: string req imm
   kind: implementation_array req imm
@@ -970,16 +999,19 @@ layer implementation_types (identity name, discriminator kind)
   element_name: string req
   description
   package
+  uuid: string imm
  kind pointer
   name: string req imm
   kind: pointer req imm
   target: string req -> implementation_types
   description
   package
+  uuid: string imm
  kind implementation_element in implementation_record.elements
   name: string req imm
   type: string req -> implementation_types
   description
+  uuid: string imm
 
 layer base_types (identity name)
  kind base_type
@@ -990,6 +1022,7 @@ layer base_types (identity name)
   native_declaration
   description
   package
+  uuid: string imm
 
 layer requirements (identity id)
  kind requirement
@@ -1017,22 +1050,26 @@ layer compositions (identity name)
   delegations: list[delegation] by name
   package
   satisfies: list[string]
+  uuid: string imm
  kind composition_port in composition.ports
   name: string req imm
   direction: provide|require req
   interface: string req -> interfaces
   description
+  uuid: string imm
  kind composition_member in composition.members
   name: string req imm
   type: string -> swc
   composition: string -> compositions
   description
+  uuid: string imm
  kind delegation in composition.delegations
   name: string req imm
   port: string req
   member: string req
   member_port: string req
   description
+  uuid: string imm
 
 layer tasks (identity name)
  kind task
@@ -1045,10 +1082,12 @@ layer tasks (identity name)
   runnables: list[task_runnable_ref] by (swc, instance, runnable)
   coexistence
   satisfies: list[string]
+  uuid: string imm
  kind task_runnable_ref in task.runnables
   swc: string imm -> swc
   instance: string imm
   runnable: string req imm
+  uuid: string imm
 
 layer sequences (identity name)
  kind sequence
@@ -1104,6 +1143,7 @@ layer mapping_sets (identity name)
   maps: list[map] by application
   description
   package
+  uuid: string imm
  kind map in mapping_set.maps
   application: string req imm -> application_types
   implementation: string req -> implementation_types
@@ -1114,6 +1154,7 @@ layer units (identity name)
   display_name
   description
   package
+  uuid: string imm
 
 layer compu_methods (identity name, discriminator kind)
  kind texttable
@@ -1122,6 +1163,7 @@ layer compu_methods (identity name, discriminator kind)
   entries: list[table_entry] req by name
   description
   package
+  uuid: string imm
  kind linear
   name: string req imm
   kind: linear req imm
@@ -1131,6 +1173,7 @@ layer compu_methods (identity name, discriminator kind)
   limits: linear_limits
   description
   package
+  uuid: string imm
  kind table_entry in texttable.entries
   name: string req imm
   value: integer req
@@ -1150,6 +1193,7 @@ layer data_constraints (identity name)
   level: integer
   description
   package
+  uuid: string imm
 ```
 
 <!-- END GENERATED: model schema -->

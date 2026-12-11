@@ -5,8 +5,8 @@
 A marker is text a reader of the open copy cannot follow: a numbered phase, an architecture decision record, a
 numbered review or finding, a ruling and its author, a plan's task or slice, a roadmap requirement id, a path into a
 closed document, or a plan's decision id (:data:`KINDS`). The files are the expansion of ``public-paths.txt`` at
-``HEAD``, read from disk, but a symbolic link, a file holding a NUL byte and the gate's own three files
-(:data:`EXEMPT`, which spell out every marker they define). Each kind but the decision id is matched in the whole
+``HEAD``, read from disk (a PNG by its text chunks), but a symbolic link, a binary file and the gate's own three
+files (:data:`EXEMPT`, which spell out every marker they define). Each kind but the decision id is matched in the whole
 text with line breaks joined; the decision id only in prose (comments, docstrings, Markdown outside code), and never
 when the same id stands in the file's code. A hit listed in :data:`KEPT` and standing outside prose is not counted.
 
@@ -20,8 +20,8 @@ code span across lines and a multi-line scalar or string may be misread, a Markd
 at column 0 after a blank line, and an indented code block's lines are read as prose (an id there counts); an
 unnumbered review or finding; the product words the patterns exclude and the standard terms :data:`_STANDARD_TERMS`
 reads in their context, when used for history; a literal a :data:`KEPT` entry silences, whatever else it says; a
-file outside the expansion, a binary file or a link's target; the gate's own three files; the quality of a
-docstring; and a file not yet committed (the expansion is read at ``HEAD``).
+file outside the expansion, a binary file (a PNG beyond its text chunks) or a link's target; the gate's own three
+files; the quality of a docstring; and a file not yet committed (the expansion is read at ``HEAD``).
 """
 
 from __future__ import annotations
@@ -192,7 +192,7 @@ _HYGIENE = "packages/tools/tests/test_public_tree_hygiene.py"
 _SURFACES = "packages/tools/tests/test_user_facing_surfaces.py"
 _SNAPSHOT_TESTS = "scripts/tests/test_public_snapshot.py"
 _RATCHET_TESTS = "scripts/tests/test_quality_ratchet.py"
-_REMOVED_NAMES = "packages/mcp/tests/test_removed_tool_names.py"
+_REMOVED_NAMES = "packages/mcp/mcp_tests/test_removed_tool_names.py"
 _CLOSED_TESTS = "internal/tests"
 
 
@@ -204,7 +204,7 @@ KEPT: Mapping[tuple[str, str, str], str] = {
         for folder in ("adr", "plans", "checklists", "contracts")
     },
     ("phase", _REMOVED_NAMES, "Phase 19"): "an input of the removed-names gate",
-    ("phase", "packages/mcp/tests/test_tool_reference.py", "Phase 14"): (
+    ("phase", "packages/mcp/mcp_tests/test_tool_reference.py", "Phase 14"): (
         "an input the tool-description gate must refuse"
     ),
     ("adr", "packages/tools/tests/support/guide_fixtures.py", "ADR"): "a term the guide's vocabulary gate refuses",
@@ -267,7 +267,6 @@ KEPT: Mapping[tuple[str, str, str], str] = {
     ("closed-path", "ruff.toml", _CLOSED_TESTS): "the lint settings of a closed test file",
     ("closed-path", "ruff.toml", "internal/scripts"): "the lint settings of the closed scripts",
     ("closed-path", "scripts/dev.py", _CLOSED_TESTS): "test-internal runs the closed test tree",
-    ("closed-path", "scripts/quality_baseline.json", _CLOSED_TESTS): "the size ratchet's keys of closed test files",
     ("closed-path", "scripts/quality_ratchet.py", _CLOSED_TESTS): "the closed test tree the size ratchet measures",
     ("closed-path", "scripts/tests/test_dev_script.py", _CLOSED_TESTS): "test-internal's arguments in its own test",
     **{
@@ -533,15 +532,18 @@ def scan_text(path: str, text: str, *, with_units: bool = False) -> list[Hit]:
 
 
 def read_open_files(repo: Path, paths: Iterable[str]) -> list[tuple[str, str]]:
-    """Return ``(path, text)`` of every file of *paths* under *repo*, skipping symbolic links and NUL files."""
+    """Return ``(path, text)`` of every file of *paths* under *repo* as ``public_snapshot.scanned_text`` reads it.
+
+    A symbolic link and a binary file are skipped; a PNG is read by its text chunks.
+    """
     files: list[tuple[str, str]] = []
     for path in paths:
         target = repo / path
         if target.is_symlink() or not target.is_file():
             continue
-        data = target.read_bytes()
-        if b"\0" not in data:
-            files.append((path, data.decode("utf-8-sig", errors="replace")))
+        text = public_snapshot.scanned_text(target.read_bytes())
+        if text is not None:
+            files.append((path, text.removeprefix("﻿")))
     return files
 
 

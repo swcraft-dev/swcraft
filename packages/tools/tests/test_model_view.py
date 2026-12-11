@@ -13,14 +13,25 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
+import yaml
+from repo_paths import REPO_ROOT
+from swcraft_tools import model_view
 from swcraft_tools.data_description import DataDescription
-from swcraft_tools.model_state import ElementParseError, ModelRootNotFoundError, RetiredStorageError
-from swcraft_tools.reader import read_hardware, read_swc_model
-from swcraft_tools.validator import check_connector_consistency, check_cross_layer_consistency, model_view
-from swcraft_tools.validator.model_view import ModelView, as_view
+from swcraft_tools.model_registry import current_registry
+from swcraft_tools.model_state import (
+    ElementParseError,
+    ModelRootNotFoundError,
+    RetiredStorageError,
+    stored_storage_names,
+)
+from swcraft_tools.model_view import ModelView, as_view
+from swcraft_tools.reader import find_element_file, read_hardware, read_swc_model
+from swcraft_tools.validator import check_connector_consistency, check_cross_layer_consistency
+from view_reads import count_view_reads_by_root
 
 EXAMPLE_MODEL = REPO_ROOT / "examples" / "basic" / "model"
+#: Where the basic example stores ``ExampleSWC``, root-relative and POSIX-spelled.
+EXAMPLE_SWC_PATH = "swc/example/ExampleSWC.yaml"
 
 #: Every layer accessor of the view, with the reader it calls.
 LAYER_READERS: dict[str, str] = {
@@ -124,6 +135,25 @@ class TestReading:
         ModelView(model_root).swcs
 
         assert len(calls) == 2
+
+    def test_the_per_root_counter_tells_two_views_over_two_roots_apart(
+        self, monkeypatch: pytest.MonkeyPatch, model_root: Path, tmp_path: Path
+    ) -> None:
+        other = tmp_path / "other"
+        shutil.copytree(model_root, other)
+        reads = count_view_reads_by_root(monkeypatch)
+        first, second = ModelView(model_root), ModelView(other)
+
+        first.swcs
+        first.swcs
+        first.interfaces
+        second.swcs
+        ModelView(other).swcs
+
+        assert reads == {
+            str(model_root): {"read_swc_model": 1, "read_interfaces": 1},
+            str(other): {"read_swc_model": 2},
+        }
 
     def test_the_root_is_handed_to_the_reader_as_spelled(
         self, monkeypatch: pytest.MonkeyPatch, model_root: Path
@@ -250,6 +280,46 @@ class TestTheStorageAccessors:
         assert {path: view.declared_identity(layer, path) for path, (layer, _text, _identity) in declared.items()} == {
             path: identity for path, (_layer, _text, identity) in declared.items()
         }
+
+    def test_the_storage_names_are_the_kernels_listing_asked_on_every_call(self, model_root: Path) -> None:
+        original = sorted((model_root / "requirements").glob("*.yaml"), key=lambda path: path.as_posix())[0]
+        shutil.copyfile(original, original.with_name(f"{original.stem}~1.yaml"))
+        view = ModelView(model_root)
+
+        names = view.storage_names("requirements")
+
+        assert names == stored_storage_names(model_root, "requirements", registry=current_registry())
+        assert any(len(files) == 2 and files[1].endswith("~1.yaml") for files in names.values())
+        planted = model_root / "requirements" / "PLANTED.yaml"
+        planted.write_text("id: REQ-PLANTED\n", encoding="utf-8", newline="\n")
+        assert view.storage_names("requirements")["REQ-PLANTED"] == ["requirements/PLANTED.yaml"]
+
+    def test_the_stored_path_of_an_identity_is_root_relative_posix_and_asked_on_every_call(
+        self, model_root: Path
+    ) -> None:
+        view = ModelView(model_root)
+
+        assert view.stored_path_of("swc", "ExampleSWC") == EXAMPLE_SWC_PATH
+        assert view.stored_path_of("swc", "NoSuchComponent") is None
+        assert view.stored_path_of("swc", "PlantedLater") is None
+        planted = model_root / "swc" / "planted" / "Planted.yaml"
+        planted.parent.mkdir()
+        planted.write_text("name: PlantedLater\n", encoding="utf-8", newline="\n")
+        assert view.stored_path_of("swc", "PlantedLater") == "swc/planted/Planted.yaml"
+
+    def test_the_stored_path_of_an_identity_in_an_absent_layer_is_none(self, model_root: Path) -> None:
+        shutil.rmtree(model_root / "hardware")
+
+        assert ModelView(model_root).stored_path_of("hardware", "Ecu") is None
+
+    def test_an_unparseable_file_raises_from_the_stored_path_as_from_the_raw_lookup(self, model_root: Path) -> None:
+        (model_root / "requirements" / "BROKEN.yaml").write_text("id: [unclosed\n", encoding="utf-8", newline="\n")
+
+        with pytest.raises(yaml.YAMLError) as from_lookup:
+            find_element_file(str(model_root), "requirements", "REQ-ABSENT")
+        with pytest.raises(type(from_lookup.value)) as from_view:
+            ModelView(model_root).stored_path_of("requirements", "REQ-ABSENT")
+        assert str(from_view.value) == str(from_lookup.value)
 
 
 class TestAsView:

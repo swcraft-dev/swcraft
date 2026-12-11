@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import write_model_element
+from model_files import write_model_element
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import.type_mapping import VALUE_UNIT_SENTENCE
 from swcraft_tools.component_exchange import LossyComponentImportError, export_component, import_component

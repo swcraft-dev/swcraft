@@ -68,7 +68,8 @@
             "value_max": 300.0,
             "compu_method_ref": null,
             "description": "Vehicle speed in kilometres per hour",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "implementation_types: + VehicleSpeed_kph"
         }

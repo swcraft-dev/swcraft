@@ -17,7 +17,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
-from conftest import ACCESS_POINTS_MODEL_ROOT, GOLDEN_MODEL_ROOTS, INIT_VALUES_MODEL_ROOT, make_empty_model_root
+from golden_models import ACCESS_POINTS_MODEL_ROOT, GOLDEN_MODEL_ROOTS, INIT_VALUES_MODEL_ROOT
+from model_files import make_empty_model_root
 from swcraft_tools.arxml_validation import (
     MODE_STRUCTURAL,
     check_arxml,

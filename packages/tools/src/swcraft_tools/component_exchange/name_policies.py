@@ -291,8 +291,8 @@ def _audit_data_types(
             for literal in dt.literals or ():  # none where a texttable is named
                 audit.declared(f"Enum '{authored_dt}' literal name", literal.name)
         elif isinstance(dt, RecordDataType):
-            for field in dt.fields:
-                audit.declared(f"Record '{authored_dt}' field name", field.name)
+            for record_field in dt.fields:
+                audit.declared(f"Record '{authored_dt}' field name", record_field.name)
         elif isinstance(dt, ImplementationRecordDataType):
             for implementation_element in dt.elements:
                 audit.declared(f"Implementation record '{authored_dt}' element name", implementation_element.name)
@@ -440,7 +440,7 @@ def _data_type_name_claims(
     for key in sorted(merged_types, key=lambda key: (key[1], key[0])):
         layer, name = key
         if isinstance(merged_types[key], ExternalDataType):
-            continue  # a stub emits no SHORT-NAME, so it claims none (`arxml_generation`'s `_emitting_types`)
+            continue  # a stub emits no SHORT-NAME and claims none (`naming.check_data_type_names`' `emitting_types`)
         package = data_description_package_path(merged_types[key])
         layer_names = [held for held_layer, held in merged_types if held_layer == layer]
         for suffix, what, base_kinds in _RESERVED_DATA_TYPE_RULES:

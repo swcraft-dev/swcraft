@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 import yaml
+from fixed_uuids import without_uuids
 from inter_runnable_variable_support import (
     COMPONENT,
     COMPONENT_FILE,
@@ -95,7 +96,7 @@ def _import(tmp_path: Path, source: Path, packages: list[str] | None = None) -> 
 
 def _component(model_root: Path, name: str = COMPONENT) -> dict[str, Any]:
     (path,) = [path for path in (model_root / "swc").rglob(f"{name}.yaml")]
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return without_uuids(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
 def _variables(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -119,7 +120,8 @@ def _variable_entries(report: ImportReport) -> list[tuple[str, str, str]]:
 def _committed_variables() -> dict[str, dict[str, Any]]:
     from inter_runnable_variable_support import VARIABLE_MODEL_ROOT
 
-    document = yaml.safe_load((VARIABLE_MODEL_ROOT / COMPONENT_FILE).read_text(encoding="utf-8"))
+    # Without its UUIDs, as :func:`_component` reads an import.
+    document = without_uuids(yaml.safe_load((VARIABLE_MODEL_ROOT / COMPONENT_FILE).read_text(encoding="utf-8")))
     return _variables(document)
 
 
@@ -672,7 +674,7 @@ def _variation_point(owner: ET.Element, before: str | None = None) -> None:
 
 
 def _unread(owner_tag: str) -> str:
-    """The closed tables' sentence for an unread child (``arxml_reader._unread_reason``)."""
+    """The closed tables' sentence for an unread child (``arxml_reader.reporting._unread_reason``)."""
     return (
         f"VARIATION-POINT of a {owner_tag} is not read by SWCraft -- no SWCraft representation, "
         "not imported or preserved"

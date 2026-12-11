@@ -1,4 +1,4 @@
-"""Tests for the hardware layer reader ``read_hardware`` / ``find_hardware_file``.
+"""Tests for the hardware layer reader ``read_hardware`` and the lookup ``find_element_file`` over it.
 
 An absent ``hardware/`` reads as ``[]``, the contract of every layer's reader, although the layer is mandatory:
 ``check-model`` reports it (``hardware.layer-absent``), so both halves are asserted below.
@@ -10,7 +10,7 @@ import pathlib
 
 import pytest
 import yaml
-from swcraft_tools.reader import find_hardware_file, read_hardware
+from swcraft_tools.reader import find_element_file, read_hardware
 from swcraft_tools.schema import Core, Memory, Partition, Processor
 from swcraft_tools.validator import check_hardware_topology
 
@@ -143,22 +143,22 @@ class TestReadHardware:
             read_hardware(str(tmp_path))
 
 
-# find_hardware_file
+# find_element_file over hardware
 
 
-class TestFindHardwareFile:
+class TestFindElementFileHardware:
     def test_finds_existing_element_returns_path(self, tmp_path):
         _write_yaml(tmp_path / "hardware" / "RAM0.yaml", VALID_MEMORY)
-        result = find_hardware_file(str(tmp_path), "RAM0")
+        result = find_element_file(str(tmp_path), "hardware", "RAM0")
         assert result is not None
         assert "RAM0.yaml" in result
 
     def test_matches_content_name_not_filename(self, tmp_path):
         _write_yaml(tmp_path / "hardware" / "renamed.yaml", VALID_MEMORY)
-        result = find_hardware_file(str(tmp_path), "RAM0")
+        result = find_element_file(str(tmp_path), "hardware", "RAM0")
         assert result is not None
         assert "renamed.yaml" in result
-        assert find_hardware_file(str(tmp_path), "renamed") is None
+        assert find_element_file(str(tmp_path), "hardware", "renamed") is None
 
     def test_one_namespace_spans_the_three_kinds(self, tmp_path):
         """A processor, a core and a memory are found by the same lookup: ``hardware/`` is one namespace."""
@@ -166,11 +166,11 @@ class TestFindHardwareFile:
         _write_yaml(tmp_path / "hardware" / "CORE2.yaml", VALID_CORE)
         _write_yaml(tmp_path / "hardware" / "RAM0.yaml", VALID_MEMORY)
         for name in ("CPU", "CORE2", "RAM0"):
-            assert find_hardware_file(str(tmp_path), name) is not None
+            assert find_element_file(str(tmp_path), "hardware", name) is not None
 
     def test_nonexistent_element_returns_none(self, tmp_path):
         _write_yaml(tmp_path / "hardware" / "RAM0.yaml", VALID_MEMORY)
-        assert find_hardware_file(str(tmp_path), "ROM") is None
+        assert find_element_file(str(tmp_path), "hardware", "ROM") is None
 
     def test_missing_hardware_dir_returns_none(self, tmp_path):
-        assert find_hardware_file(str(tmp_path), "RAM0") is None
+        assert find_element_file(str(tmp_path), "hardware", "RAM0") is None

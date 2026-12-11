@@ -12,28 +12,26 @@ recipe blocks. The gate holds four things:
    from :data:`agent_recipe_support.PLACEHOLDERS`; an unknown one fails.
 3. **Every answer is the expected one.** The recipe's own step is applied and the result compared with the
    answer :mod:`agent_recipe_support` built the model to give, not merely with the absence of a refusal.
-4. **One loader.** :func:`all_recipes` reads profile recipes and How-to recipe blocks as the same
-   :class:`Recipe`, so a How-to recipe is run and checked like a profile one; a title twice, in one source or in
-   both, is refused.
+4. **One loader.** ``scripts/agent_recipes.py``'s ``all_recipes`` reads profile recipes and How-to recipe
+   blocks as the same ``Recipe``, so a How-to recipe is run and checked like a profile one. Its refusals of a
+   malformed recipe are ``scripts/tests/test_agent_recipes_parser.py``'s.
 
 Does not reach: the MCP tools themselves (this module cannot import the server;
-``packages/mcp/tests/test_vscode_agent_profile.py`` holds each recipe's argument names to the tool's
+``packages/mcp/mcp_tests/test_vscode_agent_profile.py`` holds each recipe's argument names to the tool's
 signature); what an LLM makes of a recipe, which only the manual question-set run in Copilot shows.
 """
 
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable
-from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 import agent_recipe_support as support
 import pytest
-from conftest import REPO_ROOT, TEMPLATE_ROOT
+from repo_scripts import agent_recipes_module
 from swcraft_tools import impact, validator
 from swcraft_tools import resource_report as resource_report_mod
 from swcraft_tools.editing.engine import handle_request
@@ -41,13 +39,8 @@ from swcraft_tools.project import require_project
 from swcraft_tools.safety import ASIL_LEVELS
 from swcraft_tools.snapshot import load_snapshot
 
-#: The three files that carry the section.
-TEMPLATE_PROFILE = TEMPLATE_ROOT / ".github" / "agents" / "swcraft-architect.agent.md"
-BUNDLED_PROFILE = REPO_ROOT / "vscode_extension" / "fixtures" / "agents" / "swcraft-architect.agent.md"
-AGENT_PROMPT = REPO_ROOT / "packages" / "agent" / "src" / "swcraft_agent" / "agent-system-prompt.md"
-RECIPE_FILES = (TEMPLATE_PROFILE, BUNDLED_PROFILE, AGENT_PROMPT)
-
-SECTION_HEADING = "## Recipes for common questions"
+#: The recipe parser, ``scripts/agent_recipes.py``.
+parser = agent_recipes_module()
 
 #: The questions the profile's section answers, in its order.
 PROFILE_RECIPE_TITLES = (
@@ -87,43 +80,6 @@ PAGE_OF = {"The sender-receiver table": 5}  # a row carries about thirteen ident
 WHOLE_LISTS = {"Components that no partition runs"}  # a set difference needs both whole lists
 
 TOOLS = ("read", "find", "impact_of", "resource_report")
-_TOOL_LINE = re.compile(r"^Tool: `([a-z_]+)`", re.MULTILINE)
-_JSON_BLOCK = re.compile(r"^```json\n(.*?)\n```$", re.MULTILINE | re.DOTALL)
-#: A recipe request's placeholder string (``<COMPONENT>``); the functional harness fills by it too.
-PLACEHOLDER = re.compile(r"<[A-Z_]+>")
-
-
-@dataclass(frozen=True)
-class Recipe:
-    title: str
-    tool: str
-    requests: tuple[dict[str, Any], ...]
-    #: The recipe's text under its heading, the requests included.
-    body: str = ""
-
-
-def recipe_section(text: str) -> str:
-    """The section from its heading to the next ``## `` heading or ``---`` rule."""
-    lines = text.splitlines(keepends=True)
-    starts = [index for index, line in enumerate(lines) if line.rstrip("\n") == SECTION_HEADING]
-    assert len(starts) == 1, f"expected one {SECTION_HEADING!r}, found {len(starts)}"
-    body = [lines[starts[0]]]
-    for line in lines[starts[0] + 1 :]:
-        if line.startswith("## ") or line.rstrip("\n") == "---":
-            break
-        body.append(line)
-    return "".join(body)
-
-
-def parse_recipes(section: str) -> list[Recipe]:
-    recipes = []
-    for chunk in section.split("\n### ")[1:]:
-        title, _, body = chunk.partition("\n")
-        tools = _TOOL_LINE.findall(body)
-        assert len(tools) == 1, f"{title!r} names its tool once (`Tool: ...`), found {tools}"
-        requests = tuple(json.loads(block) for block in _JSON_BLOCK.findall(body))
-        recipes.append(Recipe(title=title.strip(), tool=tools[0], requests=requests, body=body))
-    return recipes
 
 
 def fill(value: Any) -> Any:
@@ -132,88 +88,17 @@ def fill(value: Any) -> Any:
         return {key: fill(item) for key, item in value.items()}
     if isinstance(value, list):
         return [fill(item) for item in value]
-    if isinstance(value, str) and PLACEHOLDER.fullmatch(value):
+    if isinstance(value, str) and parser.PLACEHOLDER.fullmatch(value):
         assert value in support.PLACEHOLDERS, f"unknown placeholder {value}"
         return support.PLACEHOLDERS[value]
     return value
 
 
-def _section_of(path: Path) -> str:
-    return recipe_section(path.read_text(encoding="utf-8"))
-
-
 #: The profile's own recipes, as its section holds them.
-PROFILE_RECIPES = {recipe.title: recipe for recipe in parse_recipes(_section_of(TEMPLATE_PROFILE))}
-
-#: The guide's How-to section, whose pages carry recipe blocks.
-HOW_TO_DIR = REPO_ROOT / "docs" / "guide" / "how-to"
-
-#: A recipe block's title comment on a How-to page: ``<!-- recipe: <title> -->``.
-_RECIPE_COMMENT = re.compile(r"^<!-- recipe: (\S(?:.*\S)?) -->$", re.MULTILINE)
-
-#: What ends a recipe block: the next heading.
-_HEADING = re.compile(r"^#{1,6} ", re.MULTILINE)
-
-
-def parse_how_to_recipes(text: str) -> list[Recipe]:
-    """Each recipe block of a How-to page, as the same :class:`Recipe` a profile recipe is.
-
-    A block runs from its ``<!-- recipe: <title> -->`` comment to the next recipe comment or heading; its
-    requests are the ``arguments`` of its call blocks. A block whose calls name two tools, or none, is
-    refused: a recipe is one tool's requests.
-    """
-    recipes = []
-    comments = list(_RECIPE_COMMENT.finditer(text))
-    for number, comment in enumerate(comments):
-        end = comments[number + 1].start() if number + 1 < len(comments) else len(text)
-        body = text[comment.end() : end]
-        heading = _HEADING.search(body)
-        if heading is not None:
-            body = body[: heading.start()]
-        calls = [json.loads(block) for block in _JSON_BLOCK.findall(body)]
-        tools = sorted({call["tool"] for call in calls})
-        assert len(tools) == 1, f"the recipe block {comment.group(1)!r} names one tool, found {tools}"
-        recipes.append(
-            Recipe(
-                title=comment.group(1),
-                tool=tools[0],
-                requests=tuple(call["arguments"] for call in calls),
-                body=body,
-            )
-        )
-    return recipes
-
-
-def how_to_recipes() -> list[Recipe]:
-    """Every How-to page's recipe blocks, the pages in path order."""
-    recipes: list[Recipe] = []
-    for path in sorted(HOW_TO_DIR.glob("*.md"), key=lambda path: path.as_posix()):
-        recipes.extend(parse_how_to_recipes(path.read_text(encoding="utf-8")))
-    return recipes
-
-
-def one_source_per_title(profile: list[Recipe], how_to: list[Recipe]) -> list[Recipe]:
-    """*profile*'s recipes, then *how_to*'s; a title twice in one source or in both is refused."""
-    profile_titles = [recipe.title for recipe in profile]
-    how_to_titles = [recipe.title for recipe in how_to]
-    for titles, where in ((profile_titles, "the profile"), (how_to_titles, "the How-to pages")):
-        repeated = sorted({title for title in titles if titles.count(title) > 1})
-        assert not repeated, f"a recipe title stands more than once in {where}: {repeated}"
-    both = sorted(set(profile_titles) & set(how_to_titles))
-    assert not both, f"a recipe has one source; in the profile and on a How-to page: {both}"
-    return [*profile, *how_to]
-
-
-def all_recipes() -> list[Recipe]:
-    """The one loader: the profile's recipes, then the How-to pages' recipe blocks, every title once.
-
-    Not reached: a call block outside a recipe block, a page's step.
-    """
-    return one_source_per_title(parse_recipes(_section_of(TEMPLATE_PROFILE)), how_to_recipes())
-
+PROFILE_RECIPES = {recipe.title: recipe for recipe in parser.parse_recipes(parser.section_of(parser.TEMPLATE_PROFILE))}
 
 #: Every recipe by title, wherever it stands: what the gate below runs.
-RECIPES = {recipe.title: recipe for recipe in all_recipes()}
+RECIPES = {recipe.title: recipe for recipe in parser.all_recipes()}
 
 
 @pytest.fixture(scope="module")
@@ -248,7 +133,7 @@ def report_answer(project: Any, arguments: dict[str, Any]) -> dict[str, Any]:
     return resource_report_mod.overview(report)
 
 
-def run(project: Any, recipe: Recipe) -> list[Any]:
+def run(project: Any, recipe: parser.Recipe) -> list[Any]:
     """Every request of *recipe*, filled and sent as its tool sends it."""
     answers = []
     for request in recipe.requests:
@@ -441,14 +326,14 @@ STEPS: dict[str, Callable[[list[Any]], Any]] = {
 # The gate.
 
 
-@pytest.mark.parametrize("path", RECIPE_FILES[1:], ids=lambda path: path.name)
+@pytest.mark.parametrize("path", parser.RECIPE_FILES[1:], ids=lambda path: path.name)
 def test_the_section_is_byte_equal_in_every_file(path: Path) -> None:
-    assert _section_of(path) == _section_of(TEMPLATE_PROFILE)
+    assert parser.section_of(path) == parser.section_of(parser.TEMPLATE_PROFILE)
 
 
 def test_the_cli_command_the_section_gives_names_the_project_it_requires() -> None:
     """``swcraft query`` refuses a run without ``--project`` (argparse's usage error), so the command does too."""
-    section = " ".join(_section_of(TEMPLATE_PROFILE).split())
+    section = " ".join(parser.section_of(parser.TEMPLATE_PROFILE).split())
     assert "`swcraft query --request FILE --project PATH`" in section
     assert "`swcraft query --request FILE`" not in section
 
@@ -462,7 +347,7 @@ def test_the_recipes_are_the_questions_in_their_order() -> None:
 def test_the_profile_holds_no_recipe_a_how_to_page_holds() -> None:
     """A recipe that moved into the guide left the profile: the index names its page instead."""
     assert not set(PROFILE_RECIPE_TITLES) & set(HOW_TO_RECIPE_TITLES)
-    section = _section_of(TEMPLATE_PROFILE)
+    section = parser.section_of(parser.TEMPLATE_PROFILE)
     for title in HOW_TO_RECIPE_TITLES:
         assert f"### {title}\n" not in section, title
 
@@ -472,7 +357,7 @@ def test_the_profile_s_guide_index_names_every_moved_recipe_once() -> None:
 
     The line and its section are ``packages/tools/tests/test_guide_profile_index.py``'s.
     """
-    text = TEMPLATE_PROFILE.read_text(encoding="utf-8")
+    text = parser.TEMPLATE_PROFILE.read_text(encoding="utf-8")
     for title in HOW_TO_RECIPE_TITLES:
         assert text.count(f'\n  - {title} → `guide(section="how-to/') == 1, title
 
@@ -717,109 +602,25 @@ def test_an_unknown_placeholder_is_refused() -> None:
         fill({"address": {"layer": "swc"}, "where": [{"field": "name", "equals": "<NOT_A_NAME>"}]})
 
 
-def test_the_section_extractor_stops_at_a_rule_and_at_a_heading() -> None:
-    body = f"{SECTION_HEADING}\n\ntext\n"
-    assert recipe_section(f"# P\n\n{body}---\n\n## Next\n") == body
-    assert recipe_section(f"# P\n\n{body}## Next\n") == body
-
-
 # The one loader: the profile's recipes and the How-to pages' recipe blocks.
-
-_HOW_TO_PAGE = """# A page
-
-## Steps { #steps }
-
-<!-- recipe: Ports that nothing connects -->
-
-Count first, then page.
-
-```json
-{"tool": "read", "arguments": {"address": {"layer": "swc"}, "form": "count", "members": "ports"}}
-```
-
-```json
-{"tool": "read", "arguments": {"address": {"layer": "swc"}, "form": "index", "members": "ports", "limit": 20}}
-```
-
-<!-- recipe: What a change affects -->
-
-```json
-{"tool": "impact_of", "arguments": {"name": "<INTERFACE>", "form": "count", "direction": "up", "depth": 1}}
-```
-
-## After { #after }
-
-```json
-{"tool": "find", "arguments": {"names": ["X"]}}
-```
-"""
-
-
-def test_a_how_to_recipe_block_is_a_recipe() -> None:
-    first, second = parse_how_to_recipes(_HOW_TO_PAGE)
-    assert first.title == "Ports that nothing connects"
-    assert first.tool == "read"
-    assert [request["form"] for request in first.requests] == ["count", "index"]
-    assert "Count first, then page." in first.body
-    assert second.title == "What a change affects"
-    assert second.tool == "impact_of"
-    assert len(second.requests) == 1, "a block ends at the next heading; the find after it is a step"
-
-
-def test_a_recipe_block_naming_two_tools_is_refused() -> None:
-    page = (
-        "<!-- recipe: Mixed -->\n\n"
-        '```json\n{"tool": "read", "arguments": {"address": {"layer": "swc"}, "form": "count"}}\n```\n\n'
-        '```json\n{"tool": "find", "arguments": {"names": ["X"]}}\n```\n'
-    )
-    with pytest.raises(AssertionError, match="names one tool"):
-        parse_how_to_recipes(page)
-
-
-def test_a_page_without_recipe_blocks_has_no_recipe() -> None:
-    assert parse_how_to_recipes('# A page\n\n```json\n{"tool": "find", "arguments": {}}\n```\n') == []
 
 
 def test_the_one_loader_reads_the_profile_and_the_how_to_pages() -> None:
     """The profile's recipes first, in their order, then every How-to recipe block."""
-    recipes = all_recipes()
+    recipes = parser.all_recipes()
     titles = [recipe.title for recipe in recipes]
     assert tuple(titles) == RECIPE_TITLES
     assert recipes[: len(PROFILE_RECIPE_TITLES)] == list(PROFILE_RECIPES.values())
-    assert recipes[len(PROFILE_RECIPE_TITLES) :] == how_to_recipes()
+    assert recipes[len(PROFILE_RECIPE_TITLES) :] == parser.how_to_recipes()
     assert len(set(titles)) == len(titles), "every title once"
-    assert all(isinstance(recipe, Recipe) and recipe.requests for recipe in recipes)
-    assert HOW_TO_DIR.is_dir()
-
-
-def _recipe(title: str) -> Recipe:
-    return Recipe(title=title, tool="read", requests=({"address": {"layer": "swc"}, "form": "count"},))
-
-
-def test_a_title_in_both_places_is_refused() -> None:
-    profile = [_recipe("Ports that nothing connects"), _recipe("Tasks that run on a core")]
-    how_to = [_recipe("Tasks that run on a core")]
-    with pytest.raises(AssertionError, match=r"one source; .*\['Tasks that run on a core'\]"):
-        one_source_per_title(profile, how_to)
-
-
-def test_a_title_twice_in_one_source_is_refused() -> None:
-    with pytest.raises(AssertionError, match=r"more than once in the How-to pages"):
-        one_source_per_title([], [_recipe("A"), _recipe("A")])
-    with pytest.raises(AssertionError, match=r"more than once in the profile"):
-        one_source_per_title([_recipe("A"), _recipe("A")], [])
-
-
-def test_distinct_titles_from_both_sources_are_returned_in_order() -> None:
-    profile = [_recipe("A"), _recipe("B")]
-    how_to = [_recipe("C")]
-    assert one_source_per_title(profile, how_to) == [*profile, *how_to]
+    assert all(isinstance(recipe, parser.Recipe) and recipe.requests for recipe in recipes)
+    assert parser.HOW_TO_DIR.is_dir()
 
 
 # The How-to recipe blocks: ``RECIPES`` holds them beside the profile's, so every gate above runs them too.
 
 
 def test_the_how_to_pages_hold_exactly_their_recipes_once_each() -> None:
-    titles = [recipe.title for recipe in how_to_recipes()]
+    titles = [recipe.title for recipe in parser.how_to_recipes()]
     assert tuple(titles) == HOW_TO_RECIPE_TITLES
     assert len(set(titles)) == len(titles)

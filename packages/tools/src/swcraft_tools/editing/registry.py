@@ -29,6 +29,7 @@ from weakref import ReferenceType, WeakKeyDictionary, ref
 from pydantic import BaseModel
 from typing_extensions import TypeAliasType
 
+from swcraft_tools.element_identity import UUID_FIELD
 from swcraft_tools.model_registry import (
     ModelRegistry,
     StorageRecord,
@@ -53,7 +54,12 @@ __all__ = [
     "StorageRecord",
     "build_registry",
     "current",
+    "declared_uuid_stripped",
+    "discriminator_values",
+    "element_uuid_stripped",
     "kernel_context",
+    "kind_among",
+    "member_kind_of",
     "or_current",
     "segment_refusal",
 ]
@@ -210,6 +216,84 @@ class LayerDescriptor:
     @property
     def top_level_kinds(self) -> tuple[ElementKindDescriptor, ...]:
         return tuple(kind for kind in self.element_kinds if not kind.member_only)
+
+    @property
+    def discriminator(self) -> str | None:
+        """The field telling the layer's top-level kinds apart, ``None`` for a layer of one kind."""
+        return next((kind.discriminator_field for kind in self.top_level_kinds if kind.discriminator_field), None)
+
+
+def discriminator_values(kind: ElementKindDescriptor, discriminator: str) -> tuple[Any, ...]:
+    """Return the ``Literal`` members the registry derived for *kind*'s *discriminator*, else the kind's name."""
+    descriptor = kind.get_field(discriminator)
+    return descriptor.enum if descriptor is not None and descriptor.enum else (kind.kind,)
+
+
+def kind_among(
+    kinds: tuple[ElementKindDescriptor, ...], discriminator: str | None, value: Any
+) -> ElementKindDescriptor | None:
+    """Return the kind of *kinds* that the published *value* is, by *discriminator*; ``None`` where none is told.
+
+    The discriminator is matched against each kind's declared ``enum`` for it, else the kind's name.
+    """
+    if len(kinds) == 1:
+        return kinds[0]
+    if discriminator is None or not isinstance(value, Mapping):
+        return None
+    declared = value.get(discriminator)
+    return next((kind for kind in kinds if declared in discriminator_values(kind, discriminator)), None)
+
+
+def member_kind_of(collection: CollectionDescriptor, member: Any, registry: Registry) -> ElementKindDescriptor | None:
+    """Return the member kind of *collection* that the published *member* is; ``None`` where none is told."""
+    kinds = tuple(registry.element_kind(name) for name in collection.member_kinds)
+    return kind_among(kinds, collection.discriminator_field, member) if kinds else None
+
+
+def declared_uuid_stripped(value: Any, kind: ElementKindDescriptor, registry: Registry) -> Any:
+    """Return the published *value* of *kind* without the ``uuid`` of every node whose kind declares the field.
+
+    Only the declared field goes: a key ``uuid`` of a keyed map (a memory, a measure, a record value's field) is
+    data and stays. A member whose kind cannot be told is kept whole. *value* is not changed.
+    """
+    if not isinstance(value, Mapping):
+        return value
+    declares = kind.get_field(UUID_FIELD) is not None
+    stripped: dict[str, Any] = {}
+    for name, item in value.items():
+        if name == UUID_FIELD and declares:
+            continue
+        descriptor = kind.get_field(name)
+        stripped[name] = item if descriptor is None else _field_uuid_stripped(descriptor, item, registry)
+    return stripped
+
+
+def _field_uuid_stripped(descriptor: FieldDescriptor, item: Any, registry: Registry) -> Any:
+    if descriptor.element_kind is not None:
+        return declared_uuid_stripped(item, registry.element_kind(descriptor.element_kind), registry)
+    collection = descriptor.collection
+    if collection is None or not collection.member_kinds:
+        return item
+
+    def member(value: Any) -> Any:
+        kind = member_kind_of(collection, value, registry)
+        return value if kind is None else declared_uuid_stripped(value, kind, registry)
+
+    if isinstance(item, Mapping):
+        return {key: member(value) for key, value in item.items()}
+    if isinstance(item, list):
+        return [member(value) for value in item]
+    return item
+
+
+def element_uuid_stripped(value: Any, layer: str, registry: Registry) -> Any:
+    """Return the published element *value* of *layer* through :func:`declared_uuid_stripped`.
+
+    An element whose kind cannot be told is kept whole, so it pairs as a rename with nothing that differs from it.
+    """
+    descriptor = registry.layer(layer)
+    kind = kind_among(descriptor.top_level_kinds, descriptor.discriminator, value)
+    return value if kind is None else declared_uuid_stripped(value, kind, registry)
 
 
 # ---------------------------------------------------------------------------
@@ -653,23 +737,47 @@ class Registry:
         return path_refusal(self._storage[layer], identity, None, layer=layer)
 
 
+@dataclass(frozen=True, kw_only=True)
+class _KindPlace:
+    """Where one element kind stands in its layer: what decides which of its fields are immutable."""
+
+    layer: LayerSpec
+    member_only: bool
+    discriminator_field: str | None
+    whole_value_member: bool
+    identity_field_names: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _FieldTables:
+    """The registry-wide tables every kind's fields are derived from, the same for every kind of every layer."""
+
+    kind_names: dict[type[BaseModel], str]
+    field_annotations: dict[tuple[str, str], FieldAnnotation]
+    collection_specs: dict[tuple[str, str], CollectionSpec]
+    placement_fields: tuple[PlacementFieldSpec, ...]
+    declared_defaults: dict[str, dict[str, Any]]
+    contract: ModelRegistry
+
+
+@dataclass(frozen=True, kw_only=True)
+class _FieldUse:
+    """Which ``(kind, field)`` rows of the annotation and collection tables a field derivation used.
+
+    :func:`_build_fields` adds to both sets and :func:`build_registry` reads them after its loop; frozen holds the
+    identity of the two sets, not their contents.
+    """
+
+    annotations: set[tuple[str, str]]
+    collections: set[tuple[str, str]]
+
+
 def _build_fields(
     model: type[BaseModel],
     kind: str,
-    layer: LayerSpec,
-    *,
-    member_only: bool,
-    discriminator_field: str | None,
-    whole_value_member: bool,
-    identity_field_names: frozenset[str],
-    kind_names: dict[type[BaseModel], str],
-    field_annotations: dict[tuple[str, str], FieldAnnotation],
-    collection_specs: dict[tuple[str, str], CollectionSpec],
-    placement_fields: tuple[PlacementFieldSpec, ...],
-    used_annotations: set[tuple[str, str]],
-    used_collections: set[tuple[str, str]],
-    declared_defaults: dict[str, dict[str, Any]],
-    contract: ModelRegistry,
+    place: _KindPlace,
+    tables: _FieldTables,
+    used: _FieldUse,
 ) -> tuple[FieldDescriptor, ...]:
     descriptors: list[FieldDescriptor] = []
     for attribute, info in model.model_fields.items():
@@ -677,17 +785,17 @@ def _build_fields(
         annotation = info.annotation
         stripped = _strip_optional(annotation)
         origin = get_origin(stripped)
-        annotation_record = field_annotations.get((kind, name))
+        annotation_record = tables.field_annotations.get((kind, name))
         if annotation_record is not None:
-            used_annotations.add((kind, name))
+            used.annotations.add((kind, name))
 
         collection: CollectionDescriptor | None = None
         element_kind_link: str | None = None
         if origin in (list, dict):
-            spec = collection_specs.get((kind, name))
+            spec = tables.collection_specs.get((kind, name))
             if spec is None:
                 raise RegistryError(f"collection '{kind}.{name}' has no declared member identity")
-            used_collections.add((kind, name))
+            used.collections.add((kind, name))
             if origin is list:
                 (inner,) = get_args(stripped)
                 members = _model_members(inner)
@@ -695,19 +803,19 @@ def _build_fields(
                 collection = CollectionDescriptor(
                     kind="list",
                     member_identity=spec.member_identity,
-                    member_kinds=tuple(_kind_name(m, kind_names) for m in members),
+                    member_kinds=tuple(_kind_name(m, tables.kind_names) for m in members),
                     discriminator_field=discriminator,
                     identity_field=spec.identity_field,
                     identity_fields=spec.identity_fields,
                     member_defaults=tuple(
                         (
                             _discriminator_literal(m, discriminator),
-                            tuple(declared_defaults.get(_kind_name(m, kind_names), {}).items()),
+                            tuple(tables.declared_defaults.get(_kind_name(m, tables.kind_names), {}).items()),
                         )
                         for m in members
                     ),
-                    optional_identity_fields=contract.optional_identity_fields(
-                        spec.identity_fields, tuple(_kind_name(m, kind_names) for m in members)
+                    optional_identity_fields=tables.contract.optional_identity_fields(
+                        spec.identity_fields, tuple(_kind_name(m, tables.kind_names) for m in members)
                     ),
                 )
             else:
@@ -720,21 +828,13 @@ def _build_fields(
         else:
             object_members = _model_members(stripped)
             if object_members:
-                element_kind_link = _kind_name(object_members[0], kind_names)
+                element_kind_link = _kind_name(object_members[0], tables.kind_names)
 
-        immutable = _is_immutable(
-            name,
-            layer=layer,
-            member_only=member_only,
-            discriminator_field=discriminator_field,
-            whole_value_member=whole_value_member,
-            identity_field_names=identity_field_names,
-            annotation=annotation_record,
-        )
+        immutable = _is_immutable(name, place, annotation=annotation_record)
         descriptors.append(
             FieldDescriptor(
                 name=name,
-                type=_type_name(annotation, kind_names),
+                type=_type_name(annotation, tables.kind_names),
                 required=info.is_required(),
                 immutable=immutable,
                 description=annotation_record.description if annotation_record else None,
@@ -746,7 +846,7 @@ def _build_fields(
             )
         )
 
-    for placement in placement_fields:
+    for placement in tables.placement_fields:
         if placement.kind != kind:
             continue
         if placement.name in {d.name for d in descriptors}:
@@ -754,7 +854,7 @@ def _build_fields(
                 f"placement field '{kind}.{placement.name}' collides with a schema field; "
                 "a placement field exists precisely because the schema has none"
             )
-        index = next((i for i, d in enumerate(descriptors) if d.name == layer.identity_field), -1)
+        index = next((i for i, d in enumerate(descriptors) if d.name == place.layer.identity_field), -1)
         descriptors.insert(
             index + 1,
             FieldDescriptor(
@@ -769,16 +869,7 @@ def _build_fields(
     return tuple(descriptors)
 
 
-def _is_immutable(
-    name: str,
-    *,
-    layer: LayerSpec,
-    member_only: bool,
-    discriminator_field: str | None,
-    whole_value_member: bool,
-    identity_field_names: frozenset[str],
-    annotation: FieldAnnotation | None,
-) -> bool:
+def _is_immutable(name: str, place: _KindPlace, *, annotation: FieldAnnotation | None) -> bool:
     """Whether a field is immutable, derived from what makes a field immutable.
 
     An explicit override in *annotation* wins. Deriving rather than listing
@@ -786,14 +877,17 @@ def _is_immutable(
     """
     if annotation is not None and annotation.immutable is not None:
         return annotation.immutable
-    if whole_value_member:
+    if place.whole_value_member:
         # A `whole_value` list member's identity is its whole value: no field of it is mutable.
         return True
-    if name == discriminator_field:
+    if name == UUID_FIELD:
+        # The UUID carries an element's identity across a rename, so a held value never changes.
         return True
-    if member_only:
-        return name in identity_field_names
-    return name == layer.identity_field
+    if name == place.discriminator_field:
+        return True
+    if place.member_only:
+        return name in place.identity_field_names
+    return name == place.layer.identity_field
 
 
 def build_registry(
@@ -831,12 +925,19 @@ def build_registry(
             f"not a table row: {[p.name for p in placement_fields]}"
         )
 
-    used_annotations: set[tuple[str, str]] = set()
-    used_collections: set[tuple[str, str]] = set()
+    used = _FieldUse(annotations=set(), collections=set())
     # Declared defaults for the whole-value identity reduction. Perturbed tables
     # derive from the shipped contract, so that is where they are read without one.
     contract = _PRODUCTION_MODEL if model_registry is None else model_registry
     declared_defaults = _declared_defaults(contract)
+    tables = _FieldTables(
+        kind_names=kind_names,
+        field_annotations=field_annotations,
+        collection_specs=collection_specs,
+        placement_fields=placement_fields,
+        declared_defaults=declared_defaults,
+        contract=contract,
+    )
     layers_out: list[LayerDescriptor] = []
     storage: dict[str, StorageRecord] = {}
     kinds_index: dict[str, ElementKindDescriptor] = {}
@@ -856,19 +957,15 @@ def build_registry(
             fields = _build_fields(
                 model,
                 kind,
-                spec,
-                member_only=member_only,
-                discriminator_field=discriminator if not member_only else None,
-                whole_value_member=model in whole_value_members,
-                identity_field_names=identity_fields_by_kind.get(kind, frozenset()),
-                kind_names=kind_names,
-                field_annotations=field_annotations,
-                collection_specs=collection_specs,
-                placement_fields=placement_fields,
-                used_annotations=used_annotations,
-                used_collections=used_collections,
-                declared_defaults=declared_defaults,
-                contract=contract,
+                _KindPlace(
+                    layer=spec,
+                    member_only=member_only,
+                    discriminator_field=discriminator if not member_only else None,
+                    whole_value_member=model in whole_value_members,
+                    identity_field_names=identity_fields_by_kind.get(kind, frozenset()),
+                ),
+                tables,
+                used,
             )
             if discriminator is not None and not member_only:
                 literal = next((f.enum for f in fields if f.name == discriminator), ())
@@ -907,7 +1004,7 @@ def build_registry(
         )
         storage[spec.name] = spec.storage
 
-    _check_annotations_only_annotate(field_annotations, used_annotations, collection_specs, used_collections)
+    _check_annotations_only_annotate(field_annotations, used.annotations, collection_specs, used.collections)
     for placement in placement_fields:
         if placement.kind not in kinds_index:
             raise RegistryError(f"placement field '{placement.name}' names an unknown element kind '{placement.kind}'")

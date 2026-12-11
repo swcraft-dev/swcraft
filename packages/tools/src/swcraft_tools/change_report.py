@@ -19,13 +19,14 @@ memories before and after, the consumers of each changed interface, the ARXML el
 - *The manifest* is the working tree's for both revisions: its ``arxml_version`` builds both documents.
 - *The diagrams* need Node.js; a layout that cannot run is a note, never a refusal of the report.
 
-It reads ``writer.arxml_generation._build_document`` across a module boundary. The CLI loads this module inside
-``change-report``'s command only, so ``generate arxml`` and ``validate`` load neither it nor the diagram module.
+It reads ``writer.arxml_generation.document._build_document`` across a module boundary. The CLI loads this module
+inside ``change-report``'s command only, so ``generate arxml`` and ``validate`` load neither it nor the diagram module.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import subprocess
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
@@ -68,7 +69,7 @@ from swcraft_tools.trace import (
     parse_link,
 )
 from swcraft_tools.validator import SEVERITY_ERROR, SEVERITY_WARNING, ConsistencyIssue, check_cross_layer_consistency
-from swcraft_tools.writer import arxml_generation
+from swcraft_tools.writer.arxml_generation import document as generation_document
 from swcraft_tools.writer.diagrams import DiagramGenerationError
 from swcraft_tools.writer.diagrams import change as diagram_change
 from swcraft_tools.writer.diagrams.layout import DiagramLayoutError
@@ -430,20 +431,40 @@ def _changed_elements(diff: ModelDiff, registry: ModelRegistry) -> tuple[tuple[C
 # ---------------------------------------------------------------------------
 
 
+def _finding_identity(finding: ConsistencyIssue) -> str:
+    """The finding's rule, subjects and target, or its rule and message where it names neither place."""
+    if not finding.subjects and finding.target is None:
+        return json.dumps([finding.rule, finding.message])
+    subjects = [subject.to_json() for subject in finding.subjects]
+    return json.dumps([finding.rule, subjects, finding.target], sort_keys=True, default=repr)
+
+
 def introduced_findings(
     before: Sequence[ConsistencyIssue], after: Sequence[ConsistencyIssue]
 ) -> tuple[ConsistencyIssue, ...]:
-    """The findings *after* holds and *before* does not, as a multiset of ``(rule, message)``.
+    """The findings *after* holds and *before* does not, matched by rule, subjects and target.
 
-    Errors first, then warnings, each in *after*'s emission order; a finding the model had at both revisions
-    is consumed once per occurrence, so a second copy of one message is still introduced.
+    A message's wording, a figure in it included, does not tell two findings apart; among *before*'s findings
+    of one identity, one with the same message is consumed first. A finding naming no subject and no target
+    is matched by its message. Errors first, then warnings, each in *after*'s emission order; a finding the
+    model had at both revisions is consumed once per occurrence, so a second copy is still introduced.
     """
-    remaining = Counter((finding.rule, finding.message) for finding in before)
-    introduced: list[ConsistencyIssue] = []
+    exact = Counter((_finding_identity(finding), finding.message) for finding in before)
+    unmatched: list[ConsistencyIssue] = []
     for finding in after:
-        key = (finding.rule, finding.message)
-        if remaining[key] > 0:
-            remaining[key] -= 1
+        key = (_finding_identity(finding), finding.message)
+        if exact[key] > 0:
+            exact[key] -= 1
+        else:
+            unmatched.append(finding)
+    reworded: Counter[str] = Counter()
+    for (identity, _message), count in exact.items():
+        reworded[identity] += count
+    introduced: list[ConsistencyIssue] = []
+    for finding in unmatched:
+        identity = _finding_identity(finding)
+        if reworded[identity] > 0:
+            reworded[identity] -= 1
         else:
             introduced.append(finding)
     errors = [finding for finding in introduced if finding.severity == SEVERITY_ERROR]
@@ -637,7 +658,7 @@ def _compare_arxml(project: SwcraftProject, old: Side, new: Side, errors: tuple[
     texts: list[str] = []
     for side in (old, new):
         try:
-            texts.append(arxml_generation._build_document(side.root, project.resolved_arxml_version).serialize())
+            texts.append(generation_document._build_document(side.root, project.resolved_arxml_version).serialize())
         except ValueError:
             return ArxmlComparison(False, f"Not compared: the writer refused {_model_at(side.label)}.")
     return ArxmlComparison(True, None, compare_arxml_elements(parse_arxml(texts[0]), parse_arxml(texts[1])))

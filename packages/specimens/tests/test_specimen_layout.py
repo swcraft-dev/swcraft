@@ -29,7 +29,7 @@ from swcraft_specimens.specimen import layout as layout_module
 from swcraft_specimens.specimen import shape as shape_module
 from swcraft_specimens.specimen.build import build_specimen_files
 from swcraft_specimens.specimen.components import place_ports, port_spec
-from swcraft_specimens.specimen.connectors import star_solution
+from swcraft_specimens.specimen.connectors import StarPlan, star_solution
 from swcraft_specimens.specimen.interfaces import split_fan_outs
 from swcraft_specimens.specimen.layout import (
     BLOCKS,
@@ -45,6 +45,7 @@ from swcraft_specimens.specimen.layout import (
     Layout,
     Program,
     SolverOptions,
+    Solving,
     Tally,
     Trace,
     canonical,
@@ -199,7 +200,7 @@ def test_seed_501_is_feasible_in_both_programs() -> None:
 
 def test_seed_501_s_canonical_layout_passes_the_exact_re_check() -> None:
     program = exact_program(SEED_501)
-    found = canonical(program, SEED_501, stars=True)
+    found = canonical(Solving(program, SEED_501), stars=True)
     assert found is not None
     check_solution(program, found.values)
     assert found.providers is not None and found.extras is not None
@@ -209,14 +210,13 @@ def test_seed_501_s_canonical_layout_passes_the_exact_re_check() -> None:
     star_solution(
         SEED_501.counts,
         SEED_501.fan_outs,
-        [p - c for p, c in zip(SEED_501.counts, found.connected, strict=True)],
-        found.providers,
-        found.extras,
-        found.pieces,
-        ordinary=ordinary,
-        to_hubs=to_hubs,
-        from_hubs=from_hubs,
-        hub_to_hub=hub_to_hub,
+        StarPlan(
+            open_units=[p - c for p, c in zip(SEED_501.counts, found.connected, strict=True)],
+            providers=found.providers,
+            extras=found.extras,
+            pieces=found.pieces,
+            blocks=(ordinary, to_hubs, from_hubs, hub_to_hub),
+        ),
     )
     assert sum(found.unconnected) == SEED_501.unconnected
     assert max(found.unconnected) == SEED_501.max_on_one
@@ -389,27 +389,27 @@ NEXT_UNSTATED = 3
 
 def test_an_unstated_count_takes_the_smallest_feasible_choosable_one() -> None:
     unstated = replace(SEED_501, connectors=None)
-    found = canonical(relaxed_program(unstated), unstated, choosable=tuple(range(0, 20)))
+    found = canonical(Solving(relaxed_program(unstated), unstated), choosable=tuple(range(0, 20)))
     assert found is not None and found.connectors == SMALLEST_UNSTATED
 
 
 def test_an_unstated_count_skips_a_refused_one() -> None:
     unstated = replace(SEED_501, connectors=None)
     choosable = tuple(a for a in range(0, 20) if a != SMALLEST_UNSTATED)
-    found = canonical(relaxed_program(unstated), unstated, choosable=choosable)
+    found = canonical(Solving(relaxed_program(unstated), unstated), choosable=choosable)
     assert found is not None and found.connectors == NEXT_UNSTATED
 
 
 def test_an_unstated_count_with_nothing_choosable_has_no_layout() -> None:
     unstated = replace(SEED_501, connectors=None)
-    assert canonical(relaxed_program(unstated), unstated, choosable=()) is None
+    assert canonical(Solving(relaxed_program(unstated), unstated), choosable=()) is None
 
 
 def test_an_unstated_count_with_no_choosable_one_above_the_smallest_feasible_has_no_layout() -> None:
     # The smallest feasible count is 2: neither 0 nor 1 is feasible, and none is choosable above.
     unstated = replace(SEED_501, connectors=None)
     tally = Tally()
-    assert canonical(relaxed_program(unstated), unstated, choosable=(0, 1), tally=tally) is None
+    assert canonical(Solving(relaxed_program(unstated), unstated), choosable=(0, 1), tally=tally) is None
     assert tally.solves > 0
 
 
@@ -456,7 +456,7 @@ def test_the_canonical_layout_is_one_under_two_variable_orders_and_presolve(name
     }[name]()
     program = relaxed_program(configuration)
     found = [
-        canonical(program, configuration, options=options)
+        canonical(Solving(program, configuration), options=options)
         for options in (
             SolverOptions(),
             SolverOptions(reversed_columns=True),
@@ -469,9 +469,9 @@ def test_the_canonical_layout_is_one_under_two_variable_orders_and_presolve(name
 
 def test_seed_501_s_exact_canonical_layout_is_one_under_two_variable_orders_and_presolve() -> None:
     program = exact_program(SEED_501)
-    first = canonical(program, SEED_501, stars=True)
-    second = canonical(program, SEED_501, stars=True, options=SolverOptions(reversed_columns=True))
-    third = canonical(program, SEED_501, stars=True, options=SolverOptions(presolve=False))
+    first = canonical(Solving(program, SEED_501), stars=True)
+    second = canonical(Solving(program, SEED_501), stars=True, options=SolverOptions(reversed_columns=True))
+    third = canonical(Solving(program, SEED_501), stars=True, options=SolverOptions(presolve=False))
     assert first is not None and first == second and first == third
 
 
@@ -497,7 +497,7 @@ def test_the_canonical_layouts_equal_those_recorded_on_macos_arm64() -> None:
     assert [case["name"] for case in recorded["stars"]["cases"]] == [name for name, _ in cases]
     for (name, configuration), case, stars in zip(cases, recorded["cases"], recorded["stars"]["cases"], strict=True):
         assert configuration_record(configuration) == case["configuration"], name
-        found = canonical(relaxed_program(configuration), configuration, stars=True)
+        found = canonical(Solving(relaxed_program(configuration), configuration), stars=True)
         assert found is not None, name
         assert summary(found) == case["canonical"], name
         assert star_summary(found) == stars["stars"], name
@@ -521,7 +521,7 @@ def test_the_exact_and_the_unstated_canonical_layouts_equal_those_recorded(
     (case,) = json.loads(CANONICAL.read_text(encoding="utf-8"))[section]["cases"]
     assert configuration_record(configuration) == case["configuration"]
     program = exact_program(configuration) if exact else relaxed_program(configuration)
-    found = canonical(program, configuration, stars=True)
+    found = canonical(Solving(program, configuration), stars=True)
     assert found is not None
     record = {**summary(found), **star_summary(found)}
     if found.pieces is not None:
@@ -537,7 +537,7 @@ PINNED_PLACEMENT = ((0, 0, 2, 2), (0, 1, 1, 1))
 
 
 def test_the_star_search_on_seed_501_s_exact_counts_finds_the_pinned_placement() -> None:
-    found = canonical(exact_program(SEED_501), SEED_501, stars=True)
+    found = canonical(Solving(exact_program(SEED_501), SEED_501), stars=True)
     assert found is not None and found.providers is not None and found.extras is not None
     outs = [p + e for p, e in zip(found.providers, found.extras, strict=True)]
     placement = star_search(SEED_501.fan_outs, found.providers, outs)
@@ -687,14 +687,13 @@ def _step_two_at_the_ceiling(configuration: Configuration, program: Program, raw
     solution = star_solution(
         configuration.counts,
         configuration.fan_outs,
-        tuple(p - c for p, c in zip(configuration.counts, connected, strict=True)),
-        providers,
-        extras,
-        pieces,
-        ordinary=ordinary,
-        to_hubs=to_hubs,
-        from_hubs=from_hubs,
-        hub_to_hub=hub_to_hub,
+        StarPlan(
+            open_units=tuple(p - c for p, c in zip(configuration.counts, connected, strict=True)),
+            providers=providers,
+            extras=extras,
+            pieces=pieces,
+            blocks=(ordinary, to_hubs, from_hubs, hub_to_hub),
+        ),
     )
     assert sum(solution.providers) == sum(connected) - connectors
 
@@ -837,7 +836,7 @@ def test_without_solve_open_seed_501_is_built_by_first_fit_from_the_continued_se
     layout = planned.layout
     assert layout is not None and (layout.source, layout.step) == ("solver", 2)
     # The stars are the relaxed program's canonical ones, (A, c, u) as step 2 fixed them.
-    found = canonical(relaxed_program(SEED_501), SEED_501, stars=True)
+    found = canonical(Solving(relaxed_program(SEED_501), SEED_501), stars=True)
     assert found is not None and found.providers is not None and found.extras is not None
     assert (layout.connectors, layout.connected, layout.unconnected) == (
         found.connectors,

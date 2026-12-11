@@ -34,7 +34,7 @@
       "project": {
         "name": "swcraft-basic-example",
         "arxml_version": "4.2.2",
-        "swcraft_version": "0.24.0"
+        "swcraft_version": "0.25.0"
       },
       "baseline": "rev1:kk7N755-pYf2txfvyVl9Kw",
       "reads": {
@@ -253,6 +253,13 @@
                   "required": false,
                   "immutable": false,
                   "description": "The one sub-package of `/DataTypes/MappingSets`, its layer's package, this mapping set is emitted in, a single SHORT-NAME segment: the mapping set and every reference to it take `/DataTypes/MappingSets/{package}/`. Absent means `/DataTypes/MappingSets` itself. SWCraft's importers record it for an element whose source path is exactly `/DataTypes/MappingSets/{package}/{name}`, SWCraft's own layout, so a project's export imports back placed; and for an element that would otherwise share `/DataTypes/MappingSets` with a name differing from its own only in case. An author may set it to place an element or to resolve such a collision. It is held to the AUTOSAR Identifier rule."
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "required": false,
+                  "immutable": true,
+                  "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value."
                 }
               ]
             },

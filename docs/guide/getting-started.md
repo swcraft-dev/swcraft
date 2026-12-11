@@ -253,8 +253,9 @@ processor and the core are meant to be replaced by the part you are really build
 they are, the core budget is `advisory` and set to the whole core, so it reports rather than fails
 and no task needs an execution budget yet. A task names the partition it runs in and takes its core
 from it, so `PARTITION0.yaml` is what your first task names; it claims no safety level until you
-give it one. `Root.yaml` starts out holding nothing: a composition
-places components, and you have not declared any. You add each component to it as you go, and
+give it one. `Root.yaml` starts out placing nothing: a composition
+places components, and you have not declared any; its one line besides its name is the `uuid`
+`init` gave it, a value of its own ([An element's UUID](model.md#an-elements-uuid)). You add each component to it as you go, and
 [The model](model.md) says why. Where a component is placed also matters to a task: a task names a
 component placed once by its type, and one occurrence of a type placed more than once by its path
 below `Root`.
@@ -511,11 +512,12 @@ implementation_types: float32
 base_types: float32_base
 hardware: CORE0
 hardware: CPU
+hardware: PARTITION0
 ```
 
-`Root`, `CORE0` and `CPU` are the three elements `init` wrote for you. They are elements like
-any other, and they appear here from the very first run — before you have added anything at
-all, `list` prints exactly those three.
+`Root`, `CORE0`, `CPU` and `PARTITION0` are the four elements `init` wrote for you. They are
+elements like any other, and they appear here from the very first run — before you have added
+anything at all, `list` prints exactly those four.
 
 The second *is* a check: `swcraft check-model` answers the model half of the same question `validate`
 answers, and writes nothing at all. It exits non-zero on a bad model exactly as `validate`

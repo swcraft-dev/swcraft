@@ -10,7 +10,8 @@ import ast
 from pathlib import Path
 from typing import Any
 
-from conftest import _write, element_path
+import pytest
+from model_files import element_path, write_yaml_file
 from swcraft_tools import data_arrival
 from swcraft_tools.data_arrival import (
     BOUNDED,
@@ -29,7 +30,9 @@ from swcraft_tools.data_arrival import (
     Arrival,
     arrivals,
 )
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.scheduling_identity import PATH_CAP
+from view_reads import count_view_reads, view_members_read
 
 ELEMENT = "Speed"
 INTERFACE = "ISpeed"
@@ -49,7 +52,7 @@ class _Model:
         self.interface(INTERFACE)
 
     def interface(self, name: str, elements: tuple[str, ...] = (ELEMENT,)) -> None:
-        _write(
+        write_yaml_file(
             element_path(self.root, "interfaces", name),
             {
                 "name": name,
@@ -59,7 +62,7 @@ class _Model:
         )
 
     def put(self, layer: str, document: dict[str, Any], **placement: str) -> None:
-        _write(element_path(self.root, layer, document["name"], **placement), document)
+        write_yaml_file(element_path(self.root, layer, document["name"], **placement), document)
 
     def component(self, name: str, *, ports: list[dict], runnables: list[dict], **extra: Any) -> None:
         self.put(
@@ -516,6 +519,23 @@ def test_a_model_with_no_data_received_event_answers_nothing_and_reads_no_other_
 def test_a_missing_model_root_answers_nothing(tmp_path: Path) -> None:
     """The report over a missing root names the absent hardware layer; the walk has nothing to add."""
     assert arrivals(str(tmp_path / "absent")) == ()
+    assert arrivals(ModelView(tmp_path / "absent")) == ()
+
+
+def test_a_view_gives_the_root_s_answer_and_a_second_call_on_it_reads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _flat(tmp_path)
+    model.task("Task_10ms", 0.01, _swc(SENDER))
+    view = ModelView(tmp_path)
+    reads = count_view_reads(monkeypatch)
+
+    assert arrivals(view) == arrivals(str(tmp_path)) != ()
+    assert reads == {
+        name: 2 for name in ("read_swc_model", "read_interfaces", "read_compositions", "read_tasks", "read_connectors")
+    }
+    arrivals(view)
+    assert sum(reads.values()) == 10
 
 
 def test_occurrences_past_the_cap_are_counted_and_not_walked(tmp_path: Path) -> None:
@@ -602,8 +622,8 @@ def test_the_cap_case_is_a_member_of_the_closed_list_and_names_no_count_of_the_m
     assert PAST_THE_CAP == f"the occurrences past the first {PATH_CAP} are not walked"
 
 
-def test_the_leaf_imports_the_schema_the_reader_and_the_scheduling_identity_and_nothing_else() -> None:
-    """Neither the validator nor the writer is reached."""
+def test_the_leaf_imports_the_schema_the_model_view_and_the_scheduling_identity_and_nothing_else() -> None:
+    """Neither the validator nor the writer nor a reader is reached: the layers come through the view."""
     tree = ast.parse(Path(data_arrival.__file__).read_text(encoding="utf-8"))
     imported: set[str] = set()
     for node in ast.walk(tree):
@@ -611,4 +631,14 @@ def test_the_leaf_imports_the_schema_the_reader_and_the_scheduling_identity_and_
             imported.add(node.module)
         elif isinstance(node, ast.Import):
             imported |= {alias.name for alias in node.names if alias.name.startswith("swcraft_tools")}
-    assert imported == {"swcraft_tools.schema", "swcraft_tools.reader", "swcraft_tools.scheduling_identity"}
+    assert imported == {
+        "swcraft_tools.schema",
+        "swcraft_tools.model_state",
+        "swcraft_tools.model_view",
+        "swcraft_tools.scheduling_identity",
+    }
+
+
+def test_the_leaf_reads_the_four_layers_of_its_walk_alone_of_the_view() -> None:
+    """The compositions come through ``identities_for``, handed the same view."""
+    assert view_members_read(Path(data_arrival.__file__)) == {"swcs", "interfaces", "tasks", "connectors"}

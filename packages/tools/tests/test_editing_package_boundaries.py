@@ -5,7 +5,9 @@ in its code (`packages/tools/pyproject.toml` depends on neither).
 
 **Rule 2: nothing outside `editing/` in `swcraft_tools` imports `editing/`**; `validator/`
 and `resource_analysis.py` place a finding in `diagnostics.Subject`, never in a protocol
-address.
+address. One named exception: `cli/uuid_command.py`, `swcraft uuid`, which commits `uuid` values
+through the engine without a review prompt, and takes the engine's entry, the review types, the
+address resolution and the baseline token alone.
 
 **Rule 3: `editing/` imports exactly what the boundary rules list**, asserted both ways
 (`TestTheDeclaredImportListIsExact`).
@@ -151,19 +153,53 @@ class TestEditingIsMcpIndependent:
 class TestTheEditingArrowPointsOneWay:
     """Rule 2: the whole package may import `editing/`, and none of it does."""
 
+    #: The one module outside `editing/` that may import it: `swcraft uuid` passes the engine a review
+    #: boundary of its own, so it must reach the engine's entry, the boundary's answer type, the
+    #: resolution of a delta address to its declared field and the baseline token it states. Nothing
+    #: else of the package.
+    EXCEPTION = "cli/uuid_command.py"
+
+    #: Every name the exception may take, by the module it takes it from.
+    EXCEPTION_NAMES = {
+        "swcraft_tools.editing.engine": {"ChangeSetProposal", "handle_request"},
+        "swcraft_tools.editing.authorization": {"ApprovalDecision"},
+        "swcraft_tools.editing.address": {"declared_field_at"},
+        "swcraft_tools.editing.staging": {"baseline_token"},
+    }
+
     def test_no_production_module_outside_the_package_imports_the_editing_package(self):
         # One sweep over every module outside `editing/`: asserting family by
         # family leaves every module nobody thought of unguarded.
         offenders = sorted(
             path.relative_to(TOOLS_DIR).as_posix()
             for path in OUTSIDE_EDITING_MODULES
-            if any(m.startswith("swcraft_tools.editing") for m in imported_modules(parse(path)))
+            if path.relative_to(TOOLS_DIR).as_posix() != self.EXCEPTION
+            and any(m.startswith("swcraft_tools.editing") for m in imported_modules(parse(path)))
         )
         assert offenders == [], (
             f"{offenders} import the editing package. editing/ imports writer/, reader, differ, "
             "session and validator, so an import back would make the protocol a dependency of the "
             "code it is built on; the storage target is composed in editing/registry.py and passed IN."
         )
+
+    def test_the_exception_takes_the_named_names_alone(self):
+        tree = parse(TOOLS_DIR / self.EXCEPTION)
+        taken: dict[str, set[str]] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                assert not any(alias.name.startswith("swcraft_tools.editing") for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("swcraft_tools.editing"):
+                taken.setdefault(node.module, set()).update(alias.name for alias in node.names)
+        assert taken == self.EXCEPTION_NAMES
+        assert "importlib" not in code_without_docstrings(tree)
+
+    def test_the_exception_is_one_module(self):
+        importers = [
+            path.relative_to(TOOLS_DIR).as_posix()
+            for path in OUTSIDE_EDITING_MODULES
+            if any(m.startswith("swcraft_tools.editing") for m in imported_modules(parse(path)))
+        ]
+        assert importers == [self.EXCEPTION]
 
 
 class TestTheDeclaredImportListIsExact:
@@ -187,9 +223,14 @@ class TestTheDeclaredImportListIsExact:
             "authorization",
             "diagnostics",
             "differ",
+            # The registry derives the `uuid` field immutable from the leaf's field name.
+            "element_identity",
             "identifier",
             "model_registry",
             "model_state",
+            # Pass D builds one view of the staged tree and hands it to the
+            # validator; `model_view` imports nothing of `editing`, so no cycle.
+            "model_view",
             "project",
             # `editing/read.py` answers identity rows through `query`'s vocabulary
             # check, row collapse and whole-row cursor, stated once for both
@@ -223,7 +264,7 @@ class TestTheDeclaredImportListIsExact:
             "wire_unit",
             "writer.arxml_generation",
             "writer.elements",
-            "writer.mutations",
+            "writer.write_checks",
             "yaml_load",
         }
     )

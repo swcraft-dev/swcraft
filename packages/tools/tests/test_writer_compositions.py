@@ -1,14 +1,8 @@
-"""The compositions layer on the write path.
+"""The compositions layer's serializer over a full composition, its files read back, and the committed model roots.
 
-What `create_composition` accepts and refuses, what the layer's bytes look like on
-disk, and whether every committed model root carries exactly one root composition.
-
-**The serializer equality is the point of the module.** `compositions/` is written by
-the hand-written `yaml_documents.composition_to_dict` (`create_composition`) and the
-contract-derived `elements.element_to_dict` (the editing protocol's write path); a file
-created by one and rewritten by the other must not move by a line. The equality is over
-a **fully populated** composition, because the defect class is a field added to
-:class:`~swcraft_tools.schema.Composition` and to only one of the two.
+`compositions/` is written by the contract-derived `elements.element_to_dict` (the editing protocol's write path,
+and the importer's). A fully populated composition holds every declared field, so a field the serializer drops
+shows as a missing key.
 
 Two form decisions are pinned as *file* facts, because a file is what `git diff` shows:
 
@@ -21,7 +15,7 @@ Two form decisions are pinned as *file* facts, because a file is what `git diff`
 What this module does **not** reach: everything that needs more than one file in hand
 (a member's `type` declared, exactly one `root: true` in the layer, a delegation's ports
 agreeing) — those are `swcraft check-model`'s rules. `test_schema_compositions.py` holds
-the loading half, `test_writer_mutations_storage.py` the path/refusal oracle.
+the loading half, `test_editing_compositions.py` what a create through the editing engine writes and refuses.
 """
 
 from __future__ import annotations
@@ -32,17 +26,15 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
-from swcraft_tools.auditor import AuditLog
+from fixed_uuids import fixed_uuid
+from repo_paths import REPO_ROOT
 from swcraft_tools.model_registry import production_registry
 from swcraft_tools.reader import read_compositions, read_swc_model
 from swcraft_tools.schema import Composition, Connector, SWComponent
-from swcraft_tools.writer import create_composition
 from swcraft_tools.writer.elements import element_to_dict, write_element
-from swcraft_tools.writer.yaml_documents import composition_to_dict, connector_to_dict, swc_to_dict
 
 # ---------------------------------------------------------------------------
-# One fully populated composition, shared by the equality and the round trip
+# One fully populated composition, shared by the field check and the round trip
 # ---------------------------------------------------------------------------
 
 
@@ -58,60 +50,55 @@ def _populated() -> Composition:
         description="Two members, one of them another composition.",
         root=True,
         ports=[
-            {"name": "pSpeed", "direction": "provide", "interface": "ISpeed", "description": "published"},
+            {
+                "name": "pSpeed",
+                "direction": "provide",
+                "interface": "ISpeed",
+                "description": "published",
+                "uuid": fixed_uuid(2),
+            },
             {"name": "rTorque", "direction": "require", "interface": "ITorque"},
         ],
         members=[
-            {"name": "Alpha", "type": "Beta", "description": "a member whose name differs from its type"},
+            {
+                "name": "Alpha",
+                "type": "Beta",
+                "description": "a member whose name differs from its type",
+                "uuid": fixed_uuid(3),
+            },
             {"name": "Echo", "type": "Echo"},
             {"name": "Sub", "composition": "Powertrain"},
         ],
         delegations=[
-            {"name": "dSpeed", "port": "pSpeed", "member": "Alpha", "member_port": "pSpeed", "description": "out"},
+            {
+                "name": "dSpeed",
+                "port": "pSpeed",
+                "member": "Alpha",
+                "member_port": "pSpeed",
+                "description": "out",
+                "uuid": fixed_uuid(4),
+            },
             {"name": "dTorque", "port": "rTorque", "member": "Sub", "member_port": "rTorque"},
         ],
-        # The sub-package, written last by both serializers.
+        # The sub-package, written last.
         package="Vehicle",
         # The trace link, written after `package`.
         satisfies=["REQ_TOP@1", "REQ_SAFE@2"],
+        # The AUTOSAR UUID, a stated value, written last.
+        uuid=fixed_uuid(1),
     )
 
 
-def _auditor(tmp_path: Path) -> AuditLog:
-    return AuditLog(str(tmp_path / "dist" / "audit.jsonl"), project_root=str(tmp_path))
-
-
 # ---------------------------------------------------------------------------
-# The two serializers
+# The serializer
 # ---------------------------------------------------------------------------
-
-
-def test_the_two_serializers_produce_the_same_document() -> None:
-    """The hand-written dump and the contract-derived one, compared whole over a full composition."""
-    composition = _populated()
-
-    assert composition_to_dict(composition) == element_to_dict(composition)
-
-
-def test_the_two_serializers_produce_the_same_bytes(tmp_path: Path) -> None:
-    """The same claim as bytes: the dump call is written out twice, and a diverging argument escapes a dict check."""
-    composition = _populated()
-    model_root = tmp_path / "model"
-
-    created = Path(create_composition(str(model_root), "VehicleTop", "placeholder"))
-    created.unlink()
-    written = Path(write_element(str(model_root), "compositions/VehicleTop.yaml", composition))
-
-    by_hand = yaml.safe_dump(composition_to_dict(composition), default_flow_style=False, sort_keys=False)
-
-    assert written.read_text(encoding="utf-8") == by_hand
 
 
 def test_the_populated_composition_really_populates_every_declared_field() -> None:
-    """:func:`_populated` writes every field the registry declares, so the equality above is over a full element.
+    """:func:`_populated` writes every field the registry declares, so the round trip below is over a full element.
 
     ``element_to_dict`` omits a field at an omittable default, so a field missing from
-    both ``composition_to_dict`` and :func:`_populated` would pass the equality green.
+    :func:`_populated` would pass the round trip green.
 
     **Does not reach**: whether the value is meaningful (only the *key* is checked), or a
     field added to ``schema.py`` and not to the contract (the conformance gate's).
@@ -130,8 +117,8 @@ def test_the_populated_composition_really_populates_every_declared_field() -> No
         missing = declared - written[kind.kind]
         assert not missing, (
             f"`_populated()` leaves {sorted(missing)} of `{kind.id}` at a default, so "
-            "`element_to_dict` omits it and the serializer equality above compares two "
-            "documents that are both missing it. Populate the field here."
+            "`element_to_dict` omits it and the round trip below never writes it. "
+            "Populate the field here."
         )
 
 
@@ -192,7 +179,7 @@ def test_a_connectors_composition_is_written_only_when_it_is_set(tmp_path: Path)
 
     assert "composition" not in yaml.safe_load(root_path.read_text(encoding="utf-8"))
     assert yaml.safe_load(inside_path.read_text(encoding="utf-8"))["composition"] == "Powertrain"
-    assert "composition" not in connector_to_dict(at_root)
+    assert "composition" not in element_to_dict(at_root)
 
 
 def test_an_external_stub_round_trips_through_a_file(tmp_path: Path) -> None:
@@ -218,78 +205,7 @@ def test_an_external_stub_round_trips_through_a_file(tmp_path: Path) -> None:
     assert parsed[0].external_ref == "/Project/SupplierPlatforms/Bsw/Bsw"
     assert parsed[0].external_dest == "APPLICATION-SW-COMPONENT-TYPE"
     assert parsed[0].ports == []
-    assert yaml.safe_dump(swc_to_dict(parsed[0]), default_flow_style=False, sort_keys=False) == first
-
-
-# ---------------------------------------------------------------------------
-# create_composition
-# ---------------------------------------------------------------------------
-
-
-def test_create_composition_writes_the_minimum_and_audits_it(tmp_path: Path) -> None:
-    """The creator writes an empty composition; members are edits to it.
-
-    ``root`` is written only when true and ``description`` only when non-empty; the three
-    collections are written **at** their empty default.
-    """
-    model_root = tmp_path / "model"
-    auditor = _auditor(tmp_path)
-
-    path = Path(create_composition(str(model_root), "Root", "Root composition", auditor=auditor))
-
-    assert path == model_root / "compositions" / "Root.yaml"
-    assert yaml.safe_load(path.read_text(encoding="utf-8")) == {
-        "name": "Root",
-        "title": "Root composition",
-        "ports": [],
-        "members": [],
-        "delegations": [],
-    }
-
-    entries = auditor.get_entries()
-    assert [entry["operation"] for entry in entries] == ["create_composition"]
-    assert entries[0]["args"] == {"name": "Root", "title": "Root composition"}
-
-
-def test_create_composition_writes_root_when_asked(tmp_path: Path) -> None:
-    path = Path(create_composition(str(tmp_path / "model"), "Root", "Root composition", root=True))
-
-    assert yaml.safe_load(path.read_text(encoding="utf-8"))["root"] is True
-
-
-@pytest.mark.parametrize(
-    ("name", "match"),
-    [
-        ("", "must not be empty"),
-        ("   ", "must not be empty"),
-        ("../escape", "name"),
-        ("sub/Root", "name"),
-        ("1Root", "Identifier"),
-        ("Root-Two", "Identifier"),
-        ("R" * 129, "Identifier"),
-    ],
-)
-def test_create_composition_refuses_the_names_a_single_call_can_judge(tmp_path: Path, name: str, match: str) -> None:
-    """An empty, a path-escaping and a non-``Identifier`` name are refused: one call can judge them."""
-    with pytest.raises(ValueError, match=match):
-        create_composition(str(tmp_path / "model"), name, "A title")
-
-
-def test_create_composition_refuses_a_name_the_layer_already_carries(tmp_path: Path) -> None:
-    model_root = str(tmp_path / "model")
-    create_composition(model_root, "Root", "Root composition")
-
-    with pytest.raises(ValueError, match="already exists"):
-        create_composition(model_root, "Root", "Another title")
-
-
-def test_create_composition_writes_a_second_root_because_one_call_cannot_see_the_first(tmp_path: Path) -> None:
-    """A second root is written: ``rule:composition.multiple-roots`` is `check-model`'s, over the whole layer."""
-    model_root = str(tmp_path / "model")
-    create_composition(model_root, "Root", "Root composition", root=True)
-    create_composition(model_root, "Second", "Second root", root=True)
-
-    assert [composition.root for composition in read_compositions(model_root)] == [True, True]
+    assert yaml.safe_dump(element_to_dict(parsed[0]), default_flow_style=False, sort_keys=False) == first
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +270,7 @@ class CompositionNameSite:
     ``DELEGATION-SW-CONNECTOR`` per delegation. Three consumers drive their cases from this
     table — ``test_writer_elements.py`` (``elements._check_composition_names``),
     ``test_validator_compositions.py``'s reporting limbs (``check_identifier_conformance``)
-    and its write-path pairs (``arxml_generation._check_composition_names``) — so a new
+    and its write-path pairs (``arxml_generation.model_checks.check_composition_names``) — so a new
     site cannot be graded in one and unguarded in the others.
 
     Attributes:

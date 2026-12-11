@@ -32,7 +32,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import model_element_storage_name, write_model_element
 from external_stubs_support import (
     BOUNDARY_PORTS,
     CONSUMER,
@@ -54,6 +53,7 @@ from external_stubs_support import (
     type_stub,
 )
 from lxml import etree
+from model_files import model_element_storage_name, write_model_element
 from swcraft_tools.validator import check_cross_layer_consistency, data_description_package_path
 from swcraft_tools.writer.arxml_generation import generate_arxml
 from swcraft_tools.writer.arxml_xml import ar_qname, short_name_of
@@ -847,18 +847,18 @@ class TestAStubClaimsNoEmittedName:
         assert [short_name_of(e) for e in root.iter(ar_qname("DATA-TYPE-MAPPING-SET"))] == [TYPE_STUB[0]]
 
     def test_the_writer_and_the_validator_reference_a_declared_interface_by_one_dest(self) -> None:
-        """``validator._DECLARED_INTERFACE_DESTS`` equals the writer's table.
+        """``validator/compatibility._DECLARED_INTERFACE_DESTS`` equals the writer's table.
 
         It restates the table so ``validator`` stays importable without ``writer``.
         """
         from swcraft_tools.schema import CSInterface, SRInterface
         from swcraft_tools.validator.compatibility import _DECLARED_INTERFACE_DESTS
-        from swcraft_tools.writer.arxml_generation import _INTERFACE_REF_DEST
+        from swcraft_tools.writer.arxml_generation.naming import INTERFACE_REF_DEST
 
         by_kind = {"sender_receiver": SRInterface, "client_server": CSInterface}
 
-        assert {kind: _INTERFACE_REF_DEST[model] for kind, model in by_kind.items()} == _DECLARED_INTERFACE_DESTS
-        assert set(_INTERFACE_REF_DEST) == set(by_kind.values())
+        assert {kind: INTERFACE_REF_DEST[model] for kind, model in by_kind.items()} == _DECLARED_INTERFACE_DESTS
+        assert set(INTERFACE_REF_DEST) == set(by_kind.values())
 
     def test_a_type_stub_is_placed_in_the_implementation_layer_and_emits_nothing_there(
         self, stub_model: Path, generated: etree._Element

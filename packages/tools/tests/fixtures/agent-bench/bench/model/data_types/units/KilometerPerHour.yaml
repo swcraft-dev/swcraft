@@ -2,3 +2,4 @@ name: KilometerPerHour
 display_name: km/h
 description: Kilometres per hour, the unit of the vehicle speed.
 package: Vehicle
+uuid: 7a0e61a0-74b9-4103-b557-6a2688eeb828

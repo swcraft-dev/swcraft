@@ -24,8 +24,9 @@ What it does not reach: a task whose partition or core does not resolve reads
 declared (whether it is allowed is ``check-model``'s); ``connectors/`` is never read. An entry
 naming an occurrence past the cap counts in its task, not again as ``in no task``.
 
-A leaf: it imports only :mod:`swcraft_tools.schema`, :mod:`swcraft_tools.reader` and
-:mod:`swcraft_tools.scheduling_identity`.
+A leaf: it imports only :mod:`swcraft_tools.schema`, :mod:`swcraft_tools.scheduling_identity` and the
+model view (:mod:`swcraft_tools.model_view`, with :mod:`swcraft_tools.model_state`'s missing-root error),
+through which it reads every layer.
 """
 
 from __future__ import annotations
@@ -33,7 +34,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from swcraft_tools.reader import ModelRootNotFoundError, read_hardware, read_swc_model, read_tasks
+from swcraft_tools.model_state import ModelRootNotFoundError
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.scheduling_identity import PATH_CAP, SchedulingIdentities, identities_for
 from swcraft_tools.schema import Hardware, Runnable, SWComponent, Task, core_of, hardware_by_name
 
@@ -185,25 +187,29 @@ def _occurrence_lines(
     return unmapped + capped
 
 
-def implicit_accesses(model_root: str) -> tuple[ImplicitLine, ...]:
+def implicit_accesses(model_root: ModelInput) -> tuple[ImplicitLine, ...]:
     """Every task's implicit reads and writes, then the occurrences no task maps.
 
     The component layer is read first; with no implicit access -- or no model
     root at all -- the answer is ``()`` and no other layer is read. Otherwise
-    the tasks, the hardware and the compositions are read once each.
+    the tasks, the hardware and the compositions are read once each, through the model view.
+
+    Args:
+        model_root: A model view, or the root directory a new view is built over.
 
     Raises:
         ValueError: if a file of a layer it reads is malformed (the reader's).
     """
+    view = as_view(model_root)
     try:
-        components = read_swc_model(model_root)
+        components = view.swcs
     except ModelRootNotFoundError:
         return ()
     accessing = _accessing(components)
     if not accessing:
         return ()
-    tasks = read_tasks(model_root)
-    hardware = hardware_by_name(read_hardware(model_root))
-    identities = identities_for(model_root)
+    tasks = view.tasks
+    hardware = hardware_by_name(view.hardware)
+    identities = identities_for(view)
     task_lines, mapped = _task_lines(identities, tasks, accessing, hardware)
     return tuple(task_lines + _occurrence_lines(identities, accessing, mapped))

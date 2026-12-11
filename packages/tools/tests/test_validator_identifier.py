@@ -33,7 +33,7 @@ import pytest
 import swcraft_tools.validator
 import validator_package
 import yaml
-from conftest import model_element_path, model_element_storage_name, write_model_element
+from model_files import model_element_path, model_element_storage_name, write_model_element
 from swcraft_tools.contract import load_binding, load_contract
 from swcraft_tools.identifier import (
     MAX_IDENTIFIER_LENGTH,
@@ -87,9 +87,9 @@ from swcraft_tools.writer.arxml_generation import (
     VARIABLE_ACCESS_LIST_PREFIXES,
     WRITE_ACCESS_PREFIX,
     WRITE_VARIABLE_PREFIX,
-    _unique_event_names,
     access_point_name,
 )
+from swcraft_tools.writer.arxml_generation.components import _unique_event_names
 
 #: A suffix the writer no longer reserves (it invents no ``{name}_impl`` twin);
 #: this module still spells names ending in it, which are ordinary names.
@@ -1528,9 +1528,9 @@ class TestAnImplementationTypeHasNoBudgetOfItsOwn:
 # An application type's name is the stem of up to three more emitted
 # ``SHORT-NAME``s: the ``UNIT``, the ``COMPU-METHOD`` and the ``DATA-CONSTR``
 # beside it. Each is emitted **only when its field is declared** (unlike the
-# kind-scoped ``_CompuMethod``), which the collision half of the rule reads too
-# (``validator._generated_application_forms``). Each lengthens **one** declared
-# name, so the budget is the single-name one.
+# kind-scoped ``_CompuMethod``), which the collision half of the rule reads
+# too (``validator.generated_names._generated_application_forms``). Each
+# lengthens **one** declared name, so the budget is the single-name one.
 
 #: The three forms, as ``(suffix, the field that makes the writer emit it, a
 #: declaration of that field)``. Each budget is derived from
@@ -1608,7 +1608,7 @@ class TestTheApplicationTypeFormsAreCheckedOnlyWhereTheFieldIsDeclared:
 
         Both of its fields carry a default, so an empty map is a *declaration*
         where a blank ``unit`` is an absence — the asymmetry
-        ``validator._generated_application_forms`` states and this case pins.
+        ``validator.generated_names._generated_application_forms`` states and this case pins.
         """
         name = "A" * (MAX_IDENTIFIER_LENGTH - len(COMPU_SUFFIX) + 1)
         _application_type(tmp_path, name, conversion={})
@@ -1813,7 +1813,7 @@ class TestTheTwoPresenceRulesAgree:
     """The reporting half, the write half and the emitter decide the same forms.
 
     The **presence** rule is not a constant: ``validator.generated_data_type_forms``
-    and ``writer.mutations._generated_data_type_forms`` (which reads the emitter's
+    and ``writer.write_checks._generated_data_type_forms`` (which reads the emitter's
     ``arxml_generation.generated_data_type_forms``) implement one sentence twice,
     and only a matrix catches one drifting on the asymmetry (a blank ``unit`` is no
     unit, an empty ``conversion`` is a conversion). The matrix: every subset of the
@@ -1848,7 +1848,7 @@ class TestTheTwoPresenceRulesAgree:
         from swcraft_tools.schema import DataType
         from swcraft_tools.validator.generated_names import generated_data_type_forms as reported
         from swcraft_tools.writer.arxml_generation import generated_data_type_forms as emitted
-        from swcraft_tools.writer.mutations import _generated_data_type_forms as refused
+        from swcraft_tools.writer.write_checks import _generated_data_type_forms as refused
 
         element = TypeAdapter(DataType).validate_python({"name": "Speed", **declared})
 

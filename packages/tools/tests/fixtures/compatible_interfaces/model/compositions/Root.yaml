@@ -10,12 +10,18 @@ description: >-
 members:
   - name: Sensor
     type: Sensor
+    uuid: 32952ef9-90e7-4edc-a162-20b74f8a0fb0
   - name: Display
     type: Display
+    uuid: 35ff39be-460e-4d91-b9f6-b2bd974e2c1b
   - name: Actuator
     type: Actuator
+    uuid: 167a3d95-f55e-4e80-96e2-cd3beb51adda
   - name: Controller
     type: Controller
+    uuid: 4a27587e-6f81-4c75-af72-5ddb3c86ca12
   - name: Edge
     composition: Edge
     description: The delegating sub-composition.
+    uuid: 56e59c2a-1503-4c7e-9dc5-6bb1b364109c
+uuid: d0ca2bd1-631e-4468-912f-5212a2fee1dd

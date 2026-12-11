@@ -1,9 +1,12 @@
 name: IControl
 kind: client_server
 description: The one client-server interface the call point goes through.
+uuid: 491141e1-6f6c-4c3b-866a-8edc34092abc
 operations:
 - name: Apply
   arguments:
   - name: value
     direction: in
     implementation_type: uint8
+    uuid: d7ae77a2-3ca7-4b2b-8148-ff2ee734b340
+  uuid: 1924b706-e62c-4ac3-b56a-cc0db71b2b79

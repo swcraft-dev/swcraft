@@ -11,8 +11,11 @@ import ast
 from pathlib import Path
 
 import pytest
+from repo_paths import REPO_ROOT
 from swcraft_tools import scheduling_identity as leaf
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.schema import Composition
+from view_reads import count_view_reads, view_members_read
 
 LEAF_SOURCE = Path(leaf.__file__)
 
@@ -65,6 +68,18 @@ class TestTheTable:
         # A refused entry keeps its syntactic triple and its type.
         assert resolution.identity == ("syntactic", "W", None)
         assert resolution.type == "W"
+
+    def test_the_members_a_path_walks_are_given_root_first(self) -> None:
+        identities = leaf.identities_from(self.LAYER)
+        assert [member.name for member in identities.members_on("sub/inner")] == ["sub", "inner"]
+        assert [member.name for member in identities.members_on("w2")] == ["w2"]
+
+    @pytest.mark.parametrize("path", ["nope", "A/inner", "sub", "sub/nope"])
+    def test_a_path_the_resolver_refuses_walks_no_members(self, path: str) -> None:
+        assert leaf.identities_from(self.LAYER).members_on(path) == ()
+
+    def test_an_undefined_walk_walks_no_members(self) -> None:
+        assert leaf.identities_from([*self.LAYER, _composition("Other", [], root=True)]).members_on("w2") == ()
 
     def test_a_path_to_a_component_member_resolves_to_that_occurrence(self) -> None:
         assert self.resolve(instance="w2") == leaf.Resolution(identity=("instance", "w2"), type="W")
@@ -327,8 +342,8 @@ def test_the_written_selector_is_the_label() -> None:
     assert leaf.written_selector(None, "left/worker") == "left/worker"
 
 
-def test_the_leaf_imports_the_schema_and_the_composition_reader_and_nothing_else() -> None:
-    """No ``validator``, so every importer can reach it without a cycle."""
+def test_the_leaf_imports_the_schema_and_the_model_view_and_nothing_else() -> None:
+    """No ``validator`` and no reader, so every importer can reach it without a cycle."""
     tree = ast.parse(LEAF_SOURCE.read_text(encoding="utf-8"))
     imported: set[str] = set()
     for node in ast.walk(tree):
@@ -336,7 +351,28 @@ def test_the_leaf_imports_the_schema_and_the_composition_reader_and_nothing_else
             imported |= {f"{node.module}.{alias.name}" for alias in node.names}
         elif isinstance(node, ast.Import):
             imported |= {alias.name for alias in node.names if alias.name.startswith("swcraft_tools")}
-    assert imported == {"swcraft_tools.reader.read_compositions", "swcraft_tools.schema.Composition"}
+    assert imported == {
+        "swcraft_tools.model_view.ModelInput",
+        "swcraft_tools.model_view.as_view",
+        "swcraft_tools.schema.Composition",
+        "swcraft_tools.schema.CompositionMember",
+    }
+
+
+def test_the_leaf_reads_the_compositions_alone_of_the_view() -> None:
+    assert view_members_read(LEAF_SOURCE) == {"compositions"}
+
+
+def test_a_view_gives_the_root_s_answer_and_a_second_call_on_it_reads_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    root = REPO_ROOT / "examples" / "basic" / "model"
+    view = ModelView(root)
+    reads = count_view_reads(monkeypatch)
+
+    assert leaf.identities_for(view) == leaf.identities_for(str(root))
+    assert reads["read_compositions"] == 2
+    leaf.identities_for(view)
+    assert reads["read_compositions"] == 2
+    assert sum(reads.values()) == 2
 
 
 def test_an_entry_with_neither_selector_is_a_broken_invariant_and_not_an_answer() -> None:

@@ -9,12 +9,24 @@ declares a processor first (`_processor()`), or it fails on
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import validator_package
 import yaml
-from conftest import _processor, _root_composition, declare_no_support, model_element_path
+from engine_model import (
+    commit,
+    commit_on_scaffold,
+    complete_component,
+    create,
+    project_for,
+    requirement,
+)
+from fixed_uuids import minted
+from model_builders import write_processor, write_root_composition
+from model_files import element_path, model_element_path, rewrite_element, write_yaml_file
 from swcraft_tools import validator
 from swcraft_tools.reader import read_requirements, read_swc_model
 from swcraft_tools.schema import Connector
@@ -37,32 +49,30 @@ from swcraft_tools.validator import (
 )
 from swcraft_tools.validator.asil import asil_allocation_index
 from swcraft_tools.validator.results import consistency_result, deduplicated
-from swcraft_tools.writer import (
-    add_port,
-    add_runnable,
-    add_trace_link,
-    create_requirement,
-    create_swc,
-    create_task,
-    map_runnable_to_task,
-)
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
 
-def _make_swc_with_port(
-    tmp_path: Path,
-    swc_name: str,
-    port_name: str,
-    direction: str,
-    interface: str,
-    group: str = "test",
-) -> None:
-    """Create an SWC with one port."""
-    create_swc(str(tmp_path), swc_name, group=group)
-    add_port(str(tmp_path), swc_name, port_name, direction, interface)
+def _components_with_ports(tmp_path: Path, *ports: tuple[str, str, str, str]) -> Path:
+    """Commit the scaffold and one ``test`` component per ``(swc, port, direction, interface)``; return the root.
+
+    Each port names an interface the engine refuses (undeclared, or declared over an undeclared type), so
+    each component's ``ports`` field is written by hand after the commit: the fixture's break.
+    """
+    model = tmp_path / "model"
+    components = [
+        create("swc", swc, complete_component({"name": swc, "group": "test", "type": "application"}))
+        for swc, *_ in ports
+    ]
+    commit_on_scaffold(model, *components)
+    for swc, port, direction, interface in ports:
+        declared = [{"name": port, "direction": direction, "interface": interface}]
+        rewrite_element(
+            model, "swc", swc, lambda document, declared=declared: document.update(ports=declared), group="test"
+        )
+    return model
 
 
 def _write_sr_interface(tmp_path: Path, name: str, *elements: str, type_name: str = "uint8") -> None:
@@ -96,10 +106,13 @@ def _write_sr_interface(tmp_path: Path, name: str, *elements: str, type_name: st
 class TestCheckPortCompatibility:
     def test_compatible_provide_require_same_interface(self, tmp_path: Path) -> None:
         """provide port + require port on same interface → compatible."""
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "pIn", "require", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+            ("RequirerSWC", "pIn", "require", "ISpeed"),
+        )
 
-        result = check_port_compatibility(str(tmp_path), "ProviderSWC", "pOut", "RequirerSWC", "pIn")
+        result = check_port_compatibility(str(model), "ProviderSWC", "pOut", "RequirerSWC", "pIn")
 
         assert isinstance(result, CompatibilityResult)
         assert result.compatible is True
@@ -112,8 +125,11 @@ class TestCheckPortCompatibility:
 
 class TestCheckConnectorCompatibility:
     def test_compatible_connector(self, tmp_path: Path) -> None:
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "rIn", "require", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+            ("RequirerSWC", "rIn", "require", "ISpeed"),
+        )
         connector = Connector.model_validate(
             {
                 "name": "Provider_to_Requirer",
@@ -122,7 +138,7 @@ class TestCheckConnectorCompatibility:
             }
         )
 
-        result = check_connector_compatibility(str(tmp_path), connector)
+        result = check_connector_compatibility(str(model), connector)
 
         assert result.compatible is True
 
@@ -131,10 +147,13 @@ class TestCheckConnectorCompatibility:
 
         No map is handed in, so the function reads the interface layers itself.
         """
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "IStatusFull")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "rIn", "require", "IStatusBasic")
-        _write_sr_interface(tmp_path, "IStatusFull", "speed", "level")
-        _write_sr_interface(tmp_path, "IStatusBasic", "speed")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "IStatusFull"),
+            ("RequirerSWC", "rIn", "require", "IStatusBasic"),
+        )
+        _write_sr_interface(model, "IStatusFull", "speed", "level")
+        _write_sr_interface(model, "IStatusBasic", "speed")
         connector = Connector.model_validate(
             {
                 "name": "Provider_to_Requirer",
@@ -143,16 +162,19 @@ class TestCheckConnectorCompatibility:
             }
         )
 
-        result = check_connector_compatibility(str(tmp_path), connector)
+        result = check_connector_compatibility(str(model), connector)
 
         assert result.compatible is True
 
     def test_a_required_element_without_a_counterpart_is_incompatible(self, tmp_path: Path) -> None:
         """The other half: the same two names, and a required element nothing provides."""
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "IStatusFull")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "rIn", "require", "IStatusBasic")
-        _write_sr_interface(tmp_path, "IStatusFull", "speed")
-        _write_sr_interface(tmp_path, "IStatusBasic", "speed", "level")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "IStatusFull"),
+            ("RequirerSWC", "rIn", "require", "IStatusBasic"),
+        )
+        _write_sr_interface(model, "IStatusFull", "speed")
+        _write_sr_interface(model, "IStatusBasic", "speed", "level")
         connector = Connector.model_validate(
             {
                 "name": "Bad",
@@ -161,7 +183,7 @@ class TestCheckConnectorCompatibility:
             }
         )
 
-        result = check_connector_compatibility(str(tmp_path), connector)
+        result = check_connector_compatibility(str(model), connector)
 
         assert result.compatible is False
         assert result.rule == "connector.interface-mismatch"
@@ -172,8 +194,11 @@ class TestCheckConnectorCompatibility:
         )
 
     def test_connector_wrong_direction_is_incompatible(self, tmp_path: Path) -> None:
-        _make_swc_with_port(tmp_path, "ProviderSWC", "rOut", "require", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "rIn", "require", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "rOut", "require", "ISpeed"),
+            ("RequirerSWC", "rIn", "require", "ISpeed"),
+        )
         connector = Connector.model_validate(
             {
                 "name": "Bad",
@@ -182,15 +207,18 @@ class TestCheckConnectorCompatibility:
             }
         )
 
-        result = check_connector_compatibility(str(tmp_path), connector)
+        result = check_connector_compatibility(str(model), connector)
 
         assert result.compatible is False
         assert "provide port" in result.reason
 
     def test_connector_consistency_reports_duplicate_links(self, tmp_path: Path) -> None:
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "rIn", "require", "ISpeed")
-        connector_dir = tmp_path / "connectors"
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+            ("RequirerSWC", "rIn", "require", "ISpeed"),
+        )
+        connector_dir = model / "connectors"
         connector_dir.mkdir()
         for name in ("ConnA", "ConnB"):
             (connector_dir / f"{name}.yaml").write_text(
@@ -206,27 +234,33 @@ class TestCheckConnectorCompatibility:
                 encoding="utf-8",
             )
 
-        result = check_connector_consistency(str(tmp_path))
+        result = check_connector_consistency(str(model))
 
         assert result.consistent is False
         assert any("Duplicate connector link" in issue for issue in result.issues)
 
     def test_incompatible_both_provide(self, tmp_path: Path) -> None:
         """Two provide ports → incompatible."""
-        _make_swc_with_port(tmp_path, "SWC_A", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "SWC_B", "pOut2", "provide", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("SWC_A", "pOut", "provide", "ISpeed"),
+            ("SWC_B", "pOut2", "provide", "ISpeed"),
+        )
 
-        result = check_port_compatibility(str(tmp_path), "SWC_A", "pOut", "SWC_B", "pOut2")
+        result = check_port_compatibility(str(model), "SWC_A", "pOut", "SWC_B", "pOut2")
 
         assert result.compatible is False
         assert result.reason != ""
 
     def test_incompatible_both_require(self, tmp_path: Path) -> None:
         """Two require ports → incompatible."""
-        _make_swc_with_port(tmp_path, "SWC_A", "pIn", "require", "ISpeed")
-        _make_swc_with_port(tmp_path, "SWC_B", "pIn2", "require", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("SWC_A", "pIn", "require", "ISpeed"),
+            ("SWC_B", "pIn2", "require", "ISpeed"),
+        )
 
-        result = check_port_compatibility(str(tmp_path), "SWC_A", "pIn", "SWC_B", "pIn2")
+        result = check_port_compatibility(str(model), "SWC_A", "pIn", "SWC_B", "pIn2")
 
         assert result.compatible is False
         assert result.reason != ""
@@ -237,12 +271,15 @@ class TestCheckConnectorCompatibility:
         The interfaces are declared because the check resolves them: two undeclared
         names are an abstention.
         """
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "pIn", "require", "IThrottle")
-        _write_sr_interface(tmp_path, "ISpeed", "speed")
-        _write_sr_interface(tmp_path, "IThrottle", "throttle")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+            ("RequirerSWC", "pIn", "require", "IThrottle"),
+        )
+        _write_sr_interface(model, "ISpeed", "speed")
+        _write_sr_interface(model, "IThrottle", "throttle")
 
-        result = check_port_compatibility(str(tmp_path), "ProviderSWC", "pOut", "RequirerSWC", "pIn")
+        result = check_port_compatibility(str(model), "ProviderSWC", "pOut", "RequirerSWC", "pIn")
 
         assert result.compatible is False
         assert result.reason == (
@@ -252,12 +289,15 @@ class TestCheckConnectorCompatibility:
 
     def test_two_different_but_compatible_port_interfaces_are_compatible(self, tmp_path: Path) -> None:
         """The pre-flight accepts two different interfaces every other gate accepts; it once compared their names."""
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "IStatusFull")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "rIn", "require", "IStatusBasic")
-        _write_sr_interface(tmp_path, "IStatusFull", "speed", "level")
-        _write_sr_interface(tmp_path, "IStatusBasic", "speed")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "IStatusFull"),
+            ("RequirerSWC", "rIn", "require", "IStatusBasic"),
+        )
+        _write_sr_interface(model, "IStatusFull", "speed", "level")
+        _write_sr_interface(model, "IStatusBasic", "speed")
 
-        result = check_port_compatibility(str(tmp_path), "ProviderSWC", "pOut", "RequirerSWC", "rIn")
+        result = check_port_compatibility(str(model), "ProviderSWC", "pOut", "RequirerSWC", "rIn")
 
         assert result.compatible is True, result.reason
         assert result.reason == ""
@@ -267,12 +307,15 @@ class TestCheckConnectorCompatibility:
 
         The message names each port by the pair the caller gave for it.
         """
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "pIn", "require", "IThrottle")
-        _write_sr_interface(tmp_path, "ISpeed", "speed")
-        _write_sr_interface(tmp_path, "IThrottle", "throttle")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+            ("RequirerSWC", "pIn", "require", "IThrottle"),
+        )
+        _write_sr_interface(model, "ISpeed", "speed")
+        _write_sr_interface(model, "IThrottle", "throttle")
 
-        result = check_port_compatibility(str(tmp_path), "RequirerSWC", "pIn", "ProviderSWC", "pOut")
+        result = check_port_compatibility(str(model), "RequirerSWC", "pIn", "ProviderSWC", "pOut")
 
         assert result.compatible is False
         assert result.reason == (
@@ -282,53 +325,71 @@ class TestCheckConnectorCompatibility:
 
     def test_an_undeclared_interface_is_another_rules_finding(self, tmp_path: Path) -> None:
         """Two undeclared interfaces: this check abstains and `port.undeclared-interface` reports them."""
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "pIn", "require", "IThrottle")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+            ("RequirerSWC", "pIn", "require", "IThrottle"),
+        )
 
-        result = check_port_compatibility(str(tmp_path), "ProviderSWC", "pOut", "RequirerSWC", "pIn")
+        result = check_port_compatibility(str(model), "ProviderSWC", "pOut", "RequirerSWC", "pIn")
 
         assert result.compatible is True, result.reason
-        assert [record.rule for record in check_port_interface_references(str(tmp_path)).records] == [
+        assert [record.rule for record in check_port_interface_references(str(model)).records] == [
             "port.undeclared-interface",
             "port.undeclared-interface",
         ]
 
     def test_nonexistent_provider_swc_raises(self, tmp_path: Path) -> None:
         """Non-existent provider SWC → ValueError."""
-        _make_swc_with_port(tmp_path, "RequirerSWC", "pIn", "require", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("RequirerSWC", "pIn", "require", "ISpeed"),
+        )
 
         with pytest.raises(ValueError, match="NonExistentSWC"):
-            check_port_compatibility(str(tmp_path), "NonExistentSWC", "pOut", "RequirerSWC", "pIn")
+            check_port_compatibility(str(model), "NonExistentSWC", "pOut", "RequirerSWC", "pIn")
 
     def test_nonexistent_requirer_swc_raises(self, tmp_path: Path) -> None:
         """Non-existent requirer SWC → ValueError."""
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+        )
 
         with pytest.raises(ValueError, match="NonExistentSWC"):
-            check_port_compatibility(str(tmp_path), "ProviderSWC", "pOut", "NonExistentSWC", "pIn")
+            check_port_compatibility(str(model), "ProviderSWC", "pOut", "NonExistentSWC", "pIn")
 
     def test_nonexistent_provider_port_raises(self, tmp_path: Path) -> None:
         """Non-existent provider port → ValueError."""
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "pIn", "require", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+            ("RequirerSWC", "pIn", "require", "ISpeed"),
+        )
 
         with pytest.raises(ValueError, match="NoSuchPort"):
-            check_port_compatibility(str(tmp_path), "ProviderSWC", "NoSuchPort", "RequirerSWC", "pIn")
+            check_port_compatibility(str(model), "ProviderSWC", "NoSuchPort", "RequirerSWC", "pIn")
 
     def test_nonexistent_requirer_port_raises(self, tmp_path: Path) -> None:
         """Non-existent requirer port → ValueError."""
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "pIn", "require", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+            ("RequirerSWC", "pIn", "require", "ISpeed"),
+        )
 
         with pytest.raises(ValueError, match="NoSuchPort"):
-            check_port_compatibility(str(tmp_path), "ProviderSWC", "pOut", "RequirerSWC", "NoSuchPort")
+            check_port_compatibility(str(model), "ProviderSWC", "pOut", "RequirerSWC", "NoSuchPort")
 
     def test_require_provide_order_also_compatible(self, tmp_path: Path) -> None:
         """require as first arg, provide as second → also compatible (one provide, one require)."""
-        _make_swc_with_port(tmp_path, "ProviderSWC", "pOut", "provide", "ISpeed")
-        _make_swc_with_port(tmp_path, "RequirerSWC", "pIn", "require", "ISpeed")
+        model = _components_with_ports(
+            tmp_path,
+            ("ProviderSWC", "pOut", "provide", "ISpeed"),
+            ("RequirerSWC", "pIn", "require", "ISpeed"),
+        )
 
-        result = check_port_compatibility(str(tmp_path), "RequirerSWC", "pIn", "ProviderSWC", "pOut")
+        result = check_port_compatibility(str(model), "RequirerSWC", "pIn", "ProviderSWC", "pOut")
 
         assert result.compatible is True
 
@@ -338,26 +399,42 @@ class TestCheckConnectorCompatibility:
 # ---------------------------------------------------------------------------
 
 
-def _satisfies_by_hand(model_root: Path, swc: str, member: str) -> None:
-    """Append *member* to the component's own ``satisfies``, past ``add_trace_link``'s refusal."""
-    from swcraft_tools.reader import find_swc_file
+def _complete_model(tmp_path: Path) -> tuple[Path, Path]:
+    """Return a model root holding the mandatory processor and root composition, and its project."""
+    model = tmp_path / "model"
+    write_processor(model)
+    write_root_composition(model)
+    return model, project_for(model)
 
-    path = Path(find_swc_file(str(model_root), swc))
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    document["satisfies"] = [*document.get("satisfies", []), member]
-    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8", newline="\n")
+
+def _component(name: str, *satisfies: str) -> dict[str, Any]:
+    """Return the ``create`` of a completed ``body`` application component satisfying *satisfies*."""
+    value = complete_component({"name": name, "group": "body", "type": "application"})
+    if satisfies:
+        value["satisfies"] = list(satisfies)
+    return create("swc", name, value)
+
+
+def _satisfying(member: str) -> Callable[[dict[str, Any]], None]:
+    """Return a change appending *member* to a stored component's ``satisfies``."""
+
+    def change(document: dict[str, Any]) -> None:
+        document.setdefault("satisfies", []).append(member)
+
+    return change
 
 
 class TestCheckCrossLayerConsistency:
     def test_consistent_swc_with_requirement_link(self, tmp_path: Path) -> None:
         """SWC exists and is linked by a requirement → consistent."""
-        _processor(tmp_path)
-        _root_composition(tmp_path)
-        declare_no_support(create_swc(str(tmp_path), "SpeedCtrlSWC", group="body"))
-        create_requirement(str(tmp_path), "REQ_001", "Speed signal", "The system shall provide speed.")
-        add_trace_link(str(tmp_path), "REQ_001", "SpeedCtrlSWC")
+        model, project = _complete_model(tmp_path)
+        commit(
+            project,
+            _component("SpeedCtrlSWC", "REQ_001@1"),
+            requirement("REQ_001", "Speed signal", "The system shall provide speed."),
+        )
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert isinstance(result, ConsistencyResult)
         assert result.consistent is True
@@ -368,11 +445,10 @@ class TestCheckCrossLayerConsistency:
 
         No rule reports an unlinked component, so the errors and the warnings are both empty.
         """
-        _processor(tmp_path)
-        _root_composition(tmp_path)
-        declare_no_support(create_swc(str(tmp_path), "OrphanSWC", group="body"))
+        model, project = _complete_model(tmp_path)
+        commit(project, _component("OrphanSWC"))
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert result.consistent is True
         assert result.issues == []
@@ -383,12 +459,14 @@ class TestCheckCrossLayerConsistency:
         self, tmp_path: Path
     ) -> None:
         """A component without a link beside an unsatisfied requirement → one requirement warning."""
-        _processor(tmp_path)
-        _root_composition(tmp_path)
-        declare_no_support(create_swc(str(tmp_path), "OrphanSWC", group="body"))
-        create_requirement(str(tmp_path), "REQ_ALONE", "Alone", "Nothing satisfies this requirement.")
+        model, project = _complete_model(tmp_path)
+        commit(
+            project,
+            _component("OrphanSWC"),
+            requirement("REQ_ALONE", "Alone", "Nothing satisfies this requirement."),
+        )
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert result.consistent is True
         assert result.records == ()
@@ -401,16 +479,14 @@ class TestCheckCrossLayerConsistency:
     def test_a_satisfies_member_naming_no_requirement(self, tmp_path: Path) -> None:
         """A `satisfies` member naming no requirement → one issue; a component satisfying nothing is none.
 
-        The member is written by hand because ``add_trace_link`` refuses an
+        The member is written by hand because the engine refuses a link to an
         undeclared requirement.
         """
-        _processor(tmp_path)
-        _root_composition(tmp_path)
-        declare_no_support(create_swc(str(tmp_path), "LinkedSWC", group="body"))
-        declare_no_support(create_swc(str(tmp_path), "OrphanSWC", group="body"))
-        _satisfies_by_hand(tmp_path, "LinkedSWC", "REQ_GHOST@1")
+        model, project = _complete_model(tmp_path)
+        commit(project, _component("LinkedSWC"), _component("OrphanSWC"))
+        rewrite_element(model, "swc", "LinkedSWC", _satisfying("REQ_GHOST@1"))
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert result.consistent is False
         assert [record.rule for record in result.records] == ["trace.link-unknown-requirement"]
@@ -419,23 +495,23 @@ class TestCheckCrossLayerConsistency:
 
     def test_multiple_swcs_all_linked(self, tmp_path: Path) -> None:
         """Multiple SWCs each linked by at least one requirement → consistent."""
-        _processor(tmp_path)
-        _root_composition(tmp_path)
-        declare_no_support(create_swc(str(tmp_path), "SWC_A", group="body"))
-        declare_no_support(create_swc(str(tmp_path), "SWC_B", group="body"))
-        create_requirement(str(tmp_path), "REQ_A", "A", "Desc A")
-        create_requirement(str(tmp_path), "REQ_B", "B", "Desc B")
-        add_trace_link(str(tmp_path), "REQ_A", "SWC_A")
-        add_trace_link(str(tmp_path), "REQ_B", "SWC_B")
+        model, project = _complete_model(tmp_path)
+        commit(
+            project,
+            _component("SWC_A", "REQ_A@1"),
+            _component("SWC_B", "REQ_B@1"),
+            requirement("REQ_A", "A", "Desc A"),
+            requirement("REQ_B", "B", "Desc B"),
+        )
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert result.consistent is True
 
     def test_a_model_with_only_its_mandatory_layers_is_consistent(self, tmp_path: Path) -> None:
         """No SWCs and no requirements, only the mandatory processor and root composition → consistent."""
-        _processor(tmp_path)
-        _root_composition(tmp_path)
+        write_processor(tmp_path)
+        write_root_composition(tmp_path)
 
         result = check_cross_layer_consistency(str(tmp_path))
 
@@ -451,22 +527,25 @@ class TestCheckCrossLayerConsistency:
 
     def test_only_links_no_requirements(self, tmp_path: Path) -> None:
         """A component links to a requirement but no requirement file exists → not consistent."""
-        create_swc(str(tmp_path), "Linker", group="body")
-        _satisfies_by_hand(tmp_path, "Linker", "REQ_001@1")
+        model = commit_on_scaffold(tmp_path / "model", _component("Linker"))
+        # The link is the break, written by hand: the engine refuses a link to an undeclared requirement.
+        rewrite_element(model, "swc", "Linker", _satisfying("REQ_001@1"))
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert result.consistent is False
         assert any("REQ_001" in issue and "Linker" in issue for issue in result.issues)
 
     def test_broken_task_yaml_surfaces_in_aggregate_result(self, tmp_path: Path) -> None:
         """A task referencing an unknown SWC makes the aggregate result inconsistent, not only the task check."""
-        create_swc(str(tmp_path), "RealSWC", group="body")
-        create_requirement(str(tmp_path), "REQ_001", "Speed signal", "The system shall provide speed.")
-        add_trace_link(str(tmp_path), "REQ_001", "RealSWC")
+        model = commit_on_scaffold(
+            tmp_path / "model",
+            _component("RealSWC", "REQ_001@1"),
+            requirement("REQ_001", "Speed signal", "The system shall provide speed."),
+        )
         # SWC/requirement layers are consistent on their own; only the task
         # layer is broken (references a SWC that doesn't exist).
-        tasks_dir = tmp_path / "tasks"
+        tasks_dir = model / "tasks"
         tasks_dir.mkdir(parents=True, exist_ok=True)
         (tasks_dir / "Broken_Task.yaml").write_text(
             yaml.safe_dump(
@@ -485,24 +564,44 @@ class TestCheckCrossLayerConsistency:
             encoding="utf-8",
         )
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert result.consistent is False
         assert any("MissingSWC" in issue for issue in result.issues)
 
     def test_broken_sequence_yaml_surfaces_in_aggregate_result(self, tmp_path: Path) -> None:
         """A sequence contradicting its task's runnable order makes the aggregate result inconsistent."""
-        create_swc(str(tmp_path), "SpeedCtrlSWC", group="body")
-        add_runnable(str(tmp_path), "SpeedCtrlSWC", "SpeedCtrl_Run")
-        add_runnable(str(tmp_path), "SpeedCtrlSWC", "TorqueCalc_Run")
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        map_runnable_to_task(str(tmp_path), "Task_10ms", "SpeedCtrlSWC", "SpeedCtrl_Run")
-        map_runnable_to_task(str(tmp_path), "Task_10ms", "SpeedCtrlSWC", "TorqueCalc_Run")
-        create_requirement(str(tmp_path), "REQ_001", "Speed signal", "The system shall provide speed.")
-        add_trace_link(str(tmp_path), "REQ_001", "SpeedCtrlSWC")
-        # Only the sequence layer is broken: a hand-written sequence bypasses
-        # create_sequence's order guard, as a hand edit would.
-        sequences_dir = tmp_path / "sequences"
+        # Written by hand: the task names a partition no file declares, and the subject reads the hardware
+        # layer and the budgets, so neither the engine's scaffold nor a partition core may be added.
+        model = tmp_path / "model"
+        runnables = [{"name": "SpeedCtrl_Run", "events": []}, {"name": "TorqueCalc_Run", "events": []}]
+        write_yaml_file(
+            element_path(model, "swc", "SpeedCtrlSWC", group="body"),
+            {
+                "name": "SpeedCtrlSWC",
+                "type": "application",
+                "ports": [],
+                "runnables": runnables,
+                "satisfies": ["REQ_001@1"],
+            },
+        )
+        write_yaml_file(
+            element_path(model, "tasks", "Task_10ms"),
+            {
+                "name": "Task_10ms",
+                "period": 0.01,
+                "priority": 5,
+                "partition": "PARTITION0",
+                "runnables": [{"swc": "SpeedCtrlSWC", "runnable": r["name"]} for r in runnables],
+            },
+        )
+        write_yaml_file(
+            element_path(model, "requirements", "REQ_001"),
+            requirement("REQ_001", "Speed signal", "The system shall provide speed.")["value"],
+        )
+        # Only the sequence layer is broken: a hand-written sequence reaches the
+        # validator unchecked, as a hand edit would.
+        sequences_dir = model / "sequences"
         sequences_dir.mkdir(parents=True, exist_ok=True)
         (sequences_dir / "Broken_Sequence.yaml").write_text(
             yaml.safe_dump(
@@ -520,17 +619,19 @@ class TestCheckCrossLayerConsistency:
             encoding="utf-8",
         )
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert result.consistent is False
         assert any("order" in issue for issue in result.issues)
 
     def test_interface_with_undeclared_type_inconsistent(self, tmp_path: Path) -> None:
         """Interface referencing an undeclared data type → cross-layer check fails."""
-        create_swc(str(tmp_path), "SpeedCtrlSWC", group="body")
-        create_requirement(str(tmp_path), "REQ_001", "Speed signal", "The system shall provide speed.")
-        add_trace_link(str(tmp_path), "REQ_001", "SpeedCtrlSWC")
-        iface_dir = tmp_path / "interfaces"
+        model = commit_on_scaffold(
+            tmp_path / "model",
+            _component("SpeedCtrlSWC", "REQ_001@1"),
+            requirement("REQ_001", "Speed signal", "The system shall provide speed."),
+        )
+        iface_dir = model / "interfaces"
         iface_dir.mkdir(exist_ok=True)
         (iface_dir / "ICustom.yaml").write_text(
             yaml.safe_dump(
@@ -545,7 +646,7 @@ class TestCheckCrossLayerConsistency:
             encoding="utf-8",
         )
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert result.consistent is False
         assert any("UndeclaredType" in issue for issue in result.issues)
@@ -715,20 +816,26 @@ class TestCheckDataTypeReferencesCsInterfaces:
 class TestCheckPortCompatibilityCSRegression:
     def test_cs_provide_require_same_interface_compatible(self, tmp_path: Path) -> None:
         """provide + require ports on a CS interface name → compatible (interface-type-agnostic)."""
-        _make_swc_with_port(tmp_path, "ServerSWC", "sPort", "provide", "IDiagnosticService")
-        _make_swc_with_port(tmp_path, "ClientSWC", "cPort", "require", "IDiagnosticService")
+        model = _components_with_ports(
+            tmp_path,
+            ("ServerSWC", "sPort", "provide", "IDiagnosticService"),
+            ("ClientSWC", "cPort", "require", "IDiagnosticService"),
+        )
 
-        result = check_port_compatibility(str(tmp_path), "ServerSWC", "sPort", "ClientSWC", "cPort")
+        result = check_port_compatibility(str(model), "ServerSWC", "sPort", "ClientSWC", "cPort")
 
         assert result.compatible is True
         assert result.reason == ""
 
     def test_cs_both_require_ports_incompatible(self, tmp_path: Path) -> None:
         """Two require ports on a CS interface → incompatible (direction check fires)."""
-        _make_swc_with_port(tmp_path, "ClientA", "cPort", "require", "IDiagnosticService")
-        _make_swc_with_port(tmp_path, "ClientB", "cPort2", "require", "IDiagnosticService")
+        model = _components_with_ports(
+            tmp_path,
+            ("ClientA", "cPort", "require", "IDiagnosticService"),
+            ("ClientB", "cPort2", "require", "IDiagnosticService"),
+        )
 
-        result = check_port_compatibility(str(tmp_path), "ClientA", "cPort", "ClientB", "cPort2")
+        result = check_port_compatibility(str(model), "ClientA", "cPort", "ClientB", "cPort2")
 
         assert result.compatible is False
         assert result.reason != ""
@@ -971,7 +1078,7 @@ class TestCheckDataTypeCycles:
 
 
 class TestDuplicateDataTypeNames:
-    """A name declared in two files is flagged by check_data_type_references and check_data_type_cycles."""
+    """A name declared in two files is flagged by check_data_type_references alone."""
 
     def _write_file(self, tmp_path: Path, filename: str, data: dict) -> None:
         """Write a data type file under an explicit filename, in its kind's layer directory."""
@@ -997,8 +1104,8 @@ class TestDuplicateDataTypeNames:
         assert result.consistent is False
         assert any("float32" in issue and "Duplicate" in issue for issue in result.issues)
 
-    def test_duplicate_name_in_check_cycles_is_inconsistent(self, tmp_path: Path) -> None:
-        """Two YAML files declaring the same name → check_data_type_cycles reports it."""
+    def test_the_duplicate_has_one_minter(self, tmp_path: Path) -> None:
+        """The duplicate is one record of check_data_type_references; check_data_type_cycles reports none."""
         self._write_file(
             tmp_path, "TypeA.yaml", {"name": "TypeA", "kind": "base_type", "size": 32, "encoding": "IEEE754"}
         )
@@ -1006,10 +1113,10 @@ class TestDuplicateDataTypeNames:
             tmp_path, "TypeA_dup.yaml", {"name": "TypeA", "kind": "base_type", "size": 64, "encoding": "NONE"}
         )
 
-        result = check_data_type_cycles(str(tmp_path))
+        references = check_data_type_references(str(tmp_path))
 
-        assert result.consistent is False
-        assert any("TypeA" in issue and "Duplicate" in issue for issue in result.issues)
+        assert [record.rule for record in references.records] == ["data-type.duplicate-name"]
+        assert check_data_type_cycles(str(tmp_path)).records == ()
 
     def test_no_duplicates_consistent(self, tmp_path: Path) -> None:
         """Unique names across files → no duplicate issue reported."""
@@ -1024,24 +1131,24 @@ class TestDuplicateDataTypeNames:
     def test_cross_layer_duplicate_reported_exactly_once(self, tmp_path: Path) -> None:
         """check_cross_layer_consistency reports a duplicate type name once, though both data-type checks detect it."""
         # Set up a valid SWC + requirement so the only issues are the duplicate type.
-        from swcraft_tools.writer import add_trace_link, create_requirement, create_swc
-
-        create_swc(str(tmp_path), "SomeSWC", group="body")
-        create_requirement(str(tmp_path), "REQ_001", "Some req", "Desc")
-        add_trace_link(str(tmp_path), "REQ_001", "SomeSWC")
+        model = commit_on_scaffold(
+            tmp_path / "model",
+            _component("SomeSWC", "REQ_001@1"),
+            requirement("REQ_001", "Some req", "Desc"),
+        )
 
         self._write_file(
-            tmp_path,
+            model,
             "float32.yaml",
             {"name": "float32", "kind": "base_type", "size": 32, "encoding": "IEEE754"},
         )
         self._write_file(
-            tmp_path,
+            model,
             "float32_dup.yaml",
             {"name": "float32", "kind": "base_type", "size": 64, "encoding": "NONE"},
         )
 
-        result = check_cross_layer_consistency(str(tmp_path))
+        result = check_cross_layer_consistency(str(model))
 
         assert result.consistent is False
         duplicate_messages = [issue for issue in result.issues if "float32" in issue and "Duplicate" in issue]
@@ -1302,7 +1409,7 @@ class TestTheClassOfAFinding:
 
     What the shipped set may name is not pinned here: its equality with the
     contract's `severity: warning` declarations, and so its membership of
-    `CONSISTENCY_RULES`, is `test_model_contract_conformance.py`'s gate.
+    `CONSISTENCY_RULES`, is `test_contract_rule_conformance.py`'s gate.
     """
 
     def test_a_rule_is_an_error_unless_warning_rules_names_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1431,22 +1538,24 @@ def _req(model_root: Path, req_id: str, version: int = 1, **extra: object) -> No
 
 def _linked_component(model_root: Path, name: str = "Ctl", **links: object) -> None:
     """One component whose own, port's and runnable's ``satisfies`` are *links*' three keys."""
-    port = {"name": "pIn", "direction": "require", "interface": "ISig"}
-    runnable = {"name": "Run", "events": [{"type": "timing", "period": 0.01}]}
+    port = minted({"name": "pIn", "direction": "require", "interface": "ISig"})
+    runnable = minted({"name": "Run", "events": [minted({"type": "timing", "period": 0.01})]})
     if links.get("port"):
         port["satisfies"] = links["port"]
     if links.get("runnable"):
         runnable["satisfies"] = links["runnable"]
     _yaml(
         model_root / "swc" / "group" / f"{name}.yaml",
-        {
-            "name": name,
-            "type": "application",
-            "handle_termination_and_restart": "no_support",
-            "ports": [port],
-            "runnables": [runnable],
-            **({"satisfies": links["own"]} if links.get("own") else {}),
-        },
+        minted(
+            {
+                "name": name,
+                "type": "application",
+                "handle_termination_and_restart": "no_support",
+                "ports": [port],
+                "runnables": [runnable],
+                **({"satisfies": links["own"]} if links.get("own") else {}),
+            }
+        ),
     )
 
 
@@ -1454,16 +1563,25 @@ def _linked_component(model_root: Path, name: str = "Ctl", **links: object) -> N
 def trace_root(tmp_path: Path) -> Path:
     """A consistent model but for what each case writes: a processor, a root, an interface."""
     root = tmp_path / "model"
-    _processor(root)
-    _root_composition(root)
-    _yaml(root / "data_types" / "base" / "u8.yaml", {"name": "u8", "kind": "base_type", "size": 8, "encoding": "NONE"})
+    write_processor(root)
+    write_root_composition(root)
+    _yaml(
+        root / "data_types" / "base" / "u8.yaml",
+        minted({"name": "u8", "kind": "base_type", "size": 8, "encoding": "NONE"}),
+    )
     _yaml(
         root / "data_types" / "implementation" / "uint8.yaml",
-        {"name": "uint8", "kind": "value_type", "base": "u8"},
+        minted({"name": "uint8", "kind": "value_type", "base": "u8"}),
     )
     _yaml(
         root / "interfaces" / "ISig.yaml",
-        {"name": "ISig", "kind": "sender_receiver", "data_elements": [{"name": "v", "implementation_type": "uint8"}]},
+        minted(
+            {
+                "name": "ISig",
+                "kind": "sender_receiver",
+                "data_elements": [minted({"name": "v", "implementation_type": "uint8"})],
+            }
+        ),
     )
     return root
 

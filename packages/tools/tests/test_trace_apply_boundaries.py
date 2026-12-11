@@ -22,7 +22,7 @@ and ``validate`` over ``examples/basic`` load neither the search, its records no
 itself imports a forbidden one -- their own imports are the boundary stated, not their closure.
 
 **The change report:** ``change_report.py`` reads exactly one private name of another module,
-``writer.arxml_generation._build_document`` (by a ``from`` import or off an imported module), and imports
+``writer.arxml_generation.document._build_document`` (by a ``from`` import or off an imported module), and imports
 ``writer.diagrams.change``; ``change_report_render.py`` imports no ``writer`` module. The CLI imports both
 inside ``change-report``'s command, which keeps them off the ARXML path. What this does not reach: an import's closure.
 """
@@ -65,6 +65,7 @@ CHANGE_REPORT_MODULES = {
     "change_report_render": Path(change_report_render.__file__),
 }
 ARXML_GENERATION = "swcraft_tools.writer.arxml_generation"
+ARXML_GENERATION_DOCUMENT = f"{ARXML_GENERATION}.document"
 DIAGRAMS_CHANGE = "swcraft_tools.writer.diagrams.change"
 BUILD_REPORT = "swcraft_tools.build_report"
 
@@ -196,7 +197,7 @@ def test_the_search_imports_the_records_and_both_take_the_address_from_the_leaf(
 
 OFFENDER = ast.parse(
     "from swcraft_tools import allocation\n"
-    "from .writer.mutations import swc_to_dict\n"
+    "from .writer.elements import element_to_dict\n"
     "import scipy.optimize\n"
     "from swcraft_tools.editing import engine\n"
     "import os\n"
@@ -219,8 +220,8 @@ def test_the_records_rule_fires_on_an_offender() -> None:
         "swcraft_tools.allocation",
         "swcraft_tools.editing",
         "swcraft_tools.editing.engine",
-        "swcraft_tools.writer.mutations",
-        "swcraft_tools.writer.mutations.swc_to_dict",
+        "swcraft_tools.writer.elements",
+        "swcraft_tools.writer.elements.element_to_dict",
     ]
 
 
@@ -335,7 +336,7 @@ def private_names_read(tree: ast.Module) -> set[tuple[str, str]]:
 
 def test_the_change_report_reads_one_private_name_of_another_module() -> None:
     report = _tree(CHANGE_REPORT_MODULES["change_report"])
-    assert private_names_read(report) == {(ARXML_GENERATION, "_build_document")}
+    assert private_names_read(report) == {(ARXML_GENERATION_DOCUMENT, "_build_document")}
     assert private_names_read(_tree(CHANGE_REPORT_MODULES["change_report_render"])) == set()
     assert {ARXML_GENERATION, DIAGRAMS_CHANGE} <= imported_modules(report)
 
@@ -352,31 +353,31 @@ def test_no_dynamic_import_is_spelled_in_the_change_report(module: str) -> None:
 
 def test_the_private_name_check_fires_on_a_second_name_and_a_top_level_import() -> None:
     offender = ast.parse(
-        "from swcraft_tools.writer.arxml_generation import _build_document\n"
+        "from swcraft_tools.writer.arxml_generation.document import _build_document\n"
         "from swcraft_tools.differ import _render_key, __all__\n"
         "from lxml import _private\n"
     )
     assert private_names_taken(offender) == {
-        (ARXML_GENERATION, "_build_document"),
+        (ARXML_GENERATION_DOCUMENT, "_build_document"),
         ("swcraft_tools.differ", "_render_key"),
     }
-    assert ARXML_GENERATION in top_level_imports(offender)
+    assert ARXML_GENERATION_DOCUMENT in top_level_imports(offender)
 
 
 def test_the_private_name_check_fires_on_a_read_off_an_imported_module() -> None:
     offender = ast.parse(
-        "from swcraft_tools.writer import arxml_generation\n"
+        "from swcraft_tools.writer.arxml_generation import document\n"
         "import swcraft_tools.differ as differ\n"
         "import swcraft_tools.impact\n"
         "import numpy as np\n"
-        "arxml_generation._build_document(root)\n"
+        "document._build_document(root)\n"
         "differ._render_key(key)\n"
         "swcraft_tools.impact._walk(model)\n"
         "np._private\n"
         "local._private\n"
     )
     assert private_names_read(offender) == {
-        (ARXML_GENERATION, "_build_document"),
+        (ARXML_GENERATION_DOCUMENT, "_build_document"),
         ("swcraft_tools.differ", "_render_key"),
         ("swcraft_tools.impact", "_walk"),
     }

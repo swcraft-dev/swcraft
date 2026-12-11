@@ -38,8 +38,8 @@ from typing import Any
 
 import pytest
 import validator_package
-from conftest import REPO_ROOT
-from swcraft_tools import validator
+from repo_paths import REPO_ROOT
+from swcraft_tools import model_view, validator
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.schema import (
     ApplicationDataType,
@@ -59,7 +59,7 @@ from swcraft_tools.schema import (
     ValueDataType,
     ValueRange,
 )
-from swcraft_tools.validator import Incompatibility, interface_compatibility, model_view
+from swcraft_tools.validator import Incompatibility, interface_compatibility
 
 _PACKAGE_ROOT = REPO_ROOT / "packages" / "tools" / "src" / "swcraft_tools"
 
@@ -793,7 +793,7 @@ def test_the_delegation_clause_is_one_functions_answer(direction: str, context: 
     """``delegation_context`` is the one choice of clause both delegation halves share.
 
     The reporting half (``check_composition_consistency``) and the refusing half
-    (``writer/arxml_generation._emit_delegation``) must choose the same clause for one pair of
+    (``writer/arxml_generation/compositions._emit_delegation``) must choose the same clause for one pair of
     ports; :func:`test_no_module_spells_the_delegation_clause_beside_the_helper` is the other
     direction.
     """
@@ -855,7 +855,7 @@ FRAMING_CALLERS: tuple[tuple[str, str], ...] = (
     ("validator/connectors.py", "check_connector_compatibility"),
     ("validator/compositions.py", "_delegation_records"),
     ("validator/compatibility.py", "check_port_compatibility"),
-    ("writer/arxml_generation.py", "_emit_delegation"),
+    ("writer/arxml_generation/compositions.py", "_emit_delegation"),
 )
 
 #: Phrases of the subject's vocabulary, allowed as string text only inside the predicate's own
@@ -918,7 +918,7 @@ def test_there_is_exactly_one_subject_renderer_in_the_package() -> None:
 def test_there_is_exactly_one_interface_mismatch_sentence_in_the_package() -> None:
     """The frame around the subject is spelled once in the package.
 
-    ``writer/arxml_generation._emit_delegation`` is out of scope: a delegation's refusal is a
+    ``writer/arxml_generation/compositions._emit_delegation`` is out of scope: a delegation's refusal is a
     different sentence, so the pinned phrase is the frame's middle, not ``mismatch``.
 
     Does not reach a caller that rewords the frame instead of reusing it; the three callers'
@@ -1011,7 +1011,7 @@ def test_every_framing_caller_reads_the_predicates_subject() -> None:
 
 
 def _layer_readers() -> frozenset[str]:
-    """Return the layer reads the validator modules import.
+    """Return the layer reads the validator modules and the view they read through import.
 
     Every name imported from ``reader`` or ``model_state``, and every ``read_*`` from ``data_description``.
 
@@ -1019,7 +1019,7 @@ def _layer_readers() -> frozenset[str]:
     """
     return frozenset(
         alias.asname or alias.name
-        for path in validator_package.paths()
+        for path in [*validator_package.paths(), Path(model_view.__file__ or "")]
         for node in ast.parse(path.read_text(encoding="utf-8"), filename=str(path)).body
         if isinstance(node, ast.ImportFrom)
         for alias in node.names

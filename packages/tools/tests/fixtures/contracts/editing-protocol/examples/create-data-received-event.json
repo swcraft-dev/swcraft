@@ -122,7 +122,8 @@
             "port": "rIn",
             "element": "value",
             "disabled_modes": [],
-            "name": null
+            "name": null,
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleConsumerSWC: + runnables[ExampleConsumerRun].events[{type: data, port: rIn, element: value}]"
         }

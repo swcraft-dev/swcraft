@@ -1,9 +1,9 @@
 """The Node.js precondition of the diagram layout tests, and its skip/fail policy.
 
-Not in ``conftest.py``: :func:`requires_node` calls ``pytest.skip``, and
-``conftest.py`` is scanned by ``no_skip_offenders()``.
+Not among ``tools_helpers.HELPER_MODULES``: :func:`requires_node` calls ``pytest.skip``, and
+those modules are scanned by ``no_skip_offenders()``.
 
-``conftest.py`` owns the ``--skip-node`` pytest option (pytest only reads
+``tools_plugin.py`` owns the ``--skip-node`` pytest option (pytest only reads
 ``pytest_addoption`` from an initial conftest) and hands its value here;
 ``python scripts/dev.py --skip-node test`` is what passes it, to the ``tools`` and ``scripts`` steps.
 
@@ -32,7 +32,7 @@ import functools
 import pytest
 from swcraft_tools.writer.diagrams import layout
 
-#: Set from ``--skip-node`` by ``conftest.pytest_configure``.
+#: Set from ``--skip-node`` by ``tools_plugin.pytest_configure``.
 SKIP_NODE = False
 
 

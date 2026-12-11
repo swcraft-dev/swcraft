@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 import yaml
 from behaviour_losses_support import NS, snippet
-from conftest import ACCESS_POINTS_MODEL_ROOT
+from golden_models import ACCESS_POINTS_MODEL_ROOT
 from lxml import etree
 from project_support import init_project
 from swcraft_tools.arxml_import import run_import

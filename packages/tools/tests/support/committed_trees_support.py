@@ -18,7 +18,8 @@ from __future__ import annotations
 from functools import cache
 from pathlib import Path
 
-from conftest import REPO_ROOT, layer_directories
+from model_files import layer_directories
+from repo_paths import REPO_ROOT
 from tracked_files_support import listed_files
 
 #: The bases searched: the example projects and the three Python projects' fixtures.

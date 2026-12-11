@@ -36,7 +36,7 @@ from unittest import mock
 import pytest
 import validator_package
 import yaml
-from conftest import model_element_path
+from model_files import model_element_path
 from swcraft_tools import validator
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, RULE_CODES

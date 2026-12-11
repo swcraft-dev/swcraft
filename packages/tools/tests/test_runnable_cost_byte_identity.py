@@ -34,8 +34,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from node_support import requires_node
+from repo_paths import REPO_ROOT
 from swcraft_tools.writer import generate_arxml, generate_diagrams, generate_needs
 from termination_strip_support import strip_recorded
 from test_application_types_byte_identity import WITHOUT_THE_FEATURE

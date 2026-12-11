@@ -26,10 +26,11 @@ import hashlib
 from pathlib import Path
 
 import pytest
-from conftest import GOLDEN_MODEL_ROOTS, REPO_ROOT
 from fidelity_strip_support import strip_fidelity
+from golden_models import GOLDEN_MODEL_ROOTS
+from repo_paths import REPO_ROOT
 from swcraft_tools.writer import generate_arxml
-from termination_strip_support import TERMINATION_ADDED
+from termination_strip_support import TERMINATION_ADDED, strip_uuids_where_added
 from test_diagram_switch_byte_identity import RECORDED
 
 GOLDEN_DIR = REPO_ROOT / "packages/tools/tests/fixtures/arxml_golden"
@@ -103,13 +104,21 @@ BRANCH_POINT: dict[str, tuple[str, str]] = {
 _REFUSED = "packages/tools/tests/fixtures/recorded_oracles/impact_model"
 
 
+def _tree_of(golden: str) -> str:
+    return Path(GOLDEN_MODEL_ROOTS[golden]).resolve().relative_to(REPO_ROOT).as_posix()
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
 @pytest.mark.parametrize("golden", sorted(PRE_CHANGE))
 def test_the_golden_strips_to_its_pre_change_digest(golden: str) -> None:
-    assert _sha(strip_fidelity((GOLDEN_DIR / f"{golden}.arxml").read_bytes())) == PRE_CHANGE[golden]
+    data = (GOLDEN_DIR / f"{golden}.arxml").read_bytes()
+    if golden in GOLDEN_MODEL_ROOTS:
+        # The UUIDs given to a golden's tree later are reversed first, as ``strip_recorded`` chains them.
+        data = strip_uuids_where_added(_tree_of(golden), data)
+    assert _sha(strip_fidelity(data)) == PRE_CHANGE[golden]
 
 
 def test_every_golden_is_recorded() -> None:
@@ -133,7 +142,8 @@ CASES: list[tuple[str, str]] = [(tree, version) for tree in sorted(BRANCH_POINT)
 def test_a_committed_trees_output_strips_to_its_branch_point(tree: str, version: str, tmp_path: Path) -> None:
     output = tmp_path / "model.arxml"
     generate_arxml(str(REPO_ROOT / tree), str(output), version=version)
-    assert _sha(strip_fidelity(output.read_bytes())) == BRANCH_POINT[tree][VERSIONS.index(version)]
+    stripped = strip_fidelity(strip_uuids_where_added(tree, output.read_bytes()))
+    assert _sha(stripped) == BRANCH_POINT[tree][VERSIONS.index(version)]
 
 
 def test_every_recorded_tree_is_here() -> None:

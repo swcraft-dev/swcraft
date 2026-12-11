@@ -5,11 +5,15 @@ ports:
 - name: pControl
   direction: provide
   interface: IControl
+  uuid: 5e9e654d-e94d-4432-a202-6c94198efb33
 runnables:
 - name: ServerMain
   events:
   - type: timing
     period: 0.05
+    uuid: 2e9124c6-b0b5-4451-bc18-fbdb46671db4
+  uuid: cbf7ddac-0791-4335-bf7a-e4d8e205c688
 handle_termination_and_restart: no_support
 satisfies:
 - REQ-ACC-001@1
+uuid: 7e990667-5b7f-434e-a8bb-c7b178d74fac

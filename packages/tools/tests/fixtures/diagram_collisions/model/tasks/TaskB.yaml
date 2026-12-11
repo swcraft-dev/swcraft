@@ -6,3 +6,5 @@ wcet: 2000us
 runnables:
   - swc: SensorA
     runnable: Run
+    uuid: 05108f41-3d4c-4a23-bdf3-7d00fc49a52b
+uuid: c95b2946-89de-4ad9-baa4-e7cb50edd171

@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
+import { LayerFileContext } from "./layerFile";
 import {
   PROJECT_ROOT,
   productionModules,
@@ -56,20 +57,16 @@ function declaredViewIds(): Set<string> {
   return new Set(Object.values(views).flatMap((container) => container.map((view) => view.id)));
 }
 
-/** The two VS Code adapter files — the only ones allowed to `import "vscode"`. */
-const ADAPTER_FILES = ["src/commands.ts", "src/extension.ts"];
-
 /**
- * Every context key the extension sets, read out of the source rather than
- * restated here.
- *
- * Two greps, because the key is spelled in two places by design: the literal is
- * an `export const` in a pure module (layerFile.ts's `LAYER_FILE_CONTEXT_KEY`),
- * and the `setContext` call is in an adapter file. A call whose key is an
- * unresolvable identifier fails loudly rather than being skipped — otherwise
- * this guard would quietly go vacuous the first time the spelling changed.
+ * The context keys the view controllers set through their host, read out of the source rather
+ * than restated here: each `host.setContext(` call's key is a literal, or an identifier a
+ * production module exports as a string literal (`REVIEW_AVAILABLE_KEY`). A key that is an
+ * unresolvable identifier fails loudly rather than being skipped, so this guard cannot quietly go
+ * vacuous the first time the spelling changes. None may be one: the one forwarding of a parameter,
+ * the adapter's `setContextKey`, is not a controller's call, and adapterBoundary.test.ts holds that
+ * the adapter sets a key in that one place alone (`"setContext"` written once).
  */
-function contextKeysTheExtensionSets(): Set<string> {
+function contextKeysTheControllersSet(): Set<string> {
   const constants = new Map<string, string>();
   for (const file of productionModules()) {
     for (const match of readSource(path.posix.join("src", file)).matchAll(
@@ -79,22 +76,39 @@ function contextKeysTheExtensionSets(): Set<string> {
     }
   }
   const keys = new Set<string>();
-  for (const file of ADAPTER_FILES) {
-    for (const match of readSource(file).matchAll(
-      /"setContext",\s*(?:"([^"]+)"|([A-Za-z_$][\w$]*))/g,
+  const unresolved: string[] = [];
+  for (const file of productionModules()) {
+    const source = readSource(path.posix.join("src", file));
+    for (const match of source.matchAll(
+      /\bhost\.setContext\(\s*(?:"([^"]+)"|([A-Za-z_$][\w$]*)\s*,)/g,
     )) {
       if (match[1] !== undefined) {
         keys.add(match[1]);
         continue;
       }
       const resolved = constants.get(match[2]);
-      assert.ok(
-        resolved !== undefined,
-        `${file} sets a context key from "${match[2]}", which no pure module exports as a string literal`,
-      );
-      keys.add(resolved);
+      if (resolved === undefined) {
+        unresolved.push(`${file}: ${match[2]}`);
+      } else {
+        keys.add(resolved);
+      }
     }
   }
+  assert.deepEqual(
+    unresolved,
+    [],
+    "every controller's context key is a literal or a constant a production module exports",
+  );
+  return keys;
+}
+
+/** The key `LayerFileContext` sets, recorded by driving it: the layer-file key the adapter seeds. */
+function layerFileContextKeys(): Set<string> {
+  const keys = new Set<string>();
+  new LayerFileContext(
+    { setContext: (key) => void keys.add(key), modelRoot: () => undefined },
+    [],
+  ).update(undefined);
   return keys;
 }
 
@@ -372,10 +386,11 @@ test("no step completes on onStepSelected", () => {
 });
 
 test("every completionEvents onContext: names a context key the extension actually sets", () => {
-  // The drift guard for `onContext:`: the key is a string in package.json and a string in the
-  // adapter with no compiler between them, so a renamed constant would silently stop the step
-  // completing. Grepped from both sides: the adapter's `setContext` calls name an imported
-  // constant whose literal lives in a pure module.
+  // The drift guard for `onContext:`: the key is a string in package.json and a string in a
+  // pure module with no compiler between them, so a renamed constant would silently stop the step
+  // completing. The keys come from two sides: the one `LayerFileContext` sets, driven, and the
+  // controllers' `host.setContext(` calls, read as calls. What this does not reach: the adapter's
+  // `setContextKey` forwarding the key it is handed (one expression; the activation smoke runs it).
   const events = theWalkthrough()
     .steps.flatMap((step) =>
       (step.completionEvents ?? []).map((event) => [step.id, event] as const),
@@ -383,16 +398,16 @@ test("every completionEvents onContext: names a context key the extension actual
     .filter(([, event]) => event.startsWith("onContext:"));
   assert.ok(events.length > 0, "no step completes on onContext: — this guard would be vacuous");
 
-  const keys = contextKeysTheExtensionSets();
+  const keys = new Set([...layerFileContextKeys(), ...contextKeysTheControllersSet()]);
   assert.ok(
     keys.size > 0,
-    "no setContext call was found in the adapter — the grep below no longer matches the source",
+    "no context key was found — the scan below no longer matches the source",
   );
   for (const [stepId, event] of events) {
     const key = event.slice("onContext:".length);
     assert.ok(
       keys.has(key),
-      `step "${stepId}" completes on "${event}", but no adapter setContext call sets "${key}" (found: ${[...keys].join(", ")})`,
+      `step "${stepId}" completes on "${event}", but the extension sets no key "${key}" (found: ${[...keys].join(", ")})`,
     );
   }
 });

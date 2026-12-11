@@ -838,25 +838,11 @@ def rank(index: SearchIndex, requirement: Requirement, candidates: int, *, hide_
     group_e2 = scores_of(group_e2_stats)
     group_e5 = bm25_scores(index.group_similar, query, group_removal)
 
-    seeded_groups: dict[GroupKey, list[str]] = {}
-    seeded_targets: dict[TargetAddress, list[str]] = {}
-    for neighbour in neighbours:
-        seeds = index.seeds.get(neighbour, ())
-        for group in dict.fromkeys(address.group for address in seeds):
-            seeded_groups.setdefault(group, []).append(neighbour)
-        for address in seeds:
-            seeded_targets.setdefault(address, []).append(neighbour)
+    seeded_groups, seeded_targets = _seeded_by_neighbours(index, neighbours)
 
-    named: dict[TargetAddress, str] = {}
-    for run in sorted(_name_runs(f"{requirement.title} {requirement.description}")):
-        for address in index.names.get(run, ()):
-            if len(address.name) >= MIN_NAME_LENGTH and address not in already:
-                named[address] = address.name
+    named = _named_targets(index, f"{requirement.title} {requirement.description}", already)
 
-    retrieved = set(group_e2) | set(group_e5) | set(seeded_groups) | {address.group for address in named}
-    if _retrieve_every_group is not None:
-        retrieved |= _retrieve_every_group
-    retrieved_groups = sorted((group for group in retrieved if group in index.groups), key=group_order_key)
+    retrieved_groups = _retrieved_groups(index, group_e2, group_e5, seeded_groups, named)
 
     # 2. the raw evidence at member level, for the eligible targets of the retrieved groups
     eligible = [address for group in retrieved_groups for address in index.groups[group] if address not in already]
@@ -874,77 +860,29 @@ def rank(index: SearchIndex, requirement: Requirement, candidates: int, *, hide_
     neighbour_weight = WEIGHT_NEIGHBOURS * confidence
     similar_weight = WEIGHT_SIMILAR * confidence
 
-    def normalised(value: float, maximum: float) -> float:
-        return value / maximum if maximum > 0 else 0.0
-
-    def combine(evidence: Evidence, e2_max: float, e5_max: float) -> int:
-        neighbour_share = len(evidence.seeded) / n if n else 0.0
-        name = 1.0 if evidence.name is not None else 0.0
-        value = (
-            neighbour_weight * neighbour_share
-            + (normalised(evidence.text, e2_max) + WEIGHT_NAME * name)
-            + similar_weight * normalised(evidence.similar, e5_max)
-        )
-        return millionths(value)
-
-    def similar_examples(key: Any) -> tuple[list[str], int]:
-        members = sorted(index.similar_members.get(key, frozenset()) - {identifier}, key=id_order_key)
-        sharing = [other for other in members if query_terms & frozenset(index.terms[other])]
-        return sharing, len(members)
-
     best_text = millionths(member_e2_max)
+    scoring = _Scoring(
+        index=index,
+        identifier=identifier,
+        query_terms=query_terms,
+        already=already,
+        n=n,
+        neighbour_weight=neighbour_weight,
+        similar_weight=similar_weight,
+        named=named,
+        seeded_groups=seeded_groups,
+        seeded_targets=seeded_targets,
+        group=_Level(e2_stats=group_e2_stats, e2=group_e2, e5=group_e5, e2_max=group_e2_max, e5_max=group_e5_max),
+        member=_Level(e2_stats=member_e2_stats, e2=member_e2, e5=member_e5, e2_max=member_e2_max, e5_max=member_e5_max),
+        best_text=best_text,
+    )
 
-    # 4. the member scores, then each group's rows
+    # 4. the member scores, then each group's rows, and 5. its score (:func:`_score_group`)
     scored: list[tuple[GroupKey, int, Evidence, list[tuple[Row, Evidence]]]] = []
     for group in retrieved_groups:
-        rows: list[tuple[tuple[int, int, str, str], Row, Evidence]] = []
-        for address in index.groups[group]:
-            if address in already:
-                continue
-            evidence = Evidence(
-                name=named.get(address),
-                text=member_e2.get(address, 0.0),
-                seeded=tuple(seeded_targets.get(address, ())),
-                similar=member_e5.get(address, 0.0),
-            )
-            score = combine(evidence, member_e2_max, member_e5_max)
-            if score <= 0:
-                continue
-            # E3 >= STRONG_SHARE, compared in integers: k x d >= n x p for the share p/d.
-            strong_share = len(evidence.seeded) * STRONG_SHARE.denominator >= n * STRONG_SHARE.numerator
-            if evidence.name is not None or (n >= STRONG_MIN_NEIGHBOURS and strong_share):
-                band = BAND_STRONG
-            elif (
-                (evidence.seeded and (n >= MEDIUM_MIN_NEIGHBOURS or evidence.text > 0 or evidence.similar > 0))
-                or (evidence.similar > 0 and n > 0)
-                or (evidence.text > 0 and millionths(evidence.text) == best_text)
-            ):
-                band = BAND_MEDIUM
-            else:
-                band = BAND_WEAK
-            order = (-score, MEMBER_RANK.get(address.kind, 0), address.name.casefold(), address.name)
-            rows.append((order, Row(address, score, band, ()), evidence))
-        rows.sort(key=lambda item: item[0])
-        if group.kind == "swc":
-            members = [row.address for _order, row, _evidence in rows if row.address.kind != "swc"]
-            kept = set(members[:MEMBERS_PER_GROUP]) | {row.address for _o, row, _e in rows if row.address.kind == "swc"}
-            chosen = [(row, evidence) for _order, row, evidence in rows if row.address in kept]
-        else:
-            chosen = [(row, evidence) for _order, row, evidence in rows]
-        if not chosen:
-            continue
-
-        # 5. the group's score; a group with a row and a score above 0 takes a place
-        group_name = next((named[address] for address in index.groups[group] if address in named), None)
-        group_evidence = Evidence(
-            name=group_name,
-            text=group_e2.get(group, 0.0),
-            seeded=tuple(seeded_groups.get(group, ())),
-            similar=group_e5.get(group, 0.0),
-        )
-        group_score = combine(group_evidence, group_e2_max, group_e5_max)
-        if group_score > 0:
-            scored.append((group, group_score, group_evidence, chosen))
+        place = _score_group(scoring, group)
+        if place is not None:
+            scored.append(place)
     scored.sort(key=lambda item: (-item[1], *group_order_key(item[0])))
 
     # 6. the evidence records, for the places shown alone: a place past the cut keeps its scores and bands
@@ -953,31 +891,203 @@ def rank(index: SearchIndex, requirement: Requirement, candidates: int, *, hide_
         if position >= candidates:
             ranked.append(Place(group, group_score, (), tuple(row for row, _evidence in chosen)))
             continue
-        shown: list[Row] = []
-        for row, evidence in chosen:
-            examples, count = similar_examples(row.address)
-            records = _records(
-                evidence,
-                neighbours=n,
-                e2_stats=member_e2_stats,
-                key=row.address,
-                similar_normalised=normalised(evidence.similar, member_e5_max),
-                similar_examples=examples,
-                similar_count=count,
-            )
-            shown.append(Row(row.address, row.score, row.band, records))
-        examples, count = similar_examples(group)
-        records = _records(
-            group_evidence,
-            neighbours=n,
-            e2_stats=group_e2_stats,
-            key=group,
-            similar_normalised=normalised(group_evidence.similar, group_e5_max),
-            similar_examples=examples,
-            similar_count=count,
-        )
-        ranked.append(Place(group, group_score, records, tuple(shown)))
+        ranked.append(_shown_place(scoring, group, group_score, group_evidence, chosen))
     return Ranking(identifier, n, tuple(ranked), candidates)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Level:
+    """One level's text (E2) and similarity (E5) scores in :func:`rank`, with their normalisation maxima."""
+
+    e2_stats: Bm25Stats | None
+    e2: dict[Any, float]
+    e5: dict[Any, float]
+    e2_max: float
+    e5_max: float
+
+
+@dataclass(frozen=True)
+class _Scoring:
+    """One requirement's scoring inputs in :func:`rank`, fixed once the normalisation maxima are known."""
+
+    index: SearchIndex
+    identifier: str
+    query_terms: frozenset[str]
+    #: The targets never offered as a row: already linked, or rejected at the requirement's version.
+    already: frozenset[TargetAddress]
+    #: The other linked requirements of the requirement's document.
+    n: int
+    neighbour_weight: float
+    similar_weight: float
+    named: dict[TargetAddress, str]
+    seeded_groups: dict[GroupKey, list[str]]
+    seeded_targets: dict[TargetAddress, list[str]]
+    group: _Level
+    member: _Level
+    #: The best member text score, in millionths: a row matching it is at least medium.
+    best_text: int
+
+
+def _seeded_by_neighbours(
+    index: SearchIndex, neighbours: Sequence[str]
+) -> tuple[dict[GroupKey, list[str]], dict[TargetAddress, list[str]]]:
+    """The neighbours seeding each group and each target, in the neighbours' order."""
+    seeded_groups: dict[GroupKey, list[str]] = {}
+    seeded_targets: dict[TargetAddress, list[str]] = {}
+    for neighbour in neighbours:
+        seeds = index.seeds.get(neighbour, ())
+        for group in dict.fromkeys(address.group for address in seeds):
+            seeded_groups.setdefault(group, []).append(neighbour)
+        for address in seeds:
+            seeded_targets.setdefault(address, []).append(neighbour)
+    return seeded_groups, seeded_targets
+
+
+def _named_targets(index: SearchIndex, text: str, already: frozenset[TargetAddress]) -> dict[TargetAddress, str]:
+    """E1: the targets the requirement's *text* names, each with its name; none already linked or rejected."""
+    named: dict[TargetAddress, str] = {}
+    for run in sorted(_name_runs(text)):
+        for address in index.names.get(run, ()):
+            if len(address.name) >= MIN_NAME_LENGTH and address not in already:
+                named[address] = address.name
+    return named
+
+
+def _retrieved_groups(
+    index: SearchIndex,
+    group_e2: Mapping[Any, float],
+    group_e5: Mapping[Any, float],
+    seeded_groups: Mapping[GroupKey, list[str]],
+    named: Mapping[TargetAddress, str],
+) -> list[GroupKey]:
+    """The groups any evidence reaches (and the test's :data:`_retrieve_every_group`), in the group order."""
+    retrieved = set(group_e2) | set(group_e5) | set(seeded_groups) | {address.group for address in named}
+    if _retrieve_every_group is not None:
+        retrieved |= _retrieve_every_group
+    return sorted((group for group in retrieved if group in index.groups), key=group_order_key)
+
+
+def _normalised(value: float, maximum: float) -> float:
+    """*value* over *maximum*, 0 when the maximum is not positive."""
+    return value / maximum if maximum > 0 else 0.0
+
+
+def _combine(scoring: _Scoring, evidence: Evidence, level: _Level) -> int:
+    """The evidence's score in millionths, its text and similarity normalised by *level*'s maxima."""
+    n = scoring.n
+    neighbour_share = len(evidence.seeded) / n if n else 0.0
+    name = 1.0 if evidence.name is not None else 0.0
+    value = (
+        scoring.neighbour_weight * neighbour_share
+        + (_normalised(evidence.text, level.e2_max) + WEIGHT_NAME * name)
+        + scoring.similar_weight * _normalised(evidence.similar, level.e5_max)
+    )
+    return millionths(value)
+
+
+def _similar_examples(scoring: _Scoring, key: Any) -> tuple[list[str], int]:
+    """The other requirements in *key*'s E5b bag that share a term with the query, and the bag's size."""
+    index = scoring.index
+    members = sorted(index.similar_members.get(key, frozenset()) - {scoring.identifier}, key=id_order_key)
+    sharing = [other for other in members if scoring.query_terms & frozenset(index.terms[other])]
+    return sharing, len(members)
+
+
+def _band(evidence: Evidence, n: int, best_text: int) -> str:
+    """A row's band from its raw evidence."""
+    # E3 >= STRONG_SHARE, compared in integers: k x d >= n x p for the share p/d.
+    strong_share = len(evidence.seeded) * STRONG_SHARE.denominator >= n * STRONG_SHARE.numerator
+    if evidence.name is not None or (n >= STRONG_MIN_NEIGHBOURS and strong_share):
+        return BAND_STRONG
+    if (
+        (evidence.seeded and (n >= MEDIUM_MIN_NEIGHBOURS or evidence.text > 0 or evidence.similar > 0))
+        or (evidence.similar > 0 and n > 0)
+        or (evidence.text > 0 and millionths(evidence.text) == best_text)
+    ):
+        return BAND_MEDIUM
+    return BAND_WEAK
+
+
+def _member_row(scoring: _Scoring, address: TargetAddress) -> tuple[tuple[int, int, str, str], Row, Evidence] | None:
+    """One eligible target's sort order, row and evidence; ``None`` when it scores 0."""
+    evidence = Evidence(
+        name=scoring.named.get(address),
+        text=scoring.member.e2.get(address, 0.0),
+        seeded=tuple(scoring.seeded_targets.get(address, ())),
+        similar=scoring.member.e5.get(address, 0.0),
+    )
+    score = _combine(scoring, evidence, scoring.member)
+    if score <= 0:
+        return None
+    band = _band(evidence, scoring.n, scoring.best_text)
+    order = (-score, MEMBER_RANK.get(address.kind, 0), address.name.casefold(), address.name)
+    return order, Row(address, score, band, ()), evidence
+
+
+def _score_group(
+    scoring: _Scoring, group: GroupKey
+) -> tuple[GroupKey, int, Evidence, list[tuple[Row, Evidence]]] | None:
+    """The group's score, evidence and chosen rows; ``None`` when no row is chosen or the group scores 0."""
+    index = scoring.index
+    named = scoring.named
+    rows: list[tuple[tuple[int, int, str, str], Row, Evidence]] = []
+    for address in index.groups[group]:
+        if address in scoring.already:
+            continue
+        member = _member_row(scoring, address)
+        if member is not None:
+            rows.append(member)
+    rows.sort(key=lambda item: item[0])
+    if group.kind == "swc":
+        members = [row.address for _order, row, _evidence in rows if row.address.kind != "swc"]
+        kept = set(members[:MEMBERS_PER_GROUP]) | {row.address for _o, row, _e in rows if row.address.kind == "swc"}
+        chosen = [(row, evidence) for _order, row, evidence in rows if row.address in kept]
+    else:
+        chosen = [(row, evidence) for _order, row, evidence in rows]
+    if not chosen:
+        return None
+
+    # 5. the group's score; a group with a row and a score above 0 takes a place
+    group_name = next((named[address] for address in index.groups[group] if address in named), None)
+    group_evidence = Evidence(
+        name=group_name,
+        text=scoring.group.e2.get(group, 0.0),
+        seeded=tuple(scoring.seeded_groups.get(group, ())),
+        similar=scoring.group.e5.get(group, 0.0),
+    )
+    group_score = _combine(scoring, group_evidence, scoring.group)
+    if group_score > 0:
+        return group, group_score, group_evidence, chosen
+    return None
+
+
+def _shown_place(
+    scoring: _Scoring,
+    group: GroupKey,
+    group_score: int,
+    group_evidence: Evidence,
+    chosen: list[tuple[Row, Evidence]],
+) -> Place:
+    """A place shown to the reader: its rows and the group with their evidence records."""
+    shown = [
+        Row(row.address, row.score, row.band, _level_records(scoring, scoring.member, evidence, row.address))
+        for row, evidence in chosen
+    ]
+    return Place(group, group_score, _level_records(scoring, scoring.group, group_evidence, group), tuple(shown))
+
+
+def _level_records(scoring: _Scoring, level: _Level, evidence: Evidence, key: Any) -> tuple[dict[str, Any], ...]:
+    """The evidence records of one row or group, *key*, at *level*."""
+    examples, count = _similar_examples(scoring, key)
+    return _records(
+        evidence,
+        neighbours=scoring.n,
+        e2_stats=level.e2_stats,
+        key=key,
+        similar_normalised=_normalised(evidence.similar, level.e5_max),
+        similar_examples=examples,
+        similar_count=count,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1504,7 +1614,7 @@ STANDING_LIMITS: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class SearchOutcome:
-    """Everything a run computed, before it is rendered: the input of :func:`result_document`."""
+    """Everything a run computed, before it is rendered: the input of :func:`_result_document`."""
 
     scope: tuple[Requirement, ...]
     documents: list[dict[str, Any]]
@@ -1654,13 +1764,11 @@ def summary_line(outcome: SearchOutcome) -> str:
     return line
 
 
-def result_document(
-    config: TraceConfig,
+def _result_document(
+    prepared: _Prepared,
     outcome: SearchOutcome,
     *,
     model: tuple[str, int],
-    output: str,
-    configuration: dict[str, Any] | None,
     command_line: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``result.json``'s document: the one content ``report.md`` and ``proposals.json`` are made from.
@@ -1672,15 +1780,15 @@ def result_document(
     digest, files = model
     document: dict[str, Any] = {
         "schemaVersion": RESULT_SCHEMA_VERSION,
-        "kind": config.kind,
-        "name": config.name,
+        "kind": prepared.config.kind,
+        "name": prepared.config.name,
         "summary": summary_line(outcome),
         "fingerprint": {
             "model": digest,
             "files": files,
             "swcraft": __version__,
-            "configuration": configuration,
-            "parameters": _parameters(config, output),
+            "configuration": prepared.configuration,
+            "parameters": _parameters(prepared.config, prepared.output),
         },
         "documents": outcome.documents,
         "findings": outcome.findings,
@@ -2259,9 +2367,7 @@ def run_trace(
 
     outcome = search(state, config, consistency, prepared.rejected, project_name_words(project))
     command_line = None if labelling is None else {"labelling": _parameters(config, output)["search"]["labelling"]}
-    document = result_document(
-        config, outcome, model=model, output=output, configuration=prepared.configuration, command_line=command_line
-    )
+    document = _result_document(prepared, outcome, model=model, command_line=command_line)
     links = read_report_links(project.resolved_model_root, directory)
     experiment_frame.write_report_files(
         directory,

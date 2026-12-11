@@ -120,11 +120,13 @@
               {
                 "swc": "ExampleSWC",
                 "instance": null,
-                "runnable": "ExampleRun"
+                "runnable": "ExampleRun",
+                "uuid": "00000000-0000-4000-8000-000000000002"
               }
             ],
             "coexistence": "",
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "tasks: + Task_5ms"
         },

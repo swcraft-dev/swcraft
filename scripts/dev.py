@@ -52,8 +52,18 @@ TEST_ONLY_PROJECTS = ("scripts",)
 #: Every project a pytest step runs in: the Python projects, then the test-only ones.
 TEST_PROJECTS = (*PYTHON_PROJECTS, *TEST_ONLY_PROJECTS)
 
-#: The projects whose initial conftest registers ``--skip-node``; for any other the option is an
-#: argparse error.
+#: Each test project's test directory, relative to :func:`project_test_dir`: the argument its pytest steps
+#: pass. A test package named after its project can be imported beside another project's in one session.
+TEST_DIRECTORIES = {
+    "tools": "tests/",
+    "mcp": "mcp_tests/",
+    "agent": "agent_tests/",
+    "specimens": "tests/",
+    "scripts": "tests/",
+}
+
+#: The projects whose initial conftest loads the ``tools`` plugin, which registers ``--skip-node``; for any
+#: other the option is an argparse error.
 SKIP_NODE_PROJECTS = ("tools", "scripts")
 
 #: The variable the specimen generator's ``integration`` tests read for the SWCraft CLI they run;
@@ -519,6 +529,8 @@ class Context:
     require_real_models: bool = False
     #: Stop each pytest step of ``test`` after this many failures; ``None`` runs every test.
     maxfail: int | None = None
+    #: ``test`` only: run every step to its end after a failing one, and still exit non-zero.
+    keep_going: bool = False
     #: ``install`` only: leave out the lock and the pin of pip (:data:`UNLOCKED_COMMAND`).
     unlocked: bool = False
     #: Whether :data:`DEV_LOCK` is absent; a locked ``install`` refuses to plan while it is.
@@ -968,7 +980,7 @@ def plan_test(context: Context) -> list[Step]:
         _pytest_step(
             context,
             project,
-            "tests/",
+            TEST_DIRECTORIES[project],
             "-v",
             *FAST_TEST_PARALLEL,
             *FAST_TEST_TIMEOUT,
@@ -1089,7 +1101,7 @@ def _marker_stage_steps(context: Context, marker: str, *extra_args: str) -> list
         _pytest_step(
             context,
             project,
-            "tests/",
+            TEST_DIRECTORIES[project],
             "-v",
             *extra_args,
             "-m",
@@ -1177,7 +1189,7 @@ def plan_test_real_models(context: Context) -> list[Step]:
         _pytest_step(
             context,
             project,
-            "tests/",
+            TEST_DIRECTORIES[project],
             *REAL_MODELS_PYTEST_ARGS,
             *(flags if project == "mcp" else ()),
             label=f"pytest -m real_models {project}",
@@ -1302,7 +1314,7 @@ def plan_coverage(context: Context) -> list[Step]:
         _pytest_step(
             context,
             project,
-            "tests/",
+            TEST_DIRECTORIES[project],
             "-m",
             FAST_TEST_DESELECT,
             f"--cov={COVERAGE_PACKAGES[project]}",
@@ -1688,7 +1700,8 @@ def usage() -> str:
     """The message printed for a missing or unknown subcommand."""
     lines = [
         "Usage: python scripts/dev.py [--repo-root DIR] [--skip-node] [--require-rhapsody-export] "
-        "[--require-second-export] [--require-real-models] [--maxfail N] [--unlocked] [--python EXE] <command> "
+        "[--require-second-export] [--require-real-models] [--maxfail N] [--keep-going] [--unlocked] [--python EXE] "
+        "<command> "
         "[PATH ...]",
         "",
         "Commands:",
@@ -1716,6 +1729,10 @@ def usage() -> str:
             f"--maxfail N applies to `{MAXFAIL_COMMAND}` alone and stops each of its pytest steps after N "
             "failures, N at least 1; it does not reach the extension's npm test.",
             "",
+            f"--keep-going applies to `{MAXFAIL_COMMAND}` alone and runs every project to its end after a failing "
+            "one, then exits with the first failure's code; it is refused beside --maxfail. It is the inventory "
+            "run, dispatched through quick.yml's `keep_going` input.",
+            "",
             f"--unlocked applies to `{UNLOCKED_COMMAND}` alone and installs without {DEV_LOCK} and the pin "
             f"of pip, then prints `pip freeze`; it refuses an existing {VENV_DIRNAME}. It is the canary "
             "at a version bump, dispatched through quick.yml's `unlocked` input.",
@@ -1727,15 +1744,37 @@ def usage() -> str:
     return "\n".join(lines)
 
 
-def run_steps(steps: Sequence[Step], *, run: Runner = _run) -> int:
-    """Run a plan in order, stopping at (and propagating) the first failure."""
+def run_steps(steps: Sequence[Step], *, run: Runner = _run, keep_going: bool = False) -> int:
+    """Run a plan in order and return the first failure's exit code, or 0.
+
+    The plan stops at the first failure unless *keep_going*, which runs every step and reports each failing one.
+    """
+    first = 0
     for step in steps:
         print(f"==> {step.label}", flush=True)
         returncode = run(step.argv, step.cwd, step.stdin, step.env)
         if returncode != 0:
             print(f"Error: stage `{step.label}` failed (exit {returncode})", file=sys.stderr)
-            return returncode
-    return 0
+            if not keep_going:
+                return returncode
+            first = first or returncode
+    return first
+
+
+def refuse_keep_going(command_name: str, maxfail: int | None) -> None:
+    """Refuse ``--keep-going`` on any command but ``test``, and beside ``--maxfail``.
+
+    Raises:
+        DevError: the flag on another command, or together with ``--maxfail``.
+    """
+    if command_name != MAXFAIL_COMMAND:
+        raise DevError(
+            f"--keep-going applies to `{MAXFAIL_COMMAND}` and not to `{command_name}`: it runs every project of "
+            f"the fast gate to its end, and no other command takes it. Run "
+            f"`python scripts/dev.py {MAXFAIL_COMMAND} --keep-going`."
+        )
+    if maxfail is not None:
+        raise DevError("--keep-going runs every project to its end; --maxfail stops each early: give one.")
 
 
 def build_context(
@@ -1802,9 +1841,9 @@ def build_context(
         if not file_part.is_relative_to(internal_root):
             raise DevError(
                 f"{path} is not under {INTERNAL_DIR}/: `{TEST_INTERNAL_COMMAND}` runs pytest in {INTERNAL_DIR}/ "
-                f"under its conftest, which loads packages/tools/tests/conftest.py; a test of another project "
-                f"would bring that project's conftest beside it and register its options twice. Run that test "
-                f"with its own project's pytest."
+                f"under its conftest, which loads the tools suite's plugin; a test of another project "
+                f"would bring that project's conftest beside it, a second set of hooks and options. Run that "
+                f"test with its own project's pytest."
             )
     if python is not None:
         if not Path(python).is_file():
@@ -1859,6 +1898,7 @@ def main(argv: list[str] | None = None, *, run: Runner = _run) -> int:
     parser.add_argument("--require-second-export", dest="require_second_export", action="store_true")
     parser.add_argument("--require-real-models", dest="require_real_models", action="store_true")
     parser.add_argument("--maxfail", type=int, default=None, metavar="N")
+    parser.add_argument("--keep-going", dest="keep_going", action="store_true")
     parser.add_argument("--unlocked", action="store_true")
     parser.add_argument("--python", default=None, metavar="EXE")
     parser.add_argument("-h", "--help", action="store_true", dest="help")
@@ -1891,6 +1931,8 @@ def main(argv: list[str] | None = None, *, run: Runner = _run) -> int:
         if notice is not None:
             print(notice)
             return 0
+        if args.keep_going:
+            refuse_keep_going(args.command, args.maxfail)
         context = build_context(
             repo_root,
             command=command,
@@ -1904,12 +1946,14 @@ def main(argv: list[str] | None = None, *, run: Runner = _run) -> int:
             internal_paths=args.paths,
             command_name=args.command,
         )
+        if args.keep_going:
+            context = replace(context, keep_going=True)
         steps = command.plan(context)
     except DevError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 
-    returncode = run_steps(steps, run=run)
+    returncode = run_steps(steps, run=run, keep_going=context.keep_going)
     if returncode != 0 or command.verify is None:
         return returncode
 

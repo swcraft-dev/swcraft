@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fixed_uuids import without_uuids
 from operation_event_support import (
     BOUNDARY_OPERATION,
     BOUNDARY_PORT,
@@ -125,7 +126,8 @@ def _set_period(model_root: Path, runnable: str, period: float) -> None:
 
 
 def _runnables(model_root: Path) -> dict[str, Runnable]:
-    (swc,) = [swc for swc in read_swc_model(str(model_root)) if swc.name == SERVER]
+    # The UUIDs an import gives a new part are `test_component_exchange_uuid.py`'s subject, not this module's.
+    (swc,) = [without_uuids(swc) for swc in read_swc_model(str(model_root)) if swc.name == SERVER]
     return {runnable.name: runnable for runnable in swc.runnables}
 
 
@@ -688,8 +690,8 @@ def _events_change(old: list[Any], new: list[Any]):
 
 
 #: As the differ dumps them: every field, the event's `name` at `None` included.
-READ = {"type": "operation", "port": PORT, "operation": OPERATION, "name": None}
-OTHER = {"type": "operation", "port": PORT, "operation": "ReadOther", "name": None}
+READ = {"type": "operation", "port": PORT, "operation": OPERATION, "name": None, "uuid": None}
+OTHER = {"type": "operation", "port": PORT, "operation": "ReadOther", "name": None, "uuid": None}
 TICK = {"type": "timing", "period": 0.01}
 
 

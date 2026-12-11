@@ -6,3 +6,5 @@ description: The root every project owes; the one component stands in it once.
 members:
   - name: SignalsSwc
     type: SignalsSwc
+    uuid: 3686c5bb-eee3-46f7-98c0-f438e5ce8ecc
+uuid: 87814720-ee62-40f6-9560-861fef149273

@@ -7,7 +7,8 @@ What the guard pins is a **count**, not a duration: ``check_connector_consistenc
 one ``read_swc_model`` for the whole run, on a model large enough that a per-connector read would
 be a thousand. A duration bound would pass on a fast machine and fail on a loaded one; a count is
 the same everywhere. The second test keeps the other half of the contract: a caller that hands no
-map — ``create_connector`` in ``writer/mutations.py`` — still gets the layer read for it, so the
+map (``validator.check_connector_compatibility`` called alone; no product module does) still gets
+the layer read for it, so the
 single-connector API keeps its shape.
 
 The interface rule judges compatibility rather than name equality, so ``interfaces/`` and
@@ -24,12 +25,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from conftest import WIDE_CONNECTORS as CONNECTORS
+from scale_model import WIDE_CONNECTORS as CONNECTORS
+from swcraft_tools import model_view
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import Connector
-from swcraft_tools.validator import check_connector_compatibility, check_connector_consistency, model_view
+from swcraft_tools.validator import check_connector_compatibility, check_connector_consistency
 
-# The model is the shared ``wide_model`` fixture in ``conftest.py``: the response-budget
+# The model is the shared ``wide_model`` fixture in ``tools_plugin.py``: the response-budget
 # suite asks a different question of the same expensive model.
 
 

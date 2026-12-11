@@ -1,24 +1,22 @@
-"""The command and version readings of the onboarding documents, and the README's links.
+"""The command and version readings of the guide's *An architecture repository* page.
 
-A command quoted in ``docs/guide/architecture-repository.md`` or the README drifts
-when a ``dev.py`` command is renamed or a CLI flag dropped. :func:`command_violation`
-re-derives the valid surface from ``swcraft_tools.cli``'s parser, ``scripts/dev.py``'s
-dispatch table and ``scripts/workstation/install.py``'s parser -- never from a
-hand-written list. A project installs nothing, so ``venv``, ``pip`` and
-``bootstrap.py`` are *named* violations. :func:`version_literals` finds a product
-version written where a version is acted on.
+A command quoted in ``docs/guide/architecture-repository.md`` drifts when a ``dev.py``
+command is renamed or a CLI flag dropped. :func:`command_violation` re-derives the
+valid surface from ``swcraft_tools.cli``'s parser, ``scripts/dev.py``'s dispatch table
+and ``scripts/workstation/install.py``'s parser -- never from a hand-written list. A
+project installs nothing, so ``venv``, ``pip`` and ``bootstrap.py`` are *named*
+violations. :func:`version_literals` finds a product version written where a version
+is acted on.
 
-This module holds the guide page to these readings and every ``dev.py`` command the
-README names to the dispatch table, shows each reading fire against a mutated line,
-and checks that every relative link in ``README.md`` resolves.
+This module holds the guide page to these readings and shows each reading fire against
+a mutated line.
 
 **What this does not reach**: the command rule reads fenced shell blocks only, so the
 same words in prose, an inline code span or a ``text`` block are invisible to it; no
 test checks that the page still documents each step (the toolchain install, the pin,
 the moon prerequisite), that it delimits the downstream-integration boundary or that
-it carries no pipeline definition; a ``dev.py`` command named behind a global flag
-(``dev.py --skip-node install``) is not read; the README's quick start is not held to
-the command readings here; and an absolute URL in the README is not fetched.
+it carries no pipeline definition; and a ``dev.py`` command named behind a global flag
+(``dev.py --skip-node install``) is not read.
 """
 
 from __future__ import annotations
@@ -27,17 +25,12 @@ import re
 import shlex
 
 import pytest
-from conftest import (
-    REPO_ROOT,
-    dev_module,
-    parser_option_strings,
-    parser_subcommand_options,
-    workstation_install_module,
-)
+from parser_support import parser_option_strings, parser_subcommand_options
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_module, workstation_install_module
 from swcraft_agent import cli as swcraft_agent_cli
 from swcraft_tools.cli.dispatch import build_parser
 
-_README_PATH = REPO_ROOT / "README.md"
 _ARCHITECTURE_REPOSITORY_PAGE = REPO_ROOT / "docs" / "guide" / "architecture-repository.md"
 
 
@@ -327,66 +320,6 @@ class TestVersionLiterals:
     def test_a_placeholder_is_not_a_literal(self) -> None:
         text = "Unpack `swcraft-<version>-<platform>.zip` and install `swcraft-vscode-<version>.vsix`."
         assert version_literals(text) == []
-
-
-# ---------------------------------------------------------------------------
-# README
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def readme() -> str:
-    return _README_PATH.read_text(encoding="utf-8")
-
-
-#: A Markdown inline link's target, ignoring pure-anchor links (`(#section)`).
-_LINK_PATTERN = re.compile(r"\]\(([^)#][^)]*)\)")
-
-
-def _readme_relative_links(text: str) -> list[str]:
-    """Every repository-relative link target quoted in *text*, in order."""
-    return [
-        target for target in _LINK_PATTERN.findall(text) if not target.startswith(("http://", "https://", "mailto:"))
-    ]
-
-
-def dangling_readme_links(readme: str) -> list[str]:
-    """Every relative link in *readme* that resolves to nothing in the repository."""
-    return [target for target in _readme_relative_links(readme) if not (REPO_ROOT / target).exists()]
-
-
-class TestReadme:
-    def test_every_relative_link_in_the_readme_resolves(self, readme: str) -> None:
-        """Every relative link in the README resolves; an absolute URL is not fetched (does not reach)."""
-        dangling = dangling_readme_links(readme)
-        assert not dangling, "README.md links to paths that do not exist:\n" + "\n".join(
-            f"  - {target}" for target in dangling
-        )
-
-    def test_the_link_gate_reads_a_non_empty_corpus(self, readme: str) -> None:
-        """A link gate over a page with no relative links passes vacuously."""
-        assert _readme_relative_links(readme), "README.md carries no relative link at all"
-
-    def test_a_dangling_relative_link_is_reported(self, readme: str) -> None:
-        """The guard fires against a link that cannot resolve, through the gate's own function."""
-        mutated = readme.replace("(docs/guide/index.md)", "(docs/guide/does-not-exist.md)")
-        assert mutated != readme, "the docs/guide/index.md link moved — update this mutation"
-        assert dangling_readme_links(mutated) == ["docs/guide/does-not-exist.md"]
-
-    def test_every_dev_command_the_readme_names_is_in_the_dispatch_table(self, readme: str) -> None:
-        """Every ``dev.py`` command the README names is in the live dispatch table."""
-        named = set(_DEV_COMMAND_NAMED.findall(readme))
-        assert named, "the README names no dev.py command"
-        assert named <= _DEV_COMMANDS, sorted(named - _DEV_COMMANDS)
-
-    def test_a_dev_command_not_in_the_table_is_reported(self) -> None:
-        """The reading fires on a command the dispatch table does not hold."""
-        named = set(_DEV_COMMAND_NAMED.findall("run `python scripts/dev.py buidl` first"))
-        assert named - _DEV_COMMANDS == {"buidl"}
-
-
-#: A ``dev.py`` command the README names directly (a global flag before it is not read).
-_DEV_COMMAND_NAMED = re.compile(r"dev\.py ([a-z][a-z0-9-]*)")
 
 
 # ---------------------------------------------------------------------------

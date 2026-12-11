@@ -5,3 +5,4 @@ description: >-
   The type the wider interface of each pair is written in. `Tally` is the same
   structure under another name, which is what makes every pair here compatible
   by `[constr_1050]` and incomparable by name.
+uuid: 04b309ee-67a4-43fa-beb2-5c9babc0c970

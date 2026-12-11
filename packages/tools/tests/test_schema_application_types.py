@@ -294,11 +294,12 @@ NEW_KINDS_7_0_0: dict[str, tuple[str, bool, list[str]]] = {
             "data_constr_ref",
             "description",
             "package",
+            "uuid",
         ],
     ),
     "kind:application_types.conversion": ("Conversion", True, ["factor", "offset", "limits"]),
     "kind:application_types.range": ("ValueRange", True, ["min", "max"]),
-    "kind:mapping_sets.mapping_set": ("MappingSet", False, ["name", "maps", "description", "package"]),
+    "kind:mapping_sets.mapping_set": ("MappingSet", False, ["name", "maps", "description", "package", "uuid"]),
     "kind:mapping_sets.map": ("DataTypeMap", True, ["application", "implementation"]),
 }
 

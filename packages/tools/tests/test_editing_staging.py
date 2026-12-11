@@ -16,6 +16,7 @@ Materialization reaches the shadow tree only, never the real model or ``dist/``.
 
 from __future__ import annotations
 
+import re
 import shutil
 from copy import deepcopy
 from pathlib import Path
@@ -28,9 +29,12 @@ import swcraft_tools.model_state as model_state_mod
 import swcraft_tools.session as session_mod
 import swcraft_tools.writer.elements as elements_mod
 import yaml
-from conftest import model_element_path
 from element_identity_support import declared_identity
+from engine_model import PARTITION_CORE, create, layer_of, requirement
+from fixed_uuids import uuid_lines_closing_their_blocks, without_uuid_lines
+from flow_comment_model import COMMENT, EVENTS_PATH, commented_flow_model
 from mode_bit_support import read_denied
+from model_files import model_element_path
 from rename_pairing_support import spy_on_the_two_pairings
 from swcraft_tools.auditor import AuditLog
 from swcraft_tools.editing import registry as reg
@@ -54,11 +58,15 @@ from swcraft_tools.editing.staging import (
     token_for_fingerprint,
 )
 from swcraft_tools.model_registry import production_registry
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.session import model_fingerprint
 from swcraft_tools.snapshot import load_snapshot
 from swcraft_tools.writer.elements import TargetExistsError, TargetMissingError
+from swcraft_tools.writer.write_checks import ReservedNameError
 from swcraft_tools.yaml_load import load_yaml_document
 from swcraft_tools.yaml_text_edit import FormRefused
+from symlink_support import symlink_or_skip
+from text_oracle_support import FLOW_OVER_LINES
 
 # Fixtures and helpers
 
@@ -128,12 +136,12 @@ _UPDATE_WCET = {
 _VEHICLE_SPEED_KPH = "name: VehicleSpeed_kph\nkind: value_type\nbase: float32_base\nunit: kph\n"
 
 
+def _create(layer: str, value: dict[str, Any]) -> dict[str, Any]:
+    return {"operation": "create", "address": {"layer": layer, "element": value["name"]}, "value": value}
+
+
 def _create_alias(name: str) -> dict[str, Any]:
-    return {
-        "operation": "create",
-        "address": {"layer": "implementation_types", "element": name},
-        "value": {"name": name, "kind": "value_type", "base": "float32_base", "unit": "kph"},
-    }
+    return _create("implementation_types", {"name": name, "kind": "value_type", "base": "float32_base", "unit": "kph"})
 
 
 _CREATE_SPEED_KPH = _create_alias("Speed_kph")
@@ -263,6 +271,38 @@ class TestTheFailFastCheck:
         with stage(_manifest(project)) as staging:
             with pytest.raises(StaleBaselineError):
                 staging.require_baseline(stale)
+
+    def test_a_change_the_copy_caught_and_the_model_then_undid_is_refused(
+        self, project: Path, monkeypatch: Any
+    ) -> None:
+        # Both token checks describe the restored model; only the copy holds the change.
+        task = _model_root(project) / "tasks" / "Task_10ms.yaml"
+        restored = task.read_bytes()
+        copy = session_mod._copy_model_tree
+        copied: list[bool] = []
+
+        def racing_copy(source: str, destination: str) -> None:
+            copied.append(True)
+            task.write_bytes(restored + b"# changed while copied\n")
+            copy(source, destination)
+            task.write_bytes(restored)
+
+        monkeypatch.setattr(session_mod, "_copy_model_tree", racing_copy)
+        with stage(_manifest(project)) as staging:
+            assert copied == [True]
+            assert baseline_token(_model_root(project)) == staging.baseline
+            with pytest.raises(StaleBaselineError):
+                staging.require_baseline(staging.baseline)
+
+    def test_a_linked_directory_the_fingerprint_does_not_descend_is_not_a_moved_copy(
+        self, project: Path, tmp_path: Path
+    ) -> None:
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "Planted.yaml").write_text("name: Planted\n", encoding="utf-8", newline="\n")
+        symlink_or_skip(_model_root(project) / "linked", outside)
+        with stage(_manifest(project)) as staging:
+            staging.require_baseline(staging.baseline)
 
     def test_the_refusal_does_not_disclose_the_current_token(self, project: Path) -> None:
         with stage(_manifest(project)) as staging:
@@ -638,8 +678,8 @@ class TestMaterialization:
     ) -> None:
         # The writer's race refusal names the shadow path; translated, storage
         # never crosses the boundary.
-        def taken(model_root: str, target: str, *_args: Any, **_kwargs: Any) -> str:
-            raise TargetExistsError(target, f"{Path(model_root) / target} already exists")
+        def taken(view: ModelView, target: str, *_args: Any, **_kwargs: Any) -> str:
+            raise TargetExistsError(target, f"{Path(view.model_root) / target} already exists")
 
         monkeypatch.setattr(staging_mod, "write_element", taken)
         with stage(_manifest(project)) as staging:
@@ -1080,7 +1120,7 @@ class TestThroughTheEngine:
         assert _tree_state(_model_root(project)) == before
 
     def test_a_create_whose_plain_file_another_element_holds_commits_and_answers_as_any_create(
-        self, project: Path
+        self, project: Path, fixed_uuids: list[str]
     ) -> None:
         # A suffixed create answers as a plain one: storage never crosses the
         # boundary.
@@ -1104,6 +1144,7 @@ class TestThroughTheEngine:
         # answers the same delta.
         clean = fixtures.build_fixture(project.parent / "clean", "read-swc-element")
         request["baseline"] = baseline_token(_model_root(clean))
+        fixed_uuids.clear()  # the second exchange mints the same values as the first
         plain = fixtures.dispatch(request, project=clean, approved_scope=None, review=_approve)
         assert plain["delta"] == response["delta"]
 
@@ -1493,6 +1534,14 @@ _UPDATE_SWC_DESCRIPTION = {
 }
 
 
+#: A memory ``Ctl`` can budget, for an empty ``memory`` map to fill.
+_RAM0 = {"name": "RAM0", "kind": "memory", "type": "RAM", "size": 1024, "accessible": ["CORE0"], "threshold": 0.8}
+_CORE_AND_RAM0 = (
+    create(layer_of("core"), "CORE0", dict(PARTITION_CORE)),
+    create(layer_of("memory"), "RAM0", _RAM0),
+)
+
+
 class TestAnUpdateChangesOnlyItsLines:
     @staticmethod
     def _committed(project_root: Path, *operations: dict[str, Any], seen: list[Any] | None = None) -> dict[str, Any]:
@@ -1651,6 +1700,99 @@ class TestAnUpdateChangesOnlyItsLines:
             _apply_into(staging, request)
             assert staging.rewritten == (RewrittenFile("tasks", "Task_10ms", _FALLBACK_REASON),)
 
+    @staticmethod
+    def _second_event_removed(path: Path) -> dict[str, Any]:
+        """The removal of ``Ctl``'s second event, addressed by its whole value."""
+        second = load_yaml_document(path.read_text(encoding="utf-8"))["runnables"][0]["events"][1]
+        return {
+            "operation": "remove",
+            "address": {"layer": "swc", "element": "Ctl", "path": [*EVENTS_PATH, {"member": second}]},
+        }
+
+    def test_a_flow_list_over_several_lines_is_written_whole_with_its_row_and_its_warning(self, tmp_path: Path) -> None:
+        path = commented_flow_model(tmp_path)
+        seen: list[Any] = []
+
+        response = self._committed(tmp_path, self._second_event_removed(path), seen=seen)
+
+        assert response["status"] == "committed", response
+        assert seen[0].rewritten == (RewrittenFile("swc", "Ctl", FLOW_OVER_LINES),)
+        assert f"  - swc/Ctl: {FLOW_OVER_LINES}" in render_delta_review(seen[0]).splitlines()
+        assert COMMENT not in path.read_text(encoding="utf-8")
+
+    def test_a_one_line_flow_list_keeps_the_comment_after_it_and_takes_no_row(self, tmp_path: Path) -> None:
+        path = commented_flow_model(tmp_path)
+        text = path.read_text(encoding="utf-8")
+        one_line = re.sub(r"\[\n\s*(.*),  # c\n\s*(.*)\]\n", r"[\1, \2]  # note\n", text)
+        assert one_line.count("\n") == text.count("\n") - 2
+        path.write_text(one_line, encoding="utf-8", newline="\n")
+        seen: list[Any] = []
+
+        response = self._committed(tmp_path, self._second_event_removed(path), seen=seen)
+
+        assert response["status"] == "committed", response
+        assert seen[0].rewritten == ()
+        after = path.read_text(encoding="utf-8")
+        (kept,) = load_yaml_document(after)["runnables"][0]["events"]
+        flow = yaml.safe_dump(kept, default_flow_style=True, sort_keys=False).strip()
+        assert after == re.sub(r"events: \[.*\]  # note", lambda _match: f"events: [{flow}]  # note", one_line)
+
+    @pytest.mark.parametrize(
+        ("field", "empty", "created", "step", "value"),
+        [
+            (
+                "satisfies",
+                "[]",
+                (requirement("REQ-1", "Speed", "The speed is published."),),
+                {"member": "REQ-1@1"},
+                "REQ-1@1",
+            ),
+            ("memory", "{}", _CORE_AND_RAM0, {"key": "RAM0"}, 0),
+        ],
+        ids=["list", "mapping"],
+    )
+    def test_an_empty_flow_collection_over_several_lines_is_written_whole_with_its_row(
+        self,
+        tmp_path: Path,
+        field: str,
+        empty: str,
+        created: tuple[dict[str, Any], ...],
+        step: dict[str, str],
+        value: Any,
+    ) -> None:
+        path = commented_flow_model(tmp_path)
+        text = path.read_text(encoding="utf-8")
+        path.write_text(f"{text}{field}: {empty[0]}\n  {COMMENT}\n{empty[1]}\n", encoding="utf-8", newline="\n")
+        address = {"layer": "swc", "element": "Ctl", "path": [{"field": field}, step]}
+        seen: list[Any] = []
+
+        response = self._committed(
+            tmp_path, *created, {"operation": "create", "address": address, "value": value}, seen=seen
+        )
+
+        assert response["status"] == "committed", response
+        assert seen[0].rewritten == (RewrittenFile("swc", "Ctl", FLOW_OVER_LINES),)
+        assert COMMENT not in path.read_text(encoding="utf-8")
+
+    def test_a_list_item_written_as_a_flow_mapping_over_several_lines_is_written_whole_with_its_row(
+        self, tmp_path: Path
+    ) -> None:
+        path = commented_flow_model(tmp_path)
+        text = path.read_text(encoding="utf-8")
+        port = re.search(r"- name: pOut\n  direction: provide\n  interface: ISpeed\n  uuid: (\S+)\n", text)
+        assert port is not None
+        flow = f"- {{name: pOut,  {COMMENT}\n  direction: provide, interface: ISpeed, uuid: {port[1]}}}\n"
+        path.write_text(text.replace(port[0], flow), encoding="utf-8", newline="\n")
+        address = {"layer": "swc", "element": "Ctl", "path": [{"field": "ports"}, {"member": "pOut"}]}
+        described = {**address, "path": [*address["path"], {"field": "description"}]}
+        seen: list[Any] = []
+
+        response = self._committed(tmp_path, {"operation": "update", "address": described, "value": "out"}, seen=seen)
+
+        assert response["status"] == "committed", response
+        assert seen[0].rewritten == (RewrittenFile("swc", "Ctl", FLOW_OVER_LINES),)
+        assert COMMENT not in path.read_text(encoding="utf-8")
+
     def test_a_real_guard_answers_with_its_code_on_an_edited_text(self, project: Path) -> None:
         # `edited_text` computes a text for the illegal value; the guard still
         # refuses it.
@@ -1665,7 +1807,8 @@ class TestAnUpdateChangesOnlyItsLines:
                 "element": "ExampleSWC",
                 "path": [{"field": "ports"}, {"member": "a b"}],
             },
-            "value": {**ports[-1], "name": "a b"},
+            # The copy leaves out the port's `uuid`, which another member holds: the name alone is illegal.
+            "value": {**{key: value for key, value in ports[-1].items() if key != "uuid"}, "name": "a b"},
         }
 
         response = self._committed(project, illegal)
@@ -2378,9 +2521,12 @@ class TestAStrayKeyMeetsTheRename:
         assert "additional" not in response
         assert _tree_state(_model_root(project)) == before
 
-    def test_the_same_rename_after_the_key_is_removed_by_hand_commits_by_lines(self, project: Path) -> None:
+    def test_the_same_rename_after_the_key_is_removed_by_hand_commits_by_lines(
+        self, project: Path, fixed_uuids: list[str]
+    ) -> None:
         stored = _interface_file(project)
-        clean = stored.read_bytes()
+        # Written by hand without its UUIDs, as before the field existed, so the rename has every one to mint.
+        clean = without_uuid_lines(stored.read_text(encoding="utf-8")).encode("utf-8")
         stored.write_bytes(clean + _PLANTED)
         assert TestAnUpdateChangesOnlyItsLines._committed(project, *_rename_the_interface(project))["response"] == (
             "error"
@@ -2392,7 +2538,16 @@ class TestAStrayKeyMeetsTheRename:
         assert response["status"] == "committed", response
         renamed = (_model_root(project) / "interfaces" / "IDiagnostics.yaml").read_bytes().decode("utf-8")
         old = (b"# kept by the rename\n" + clean).decode("utf-8")
-        assert _differing_lines(old, renamed) == [("name: IDiagnosticService\n", "name: IDiagnostics\n")]
+        # The interface held no UUID, so the rename mints one for it and each operation and argument: those lines
+        # are added, each last in its block; every other line is the file's own.
+        assert _differing_lines(old, without_uuid_lines(renamed)) == [
+            ("name: IDiagnosticService\n", "name: IDiagnostics\n")
+        ]
+        # The refused first attempt minted seven too; the committed change set's are the last seven.
+        assert uuid_lines_closing_their_blocks(renamed) == 7
+        assert {line.split(": ")[1] for line in renamed.splitlines() if line.strip().startswith("uuid:")} == set(
+            fixed_uuids[-7:]
+        )
         entries = AuditLog(str(project / "dist" / AUDIT_FILENAME)).get_entries()
         (written,) = [entry for entry in entries if entry["operation"] == "write_element"]
         assert written["args"]["form"] == "lines"
@@ -2438,3 +2593,75 @@ class TestAStrayKeyRefusesEveryChangeSet:
                 [{"layer": "interfaces", "element": "IDiagnosticService", "path": [{"key": "zz_undeclared"}]}],
             )
         ]
+
+
+class TestEachWriteIsCheckedOnTheFilesTheEarlierWritesLeft:
+    """A guard judging a held layer sees the change set's earlier write, so the second create is refused."""
+
+    @pytest.mark.parametrize(
+        "operations",
+        [
+            pytest.param(
+                [
+                    _create(
+                        "application_types", {"name": "Mode", "kind": "enum", "literals": [{"name": "A", "value": 0}]}
+                    ),
+                    _create("application_types", {"name": "Mode_CompuMethod", "kind": "application_type"}),
+                ],
+                id="an-enum-then-its-compu-method-name",
+            ),
+            pytest.param(
+                [
+                    _create(
+                        "interfaces",
+                        {
+                            "name": "IA",
+                            "kind": "sender_receiver",
+                            "data_elements": [{"name": "B_C", "implementation_type": "float32"}],
+                        },
+                    ),
+                    _create(
+                        "interfaces",
+                        {
+                            "name": "IA_B",
+                            "kind": "sender_receiver",
+                            "data_elements": [{"name": "C", "implementation_type": "float32"}],
+                        },
+                    ),
+                ],
+                id="two-interfaces-one-init-constant",
+            ),
+        ],
+    )
+    def test_the_second_create_is_refused_by_write_element_during_materialization(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch, operations: list[dict[str, Any]]
+    ) -> None:
+        raised: list[BaseException] = []
+        original = staging_mod.write_element
+
+        def spied(*args: Any, **kwargs: Any) -> str:
+            try:
+                return original(*args, **kwargs)
+            except Exception as error:
+                raised.append(error)
+                raise
+
+        monkeypatch.setattr(staging_mod, "write_element", spied)
+        before = _tree_state(_model_root(project))
+
+        response = fixtures.dispatch(
+            {
+                "operation": "change_set",
+                "baseline": baseline_token(_model_root(project)),
+                "intent": "two creates whose second a write-time guard refuses",
+                "operations": operations,
+            },
+            project=project,
+            approved_scope=None,
+            review=_approve,
+        )
+
+        assert response["error"] == "consistency-violation", response
+        assert [type(error) for error in raised] == [ReservedNameError]
+        assert str(raised[0]) in response["message"]
+        assert _tree_state(_model_root(project)) == before

@@ -32,8 +32,8 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
 from node_support import requires_node
+from repo_paths import REPO_ROOT
 from swcraft_tools.cli.build_commands import _check_model_json
 from swcraft_tools.model_state import _SINGLE_READ, single_read
 from swcraft_tools.reader import read_interfaces

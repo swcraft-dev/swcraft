@@ -5,6 +5,8 @@ ports:
   - name: rIn
     direction: require
     interface: ISignal
+    uuid: e094d02b-8bb7-4342-98fe-5242d1075486
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_COMPOSITIONS_001@1
+uuid: 18ccc701-dda2-4057-ad24-d68ea9db9bb1

@@ -7,13 +7,20 @@ description: >-
 members:
 - name: FrontWheelSensor
   type: WheelSensor
+  uuid: c2ba9f4e-4395-4430-ad49-ffda075f1fa5
 - name: BrakePedal
   type: BrakePedal
+  uuid: a68490ad-acf9-4ed7-ba01-44773e01b20a
 - name: BrakeController
   type: BrakeController
+  uuid: 92da8865-ddbf-4ac8-a3be-e2d6a5dc3a91
 - name: BrakeActuator
   type: BrakeActuator
+  uuid: 47eb2bd2-6f76-4395-b703-b482cf8c590c
 - name: NvStorage
   type: NvStorage
+  uuid: c7366e2f-2aa6-4aa4-ac77-6ce6b12e24e5
 - name: RearAxle
   composition: RearAxle
+  uuid: e62e7f14-894c-4e6a-9861-ab42f7b400d4
+uuid: 341d0ae2-db20-4cb3-9a84-05c5e0af86e7

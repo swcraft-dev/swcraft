@@ -30,8 +30,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, build_artifacts_module
 from guide_fixtures import help_links_constant
+from repo_paths import REPO_ROOT
+from repo_scripts import build_artifacts_module
 from swcraft_tools import guide_search, guide_site
 from swcraft_tools._version import __version__
 from swcraft_tools.bm25 import Corpus, FieldCorpus, bm25_scores, bm25f_scores

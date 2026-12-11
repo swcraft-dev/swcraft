@@ -20,6 +20,7 @@ module asserts the rules a single exchange cannot state about itself:
 from __future__ import annotations
 
 import json
+import re
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -45,8 +46,11 @@ TIMING_10MS = {"type": "timing", "period": 0.01}
 TIMING_20MS = {"type": "timing", "period": 0.02}
 #: The two as the staged model holds them: an identity omits a field at its
 #: default, a value carries every field, the event's `None` `name` included.
-TIMING_10MS_VALUE = {**TIMING_10MS, "disabled_modes": [], "name": None}
-TIMING_20MS_VALUE = {**TIMING_20MS, "disabled_modes": [], "name": None}
+TIMING_10MS_VALUE = {**TIMING_10MS, "disabled_modes": [], "name": None, "uuid": None}
+TIMING_20MS_VALUE = {**TIMING_20MS, "disabled_modes": [], "name": None, "uuid": None}
+#: `examples/basic`'s own 10 ms event as the baseline holds it: its stated `uuid` too. A created
+#: occurrence carries none until the commit mints it.
+HELD_10MS_VALUE = {**TIMING_10MS_VALUE, "uuid": "783213aa-11d0-4643-a3e7-f16c8f983545"}
 
 
 # Fixtures
@@ -211,7 +215,7 @@ class TestTheMultisetRules:
             [CreateOperation(address=_events_address(member=TIMING_10MS), value=dict(TIMING_10MS))],
         )
         assert outcome.violations == ()
-        assert _events(outcome) == [TIMING_10MS_VALUE, TIMING_10MS_VALUE]
+        assert _events(outcome) == [HELD_10MS_VALUE, TIMING_10MS_VALUE]
 
     def test_create_adds_exactly_one_occurrence(self, multiset: Any) -> None:
         outcome = apply_operations(
@@ -268,7 +272,7 @@ class TestTheMultisetRules:
             ],
         )
         assert outcome.violations == ()
-        assert _events(outcome) == [TIMING_10MS_VALUE]
+        assert _events(outcome) == [HELD_10MS_VALUE]
 
     def test_a_whole_value_member_has_no_addressable_interior(self, base: Any) -> None:
         outcome = apply_operations(
@@ -531,6 +535,79 @@ class TestPassBDoesNotStopAtTheFirstProblem:
         assert [item.reason for item in outcome.inapplicable] == ["no_such_element"]
         assert outcome.inapplicable[0].position == 0
         assert _codes(outcome) == [UNKNOWN_FIELD]
+
+
+def _in_example_swc(*path: Any) -> Address:
+    return Address(layer="swc", element="ExampleSWC", path=tuple(path))
+
+
+_EXAMPLE_RUN = (FieldStep("runnables"), MemberStep("ExampleRun"))
+#: Each applied to the copy of the element and then refused by its validation, at a depth of its own.
+_REFUSED_AFTER_THE_MUTATION = {
+    "a-map-entry": UpdateOperation(address=_in_example_swc(FieldStep("memory"), KeyStep("RAM0")), value=-5),
+    "a-member-field": UpdateOperation(
+        address=_in_example_swc(*_EXAMPLE_RUN, FieldStep("min_start_interval")), value=-1
+    ),
+    "a-member-of-a-member": CreateOperation(
+        address=_in_example_swc(*_EXAMPLE_RUN, FieldStep("events"), MemberStep({"type": "timing", "period": -1})),
+        value={"type": "timing", "period": -1},
+    ),
+    "a-member-field-of-another-collection": UpdateOperation(
+        address=_in_example_swc(FieldStep("ports"), MemberStep("pOut"), FieldStep("direction")), value="sideways"
+    ),
+}
+
+
+class TestARefusalHalfwayLeavesTheStagedTreeAsItWas:
+    """An operation its element's validation refuses after the change was made leaves no trace of the change.
+
+    The operations around it, on the same element and the same members, see and produce exactly what they would
+    without it.
+    """
+
+    @pytest.mark.parametrize("refused", _REFUSED_AFTER_THE_MUTATION.values(), ids=_REFUSED_AFTER_THE_MUTATION)
+    def test_alone_it_leaves_the_published_baseline(self, base: Any, refused: Any) -> None:
+        outcome = apply_operations(base, [refused])
+
+        assert _codes(outcome) == [SCHEMA_VIOLATION]
+        assert outcome.staged.elements == StagedModel.from_snapshot(base).elements
+        assert outcome.touched == ()
+
+    @pytest.mark.parametrize("refused", _REFUSED_AFTER_THE_MUTATION.values(), ids=_REFUSED_AFTER_THE_MUTATION)
+    def test_between_two_accepted_operations_it_changes_nothing_they_see(self, base: Any, refused: Any) -> None:
+        before = [
+            UpdateOperation(address=_in_example_swc(*_EXAMPLE_RUN, FieldStep("min_start_interval")), value=0.02),
+            UpdateOperation(address=_in_example_swc(FieldStep("memory"), KeyStep("RAM0")), value=4096),
+        ]
+        after = [
+            CreateOperation(
+                address=_in_example_swc(*_EXAMPLE_RUN, FieldStep("events"), MemberStep(TIMING_20MS)),
+                value=TIMING_20MS,
+            ),
+            UpdateOperation(
+                address=_in_example_swc(FieldStep("ports"), MemberStep("pOut"), FieldStep("description")), value="d"
+            ),
+        ]
+
+        with_it = apply_operations(base, [*before, refused, *after])
+        without_it = apply_operations(base, [*before, *after])
+
+        assert _codes(with_it) == [SCHEMA_VIOLATION]
+        assert with_it.violations[0].addresses == (refused.address,)
+        assert without_it.violations == ()
+        assert with_it.staged.elements == without_it.staged.elements
+        assert with_it.touched == without_it.touched
+
+    def test_the_snapshot_it_was_staged_from_is_never_changed(self, base: Any) -> None:
+        published = deepcopy(StagedModel.from_snapshot(base).elements)
+
+        apply_operations(base, [*_REFUSED_AFTER_THE_MUTATION.values()])
+        apply_operations(
+            base,
+            [UpdateOperation(address=_in_example_swc(*_EXAMPLE_RUN, FieldStep("min_start_interval")), value=0.5)],
+        )
+
+        assert StagedModel.from_snapshot(base).elements == published
 
 
 class TestPassBIsTheDeclaredSeam:
@@ -1757,7 +1834,8 @@ class TestAnAmbiguousMemberIsRefusedBeforeBinding:
 
         assert len(violations) == 1
         assert "2 members" in violations[0].message
-        assert violations[0].addresses[0].path[-1] == MemberStep(ref)
+        # The address names the member by its identity triple; its `uuid` is no part of it.
+        assert violations[0].addresses[0].path[-1] == MemberStep(ref.model_dump(exclude={"uuid"}))
 
     def test_removing_the_element_that_holds_it_is_still_accepted(self, tmp_path: Path) -> None:
         # Why the refusal is per addressed element: pass D refuses every outcome
@@ -1928,14 +2006,17 @@ def _with_data_accesses(tmp_path: Path) -> Path:
     ):
         path = swc_dir / f"{name}.yaml"
         text = path.read_text(encoding="utf-8")
-        anchor = "        period: 0.01\n"
-        assert text.count(anchor) == 1
+        # The entry follows the timing event's last line, its `uuid`.
+        (anchor,) = re.findall(r"        period: 0\.01\n        uuid: [^\n]*\n", text)
         path.write_text(
             text.replace(anchor, anchor + entry + "        element: value\n"), encoding="utf-8", newline="\n"
         )
     interface = project / "model" / "interfaces" / "IExample.yaml"
+    # The element goes last in `data_elements`, before the interface's own top-level `uuid` line.
+    text = interface.read_text(encoding="utf-8")
+    assert text.count("\nuuid: ") == 1
     interface.write_text(
-        interface.read_text(encoding="utf-8") + "  - name: status\n    implementation_type: float32\n",
+        text.replace("\nuuid: ", "\n  - name: status\n    implementation_type: float32\nuuid: "),
         encoding="utf-8",
         newline="\n",
     )

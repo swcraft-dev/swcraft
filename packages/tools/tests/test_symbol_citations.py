@@ -80,11 +80,15 @@ print(imported_path.sep)
 
 @pytest.fixture
 def planted(tmp_path: Path) -> Path:
-    """A package root holding the planted module and two modules sharing a basename."""
+    """A package root holding the planted module and two modules sharing a basename.
+
+    The shared basename is no identifier, so no product module can ever be named like it: a scan of the open
+    trees' citations skips this file's planted spellings instead of resolving them to a real module.
+    """
     (tmp_path / "planted.py").write_text(PLANTED, encoding="utf-8")
     for directory in ("first", "second"):
         (tmp_path / directory).mkdir()
-        (tmp_path / directory / "shared.py").write_text("def f() -> None:\n    pass\n", encoding="utf-8")
+        (tmp_path / directory / "0twin.py").write_text("def f() -> None:\n    pass\n", encoding="utf-8")
     return tmp_path
 
 
@@ -115,9 +119,9 @@ def test_an_absent_module_is_refused(planted: Path) -> None:
 
 
 def test_an_ambiguous_basename_is_refused_with_the_spellings_to_choose(planted: Path) -> None:
-    problem = citation_failure("shared.py::f", root=planted)
-    assert "ambiguous" in problem and "first/shared.py" in problem and "second/shared.py" in problem
-    assert citation_failure("first/shared.py::f", root=planted) == ""
+    problem = citation_failure("0twin.py::f", root=planted)
+    assert "ambiguous" in problem and "first/0twin.py" in problem and "second/0twin.py" in problem
+    assert citation_failure("first/0twin.py::f", root=planted) == ""
 
 
 def test_an_absent_symbol_is_refused(planted: Path) -> None:
@@ -325,3 +329,110 @@ def test_a_construct_calling_the_class_or_its_factory_twin_passes(planted: Path)
 def test_an_unresolvable_construction_citation_is_its_own_failure(planted: Path) -> None:
     (problem,) = symbol_citations.construction_failures("planted.py::nowhere", "Owner", root=planted)
     assert "defines no `nowhere`" in problem
+
+
+# ---------------------------------------------------------------------------
+# Repository-wide resolution
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def repository(tmp_path: Path) -> Path:
+    """A planted repository: the package root, the tools tests, another package's tests and loose scripts.
+
+    Every basename starts with a digit, so no planted spelling can ever name a real module.
+    """
+    files = {
+        "packages/tools/src/swcraft_tools/0core.py": "def core() -> None:\n    pass\n",
+        "packages/tools/src/swcraft_tools/first/0dup.py": "def f() -> None:\n    pass\n",
+        "packages/tools/src/swcraft_tools/second/0dup.py": "def f() -> None:\n    pass\n",
+        "packages/tools/tests/fixtures/0core.py": "def deeper() -> None:\n    pass\n",
+        "packages/tools/tests/0test_x.py": "def test_tools() -> None:\n    pass\n",
+        "packages/mcp/mcp_tests/0test_x.py": "def test_mcp() -> None:\n    pass\n",
+        "scripts/0unique.py": "def g() -> None:\n    pass\n",
+        "scripts/a/0two.py": "def h() -> None:\n    pass\n",
+        "scripts/b/0two.py": "def h() -> None:\n    pass\n",
+    }
+    for relative, text in files.items():
+        (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative).write_text(text, encoding="utf-8", newline="\n")
+    return tmp_path
+
+
+def _anywhere(citation: str, repository: Path) -> symbol_citations.Construct | str:
+    tracked = [path.relative_to(repository).as_posix() for path in repository.rglob("*.py")]
+    return symbol_citations.resolve_anywhere(citation, repo_root=repository, tracked=tracked)
+
+
+def test_a_package_root_hit_wins_over_a_deeper_test_module(repository: Path) -> None:
+    construct = _anywhere("0core.py::core", repository)
+    assert not isinstance(construct, str) and construct.qualname == "core"
+    assert "defines no `deeper`" in _anywhere("0core.py::deeper", repository)
+    assert not isinstance(_anywhere("fixtures/0core.py::deeper", repository), str)
+
+
+@pytest.mark.parametrize("citation", ["0dup.py::f", "0dup.py"])
+def test_a_basename_ambiguous_in_the_package_root_is_refused_at_once(repository: Path, citation: str) -> None:
+    """A same-named tools test, which the next lookup step would take, is never reached."""
+    (repository / "packages" / "tools" / "tests" / "0dup.py").write_text(
+        "def f() -> None:\n    pass\n", encoding="utf-8", newline="\n"
+    )
+    refusal = _anywhere(citation, repository)
+    assert isinstance(refusal, str)
+    assert "ambiguous" in refusal and "first/0dup.py" in refusal and "second/0dup.py" in refusal
+    assert "tests/0dup.py" not in refusal
+    assert not isinstance(_anywhere("first/0dup.py::f", repository), str)
+
+
+def test_the_tools_tests_win_over_another_package_s_same_named_test(repository: Path) -> None:
+    construct = _anywhere("0test_x.py::test_tools", repository)
+    assert not isinstance(construct, str) and construct.qualname == "test_tools"
+    assert "defines no `test_mcp`" in _anywhere("0test_x.py::test_mcp", repository)
+    assert not isinstance(_anywhere("mcp/mcp_tests/0test_x.py::test_mcp", repository), str)
+
+
+@pytest.mark.parametrize("citation", ["0unique.py::g", "scripts/0unique.py::g", "0unique.py"])
+def test_a_unique_tracked_suffix_resolves(repository: Path, citation: str) -> None:
+    assert not isinstance(_anywhere(citation, repository), str)
+
+
+def test_two_tracked_suffixes_are_refused_with_both_spellings(repository: Path) -> None:
+    refusal = _anywhere("0two.py::h", repository)
+    assert isinstance(refusal, str)
+    assert "ambiguous" in refusal and "scripts/a/0two.py" in refusal and "scripts/b/0two.py" in refusal
+    assert not isinstance(_anywhere("a/0two.py::h", repository), str)
+
+
+def test_an_absent_module_is_refused_anywhere(repository: Path) -> None:
+    refusal = _anywhere("0absent.py::f", repository)
+    assert isinstance(refusal, str) and "names no tracked module" in refusal
+
+
+def test_a_node_id_to_an_absent_test_is_refused(repository: Path) -> None:
+    refusal = _anywhere("0test_x.py::test_gone", repository)
+    assert isinstance(refusal, str) and "defines no `test_gone`" in refusal
+
+
+def test_an_untracked_file_is_not_found(repository: Path) -> None:
+    refusal = symbol_citations.resolve_anywhere("0unique.py::g", repo_root=repository, tracked=[])
+    assert isinstance(refusal, str) and "names no tracked module" in refusal
+
+
+@pytest.mark.parametrize("citation", ["module.py::qualname", "module.py::g", "module.py"])
+def test_the_grammar_s_own_placeholder_is_skipped(repository: Path, citation: str) -> None:
+    assert _anywhere(citation, repository) is symbol_citations.PLACEHOLDER_CITATION
+
+
+def test_a_citation_of_no_python_module_is_refused(repository: Path) -> None:
+    """A tracked file of another language is refused, never parsed as Python."""
+    (repository / "scripts" / "0x.ts").write_text("export function f(): void {}\n", encoding="utf-8", newline="\n")
+    refusal = symbol_citations.resolve_anywhere("0x.ts::f", repo_root=repository, tracked=["scripts/0x.ts"])
+    assert isinstance(refusal, str)
+
+
+def test_a_tracked_file_deleted_from_the_working_tree_is_refused(repository: Path) -> None:
+    """A tracked path the working tree lost is a refusal of its own, not a crash of the gate reading it."""
+    (repository / "scripts" / "0unique.py").unlink()
+    refusal = symbol_citations.resolve_anywhere("0unique.py::g", repo_root=repository, tracked=["scripts/0unique.py"])
+    untracked = symbol_citations.resolve_anywhere("0unique.py::g", repo_root=repository, tracked=[])
+    assert isinstance(refusal, str) and "scripts/0unique.py" in refusal and refusal != untracked

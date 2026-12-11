@@ -8,11 +8,15 @@ coexistence: The QM vehicle state publisher shares this task with ASIL A diagnos
 runnables:
 - swc: VehicleStateManager
   runnable: PublishOperatingState
+  uuid: 82ebf301-b06e-40a3-8211-38ca7efa751b
 - swc: DiagnosticManager
   runnable: ProcessDiagnosticEvent
+  uuid: 158e0279-571a-4ab8-97b4-2878aeb39f07
 - swc: InstrumentCluster
   runnable: UpdateThermalStatus
+  uuid: d4163511-c470-42ba-a618-ae0706d6b831
 - swc: BrakeDataLogger
   runnable: LogSnapshot
 satisfies:
 - REQ_BTP_CORE_LOAD@1
+uuid: 3ecba33c-22e8-45c3-a789-5a0e470abc67

@@ -21,7 +21,6 @@ runs last: it drops a minted port no kept connector reaches and adds the ``obser
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -39,19 +38,19 @@ from swcraft_tools.arxml_import.merge import (
     chained_reason,
     declared_paths,
 )
-from swcraft_tools.arxml_import.registry import PathRegistry, stub_name, stub_names
-from swcraft_tools.arxml_import.swc_mapping import (
+from swcraft_tools.arxml_import.port_mapping import (
     HeldStubComSpecs,
-    ImportedSwc,
     PortInitEquivalent,
     PortInitLabels,
-    build_interface_path_index,
+    PortScope,
     held_stub_com_specs,
     map_ports,
     port_init_equivalents,
     port_init_labels,
 )
-from swcraft_tools.arxml_import.unresolved import UnresolvedReferences
+from swcraft_tools.arxml_import.registry import PathRegistry, stub_name, stub_names
+from swcraft_tools.arxml_import.swc_mapping import ImportedSwc, MappedInterfaces, build_interface_path_index
+from swcraft_tools.arxml_import.unresolved import ExportDecisions, UnresolvedReferences
 from swcraft_tools.arxml_reader import (
     AssemblyConnectorInfo,
     CompositionInfo,
@@ -157,13 +156,13 @@ class MappedCompositions:
     #: Composition name, before any reserved-name rename -> its ARXML path.
     composition_source_paths: dict[str, str] = field(default_factory=dict)
     #: Composition name -> one ``(port, data element, report key)`` per own init value a boundary port carries by
-    #: equivalence with its element's (``swc_mapping.port_init_equivalents``).
+    #: equivalence with its element's (``port_mapping.port_init_equivalents``).
     port_init_equivalents: dict[str, list[PortInitEquivalent]] = field(default_factory=dict)
     #: Composition name -> the held ``SHORT-LABEL`` lines of its boundary ports' own init values
-    #: (``swc_mapping.port_init_labels``), reported once the stub passes decide which com-specs still hold one.
+    #: (``port_mapping.port_init_labels``), reported once the stub passes decide which com-specs still hold one.
     port_init_labels: dict[str, list[PortInitLabels]] = field(default_factory=dict)
     #: Composition name -> its boundary ports' com-specs held for the stub decision
-    #: (``swc_mapping.held_stub_com_specs``).
+    #: (``port_mapping.held_stub_com_specs``).
     held_stub_com_specs: dict[str, list[HeldStubComSpecs]] = field(default_factory=dict)
 
     #: No ``root_name`` field: ``--packages`` and the reserved-name pass change the compositions after this, so the
@@ -405,13 +404,10 @@ class _ConnectorAccumulator:
 
 
 def map_compositions(
-    model: ImportModel,
+    decisions: ExportDecisions,
     imported_swcs: list[ImportedSwc],
-    interfaces: list[Interface],
-    iface_skip_log: SkipLog,
+    interface_mapping: MappedInterfaces,
     registry: PathRegistry,
-    merges: MergeDecisions | None = None,
-    unresolved: UnresolvedReferences | None = None,
     *,
     swc_skip_log: SkipLog,
 ) -> tuple[MappedCompositions, SkipLog]:
@@ -424,16 +420,16 @@ def map_compositions(
     ``Identifier`` conformance are not checked here.
 
     Args:
-        model: the whole read export.
+        decisions: the whole read export (``model``), the merge verdict (``merges``; with ``None`` every
+            declaration is mapped on its own) and the unresolved-reference policy, handed on for the boundary
+            ports (``unresolved``).
         imported_swcs: ``map_swcs``' output -- what "resolvable in the imported model" means for a prototype's
             type.
-        interfaces: ``map_interfaces``' output, for the boundary ports.
-        iface_skip_log: ``map_interfaces``' own skip log, which builds the interface path index and where a
-            boundary port chained behind a skipped interface finds its entry.
+        interface_mapping: ``map_interfaces``' interfaces, for the boundary ports, and its own skip log, which
+            builds the interface path index and where a boundary port chained behind a skipped interface finds its
+            entry.
         registry: the shared ``PathRegistry``; a stub whose derived name is already claimed is recorded on it as
             a rename.
-        merges: the merge verdict; with ``None`` every declaration is mapped on its own.
-        unresolved: the unresolved-reference policy, handed on for the boundary ports.
         swc_skip_log: ``map_swcs``' own skip log, from which a connector or delegation end chained behind a
             member's port that ``map_swcs`` skipped inherits that port's entry.
 
@@ -444,6 +440,8 @@ def map_compositions(
         ValueError: the export has no single root composition (:func:`derive_root`), or the root did not survive
             the name rules.
     """
+    model, merges, unresolved = decisions.model, decisions.merges, decisions.unresolved
+    interfaces, iface_skip_log = interface_mapping.interfaces, interface_mapping.skip_log
     skip_log = SkipLog()
     chain_logs = (skip_log, swc_skip_log, model.skip_log)
     root = derive_root(model, merges)
@@ -724,17 +722,20 @@ def _map_ports_and_members(placement: _PlacementContext, external: _ExternalStub
         if name is None:
             continue
         raw_ports, port_by_path = map_ports(
-            name,
+            PortScope(
+                owner_name=name,
+                interface_path_to_name=placement.interface_path_to_name,
+                skip_log=placement.skip_log,
+                unresolved=placement.unresolved,
+                field_id="compositions.composition_port.interface",
+                variant_rich=model.variant_rich,
+                declared=placement.declared,
+                chain_logs=(placement.iface_skip_log, model.skip_log),
+                interface_by_name=None,
+                report_interfaces={interface.name: interface for interface in placement.mapped_interfaces},
+                port_inits=registry.port_inits,
+            ),
             comp.ports,
-            placement.interface_path_to_name,
-            placement.skip_log,
-            placement.unresolved,
-            field_id="compositions.composition_port.interface",
-            variant_rich=model.variant_rich,
-            declared=placement.declared,
-            chain_logs=(placement.iface_skip_log, model.skip_log),
-            report_interfaces={interface.name: interface for interface in placement.mapped_interfaces},
-            port_inits=registry.port_inits,
         )
         placed.ports_by_composition[comp.path] = [_composition_port(port) for port in raw_ports]
         placed.outer_port_name_by_path[comp.path] = {
@@ -762,6 +763,7 @@ def _composition_port(port: Port) -> CompositionPort:
         direction=port.direction,
         interface=port.interface,
         description=port.description,
+        uuid=port.uuid,
     )
 
 
@@ -861,7 +863,9 @@ def _place_members(
             )
             continue
         try:
-            member = CompositionMember(name=proto.name, description=proto.description, **{field_name: type_name})
+            member = CompositionMember(
+                name=proto.name, description=proto.description, **{field_name: type_name}, uuid=proto.uuid
+            )
         except ValidationError as exc:
             skip_log.record(
                 proto.path,
@@ -934,16 +938,13 @@ def _mint_stub_ports(placement: _PlacementContext, placed: _PlacedCompositions, 
     imported_by_path = placement.imported_by_path
     member_by_proto_path = placed.member_by_proto_path
     census = _census_stub_ports(
-        placement.model,
-        placement.composition_name_by_path,
-        member_by_proto_path,
-        placement.merges,
+        placement,
+        placed,
         {
             mapped.type_path: set(_type_directions(mapped, placed.ports_by_composition, imported_by_path))
             for mapped in member_by_proto_path.values()
             if not mapped.external
         },
-        placed.outer_port_name_by_path,
     )
     contradictory = frozenset(key for key, directions in census.items() if len(directions) > 1)
     stub_port_contradictions: dict[str, list[str]] = {}
@@ -1314,10 +1315,12 @@ def _map_assembly_connector(
     connectors.append(
         Connector(
             name=ac.name,
+            # `from` is a keyword, so the endpoint goes in by its alias.
             **{"from": _connector_endpoint(provider, provider_port)},
             to=_connector_endpoint(requester, requester_port),
             composition=name,
             description=ac.description,
+            uuid=ac.uuid,
         )
     )
 
@@ -1341,7 +1344,6 @@ def _map_delegation_connector(
     model = ctx.model
     skip_log = ctx.skip_log
     unowned_port_paths = acc.unowned_port_paths
-    comp = scope.comp
     name = scope.name
     outer_ports = scope.outer_ports
     outer_directions = scope.outer_directions
@@ -1370,15 +1372,7 @@ def _map_delegation_connector(
         return
     outer_name = outer_ports.get(deleg.outer_port_ref or "")
     if outer_name is None:
-        outer = _unresolved_outer_port_reason(
-            deleg.outer_port_ref,
-            comp.path,
-            name,
-            ctx.declared,
-            ctx.composition_paths,
-            port_paths=ctx.port_paths,
-            chain_logs=ctx.chain_logs,
-        )
+        outer = _unresolved_outer_port_reason(deleg.outer_port_ref, ctx, scope)
         skip_log.record_reason(deleg.path, _DELEGATION_TAG, outer, effect="abort")
         return
     inner, reason, unowned = _port_at(ctx, mapped, deleg.inner)
@@ -1426,6 +1420,7 @@ def _map_delegation_connector(
             member=mapped.member.name,
             member_port=inner_port,
             description=deleg.description,
+            uuid=deleg.uuid,
         )
     )
 
@@ -1463,6 +1458,7 @@ def _build_compositions(
                 ports=ports_by_composition[comp.path],
                 members=[mapped.member for mapped in members_by_composition[comp.path]],
                 delegations=delegations_by_composition.get(comp.path, []),
+                uuid=comp.uuid,
             )
         )
     return compositions
@@ -1525,37 +1521,31 @@ def _same_direction_reason(direction: str, kind_a: str | None, kind_b: str | Non
 
 
 def _unresolved_outer_port_reason(
-    outer_port_ref: str | None,
-    composition_path: str,
-    composition_name: str,
-    declared: Collection[str],
-    composition_paths: frozenset[str],
-    *,
-    port_paths: frozenset[str],
-    chain_logs: Sequence[SkipLog],
+    outer_port_ref: str | None, ctx: _CompositionContext, scope: _CompositionScope
 ) -> SkipReason:
     """Why a delegation's ``OUTER-PORT-REF`` names no mapped boundary port.
 
     The outer port must be the delegation's own composition's (``[constr_1088]``, SWCT R4.2.2 :3530, R4.3.0
-    :3880); the citation is made only when the port's owner is **another composition** of the file
-    (*composition_paths*). An owner the file declares nowhere is outside the file; any other owner is no quoted
-    defect. Under the delegation's own composition, a boundary port the reader handed over (*port_paths*) was
-    skipped by ``map_ports`` and the end inherits its entry from *chain_logs*; anything else declared there names
-    no port and inherits nothing; and an undeclared path may be in another file, because
-    ``SwComponentType.port`` is atpSplitable (SWCT R4.2.2 :2732, R4.3.0 :3083).
+    :3880); the citation is made only when the port's owner is **another composition** of the file (the *ctx*'s
+    ``composition_paths``). An owner the file declares nowhere is outside the file; any other owner is no quoted
+    defect. Under the delegation's own composition (the *scope*'s), a boundary port the reader handed over (the
+    *ctx*'s ``port_paths``) was skipped by ``map_ports`` and the end inherits its entry from the *ctx*'s
+    ``chain_logs``; anything else declared there names no port and inherits nothing; and an undeclared path may be
+    in another file, because ``SwComponentType.port`` is atpSplitable (SWCT R4.2.2 :2732, R4.3.0 :3083).
     """
+    composition_path, composition_name = scope.comp.path, scope.name
     if not outer_port_ref:
         return not_supported("delegation has no outer port reference")
     owner = outer_port_ref.rpartition("/")[0]
     if owner != composition_path:
-        if owner in composition_paths:
+        if owner in ctx.composition_paths:
             return SkipReason(
                 f"outer port {outer_port_ref} is not a port of composition '{composition_name}' "
                 f"({composition_path}), which owns the delegation",
                 SkipCategory.EXPORT_DEFECT,
                 StandardRule.DELEGATION_INSIDE_COMPOSITION,
             )
-        if owner and owner not in declared:
+        if owner and owner not in ctx.declared:
             return SkipReason(
                 f"outer port {outer_port_ref} is not a port of composition '{composition_name}' "
                 f"({composition_path}), and the file declares nothing at {owner}",
@@ -1565,13 +1555,13 @@ def _unresolved_outer_port_reason(
             f"outer port {outer_port_ref} is not a port of composition '{composition_name}' "
             f"({composition_path}), which owns the delegation, and names no port of a composition"
         )
-    if outer_port_ref in port_paths:
+    if outer_port_ref in ctx.port_paths:
         return chained_reason(
             f"unresolved reference {outer_port_ref} (boundary port was skipped)",
             cause_path=outer_port_ref,
-            chain_logs=chain_logs,
+            chain_logs=ctx.chain_logs,
         )
-    if outer_port_ref in declared:
+    if outer_port_ref in ctx.declared:
         return not_supported(
             f"unresolved reference {outer_port_ref} (names no port of composition '{composition_name}')"
         )
@@ -1670,12 +1660,7 @@ def _stub_end(
 
 
 def _census_stub_ports(
-    model: ImportModel,
-    composition_name_by_path: dict[str, str],
-    member_by_proto_path: dict[str, _MappedMember],
-    merges: MergeDecisions | None,
-    port_names_by_type_path: dict[str, set[str]],
-    outer_port_name_by_path: dict[str, dict[str, str]],
+    placement: _PlacementContext, placed: _PlacedCompositions, port_names_by_type_path: dict[str, set[str]]
 ) -> dict[tuple[str, str], dict[_PortDirection, int]]:
     """``(stub TYPE-TREF, port name)`` -> direction -> how many ends state it.
 
@@ -1696,7 +1681,7 @@ def _census_stub_ports(
         component_ref = ref.component_ref
         if not component_ref or component_ref.rsplit("/", 1)[0] != comp_path:
             return False, None
-        mapped = member_by_proto_path.get(component_ref)
+        mapped = placed.member_by_proto_path.get(component_ref)
         if mapped is None:
             return False, None
         if not mapped.external:
@@ -1715,18 +1700,18 @@ def _census_stub_ports(
             directions = census.setdefault((type_path, port_name), {})
             directions[direction] = directions.get(direction, 0) + 1
 
-    for comp in model.compositions:
-        if comp.path not in composition_name_by_path:
+    for comp in placement.model.compositions:
+        if comp.path not in placement.composition_name_by_path:
             continue
         for ac in comp.assembly_connectors:
-            if merges is not None and merges.outcome(ac.path) in (CONFLICT, EXCLUDED):
+            if placement.merges is not None and placement.merges.outcome(ac.path) in (CONFLICT, EXCLUDED):
                 continue
             ends = [resolve(comp.path, ac.provider), resolve(comp.path, ac.requester)]
             if all(resolves for resolves, _occurrence in ends):
                 record([occurrence for _resolves, occurrence in ends])
         for deleg in comp.delegation_connectors:
             resolves, occurrence = resolve(comp.path, deleg.inner)
-            if resolves and (deleg.outer_port_ref or "") in outer_port_name_by_path[comp.path]:
+            if resolves and (deleg.outer_port_ref or "") in placed.outer_port_name_by_path[comp.path]:
                 record([occurrence])
     return census
 

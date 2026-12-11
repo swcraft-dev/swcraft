@@ -16,7 +16,7 @@ answers as it did.
 
 The second half holds ``rule:name.name-space-collision`` and its five readers:
 ``check-model`` (after ``check_operation_events``), the writer's guard after
-emission -- after ``_check_connectors`` and the containment check -- with
+emission -- after ``check_connectors`` and the containment check -- with
 ``ArxmlPackage``'s case-folding claim as its package-level twin during emission (the
 one exception to "the connector first"), the component export's
 ``ClosureValidationError``, pass D's ``consistency-violation`` and ``import
@@ -42,9 +42,10 @@ from typing import Any
 import pytest
 import yaml
 from call_order_support import record_calls
-from conftest import REPO_ROOT, model_element_path, write_model_element
 from lxml import etree
+from model_files import model_element_path, write_model_element
 from project_support import files_of, init_project
+from repo_paths import REPO_ROOT
 from swcraft_tools import validator
 from swcraft_tools.arxml_version import NAMESPACE, ArxmlVersion
 from swcraft_tools.component_exchange import (
@@ -105,13 +106,15 @@ from swcraft_tools.validator import (
     NAME_SPACE_LEVEL_ELEMENT,
     NAME_SPACE_LEVEL_PACKAGE,
     NameSpaceCollision,
+    NameSpaceMembers,
     check_cross_layer_consistency,
     name_space_collisions,
     name_space_label,
     runnable_event_collisions,
 )
 from swcraft_tools.validator.names import _grouped, _name_space_subject
-from swcraft_tools.writer import arxml_generation
+from swcraft_tools.writer.arxml_generation import compositions as generation_compositions
+from swcraft_tools.writer.arxml_generation import document as generation_document
 from swcraft_tools.writer.arxml_generation import generate_arxml
 from swcraft_tools.writer.arxml_xml import ArxmlDocument, PackagePlacement, ShortNameScope
 from test_package_placement_writer import FIXTURE_TREES as GENERATING_TREES
@@ -131,7 +134,15 @@ def _collisions(
     mapping_sets: list[MappingSet] | None = None,
 ) -> list[NameSpaceCollision]:
     return name_space_collisions(
-        swcs or [], interfaces or [], data_types or [], compositions or [], connectors or [], mapping_sets or [], []
+        NameSpaceMembers(
+            swcs=swcs or [],
+            interfaces=interfaces or [],
+            data_types=data_types or [],
+            compositions=compositions or [],
+            connectors=connectors or [],
+            mapping_sets=mapping_sets or [],
+            elements=[],
+        )
     )
 
 
@@ -797,13 +808,15 @@ _TREES = [
 def test_no_committed_tree_holds_a_group(tree: Path) -> None:
     root = str(tree)
     found = name_space_collisions(
-        read_swc_model(root),
-        read_interfaces(root),
-        read_data_types(root),
-        read_compositions(root),
-        read_connectors(root),
-        read_mapping_sets(root),
-        read_data_description(root).elements,
+        NameSpaceMembers(
+            swcs=read_swc_model(root),
+            interfaces=read_interfaces(root),
+            data_types=read_data_types(root),
+            compositions=read_compositions(root),
+            connectors=read_connectors(root),
+            mapping_sets=read_mapping_sets(root),
+            elements=read_data_description(root).elements,
+        )
     )
 
     assert found == [], [collision.sentence for collision in found]
@@ -1018,26 +1031,14 @@ class TestTheWritersGuard:
         """The check order: compositions emitted, containment proven, then this guard."""
         model = _basic(tmp_path) / "model"
         _case_only_port(model)
-        calls = record_calls(
-            monkeypatch,
-            arxml_generation,
-            (
-                "_emit_compositions",
-                "_check_connectors",
-                "_check_package_containment",
-                "_check_name_space_collisions",
-            ),
-        )
+        names = ("emit_compositions", "check_connectors", "_check_package_containment", "_check_name_space_collisions")
+        calls = record_calls(monkeypatch, generation_document, tuple(n for n in names if n != "check_connectors"))
+        record_calls(monkeypatch, generation_compositions, ("check_connectors",), calls)
 
         with pytest.raises(ValueError, match=RULE_ID):
             generate_arxml(str(model), str(tmp_path / "model.arxml"))
 
-        assert calls == [
-            "_emit_compositions",
-            "_check_connectors",
-            "_check_package_containment",
-            "_check_name_space_collisions",
-        ]
+        assert calls == list(names)
 
     def test_a_broken_connector_is_reported_first(self, tmp_path: Path) -> None:
         """The connector's error comes from `generate arxml`; `check-model` reports both findings, in that order."""
@@ -1153,7 +1154,7 @@ class TestThePackageClaim:
         assert "(set package on one of them to place it in a sub-package, or rename it)" in record.message
 
     def test_the_claim_is_the_one_exception_to_the_connector_first(self, tmp_path: Path) -> None:
-        """The claim runs during emission, in the first data-type pass, before `_check_connectors`."""
+        """The claim runs during emission, in the first data-type pass, before `check_connectors`."""
         model = _basic(tmp_path) / "model"
         _case_only_data_type(model)
         _edit(

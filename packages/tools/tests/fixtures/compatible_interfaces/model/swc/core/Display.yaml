@@ -5,6 +5,8 @@ ports:
   - name: rStatus
     direction: require
     interface: IStatusBasic
+    uuid: fe301100-cac0-4a5c-aa7c-b17ef68bb19a
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_COMPATIBLE_001@1
+uuid: 7cfce2e9-bd07-4951-90aa-da1b08ee1ccc

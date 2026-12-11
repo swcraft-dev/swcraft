@@ -35,8 +35,9 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import write_model_element
+from fixed_uuids import without_uuids
 from mode_bit_support import read_denied
+from model_files import write_model_element
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.registry import stub_name
@@ -62,7 +63,7 @@ from swcraft_tools.component_exchange.report import (
 )
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.model_state import ElementParseError
-from swcraft_tools.reader import find_swc_file, read_swc_model
+from swcraft_tools.reader import find_element_file, read_swc_model
 from swcraft_tools.schema import CSInterface, ExternalInterface, SRInterface, SWComponent
 from swcraft_tools.validator import check_cross_layer_consistency
 from swcraft_tools.writer import generate_arxml
@@ -176,12 +177,17 @@ def _target(tmp_path: Path, *interfaces: dict, name: str = "target") -> Path:
     return model_root
 
 
-def _written_swc(model_root: Path) -> dict:
+def _stored_swc(model_root: Path) -> dict:
     return yaml.safe_load((model_root / "swc" / "components" / "Comp.yaml").read_text(encoding="utf-8"))
 
 
+def _written_swc(model_root: Path) -> dict:
+    """The written component without the UUIDs the import gives its parts (``test_component_exchange_uuid.py``)."""
+    return without_uuids(_stored_swc(model_root))
+
+
 def _interface_file(model_root: Path, name: str) -> dict:
-    return yaml.safe_load((model_root / "interfaces" / f"{name}.yaml").read_text(encoding="utf-8"))
+    return without_uuids(yaml.safe_load((model_root / "interfaces" / f"{name}.yaml").read_text(encoding="utf-8")))
 
 
 def _withheld(source: str, model_root: Path) -> tuple[list[MissingReference], dict]:
@@ -211,7 +217,7 @@ def _link_and_check(model_root: Path) -> None:
     (model_root / "requirements" / "REQ_COMP.yaml").write_text(
         yaml.safe_dump(requirement, sort_keys=False), encoding="utf-8", newline="\n"
     )
-    component = Path(find_swc_file(str(model_root), "Comp"))
+    component = Path(find_element_file(str(model_root), "swc", "Comp"))
     document = yaml.safe_load(component.read_text(encoding="utf-8"))
     document["satisfies"] = [*document.get("satisfies", []), "REQ_COMP@1"]
     component.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8", newline="\n")
@@ -1005,11 +1011,12 @@ class TestTheLinesComputedFromTheBehaviourAreRecomputed:
         assert behaviour_lines == [line for line in answered.not_carried_lines if "/Comp/1Behaviour:" in line]
 
     def test_a_mapped_line_below_the_behaviour_goes_and_a_ports_line_stays(self, tmp_path: Path) -> None:
-        """A runnable's ``UUID`` line (the reader's, at the runnable's path) describes content the write withholds."""
-        text = _export(tmp_path).replace(
-            "<RUNNABLE-ENTITY>", '<RUNNABLE-ENTITY UUID="0b7f3c1e-0000-4000-8000-000000000001">', 1
-        )
-        text = text.replace("<P-PORT-PROTOTYPE>", '<P-PORT-PROTOTYPE UUID="0b7f3c1e-0000-4000-8000-000000000002">', 1)
+        """A runnable's ``UUID`` line (the reader's, at the runnable's path) describes content the write withholds.
+
+        An empty ``UUID`` is the reader's line; a stated one is carried, so it takes none.
+        """
+        text = _export(tmp_path).replace("<RUNNABLE-ENTITY>", '<RUNNABLE-ENTITY UUID="">', 1)
+        text = text.replace("<P-PORT-PROTOTYPE>", '<P-PORT-PROTOTYPE UUID="">', 1)
         source = _save(tmp_path, _without_com_specs(_without(text, "SENDER-RECEIVER-INTERFACE", "ISig")))
 
         answered = import_component(source, str(_target(tmp_path, _sig("a"), name="answered")))
@@ -1040,6 +1047,25 @@ class TestTheLinesComputedFromTheBehaviourAreRecomputed:
         assert answered.access_collapse_lines
         assert withheld.missing_references
         assert withheld.access_collapse_lines == []
+
+    def test_a_held_event_and_access_keep_their_source_uuids(self, tmp_path: Path) -> None:
+        """An event and an access held until the target answers their ports keep the UUID the file states."""
+        text = re.sub(
+            r"<VARIABLE-ACCESS>(\s*<SHORT-NAME>R_rSig_a</SHORT-NAME>)",
+            r'<VARIABLE-ACCESS UUID="held-access">\1',
+            _export(tmp_path),
+            count=1,
+        )
+        text = text.replace("<OPERATION-INVOKED-EVENT>", '<OPERATION-INVOKED-EVENT UUID="held-event">', 1)
+        source = _save(tmp_path, _without(_without(text, _SR, "ISig"), "CLIENT-SERVER-INTERFACE", "ISrv"))
+
+        report = import_component(source, str(_target(tmp_path, _sig("a"), _srv("Op"))))
+
+        written = _stored_swc(tmp_path / "target" / "model")
+        runnables = {runnable["name"]: runnable for runnable in written["runnables"]}
+        assert runnables["R"]["reads"][0]["uuid"] == "held-access"
+        assert runnables["S"]["events"][0]["uuid"] == "held-event"
+        assert not any(line.startswith("UUID ") for line in report.not_carried_lines)
 
 
 # The stub path: reuse by `external_ref`, else mint
@@ -1571,8 +1597,10 @@ class TestImportModelOfTheSameFileIsUnchanged:
         assert stub["external_ref"] == "/Elsewhere/ISig"
         written = next((project / "model" / "swc").rglob("Comp.yaml"))
         swc = yaml.safe_load(written.read_text(encoding="utf-8"))
-        assert {"name": "rSig", "direction": "require", "interface": name} in swc["ports"]
-        assert swc["runnables"][0]["reads"] == [{"port": "rSig", "element": "a"}]
+        assert {"name": "rSig", "direction": "require", "interface": name} in [
+            without_uuids(port) for port in swc["ports"]
+        ]
+        assert [without_uuids(read) for read in swc["runnables"][0]["reads"]] == [{"port": "rSig", "element": "a"}]
 
 
 def test_a_client_server_and_a_sender_receiver_target_interface_are_both_declared_answers() -> None:

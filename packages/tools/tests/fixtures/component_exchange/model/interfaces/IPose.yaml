@@ -3,3 +3,5 @@ kind: sender_receiver
 data_elements:
 - name: pose
   application_type: Pose_T
+  uuid: 540560bc-a5a2-42ed-8fef-78b605db8a63
+uuid: e4272122-2486-48c6-bd90-c1e80cac0705

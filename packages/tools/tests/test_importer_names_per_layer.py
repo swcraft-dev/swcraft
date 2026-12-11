@@ -20,7 +20,8 @@ from typing import Any
 import pytest
 import yaml
 from arxml_import_shapes_support import shape_path
-from swcraft_tools.arxml_import import map_data_types, map_interfaces, run_import
+from fixed_uuids import without_uuids
+from swcraft_tools.arxml_import import ExportDecisions, map_data_types, map_interfaces, run_import
 from swcraft_tools.arxml_import.merge import LAYER_APPLICATION_TYPES, LAYER_BASE_TYPES, LAYER_IMPLEMENTATION_TYPES
 from swcraft_tools.arxml_import.merge_verdict import decide_merges
 from swcraft_tools.arxml_import.reconcile import reconcile_reserved_names
@@ -85,7 +86,7 @@ def _import(tmp_path: Path, source: Path) -> tuple[ImportReport, Path]:
 def _layer(model_root: Path, directory: str) -> dict[str, dict[str, Any]]:
     """Every element of one data description layer directory, by its declared name."""
     return {
-        document["name"]: document
+        document["name"]: without_uuids(document)
         for document in (
             yaml.safe_load(path.read_text(encoding="utf-8"))
             for path in sorted((model_root / "data_types" / directory).glob("*.yaml"), key=lambda p: p.as_posix())
@@ -798,7 +799,9 @@ class TestAMergedAliasAnswersItsPrimarysLayer:
         forms: list = []
         data_types, registry, _type_skips = map_data_types(model, merges, elements=forms)
 
-        (interface,), interface_skips = map_interfaces(model, registry, data_types, merges=merges, elements=forms)
+        (interface,), interface_skips = map_interfaces(
+            ExportDecisions(model, merges=merges), registry, data_types, elements=forms
+        )
 
         assert registry.merge_aliases == {"/Acme/AppB/ProbeLvl": "/Acme/AppA/ProbeLvl"}
         assert [(e.application_type, e.implementation_type) for e in interface.data_elements] == [("ProbeLvl", None)]

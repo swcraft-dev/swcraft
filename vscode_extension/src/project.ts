@@ -22,6 +22,24 @@ export function findManifest(workspaceRoot: string): string | undefined {
   }
 }
 
+/** `fs.existsSync`, narrowed to "and it is a **file**": the manifest's own question. */
+export function isFile(candidate: string): boolean {
+  try {
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** A file's bytes, or `undefined` when it cannot be read (absent included). */
+export function readBytesOrUndefined(file: string): Uint8Array | undefined {
+  try {
+    return fs.readFileSync(file);
+  } catch {
+    return undefined;
+  }
+}
+
 // --- The manifest line reader -------------------------------------------------
 //
 // Reads the manifest's five path fields (`model_root`, `dist_root`, `views_root`,

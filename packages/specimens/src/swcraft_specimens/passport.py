@@ -253,44 +253,46 @@ def read_passport(text: str) -> dict[str, Any]:
 
 def _check_schema(schema: dict[str, Any]) -> None:
     """Refuse a schema using a keyword (or a keyword form) the interpreter does not handle."""
-    definitions = schema.get("$defs", {})
+    _walk_schema(schema, "", schema.get("$defs", {}))
 
-    def walk(node: Any, where: str) -> None:
-        if not isinstance(node, dict):
-            raise PassportSchemaError(f"the passport schema node {where} is not an object")
-        for keyword, value in node.items():
-            at = f"{where}/{keyword}"
-            if keyword not in ASSERTION_KEYWORDS and keyword not in ANNOTATION_KEYWORDS:
-                raise PassportSchemaError(
-                    f"the passport schema uses {keyword!r} at {where or '/'}, a keyword the interpreter does not handle"
-                )
-            if keyword in ("properties", "$defs"):
-                if not isinstance(value, dict):
-                    raise PassportSchemaError(f"the passport schema's {at} is not an object")
-                for name, child in value.items():
-                    walk(child, f"{at}/{name}")
-            elif keyword == "items":
-                walk(value, at)
-            elif keyword == "additionalProperties" and value is not False:
-                raise PassportSchemaError(f"the passport schema's additionalProperties at {where or '/'} is not false")
-            elif keyword == "$ref" and not (
-                isinstance(value, str) and value.startswith(REF_PREFIX) and value[len(REF_PREFIX) :] in definitions
-            ):
-                raise PassportSchemaError(
-                    f"the passport schema's $ref at {where or '/'} does not name one of its $defs"
-                )
-            elif keyword == "type" and value not in SUPPORTED_TYPES:
-                raise PassportSchemaError(
-                    f"the passport schema's type at {where or '/'} is not one the interpreter handles"
-                )
-            elif keyword == "required" and not (isinstance(value, list) and all(isinstance(key, str) for key in value)):
-                raise PassportSchemaError(f"the passport schema's required at {where or '/'} is not a list of keys")
-            elif keyword in ("maxItems", "minimum") and (isinstance(value, bool) or not isinstance(value, int | float)):
-                raise PassportSchemaError(f"the passport schema's {keyword} at {where or '/'} is not a number")
-            elif keyword == "pattern" and not isinstance(value, str):
-                raise PassportSchemaError(f"the passport schema's pattern at {where or '/'} is not a string")
 
-    walk(schema, "")
+def _walk_schema(node: Any, where: str, definitions: Mapping[str, Any]) -> None:
+    """Refuse an unhandled keyword at ``node`` or below it, depth first."""
+    if not isinstance(node, dict):
+        raise PassportSchemaError(f"the passport schema node {where} is not an object")
+    for keyword, value in node.items():
+        at = f"{where}/{keyword}"
+        if keyword not in ASSERTION_KEYWORDS and keyword not in ANNOTATION_KEYWORDS:
+            raise PassportSchemaError(
+                f"the passport schema uses {keyword!r} at {where or '/'}, a keyword the interpreter does not handle"
+            )
+        if keyword in ("properties", "$defs"):
+            if not isinstance(value, dict):
+                raise PassportSchemaError(f"the passport schema's {at} is not an object")
+            for name, child in value.items():
+                _walk_schema(child, f"{at}/{name}", definitions)
+        elif keyword == "items":
+            _walk_schema(value, at, definitions)
+        else:
+            _check_schema_value(keyword, value, where, definitions)
+
+
+def _check_schema_value(keyword: str, value: Any, where: str, definitions: Mapping[str, Any]) -> None:
+    """Refuse a value form of ``keyword`` the interpreter does not handle."""
+    if keyword == "additionalProperties" and value is not False:
+        raise PassportSchemaError(f"the passport schema's additionalProperties at {where or '/'} is not false")
+    elif keyword == "$ref" and not (
+        isinstance(value, str) and value.startswith(REF_PREFIX) and value[len(REF_PREFIX) :] in definitions
+    ):
+        raise PassportSchemaError(f"the passport schema's $ref at {where or '/'} does not name one of its $defs")
+    elif keyword == "type" and value not in SUPPORTED_TYPES:
+        raise PassportSchemaError(f"the passport schema's type at {where or '/'} is not one the interpreter handles")
+    elif keyword == "required" and not (isinstance(value, list) and all(isinstance(key, str) for key in value)):
+        raise PassportSchemaError(f"the passport schema's required at {where or '/'} is not a list of keys")
+    elif keyword in ("maxItems", "minimum") and (isinstance(value, bool) or not isinstance(value, int | float)):
+        raise PassportSchemaError(f"the passport schema's {keyword} at {where or '/'} is not a number")
+    elif keyword == "pattern" and not isinstance(value, str):
+        raise PassportSchemaError(f"the passport schema's pattern at {where or '/'} is not a string")
 
 
 def _kind(value: Any) -> str:

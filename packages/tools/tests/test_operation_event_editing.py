@@ -1,14 +1,12 @@
-"""The operation event and ``concurrent`` through both write paths.
+"""The operation event and ``concurrent`` through the write paths.
 
-``writer/yaml_documents.py``'s hand-written ``swc_to_dict`` is what both importers, the component export and every
-``add_*`` mutation write through; ``writer/elements.py``'s ``write_element`` is the editing protocol's. A serializer
-that wrote every non-timing event as ``{"type": "init"}`` would make an export emit an ``INIT-EVENT`` in an
-operation event's place. This module holds:
+``writer/elements.py``'s ``element_to_dict`` is what both importers, the component export and the editing
+protocol's ``write_element`` write through. A serializer that wrote every non-timing event as
+``{"type": "init"}`` would make an export emit an ``INIT-EVENT`` in an operation event's place. This module holds:
 
-* **the hand-written serializer**: each event written as its kind (one arm per kind, a refusal for anything else),
-  ``concurrent`` only when ``true`` and in the contract's field order, equal, key order included, to
-  ``element_to_dict``;
-* **the ``add_*`` mutations** keep the operation event and ``concurrent: true``;
+* **the serializer**: each event written as its kind, ``concurrent`` only when ``true`` and in the contract's
+  field order;
+* **an engine edit of the component** keeps the operation event and ``concurrent: true``;
 * **the component export** keeps both and emits no ``INIT-EVENT`` in the event's place;
 * **the editing protocol**: create, replacement (a ``remove`` plus a ``create``; a member ``update`` is
   ``immutable-field``), reordering, removal (of the ancestor runnable too), ``concurrent`` set and cleared,
@@ -30,6 +28,9 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import pytest
 import yaml
+from engine_model import commit, create, remove, update
+from engine_refusal import model_tree, refused
+from fixed_uuids import without_uuids
 from operation_event_support import (
     INTERFACE,
     INTERFACE_FILE,
@@ -44,9 +45,8 @@ from operation_event_support import (
     change,
     load,
     mixed_event_model,
-    put,
 )
-from swcraft_tools.arxml_import import map_data_types, map_interfaces, map_swcs
+from swcraft_tools.arxml_import import ExportDecisions, MappedInterfaces, map_data_types, map_interfaces, map_swcs
 from swcraft_tools.arxml_reader import read_arxml
 from swcraft_tools.component_exchange.export import export_component
 from swcraft_tools.editing.authorization import ApprovalDecision
@@ -55,23 +55,37 @@ from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import InitEvent, OperationEvent, Runnable, SWComponent, TimingEvent
 from swcraft_tools.validator import check_cross_layer_consistency
-from swcraft_tools.writer import mutations
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.mutations import _check_event_identifier
-from swcraft_tools.writer.yaml_documents import runnable_to_dict, swc_to_dict
+
+#: The UUIDs the fixture's runnable and its two events hold, as committed.
+RUNNABLE_UUID = "ad788f19-dbec-4124-9ab4-5dccf5f6fca7"
+TIMING_UUID = "bae470a0-21cc-4ec4-97cc-3eda4869827f"
+OPERATION_UUID = "3e7c21d5-e24d-4a58-8557-4ef520366a9a"
+
+#: The runnable's two events as the fixture's file holds them.
+FIXTURE_EVENTS: list[dict[str, Any]] = [
+    {**TIMING_EVENT, "uuid": TIMING_UUID},
+    {**OPERATION_EVENT, "uuid": OPERATION_UUID},
+]
 
 #: The runnable as the fixture declares it, with ``concurrent`` set.
 CONCURRENT_RUNNABLE: dict[str, Any] = {
     "name": RUNNABLE,
     "concurrent": True,
-    "events": [TIMING_EVENT, OPERATION_EVENT],
+    "events": FIXTURE_EVENTS,
+    "uuid": RUNNABLE_UUID,
 }
 
 
 def _set_concurrent(model_root: Path) -> None:
     def mutate(document: dict[str, Any]) -> None:
         runnable = document["runnables"][0]
-        document["runnables"][0] = {"name": runnable["name"], "concurrent": True, "events": runnable["events"]}
+        document["runnables"][0] = {
+            "name": runnable["name"],
+            "concurrent": True,
+            "events": runnable["events"],
+            "uuid": runnable["uuid"],
+        }
 
     change(model_root, SERVER_FILE, mutate)
 
@@ -83,14 +97,6 @@ def _server(model_root: Path) -> SWComponent:
 
 def _event(port: str = PORT, operation: str = OPERATION) -> dict[str, Any]:
     return {"type": "operation", "port": port, "operation": operation}
-
-
-def _tree(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"), key=lambda path: path.as_posix())
-        if path.is_file()
-    }
 
 
 @pytest.fixture
@@ -111,60 +117,36 @@ class TestTheFixtureLoads:
 
 
 # ---------------------------------------------------------------------------
-# The hand-written serializer
+# The serializer
 # ---------------------------------------------------------------------------
 
 
 class TestTheHandWrittenSerializer:
     def test_an_operation_event_is_written_as_itself(self, model: Path) -> None:
-        written = swc_to_dict(_server(model))
-        assert written["runnables"][0]["events"] == [TIMING_EVENT, OPERATION_EVENT]
+        written = element_to_dict(_server(model))
+        assert written["runnables"][0]["events"] == FIXTURE_EVENTS
 
     def test_each_kind_is_written_by_its_own_arm(self) -> None:
         runnable = Runnable(
             name="R",
             events=[TimingEvent(type="timing", period=0.02), InitEvent(type="init"), OperationEvent(**_event())],
         )
-        assert runnable_to_dict(runnable)["events"] == [{"type": "timing", "period": 0.02}, {"type": "init"}, _event()]
+        assert element_to_dict(runnable)["events"] == [{"type": "timing", "period": 0.02}, {"type": "init"}, _event()]
 
     def test_concurrent_is_written_only_when_true_and_in_field_order(self) -> None:
-        concurrent = runnable_to_dict(Runnable(name="R", min_start_interval=0.01, concurrent=True))
+        concurrent = element_to_dict(Runnable(name="R", min_start_interval=0.01, concurrent=True))
         assert list(concurrent) == ["name", "min_start_interval", "concurrent", "events"]
         assert concurrent["concurrent"] is True
-        assert "concurrent" not in runnable_to_dict(Runnable(name="R"))
-
-    def test_it_agrees_with_the_generic_serializer(self, model: Path) -> None:
-        _set_concurrent(model)
-        server = _server(model)
-        hand_written, generic = swc_to_dict(server), element_to_dict(server)
-        assert hand_written == generic
-        assert list(hand_written["runnables"][0]) == list(generic["runnables"][0])
-
-    def test_an_event_kind_it_has_not_been_taught_is_refused(self) -> None:
-        """No ``else`` means ``init``: a fourth kind is an error, never an ``{"type": "init"}``."""
-
-        class Untaught:
-            type = "untaught"
-
-        runnable = Runnable.model_construct(name="R", min_start_interval=0.0, concurrent=False, events=[Untaught()])
-        with pytest.raises(TypeError, match="untaught|Untaught"):
-            runnable_to_dict(runnable)
-
-    def test_the_event_identifier_guard_takes_no_else_either(self) -> None:
-        """``add_timing_event``/``add_init_event``'s guard names an operation event for its pair.
-
-        A ``TypeError``: in ``writer/`` a ``ValueError`` is the model-refusal channel, and this is a
-        programming error."""
-        with pytest.raises(TypeError, match="operation"):
-            _check_event_identifier("R", "S", "operation")
+        assert "concurrent" not in element_to_dict(Runnable(name="R"))
 
 
 # ---------------------------------------------------------------------------
-# The add_* mutations
+# An engine edit of the component
 # ---------------------------------------------------------------------------
 
 
-#: A declared memory, so the two budget mutations have a pool to name.
+#: A declared memory, so the two budget edits have a pool to name: advisory, so the fixture's other components may
+#: leave it unbudgeted.
 RAM0: dict[str, Any] = {
     "name": "RAM0",
     "kind": "memory",
@@ -172,42 +154,50 @@ RAM0: dict[str, Any] = {
     "size": 4096,
     "accessible": ["CORE0"],
     "threshold": 0.8,
+    "enforcement": "advisory",
+}
+
+_OTHER = create("swc", SERVER, {"name": "Other"}, [{"field": "runnables"}, {"member": "Other"}])
+_BUDGET = [create("hardware", "RAM0", RAM0), create("swc", SERVER, 64, [{"field": "memory"}, {"key": "RAM0"}])]
+
+
+def _other_event(event: dict[str, Any]) -> dict[str, Any]:
+    path = [{"field": "runnables"}, {"member": "Other"}, {"field": "events"}, {"member": event}]
+    return create("swc", SERVER, event, path)
+
+
+#: An engine edit of each shape that rewrites an existing component's file, keyed by what it adds or changes:
+#: ``(setup, edit)``, committed in turn.
+REWRITING_EDITS: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {
+    "a-port": (
+        [],
+        create(
+            "swc",
+            SERVER,
+            {"name": "pSecond", "direction": "provide", "interface": INTERFACE},
+            [{"field": "ports"}, {"member": "pSecond"}],
+        ),
+    ),
+    "a-runnable": ([], _OTHER),
+    "a-timing-event": ([_OTHER], _other_event({"type": "timing", "period": 0.02})),
+    "an-init-event": ([_OTHER], _other_event({"type": "init"})),
+    "a-memory-budget": (_BUDGET, update("swc", SERVER, [{"field": "memory"}, {"key": "RAM0"}], 128)),
+    "no-memory-budget": (_BUDGET, remove("swc", SERVER, [{"field": "memory"}, {"key": "RAM0"}])),
 }
 
 
-def _with_other_runnable(model_root: Path) -> None:
-    change(model_root, SERVER_FILE, lambda document: document["runnables"].append({"name": "Other", "events": []}))
+class TestEveryRewritingEditKeepsTheEventAndConcurrent:
+    """An engine edit of the component keeps the runnable's operation event and its ``concurrent``."""
 
+    @pytest.mark.parametrize("shape", sorted(REWRITING_EDITS))
+    def test_it_keeps_both(self, project: Path, shape: str) -> None:
+        setup, edit = REWRITING_EDITS[shape]
+        commit(project, *setup, _set_concurrent_to(True))
+        assert load(project / "model", SERVER_FILE)["runnables"][0] == CONCURRENT_RUNNABLE
 
-def _with_a_budget(model_root: Path) -> None:
-    put(model_root, "hardware/RAM0.yaml", RAM0)
-    change(model_root, SERVER_FILE, lambda document: document.update({"memory": {"RAM0": 64}}))
+        commit(project, edit)
 
-
-#: Every mutation that rewrites an existing component through `swc_to_dict` (`create_swc` writes a new
-#: file with no runnable, so it has nothing to keep): ``(prepare, call)``.
-REWRITING_MUTATIONS: dict[str, tuple[Any, Any]] = {
-    "add_port": (lambda _root: None, lambda root: mutations.add_port(root, SERVER, "pSecond", "provide", INTERFACE)),
-    "add_runnable": (lambda _root: None, lambda root: mutations.add_runnable(root, SERVER, "Other")),
-    "add_timing_event": (_with_other_runnable, lambda root: mutations.add_timing_event(root, SERVER, "Other", 0.02)),
-    "add_init_event": (_with_other_runnable, lambda root: mutations.add_init_event(root, SERVER, "Other")),
-    "set_swc_memory_budget": (_with_a_budget, lambda root: mutations.set_swc_memory_budget(root, SERVER, "RAM0", 128)),
-    "unset_swc_memory_budget": (_with_a_budget, lambda root: mutations.unset_swc_memory_budget(root, SERVER, "RAM0")),
-}
-
-
-class TestEveryRewritingMutationKeepsTheEventAndConcurrent:
-    """A preservation test per mutation that rewrites a component."""
-
-    @pytest.mark.parametrize("mutation", sorted(REWRITING_MUTATIONS))
-    def test_it_keeps_both(self, model: Path, mutation: str) -> None:
-        prepare, call = REWRITING_MUTATIONS[mutation]
-        prepare(model)
-        _set_concurrent(model)
-
-        call(str(model))
-
-        assert load(model, SERVER_FILE)["runnables"][0] == CONCURRENT_RUNNABLE
+        assert load(project / "model", SERVER_FILE)["runnables"][0] == CONCURRENT_RUNNABLE
 
 
 # ---------------------------------------------------------------------------
@@ -225,8 +215,10 @@ class TestTheComponentExport:
         arxml = read_arxml(str(output))
         forms: list = []
         data_types, registry, _ = map_data_types(arxml, elements=forms)
-        interfaces, iface_skips = map_interfaces(arxml, registry, data_types, elements=forms)
-        (imported,), _ = map_swcs(arxml, interfaces, iface_skip_log=iface_skips, port_inits={}, variable_types={})
+        interfaces, iface_skips = map_interfaces(ExportDecisions(arxml), registry, data_types, elements=forms)
+        (imported,), _ = map_swcs(
+            ExportDecisions(arxml), MappedInterfaces(interfaces, iface_skips), port_inits={}, variable_types={}
+        )
 
         assert imported.swc.runnables == [Runnable.model_validate(CONCURRENT_RUNNABLE)]
 
@@ -238,10 +230,10 @@ class TestTheComponentExport:
         export_component(str(model), SERVER, str(output))
 
         text = output.read_text(encoding="utf-8")
-        assert "<INIT-EVENT>" not in text
+        assert "<INIT-EVENT" not in text
         assert f"<SHORT-NAME>OIT_{PORT}_{OPERATION}</SHORT-NAME>" in text
-        assert text.count("<OPERATION-INVOKED-EVENT>") == 1
-        assert text.count("<TIMING-EVENT>") == 1
+        assert text.count(f'<OPERATION-INVOKED-EVENT UUID="{OPERATION_UUID}">') == 1
+        assert text.count(f'<TIMING-EVENT UUID="{TIMING_UUID}">') == 1
         assert f'<CONTEXT-P-PORT-REF DEST="P-PORT-PROTOTYPE">/ComponentTypes/{SERVER}/{PORT}</CONTEXT-P-PORT-REF>' in (
             text
         )
@@ -332,7 +324,7 @@ def _create_operation(name: str) -> dict[str, Any]:
 
 
 def _events(project: Path) -> list[dict[str, Any]]:
-    return load(project / "model", SERVER_FILE)["runnables"][0]["events"]
+    return without_uuids(load(project / "model", SERVER_FILE)["runnables"][0]["events"])
 
 
 def _without_the_operation_event(project: Path) -> None:
@@ -359,36 +351,30 @@ class TestTheProtocolCreates:
         port, operation = "P" * 62, "O" * 62
         assert len("OIT_") + len(port) + 1 + len(operation) == MAX_IDENTIFIER_LENGTH + 1
         event = _event(port, operation)
-        before = _tree(project / "model")
 
-        response = _change_set(
+        response = refused(
             project,
-            [
-                _create_operation(operation),
-                {
-                    "operation": "create",
-                    "address": {"layer": "swc", "element": SERVER, "path": [{"field": "ports"}, {"member": port}]},
-                    "value": {"name": port, "direction": "provide", "interface": INTERFACE},
-                },
-                _create_event(event),
-            ],
+            _create_operation(operation),
+            {
+                "operation": "create",
+                "address": {"layer": "swc", "element": SERVER, "path": [{"field": "ports"}, {"member": port}]},
+                "value": {"name": port, "direction": "provide", "interface": INTERFACE},
+            },
+            _create_event(event),
         )
 
         assert response.get("error") == "invalid-identifier", response
         assert response["addresses"][0] == _events_address(event)
         assert f"OIT_{port}_{operation}" in response["message"]
-        assert _tree(project / "model") == before
 
 
 class TestTheProtocolReplacesAndReorders:
     def test_a_member_update_is_immutable(self, project: Path) -> None:
-        before = _tree(project / "model")
-        response = _change_set(
+        response = refused(
             project,
-            [{"operation": "update", "address": _events_address(OPERATION_EVENT), "value": _event(operation="X")}],
+            {"operation": "update", "address": _events_address(OPERATION_EVENT), "value": _event(operation="X")},
         )
         assert response.get("error") == "immutable-field", response
-        assert _tree(project / "model") == before
 
     def test_a_replacement_is_one_remove_and_one_create(self, project: Path) -> None:
         replacement = _event(operation="ReadOther")
@@ -407,8 +393,9 @@ class TestTheProtocolReplacesAndReorders:
             for entry in review.proposals[0].delta
             if entry.address.layer == "swc"
         ]
-        # A delta's halves are full values: the event's `name` at `None`.
-        assert event_entries == [
+        # A delta's halves are full values: the event's `name` at `None`, and the created event's minted UUID.
+        assert isinstance(event_entries[-1][1]["uuid"], str)
+        assert [(operation, without_uuids(half)) for operation, half in event_entries] == [
             ("remove", {**OPERATION_EVENT, "name": None}),
             ("create", {**replacement, "name": None}),
         ]
@@ -439,13 +426,14 @@ class TestTheProtocolSetsAndClearsConcurrent:
         assert response["status"] == "committed", response
         runnable = load(project / "model", SERVER_FILE)["runnables"][0]
         assert runnable == CONCURRENT_RUNNABLE
-        assert list(runnable) == ["name", "concurrent", "events"]
+        assert list(runnable) == ["name", "concurrent", "events", "uuid"]
 
         response = _change_set(project, [_set_concurrent_to(False)])
         assert response["status"] == "committed", response
         assert load(project / "model", SERVER_FILE)["runnables"][0] == {
             "name": RUNNABLE,
-            "events": [TIMING_EVENT, OPERATION_EVENT],
+            "events": FIXTURE_EVENTS,
+            "uuid": RUNNABLE_UUID,
         }
 
 
@@ -453,10 +441,10 @@ class TestTheProtocolReads:
     def test_both_events(self, project: Path) -> None:
         response = handle_request({"operation": "read", "address": _events_address()}, project=str(project))
         # A read answers the full value; a timing event carries its `disabled_modes` even while the file
-        # does not, and every event its `name`.
+        # does not, and every event its `name` and `uuid`.
         assert response["value"] == [
-            {**TIMING_EVENT, "disabled_modes": [], "name": None},
-            {**OPERATION_EVENT, "name": None},
+            {**TIMING_EVENT, "disabled_modes": [], "name": None, "uuid": TIMING_UUID},
+            {**OPERATION_EVENT, "name": None, "uuid": OPERATION_UUID},
         ]
 
 
@@ -499,12 +487,12 @@ class TestNoSafetyQuestionAndTheOrdinaryReview:
     def test_an_empty_scope_refuses_it(self, project: Path, case: str) -> None:
         prepare, operations = SAFETY_CASES[case]
         prepare(project)
-        before = _tree(project / "model")
+        before = model_tree(project / "model")
 
         response = _change_set(project, operations, approved_scope=[])
 
         assert response.get("error") == "unauthorized-delta", response
-        assert _tree(project / "model") == before
+        assert model_tree(project / "model") == before
 
     @pytest.mark.parametrize("case", sorted(SAFETY_CASES))
     def test_the_scope_that_covers_it_commits(self, project: Path, case: str) -> None:
@@ -517,7 +505,7 @@ class TestNoSafetyQuestionAndTheOrdinaryReview:
         assert response["status"] == "committed", response
 
     def test_a_declined_delta_abandons(self, project: Path) -> None:
-        before = _tree(project / "model")
+        before = model_tree(project / "model")
 
         def decline(proposal: Any) -> ApprovalDecision:
             return ApprovalDecision(
@@ -532,7 +520,7 @@ class TestNoSafetyQuestionAndTheOrdinaryReview:
         )
 
         assert response.get("status") != "committed", response
-        assert _tree(project / "model") == before
+        assert model_tree(project / "model") == before
 
 
 def test_the_fixture_interface_is_the_one_the_event_names() -> None:

@@ -32,7 +32,6 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from fidelity_strip_support import (
     flatten_data_description_packages,
     parse,
@@ -41,10 +40,12 @@ from fidelity_strip_support import (
     serialize,
 )
 from lxml import etree
+from repo_paths import REPO_ROOT
 from swcraft_tools.component_exchange import export_component
 from swcraft_tools.reader import read_interfaces
 from swcraft_tools.validator import check_cross_layer_consistency
 from swcraft_tools.writer import generate_arxml
+from termination_strip_support import strip_uuids_where_added
 from test_writer_fidelity_refreeze import CASES
 
 INIT_VALUES_MODEL_ROOT = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "init_values" / "model"
@@ -379,11 +380,12 @@ def test_every_committed_tree_is_recorded() -> None:
 def test_a_committed_tree_s_output_is_unchanged_byte_for_byte(tree: str, version: str, tmp_path: Path) -> None:
     """Byte for byte once the harness's three reversals have run, and by nothing else.
 
-    The reversals run in the harness's order: packages flattened, port API options, value forms.
+    The reversals run in the harness's order: packages flattened, port API options, value forms; the UUIDs given
+    to the tree later are removed before them, exactly (``termination_strip_support.strip_uuids_where_added``).
     """
     output = tmp_path / "model.arxml"
     generate_arxml(str(REPO_ROOT / tree), str(output), version=version)
-    root = parse(output.read_bytes())
+    root = parse(strip_uuids_where_added(tree, output.read_bytes()))
     flatten_data_description_packages(root)
     restore_port_api_options(root)
     restore_numerical_values(root)

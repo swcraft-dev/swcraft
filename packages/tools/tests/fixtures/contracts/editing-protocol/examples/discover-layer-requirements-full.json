@@ -34,7 +34,7 @@
       "project": {
         "name": "swcraft-basic-example",
         "arxml_version": "4.2.2",
-        "swcraft_version": "0.24.0"
+        "swcraft_version": "0.25.0"
       },
       "baseline": "rev1:kk7N755-pYf2txfvyVl9Kw",
       "reads": {

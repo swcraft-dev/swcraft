@@ -27,6 +27,7 @@ from typing import Any
 
 import pytest
 import yaml
+from component_import_support import export_target
 from project_support import init_project
 from swcraft_tools.component_exchange import divergence as divergence_module
 from swcraft_tools.component_exchange import export as export_module
@@ -50,7 +51,6 @@ from swcraft_tools.component_exchange.import_ import (
 from swcraft_tools.contract import load_binding, load_contract
 from swcraft_tools.model_registry import build_model_registry, production_registry, use_registry
 from test_component_export import _build_model, _dump, _short_names
-from test_component_import import _export_target
 
 #: The SWC layer's storage rule, ``{model_root}/swc/{group}/{name}.yaml``, as a literal on purpose:
 #: a parity assertion derived from the registry the code reads would agree with any registry.
@@ -92,7 +92,7 @@ class TestBothDirectionsWriteThePreMigrationPaths:
         assert sorted(report.swc for report in reports) == ["OtherSwc", "TargetSwc"]
 
     def test_the_import_plans_the_swc_where_it_always_did(self, tmp_path: Path) -> None:
-        _, arxml = _export_target(tmp_path)
+        _, arxml = export_target(tmp_path)
         project = init_project(tmp_path / "proj")
         model_root = project / "model"
 
@@ -104,7 +104,7 @@ class TestBothDirectionsWriteThePreMigrationPaths:
 
     def test_the_import_writes_the_swc_where_it_always_did(self, tmp_path: Path) -> None:
         """The applied path, not only the planned one — ``_atomic_apply`` renames onto it."""
-        _, arxml = _export_target(tmp_path)
+        _, arxml = export_target(tmp_path)
         project = init_project(tmp_path / "proj")
         model_root = project / "model"
 
@@ -116,7 +116,7 @@ class TestBothDirectionsWriteThePreMigrationPaths:
 
     def test_an_update_still_replaces_the_recorded_file_and_never_the_composed_one(self, tmp_path: Path) -> None:
         """An update writes the exact file the target scan recorded: composing a path would relocate it."""
-        _, arxml = _export_target(tmp_path)
+        _, arxml = export_target(tmp_path)
         project = init_project(tmp_path / "proj")
         model_root = project / "model"
         elsewhere = _pre_migration_swc_path(model_root, "hand_placed", "TargetSwc")
@@ -170,7 +170,7 @@ class TestBothDirectionsFollowAPerturbedStorageRecord:
         assert not (materialized / "swc").exists()
 
     def test_the_import_plans_under_the_perturbed_record(self, tmp_path: Path, relocated_swc_layer) -> None:
-        _, arxml = _export_target(tmp_path)
+        _, arxml = export_target(tmp_path)
         project = init_project(tmp_path / "proj")
         model_root = project / "model"
 
@@ -251,7 +251,7 @@ class TestTheTargetScanReadsEachLayersDirectoryFromTheRegistry:
     def test_a_duplicate_in_a_two_segment_directory_refuses_the_import(
         self, tmp_path: Path, layer: str, directory: str, documents: list[dict[str, Any]]
     ) -> None:
-        _, arxml = _export_target(tmp_path)
+        _, arxml = export_target(tmp_path)
         project = init_project(tmp_path / "proj")
         model_root = project / "model"
         relocated = _registry_with_layer_moved(layer, directory)
@@ -267,7 +267,7 @@ class TestTheTargetScanReadsEachLayersDirectoryFromTheRegistry:
 
     def test_the_shipped_directory_is_not_scanned_once_the_layer_moved(self, tmp_path: Path) -> None:
         """The literal's own place: a duplicate there is no longer the moved layer's, so nothing refuses on it."""
-        _, arxml = _export_target(tmp_path)
+        _, arxml = export_target(tmp_path)
         project = init_project(tmp_path / "proj")
         model_root = project / "model"
         relocated = _registry_with_layer_moved("implementation_types", "types/declared")
@@ -295,8 +295,8 @@ class TestTheTargetScanReadsEachLayersDirectoryFromTheRegistry:
 class TestTheTwoGroupConstantsAreValuesNotRules:
     """The values themselves and their deliberate singular/plural difference.
 
-    `test_model_contract_coverage.py`'s `_exchange_group_constants` holds the other half: both
-    assignments exist and are used.
+    `test_model_contract_coverage_write_path.py`'s `_exchange_group_constants` holds the other half:
+    both assignments exist and are used.
     """
 
     def test_the_values_are_the_pre_migration_ones(self) -> None:

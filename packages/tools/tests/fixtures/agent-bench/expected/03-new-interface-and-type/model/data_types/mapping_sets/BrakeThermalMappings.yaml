@@ -16,3 +16,4 @@ maps:
   implementation: uint8
 description: Maps each application type of the vehicle to the implementation type that stores it.
 package: Brake
+uuid: 19fa9220-fb62-4372-83d0-db4990df45f7

@@ -48,7 +48,7 @@ from swcraft_specimens.specimen.preset import DEFAULT_NAME, SpecimenPreset
 from swcraft_specimens.specimen.requirements import REQUIREMENT_TOPICS
 from swcraft_specimens.specimen.shape import Shape, specimen_shape
 from tests.oracle.generator_start import generator_command
-from tests.oracle.sidecar_golden import sidecar_golden_sha256
+from tests.oracle.sidecar_golden import sidecar_golden_sha256, tree_sha256_without_uuids
 from tests.oracle.swcraft_gate import (
     CLEAN_RESOURCE_REPORT,
     assert_live_passport_equals_sidecar,
@@ -170,14 +170,19 @@ def test_a_passport_that_builds_meets_every_stated_leaf(name: str) -> None:
 EXPECTED_ACCEPTANCE_TREE_SHA256 = {
     # Update only after an intentional change of the specimen builder or an acceptance passport,
     # with a reviewed regeneration. Recorded on macOS arm64, with no SWCraft found (the autouse fixture).
+    "large-bench": "e5776f93ca179fc5db1151051358d123856df6c1d2c358e493d1b054a0569bb3",
+    "passport-small": "0a21f2d83d193107e81ca9ac7b92ea670dca4e93bb75911b135763f5fd8aa58a",
+}
+EXPECTED_ACCEPTANCE_TREE_SHA256_WITHOUT_UUIDS = {
+    # The trees before the generator wrote UUIDs: with every `uuid` line removed, a tree is still this one.
     "large-bench": "2963239e19aa98b56a67620892046ed2d9fadfd6f662ff520fc1a78e94d229ef",
     "passport-small": "251b95fabf898e01ad5c00b312c990ac6ee28cd096624772729d66aaadaca33e",
 }
 EXPECTED_ACCEPTANCE_SIDECAR_SHA256 = {
     # Taken with `generator.version` read back to GOLDEN_GENERATOR_VERSION (tests/oracle/sidecar_golden.py),
     # so a SWCraft version bump moves none of them.
-    "large-bench": "0e2014c62876da9e0d56b14fe2d9b43bf7eff050106c5801df92cd473d69a08d",
-    "passport-small": "018dda0a42243f1ce6e9f1b42e5011a2c11aa7cb7f975387f6676406f007a2b8",
+    "large-bench": "8b7e3f36aadcf3b1e5ed6d126ec62c16c6a50b407bc4d484d655198c9dd9a9f8",
+    "passport-small": "52fdbf861a9309510de6f2df2385bf54831f05449360f7f2bd5b4a78a325cba4",
 }
 
 #: The specimens built under two hash seeds: the largest, the paired tail's, the smallest.
@@ -234,6 +239,11 @@ def test_the_acceptance_goldens(name: str) -> None:
     assert sidecar_golden_sha256(files["generation.json"]) == EXPECTED_ACCEPTANCE_SIDECAR_SHA256[name]
     sidecar = json.loads(files["generation.json"])
     assert sidecar["project"]["project_tree_sha256"] == EXPECTED_ACCEPTANCE_TREE_SHA256[name]
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED_ACCEPTANCE_TREE_SHA256_WITHOUT_UUIDS))
+def test_without_its_uuid_lines_the_tree_is_the_one_before_uuids(name: str) -> None:
+    assert tree_sha256_without_uuids(built(name)) == EXPECTED_ACCEPTANCE_TREE_SHA256_WITHOUT_UUIDS[name]
 
 
 # --- the integration acceptance -------------------------------------------------------------------

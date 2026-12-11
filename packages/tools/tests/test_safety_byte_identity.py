@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import GOLDEN_MODEL_ROOTS, SAFETY_MODEL_ROOT
+from golden_models import GOLDEN_MODEL_ROOTS, SAFETY_MODEL_ROOT
 from lxml import etree
 from node_support import requires_node
 from swcraft_tools.safety import ASIL_LEVELS

@@ -20,18 +20,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, _write_manifest
 from external_stubs_support import change
 from lxml import etree
+from model_files import write_project_manifest
+from repo_paths import REPO_ROOT
 from swcraft_tools.cli import main
 from swcraft_tools.validator import check_cross_layer_consistency
 from swcraft_tools.writer.arxml_generation import (
-    _ACCESS_CONTAINER_ORDER,
     INTERNAL_BEHAVIOR_SUFFIX,
     RESULT_POINT_PREFIX,
     RETURNS_EVENT_PREFIX,
     generate_arxml,
 )
+from swcraft_tools.writer.arxml_generation.naming import ACCESS_CONTAINER_ORDER
 
 FIXTURE = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "access_forms" / "model"
 NS = {"ar": "http://autosar.org/schema/r4.0"}
@@ -173,7 +174,7 @@ class TestEachFormInItsContainer:
         )
 
     def test_the_container_order_is_the_schema_s(self) -> None:
-        assert _ACCESS_CONTAINER_ORDER == (
+        assert ACCESS_CONTAINER_ORDER == (
             "DATA-READ-ACCESSS",
             "DATA-RECEIVE-POINT-BY-ARGUMENTS",
             "DATA-RECEIVE-POINT-BY-VALUES",
@@ -412,7 +413,7 @@ class TestTheVersionDecides:
 def _project(tmp_path: Path, version: str | None) -> Path:
     project = tmp_path / "project"
     shutil.copytree(FIXTURE, project / "model")
-    _write_manifest(project)
+    write_project_manifest(project)
     if version is not None:
         manifest = project / "swcraft.yaml"
         manifest.write_text(
@@ -444,7 +445,7 @@ class TestTheCliOverrideReachesTheRule:
 
         assert code == 0
         text = (project / "dist" / "model.arxml").read_text(encoding="utf-8")
-        assert "<ASYNCHRONOUS-SERVER-CALL-POINT>" in text
+        assert '<ASYNCHRONOUS-SERVER-CALL-POINT UUID="' in text
         assert "AUTOSAR_4-3-0.xsd" in text
         assert "arxml_version" not in manifest.read_text(encoding="utf-8")
 
@@ -634,4 +635,4 @@ class TestAModelWithoutTheForms:
         for version in VERSIONS:
             text = etree.tostring(_generate(model, tmp_path, version), encoding="unicode")
             assert not [tag for tag in NEW_TAGS if f"<{tag}>" in text or f"<{tag} " in text], version
-            assert "<SYNCHRONOUS-SERVER-CALL-POINT>" in text
+            assert '<SYNCHRONOUS-SERVER-CALL-POINT UUID="' in text

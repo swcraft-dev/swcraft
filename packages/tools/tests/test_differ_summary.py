@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from conftest import copy_agent_task_bench
 from differ_support import make_connector, make_snapshot
+from repo_scripts import copy_agent_task_bench
 from swcraft_tools.differ import ChangedItem, LayerDiff, ModelDiff, diff_snapshots, format_diff_json, summarize_diff
 from swcraft_tools.model_registry import production_registry
 from swcraft_tools.snapshot import load_snapshot

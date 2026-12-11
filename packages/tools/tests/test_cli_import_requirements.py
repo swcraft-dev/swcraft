@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, need, needs_document, run_captured
+from model_builders import need, needs_document
+from process_support import run_captured
+from repo_paths import REPO_ROOT
 from swcraft_tools import cli
 from swcraft_tools._version import __version__
 from swcraft_tools.cli import import_commands

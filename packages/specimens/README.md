@@ -61,14 +61,19 @@ swcraft check-model --warnings-as-errors --project build/small/swcraft.yaml
 swcraft validate --project build/small/swcraft.yaml
 ```
 
-`check-model` may report warnings and still exit 0, so `--warnings-as-errors` (or `--format json`
-and an empty `findings` list) is what shows a project with zero findings.
+The generated model holds its UUIDs: the generator writes one on every element and member whose kind
+carries one, derived from the preset's name and seed (or, for `specimen`, from the model itself), so
+the same input gives the same values on every run, and SWCraft's `check-model` finds none missing.
+`check-model` may report warnings and still exit 0,
+so `--warnings-as-errors` (or `--format json` and an empty `findings` list) is what shows a project with
+zero findings.
 
 The production sizes are 15 components, 57 runnables, 23 connectors, 36 tasks and 11 hardware
 elements for `small`; 60 components, 196 runnables, 239 connectors, 51 tasks and 11 hardware elements
 for `medium`; and 160 components, 532 runnables, 1306 connectors, 78 tasks and 11 hardware elements
 for `large`. The hardware count is the processor, its cores, the memories and one partition per
-core. The scenario suite runs 15 scenarios for each production preset against a SWCraft:
+core. The scenario suite runs 15 scenarios for each production preset against a SWCraft, on each
+generated model as written:
 
 ```sh
 python tests/scenarios/run_scenarios.py --all-presets --swcraft-bin "$SWCRAFT_BIN" \

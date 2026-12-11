@@ -53,6 +53,7 @@ WARNING_RULES: frozenset[str] = frozenset(
         "swc.variable.read-without-init",
         "trace.link-unpublishable-id",
         "trace.requirement-blank-text",
+        "identity.missing-uuid",
     }
 )
 

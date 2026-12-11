@@ -27,7 +27,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, StateSnapshot, model_element_path
+from model_builders import StateSnapshot
+from model_files import model_element_path
+from repo_paths import REPO_ROOT
 from swcraft_tools.contract import load_contract
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import Address, FieldStep, MemberStep
@@ -383,9 +385,23 @@ def test_composite_member_summary_carries_every_identity_field(snapshot: Any, re
     }
 
 
+def _two_entries(base: str) -> str:
+    """Return *base*'s task text with its one entry replaced by one written with ``instance``, one with ``swc``.
+
+    The task's own top-level ``uuid:`` line, after the list, is kept.
+    """
+    head, _, tail = base.partition("runnables:\n")
+    assert tail.startswith("- swc: ExampleConsumerSWC\n  runnable: ExampleConsumerRun\n"), base
+    own = tail[tail.index("\nuuid: ") + 1 :]
+    entries = (
+        "- instance: ExampleConsumerSWC\n  runnable: ExampleConsumerRun\n- swc: ExampleSWC\n  runnable: ExampleRun\n"
+    )
+    return f"{head}runnables:\n{entries}{own}"
+
+
 @pytest.mark.parametrize(
     ("kind_name", "model", "extra"),
-    [("task_runnable_ref", TaskRunnableRef, {}), ("sequence_step", SequenceStep, {"note": ""})],
+    [("task_runnable_ref", TaskRunnableRef, {"uuid": None}), ("sequence_step", SequenceStep, {"note": ""})],
 )
 def test_a_composite_member_set_by_instance_publishes_instance_and_no_swc(
     kind_name: str, model: type[Any], extra: dict[str, Any], registry: reg.Registry
@@ -424,11 +440,7 @@ def test_a_summary_rows_two_keys_address_the_member(tmp_path: Path, registry: re
     shutil.copytree(BASIC_MODEL_ROOT, model_root)
     task_path = model_root / "tasks" / "Task_10ms.yaml"
     base = task_path.read_text(encoding="utf-8")
-    entry = "- swc: ExampleConsumerSWC\n  runnable: ExampleConsumerRun\n"
-    assert base.endswith(entry), base
-    rewritten = base.removesuffix(entry) + (
-        "- instance: ExampleConsumerSWC\n  runnable: ExampleConsumerRun\n- swc: ExampleSWC\n  runnable: ExampleRun\n"
-    )
+    rewritten = _two_entries(base)
     task_path.write_text(rewritten, encoding="utf-8", newline="\n")
     state = StateSnapshot(state=load_model_state(model_root))
 
@@ -447,8 +459,8 @@ def test_a_summary_rows_two_keys_address_the_member(tmp_path: Path, registry: re
         for row in rows
     ]
     assert answers == [
-        {"swc": None, "instance": "ExampleConsumerSWC", "runnable": "ExampleConsumerRun"},
-        {"swc": "ExampleSWC", "instance": None, "runnable": "ExampleRun"},
+        {"swc": None, "instance": "ExampleConsumerSWC", "runnable": "ExampleConsumerRun", "uuid": None},
+        {"swc": "ExampleSWC", "instance": None, "runnable": "ExampleRun", "uuid": None},
     ]
 
 
@@ -463,10 +475,7 @@ def test_a_summary_rows_two_keys_continue_a_page_as_the_three_key_identity_does(
     shutil.copytree(BASIC_MODEL_ROOT, model_root)
     task_path = model_root / "tasks" / "Task_10ms.yaml"
     base = task_path.read_text(encoding="utf-8")
-    entry = "- swc: ExampleConsumerSWC\n  runnable: ExampleConsumerRun\n"
-    rewritten = base.removesuffix(entry) + (
-        "- instance: ExampleConsumerSWC\n  runnable: ExampleConsumerRun\n- swc: ExampleSWC\n  runnable: ExampleRun\n"
-    )
+    rewritten = _two_entries(base)
     task_path.write_text(rewritten, encoding="utf-8", newline="\n")
     state = StateSnapshot(state=load_model_state(model_root))
     collection = Address(layer="tasks", element="Task_10ms", path=(FieldStep("runnables"),))
@@ -581,7 +590,13 @@ def test_whole_value_collection_of_element_kinds_answers_verbatim(snapshot: Any,
     runnable = _element(snapshot, "swc", "ExampleSWC").runnables[0]
     field = registry.element_kind("runnable").get_field("events")
     assert summarize_collection(runnable.events, field, registry) == [
-        {"type": "timing", "period": 0.01, "disabled_modes": [], "name": None}
+        {
+            "type": "timing",
+            "period": 0.01,
+            "disabled_modes": [],
+            "name": None,
+            "uuid": "783213aa-11d0-4643-a3e7-f16c8f983545",
+        }
     ]
 
 

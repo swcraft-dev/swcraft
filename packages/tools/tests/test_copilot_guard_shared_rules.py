@@ -3,7 +3,7 @@
 The shared guard inputs and their folders and ancestors, the model folder's ancestors and the model folder anywhere,
 a nested model folder, a model entry's tail, the SWCraft home, a leading tilde, and each host through each entry
 point. The helpers the dialects share are
-``copilot_guard_support``'s, their project fixtures ``conftest.py``'s.
+``copilot_guard_support``'s, their project fixtures ``tools_plugin.py``'s.
 
 What this does not reach: whether a host honours the answer; no host runs here. Every case that makes a link goes
 through ``symlink_or_skip``, so on a Windows runner without the symbolic-link privilege those cases skip and prove
@@ -22,8 +22,8 @@ from collections.abc import Callable
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any
 
+import package_patch
 import pytest
-from conftest import _write_manifest
 from copilot_guard_support import (
     DEEPLY_NESTED,
     GREP_ARGUMENTS,
@@ -52,6 +52,7 @@ from copilot_guard_support import (
     write_codex_hook,
     write_kiro_hooks,
 )
+from model_files import write_project_manifest
 from swcraft_tools import copilot_guard, guard_model_paths, project, tilde_paths
 from swcraft_tools.agents_md import HOST_PREAMBLE, KIRO_PREAMBLE
 from symlink_support import symlink_or_skip
@@ -74,7 +75,7 @@ def test_this_guard_module_runs_under_the_isolation() -> None:
     """This module's tests see the unreachable judge deadline and no ``CLAUDE_PROJECT_DIR``.
 
     The other guard modules are isolated by the same key, their ``test_copilot_guard_`` name; this checks one."""
-    assert copilot_guard._JUDGE_SECONDS == UNREACHABLE_JUDGE_SECONDS
+    assert copilot_guard.shell._JUDGE_SECONDS == UNREACHABLE_JUDGE_SECONDS
     assert "CLAUDE_PROJECT_DIR" not in os.environ
 
 
@@ -88,14 +89,14 @@ class TestGuardFolderScan:
     ) -> None:
         _guarded_both(project_dir)
         (project_dir / folder).mkdir(parents=True, exist_ok=True)
-        for index in range(copilot_guard._MAX_GUARD_FOLDER_ENTRIES + 1):
+        for index in range(copilot_guard.shell._MAX_GUARD_FOLDER_ENTRIES + 1):
             (project_dir / folder / f"f{index}").touch()
         assert _judged_in(dialect, project_dir, "ls notes.md") == copilot_guard.Decision(
-            allow=False, reason=copilot_guard._guard_folder_reason()
+            allow=False, reason=copilot_guard.shell.guard_folder_reason()
         )
         if dialect == "claude":
             assert decide_claude_tool("Edit", project_dir, file_path="notes.md") == copilot_guard.Decision(
-                allow=False, reason=copilot_guard._guard_folder_reason()
+                allow=False, reason=copilot_guard.shell.guard_folder_reason()
             )
 
     @pytest.mark.parametrize("dialect", ["codex", "claude"])
@@ -109,16 +110,16 @@ class TestGuardFolderScan:
         _guarded_both(project_dir)
         (project_dir / folder).mkdir(parents=True, exist_ok=True)
         symlink_or_skip(project_dir / folder / "linked.json", project_dir / "notes.md")
-        real = copilot_guard.resolved_path
+        real = copilot_guard.shared.resolved_path
 
         def refuse_the_link(path: Any) -> str:
             if Path(path).name == "linked.json":
                 raise OSError("unresolvable")
             return real(path)
 
-        monkeypatch.setattr(copilot_guard, "resolved_path", refuse_the_link)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "resolved_path", refuse_the_link)
         assert _judged_in(dialect, project_dir, "ls notes.md") == copilot_guard.Decision(
-            allow=False, reason=copilot_guard._guard_folder_reason()
+            allow=False, reason=copilot_guard.shell.guard_folder_reason()
         )
 
 
@@ -328,14 +329,14 @@ class TestGuardInputAncestors:
         it either (the model directory lies below the word, which names only itself)."""
         _guarded_all(project_dir)
         assert _shell_in(dialect, project_dir, "rm -rf .").allow
-        assert copilot_guard._guard_input_ancestors(
-            copilot_guard._guard_inputs(project_dir / "swcraft.yaml") or (), str(project_dir.resolve())
+        assert copilot_guard.shell.guard_input_ancestors(
+            copilot_guard.shell.guard_inputs(project_dir / "swcraft.yaml") or (), str(project_dir.resolve())
         ).isdisjoint({str(project_dir.resolve()).casefold()})
 
     def test_the_folders_are_derived_from_the_inputs(self, project_dir: Path) -> None:
         root = str(project_dir.resolve())
-        ancestors = copilot_guard._guard_input_ancestors(
-            copilot_guard._guard_inputs(project_dir / "swcraft.yaml") or (), root
+        ancestors = copilot_guard.shell.guard_input_ancestors(
+            copilot_guard.shell.guard_inputs(project_dir / "swcraft.yaml") or (), root
         )
         assert ancestors == {os.path.join(root, ".github").casefold(), os.path.join(root, ".kiro").casefold()}
 
@@ -470,11 +471,11 @@ class TestModelAncestors:
         loaded = copilot_guard.read_project(root).project
         assert loaded is not None
         resolved = str(root.resolve())
-        assert copilot_guard._model_ancestors(loaded) == {os.path.join(resolved, "arch").casefold()}
+        assert copilot_guard.shell.model_ancestors(loaded) == {os.path.join(resolved, "arch").casefold()}
 
     def test_a_model_root_directly_in_the_project_has_none(self, project_dir: Path) -> None:
         loaded = copilot_guard.read_project(project_dir).project
-        assert loaded is not None and copilot_guard._model_ancestors(loaded) == frozenset()
+        assert loaded is not None and copilot_guard.shell.model_ancestors(loaded) == frozenset()
 
 
 class TestTheGuardInputSetIsDeclaredOnce:
@@ -484,22 +485,22 @@ class TestTheGuardInputSetIsDeclaredOnce:
     Codex and Claude Code all agree with it."""
 
     def test_the_folders_scanned_are_the_sets_folders(self) -> None:
-        assert set(copilot_guard._GUARD_INPUT_FOLDERS) <= set(copilot_guard._SHARED_GUARD_INPUTS)
-        assert set(copilot_guard._SHARED_GUARD_INPUTS) == {
-            *copilot_guard._GUARD_INPUT_FOLDERS,
-            *copilot_guard._SHARED_GUARD_INPUT_FILES,
+        assert set(copilot_guard.shell._GUARD_INPUT_FOLDERS) <= set(copilot_guard.shell._SHARED_GUARD_INPUTS)
+        assert set(copilot_guard.shell._SHARED_GUARD_INPUTS) == {
+            *copilot_guard.shell._GUARD_INPUT_FOLDERS,
+            *copilot_guard.shell._SHARED_GUARD_INPUT_FILES,
         }
 
     def test_both_reasons_name_every_member(self) -> None:
-        folder_reason = copilot_guard._guard_folder_reason()
-        for member in copilot_guard._SHARED_GUARD_INPUTS:
-            assert member.as_posix() in copilot_guard._GUARD_INPUTS_NAMED, member
-        for folder in copilot_guard._GUARD_INPUT_FOLDERS:
+        folder_reason = copilot_guard.shell.guard_folder_reason()
+        for member in copilot_guard.shell._SHARED_GUARD_INPUTS:
+            assert member.as_posix() in copilot_guard.shell._GUARD_INPUTS_NAMED, member
+        for folder in copilot_guard.shell._GUARD_INPUT_FOLDERS:
             assert folder.as_posix() in folder_reason, folder
-        assert "swcraft.yaml" in copilot_guard._GUARD_INPUTS_NAMED
+        assert "swcraft.yaml" in copilot_guard.shell._GUARD_INPUTS_NAMED
 
     def test_this_files_list_covers_the_set_and_nothing_else(self) -> None:
-        members = {member.as_posix() for member in copilot_guard._SHARED_GUARD_INPUTS} | {"swcraft.yaml"}
+        members = {member.as_posix() for member in copilot_guard.shell._SHARED_GUARD_INPUTS} | {"swcraft.yaml"}
         covered = {
             member
             for name in SHARED_GUARD_INPUTS
@@ -512,9 +513,9 @@ class TestTheGuardInputSetIsDeclaredOnce:
     @pytest.mark.parametrize("preamble", [HOST_PREAMBLE, KIRO_PREAMBLE], ids=["agents-md", "kiro-steering"])
     def test_the_agents_md_preamble_names_every_member(self, preamble: str) -> None:
         """Both preambles, Codex's and Claude Code's, and Kiro's steering file's, name the whole set."""
-        for folder in copilot_guard._GUARD_INPUT_FOLDERS:
+        for folder in copilot_guard.shell._GUARD_INPUT_FOLDERS:
             assert f"`{folder.as_posix()}/`" in preamble, folder
-        for file in copilot_guard._SHARED_GUARD_INPUT_FILES:
+        for file in copilot_guard.shell._SHARED_GUARD_INPUT_FILES:
             assert f"`{file.as_posix()}`" in preamble, file
         assert "`swcraft.yaml`" in preamble
         # The SWCraft home, named on one line.
@@ -957,7 +958,7 @@ def _held_reason(root: Path) -> str:
     """The denial of a path holding the model folder's path, for the project at *root*."""
     project = copilot_guard.read_project(root).project
     assert project is not None
-    return guard_model_paths.model_path_reason(copilot_guard._model_subject(project))
+    return guard_model_paths.model_path_reason(copilot_guard.shared.model_subject(project))
 
 
 def _held(root: Path) -> copilot_guard.Decision:
@@ -1030,7 +1031,7 @@ class TestTheModelFolderAnywhere:
     ) -> None:
         """Below the project directory resolved, and as the guard found it: through a link named like the model."""
         real = tmp_path / "model" / "proj"
-        _write_manifest(real)
+        write_project_manifest(real)
         (real / "model").mkdir()
         (real / "notes.md").write_text("x\n", encoding="utf-8", newline="\n")
         _guarded_all(real)
@@ -1156,7 +1157,7 @@ def _tail_held(
     """The denial of a path ending like a model entry (or, with *reason*, of an unreadable model tree) at *root*."""
     project = copilot_guard.read_project(root).project
     assert project is not None
-    return copilot_guard.Decision(allow=False, reason=reason(copilot_guard._model_subject(project)))
+    return copilot_guard.Decision(allow=False, reason=reason(copilot_guard.shared.model_subject(project)))
 
 
 class TestAModelEntrysTail:
@@ -1220,7 +1221,7 @@ class TestAModelEntrysTail:
         assert _written_in("codex", every_dialect, "notes/a/b.md").allow
         assert len(set(limits)) == 1
         assert len(limits) >= 2
-        assert before < limits[0] <= time.monotonic() + copilot_guard._JUDGE_SECONDS
+        assert before < limits[0] <= time.monotonic() + copilot_guard.shell._JUDGE_SECONDS
 
     def test_the_rules_on_the_written_path_resolve_the_roots_once(
         self, project_dir: Path, monkeypatch: pytest.MonkeyPatch
@@ -1236,7 +1237,7 @@ class TestAModelEntrysTail:
             return resolve(path)
 
         monkeypatch.setattr(project, "_resolved", counting)
-        decision = copilot_guard._model_path_decision(guarded, project_dir, ["notes/a/b.md"])
+        decision = copilot_guard.shared.model_path_decision(guarded, project_dir, ["notes/a/b.md"])
         assert decision.allow
         assert len(resolved) == 2
 
@@ -1246,7 +1247,7 @@ class TestAModelEntrysTail:
         resolved: list[Path] = []
         monkeypatch.setattr(project, "_resolved", resolved.append)
         monkeypatch.setattr(guard_model_paths.time, "monotonic", lambda: float("inf"))
-        decision = copilot_guard._model_path_decision(guarded, project_dir, ["notes.md"])
+        decision = copilot_guard.shared.model_path_decision(guarded, project_dir, ["notes.md"])
         locked = guard_model_paths.unreadable_tree_reason("the model directory")
         assert decision == copilot_guard.Decision(allow=False, reason=locked)
         assert resolved == []
@@ -1256,7 +1257,7 @@ class TestAModelEntrysTail:
         assert guarded is not None
         resolved: list[Path] = []
         monkeypatch.setattr(project, "_resolved", resolved.append)
-        assert copilot_guard._model_path_decision(guarded, project_dir, [None]).allow
+        assert copilot_guard.shared.model_path_decision(guarded, project_dir, [None]).allow
         assert resolved == []
 
     def test_a_kiro_shell_in_a_folder_ending_like_a_model_entry_is_denied(self, every_dialect: Path) -> None:

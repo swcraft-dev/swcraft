@@ -26,6 +26,7 @@ import {
   resolveViewsRoot,
   viewsRootRefusal,
 } from "./project";
+import { parityVector, type ToolsVector } from "./testSupport";
 
 function mkWorkspace(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "swcraft-vscode-project-test-"));
@@ -933,26 +934,22 @@ test("joinLikePathlib: a Windows drive-relative or rooted value joins as PureWin
   assert.equal(joinLikePathlib("/proj", "/elsewhere", path.posix), "/elsewhere");
 });
 
-// Held equal to `writer.arxml_xml.previous_arxml_path` by `test_project.py`'s
-// `test_the_extension_splits_the_previous_arxml_name_as_python_does`, which reads this table.
-const PREVIOUS_ARXML_NAMES: readonly (readonly [string, string])[] = [
-  ["model.arxml", "model_old.arxml"],
-  ["model.", "model._old"],
-  ["model..", "model.._old"],
-  ["a..b", "a._old.b"],
-  [".hidden", ".hidden_old"],
-  [".hidden.arxml", ".hidden_old.arxml"],
-  ["..x", "._old.x"],
-  ["...", "..._old"],
-  ["x.tar.gz", "x.tar_old.gz"],
-  ["model", "model_old"],
-];
+// `writer.arxml_xml.previous_arxml_path`'s answers for a file in `dist`, from the parity vector Python
+// writes: the name and the whole POSIX path of its previous file.
+const PREVIOUS_ARXML_NAMES = (parityVector("tools.json") as ToolsVector).project.previousArxmlNames;
 
 test("previousArxmlPath splits a name as Python 3.11's pathlib does", () => {
+  // Node's path.parse splits `model.` into `model` and `.`; Python 3.11's pathlib gives it no suffix.
+  assert.ok(
+    PREVIOUS_ARXML_NAMES.some(
+      ([name, previous]) => name === "model." && previous === "dist/model._old",
+    ),
+    "the parity vector holds no `model.` case",
+  );
   for (const [name, previous] of PREVIOUS_ARXML_NAMES) {
     assert.equal(
       project.previousArxmlPath(path.join("dist", name)),
-      path.join("dist", previous),
+      path.join(...previous.split("/")),
       name,
     );
   }

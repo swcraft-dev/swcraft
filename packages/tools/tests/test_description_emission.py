@@ -31,16 +31,18 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import COMPOSITIONS_MODEL_ROOT, make_empty_model_root, model_element_path, write_model_element
 from fidelity_strip_support import strip_fidelity
+from golden_models import COMPOSITIONS_MODEL_ROOT, GOLDEN_MODEL_ROOTS
 from lxml import etree
+from model_files import make_empty_model_root, model_element_path, write_model_element
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.component_exchange import ComponentImportConflictError, export_component, import_component
 from swcraft_tools.writer.arxml_generation import generate_arxml
 from swcraft_tools.writer.arxml_xml import make_element, set_description, set_long_name, sub_element
-from test_writer_fidelity_refreeze import PRE_CHANGE
+from termination_strip_support import strip_uuids_where_added
+from test_writer_fidelity_refreeze import PRE_CHANGE, _tree_of
 
 NS = f"{{{NAMESPACE}}}"
 GOLDEN_DIR = Path(__file__).resolve().parent / "fixtures" / "arxml_golden"
@@ -464,7 +466,11 @@ def _strings(node: Any, key: str) -> set[str]:
 class TestTheGoldensStripToTheirPreChangeDigests:
     @pytest.mark.parametrize("name", sorted(PRE_CHANGE))
     def test_only_the_documentation_moved(self, name: str) -> None:
-        stripped = strip_fidelity((GOLDEN_DIR / f"{name}.arxml").read_bytes())
+        data = (GOLDEN_DIR / f"{name}.arxml").read_bytes()
+        if name in GOLDEN_MODEL_ROOTS:
+            # The UUIDs given to a golden's tree later are reversed first, as ``strip_recorded`` chains them.
+            data = strip_uuids_where_added(_tree_of(name), data)
+        stripped = strip_fidelity(data)
         assert hashlib.sha256(stripped).hexdigest() == PRE_CHANGE[name]
 
     def test_the_empty_model_writes_no_documentation(self, tmp_path: Path) -> None:

@@ -1,98 +1,79 @@
-"""Integration test: the writer -> reader -> validator -> generator chain, and the audit log of every write."""
+"""Integration test: a model built through the editing engine, read, validated and generated."""
 
 from __future__ import annotations
 
 import pathlib
 
-from conftest import _root_composition, declare_no_support
+from engine_model import (
+    commit_on_scaffold,
+    complete_component,
+    create,
+    float32_types,
+    requirement,
+    root_member,
+    sender_receiver,
+)
 from node_support import requires_node
-from swcraft_tools.auditor import AuditLog
-from swcraft_tools.reader import find_data_type_file, read_data_types
+from swcraft_tools.reader import read_data_types
 from swcraft_tools.validator import (
     check_cross_layer_consistency,
     check_data_type_cycles,
     check_data_type_references,
 )
-from swcraft_tools.writer import (
-    add_port,
-    add_runnable,
-    add_timing_event,
-    add_trace_link,
-    create_connector,
-    create_data_type,
-    create_hardware_element,
-    create_interface,
-    create_requirement,
-    create_swc,
-    generate_arxml,
-    generate_diagrams,
-    generate_needs,
-)
+from swcraft_tools.writer import generate_arxml, generate_diagrams, generate_needs
 
 # The committed model; these smoke tests read it and never write to it.
 _REAL_MODEL_ROOT = str(pathlib.Path(__file__).parents[3] / "examples" / "basic" / "model")
 
 
-def test_full_model_lifecycle(tmp_path):
-    """Build a complete model, generate all artifacts, verify consistency and audit log."""
-    audit_log = AuditLog(str(tmp_path / "dist" / "audit.jsonl"), project_root=str(tmp_path))
-    model_root = str(tmp_path)
-
-    # Write operations (12 audited)
-
-    # The processor keeps `check_cross_layer_consistency` about this model, since `hardware/` is
-    # mandatory. Written without an auditor, so the audit count covers the lifecycle's own calls.
-    create_hardware_element(model_root, "CPU", "processor")
-    # `create_swc` takes no `no_support`, which a component must declare; the line is added
-    # to the file outside the audit.
-    declare_no_support(create_swc(model_root, "SpeedSensorSWC", group="powertrain", auditor=audit_log))
-    declare_no_support(create_swc(model_root, "SpeedCtrlSWC", group="powertrain", auditor=audit_log))
-    # No data prototype may be typed by a base type, so `float32` is a value type over
-    # `float32_base`, written without an auditor like the processor.
-    create_data_type(
+def test_a_model_built_through_the_engine_generates_every_artifact_and_is_consistent(tmp_path):
+    """Build a model through the editing engine, generate ARXML, diagrams and needs, and check its consistency."""
+    model_root = tmp_path / "model"
+    components = [
+        complete_component({"name": "SpeedSensorSWC", "group": "powertrain", "satisfies": ["REQ_SPEED_001@1"]}),
+        complete_component(
+            {
+                "name": "SpeedCtrlSWC",
+                "group": "powertrain",
+                "runnables": [{"name": "SpeedCtrl_Run", "events": [{"type": "timing", "period": 0.01}]}],
+                "satisfies": ["REQ_SPEED_001@1"],
+            }
+        ),
+    ]
+    commit_on_scaffold(
         model_root,
-        "float32_base",
-        "base_type",
-        size=32,
-        encoding="IEEE754",
-        native_declaration="float",
+        *float32_types(),
+        sender_receiver("ISpeed", "speed", "float32"),
+        requirement("REQ_SPEED_001", "Speed signal", "The system shall provide the current vehicle speed."),
+        *(create("swc", component["name"], component) for component in components),
+        create(
+            "swc",
+            "SpeedSensorSWC",
+            {"name": "pSpeed", "direction": "provide", "interface": "ISpeed"},
+            [{"field": "ports"}, {"member": "pSpeed"}],
+        ),
+        create(
+            "swc",
+            "SpeedCtrlSWC",
+            {"name": "rSpeed", "direction": "require", "interface": "ISpeed"},
+            [{"field": "ports"}, {"member": "rSpeed"}],
+        ),
+        root_member("SpeedSensorSWC"),
+        root_member("SpeedCtrlSWC"),
+        create(
+            "connectors",
+            "SpeedSensor_to_SpeedCtrl",
+            {
+                "name": "SpeedSensor_to_SpeedCtrl",
+                "from": {"swc": "SpeedSensorSWC", "port": "pSpeed"},
+                "to": {"swc": "SpeedCtrlSWC", "port": "rSpeed"},
+            },
+        ),
     )
-    create_data_type(model_root, "float32", "value_type", base="float32_base", auditor=audit_log)
-    create_interface(
-        model_root,
-        "ISpeed",
-        [{"name": "speed", "implementation_type": "float32"}],
-        auditor=audit_log,
-    )
-    add_port(model_root, "SpeedSensorSWC", "pSpeed", "provide", "ISpeed", auditor=audit_log)
-    add_port(model_root, "SpeedCtrlSWC", "rSpeed", "require", "ISpeed", auditor=audit_log)
-    create_connector(
-        model_root,
-        "SpeedSensor_to_SpeedCtrl",
-        "SpeedSensorSWC",
-        "pSpeed",
-        "SpeedCtrlSWC",
-        "rSpeed",
-        auditor=audit_log,
-    )
-    # The root the connector is drawn inside, written as a file: `create_composition` creates an
-    # empty one, and adding a member is an edit of an existing element.
-    _root_composition(model_root, ["SpeedSensorSWC", "SpeedCtrlSWC"])
-    add_runnable(model_root, "SpeedCtrlSWC", "SpeedCtrl_Run", auditor=audit_log)
-    add_timing_event(model_root, "SpeedCtrlSWC", "SpeedCtrl_Run", period=0.01, auditor=audit_log)
-    create_requirement(
-        model_root,
-        "REQ_SPEED_001",
-        "Speed signal",
-        "The system shall provide the current vehicle speed.",
-        auditor=audit_log,
-    )
-    add_trace_link(model_root, "REQ_SPEED_001", "SpeedSensorSWC", auditor=audit_log)
-    add_trace_link(model_root, "REQ_SPEED_001", "SpeedCtrlSWC", auditor=audit_log)
 
     # Generate artifacts
     arxml_path = tmp_path / "dist" / "model.arxml"
-    generate_arxml(model_root, str(arxml_path))
+    generate_arxml(str(model_root), str(arxml_path))
     assert arxml_path.exists(), "ARXML file was not created"
     arxml_content = arxml_path.read_text(encoding="utf-8")
     assert "<?xml" in arxml_content
@@ -100,7 +81,7 @@ def test_full_model_lifecycle(tmp_path):
     assert "ASSEMBLY-SW-CONNECTOR" in arxml_content
 
     views_root = tmp_path / "views"
-    diagrams = generate_diagrams(model_root, str(views_root), "integration", node=requires_node())
+    diagrams = generate_diagrams(str(model_root), str(views_root), "integration", node=requires_node())
     # The root composition's internal block diagram names both placed components.
     assert "ibd-Root" in diagrams.views, diagrams.views
     ibd = (views_root / "ibd-Root.svg").read_text(encoding="utf-8")
@@ -108,28 +89,14 @@ def test_full_model_lifecycle(tmp_path):
     assert "SpeedCtrlSWC" in ibd
 
     needs_path = tmp_path / "dist" / "needs.json"
-    generate_needs(model_root, str(needs_path), "integration")
+    generate_needs(str(model_root), str(needs_path), "integration")
     assert needs_path.exists(), "needs.json was not created"
     needs_content = needs_path.read_text(encoding="utf-8")
     assert "REQ_SPEED_001" in needs_content
 
     # Cross-layer consistency
-    result = check_cross_layer_consistency(model_root)
+    result = check_cross_layer_consistency(str(model_root))
     assert result.consistent, f"Consistency check failed: {result.issues}"
-
-    # Audit log
-    entries = audit_log.get_entries()
-    assert len(entries) == 12, f"Expected 12 audit entries, got {len(entries)}: {entries}"
-    operations = [e["operation"] for e in entries]
-    assert "create_swc" in operations
-    assert "create_data_type" in operations
-    assert "create_interface" in operations
-    assert "add_port" in operations
-    assert "create_connector" in operations
-    assert "add_runnable" in operations
-    assert "add_timing_event" in operations
-    assert "create_requirement" in operations
-    assert "add_trace_link" in operations
 
 
 # Smoke tests on the committed model
@@ -154,32 +121,6 @@ def test_read_data_types_returns_seed_primitives():
         "boolean",
     }
     assert expected_primitives.issubset(names), f"Missing seed primitives: {expected_primitives - names}"
-
-
-def test_create_data_type_round_trip(tmp_path):
-    """create_data_type writes a file that read_data_types can parse back correctly."""
-    model_root = str(tmp_path)
-    path = create_data_type(
-        model_root,
-        "VehicleSpeed",
-        "value_type",
-        base="float32",
-        unit="km_h",
-        value_min=0.0,
-        value_max=300.0,
-        description="Vehicle longitudinal speed",
-    )
-    assert pathlib.Path(path).exists(), "create_data_type did not create the file"
-
-    found = find_data_type_file(model_root, "VehicleSpeed")
-    assert found is not None, "find_data_type_file returned None for a just-created type"
-    assert found == path
-
-    loaded = read_data_types(model_root)
-    assert len(loaded) == 1
-    dt = loaded[0]
-    assert dt.name == "VehicleSpeed"
-    assert dt.kind == "value_type"
 
 
 def test_check_data_type_references_no_issues_on_real_model():

@@ -8,7 +8,7 @@ closes on itself is walked and answered, exit 0: ``check-model`` refuses it, the
 commands are not the gate. ``query`` refuses, exit 1, a collection the model does not
 declare, a field no member kind declares and ``--depth 0``; ``impact --depth 0`` is
 argparse's usage error, exit 2, raised before the command runs. The MCP answers over the same model are
-``packages/mcp/tests/test_impl_composites_mcp.py``'s.
+``packages/mcp/mcp_tests/test_impl_composites_mcp.py``'s.
 
 What this module does not reach: a walk's per-edge ``detail`` — each new row renders none,
 so a reader of ``impact`` is not told which member of a record names the type; ``diff`` over
@@ -23,7 +23,7 @@ from typing import Any
 
 import impl_composites_support as composites
 import pytest
-from conftest import model_element_path
+from model_files import model_element_path
 from swcraft_tools.cli import main
 
 NEW_KINDS: dict[str, set[str]] = {

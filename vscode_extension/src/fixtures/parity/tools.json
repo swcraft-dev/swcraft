@@ -1,0 +1,257 @@
+{
+  "cli": {
+    "experimentKinds": [
+      "allocation",
+      "trace"
+    ],
+    "importReportFailures": [
+      {
+        "applied": true,
+        "command": "component",
+        "dryRun": false,
+        "failure": "render",
+        "stderr": "Error: the import was applied, but its report could not be rendered"
+      },
+      {
+        "applied": false,
+        "command": "component",
+        "dryRun": true,
+        "failure": "render",
+        "stderr": "Error: the dry run completed, but its report could not be rendered"
+      },
+      {
+        "applied": true,
+        "command": "component",
+        "dryRun": false,
+        "failure": "write",
+        "stderr": "Error: the import was applied and its report printed, but --report reports/r.md could not be written"
+      },
+      {
+        "applied": false,
+        "command": "component",
+        "dryRun": true,
+        "failure": "write",
+        "stderr": "Error: the dry run completed and its report printed, but --report reports/r.md could not be written"
+      },
+      {
+        "applied": false,
+        "command": "requirements",
+        "dryRun": false,
+        "failure": "render",
+        "stderr": "Error: the import's report cannot be rendered, so nothing was written"
+      },
+      {
+        "applied": false,
+        "command": "requirements",
+        "dryRun": true,
+        "failure": "render",
+        "stderr": "Error: the import's report cannot be rendered, so nothing was written"
+      },
+      {
+        "applied": true,
+        "command": "requirements",
+        "dryRun": false,
+        "failure": "write",
+        "stderr": "Error: the import was applied and its report printed, but --report reports/r.md could not be written"
+      },
+      {
+        "applied": false,
+        "command": "requirements",
+        "dryRun": true,
+        "failure": "write",
+        "stderr": "Error: the dry run completed and its report printed, but --report reports/r.md could not be written"
+      }
+    ],
+    "pinRefusal": "Error: this project's swcraft.yaml pins toolchain_version 0.0.0 and this is SWCraft 9.9.9 — install the 0.0.0 workstation archive (its swcraft_install.cmd on Windows, swcraft_install.sh elsewhere), or edit the pin if this project is meant to move to this release.",
+    "updateResolvesExit": 3,
+    "uuidAssignDryRuns": [
+      "Would assign 47 UUID(s) in 31 element(s); nothing was written:",
+      "Nothing to assign: every element and member of the model that carries a UUID holds one."
+    ]
+  },
+  "diagrams": {
+    "viewIdPattern": "[A-Za-z0-9_-]+(?:~[1-9][0-9]*)?",
+    "viewIds": [
+      [
+        "Overview",
+        true
+      ],
+      [
+        "Overview~2",
+        true
+      ],
+      [
+        "Overview~0",
+        false
+      ],
+      [
+        "a/b",
+        false
+      ],
+      [
+        "",
+        false
+      ],
+      [
+        "a b",
+        false
+      ]
+    ]
+  },
+  "listing": {
+    "document": {
+      "layers": {
+        "requirements": {
+          "elements": [],
+          "identityField": "id"
+        },
+        "swc": {
+          "elements": [
+            "A",
+            "B"
+          ],
+          "identityField": "name"
+        }
+      },
+      "schemaVersion": 1
+    },
+    "documentKeys": [
+      "elements",
+      "identityField",
+      "layers",
+      "schemaVersion"
+    ],
+    "schemaVersion": 1,
+    "unreadByTheExtension": {
+      "identityField": "the QuickPick shows identities, never the field they came from"
+    }
+  },
+  "project": {
+    "auditLogFile": "audit.jsonl",
+    "buildReportFile": "build-report.md",
+    "diagramFileSuffixes": [
+      ".svg",
+      ".html"
+    ],
+    "diagramReportFile": "report.txt",
+    "namedOutputDirectories": [
+      "components",
+      "experiments"
+    ],
+    "needsDefault": "dist/needs.json",
+    "previousArxmlNames": [
+      [
+        "model.arxml",
+        "dist/model_old.arxml"
+      ],
+      [
+        "model.",
+        "dist/model._old"
+      ],
+      [
+        "model..",
+        "dist/model.._old"
+      ],
+      [
+        "a..b",
+        "dist/a._old.b"
+      ],
+      [
+        ".hidden",
+        "dist/.hidden_old"
+      ],
+      [
+        ".hidden.arxml",
+        "dist/.hidden_old.arxml"
+      ],
+      [
+        "..x",
+        "dist/._old.x"
+      ],
+      [
+        "...",
+        "dist/..._old"
+      ],
+      [
+        "x.tar.gz",
+        "dist/x.tar_old.gz"
+      ],
+      [
+        "model",
+        "dist/model_old"
+      ]
+    ],
+    "reportDirectories": [
+      "metrics",
+      "resource-report",
+      "change-report",
+      "test-tables"
+    ]
+  },
+  "reports": {
+    "componentImportFirstLine": "Component import report: <tmp>/model.arxml",
+    "componentImportMarkdownFirstLine": "# Component import report\\: model\\.arxml",
+    "modelImportFirstLine": "Import report: <tmp>/model.arxml"
+  },
+  "trace": {
+    "linkableLayers": [
+      "compositions",
+      "hardware",
+      "interfaces",
+      "swc",
+      "tasks"
+    ],
+    "splitTable": [
+      [
+        "REQ-12@3",
+        "REQ-12"
+      ],
+      [
+        "REQ-12",
+        "REQ-12"
+      ],
+      [
+        "REQ-12@0",
+        "REQ-12"
+      ],
+      [
+        "REQ-12@01",
+        "REQ-12"
+      ],
+      [
+        "REQ-12@x",
+        "REQ-12"
+      ],
+      [
+        "REQ-12@3@4",
+        "REQ-12"
+      ],
+      [
+        "REQ-12@",
+        "REQ-12"
+      ],
+      [
+        "REQ_EXAMPLE_001@12",
+        "REQ_EXAMPLE_001"
+      ],
+      [
+        "hardware:Core0",
+        null
+      ],
+      [
+        "swc:SpeedCtrlSWC",
+        null
+      ],
+      [
+        "connectors:X",
+        null
+      ]
+    ]
+  },
+  "traceApply": {
+    "reports": [
+      "# Trace Apply Report — search 'trace'\n\nPreview made 2026-11-09 13:06 (UTC+01:00) — nothing was written.\n\nThe model has changed since the search.\n\n## Result\n\n| Result | Count |\n| --- | --- |\n| Links to write | 1 |\n| Links to confirm | 0 |\n| Rejections to record | 0 |\n| Already done | 0 |\n| Stale (skipped) | 0 |\n| Not written (edit by hand) | 0 |\n| Still undecided | 0 |\n| Files to change | 1 |\n\n## Links to write\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| pOut (port of SWC Ctl) | SR-2 | 1 |\n\n<small>Plan digest, for --expect-plan: sha256:29eeaf60b85c587e29ba666487cdc623c2c78b80bc4a9c37202afc92c1dced97</small>\n",
+      "# Trace Apply Report — search 'trace'\n\nApplied 2026-11-09 13:06 (UTC+01:00).\n\nThe model has changed since the search.\n\n## Result\n\n| Result | Count |\n| --- | --- |\n| Links written | 1 |\n| Links confirmed | 0 |\n| Rejections recorded | 0 |\n| Already done | 0 |\n| Stale (skipped) | 0 |\n| Not written (edit by hand) | 0 |\n| Still undecided | 0 |\n| Files changed | 1 |\n\n## Links written\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| pOut (port of SWC Ctl) | SR-2 | 1 |\n\n<small>Plan digest, for --expect-plan: sha256:29eeaf60b85c587e29ba666487cdc623c2c78b80bc4a9c37202afc92c1dced97</small>\n"
+    ]
+  }
+}

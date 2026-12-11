@@ -8,7 +8,7 @@ from __future__ import annotations
 from types import ModuleType
 
 import pytest
-from conftest import load_repo_script
+from repo_scripts import load_repo_script
 
 PLACEHOLDERS_MODULE = "swcraft_agent_placeholders"
 

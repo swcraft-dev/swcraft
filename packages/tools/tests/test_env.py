@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 import swcraft_tools.env as env_module
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools import project
 from swcraft_tools.env import env_file_keys, load_env_file
 

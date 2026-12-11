@@ -21,10 +21,9 @@ layers:
   written into the file.
 
 The write side — that the serializer really leaves the unset key out — is
-asserted here through `connector_to_dict` and `swc_to_dict` rather than through
-`write_element`, because those two are the functions the ARXML importer and the
-mutation API share, and a `null` written by either is a document the loader then
-refuses on the way back in.
+asserted here through `element_to_dict` rather than through `write_element`,
+because it is the function the ARXML importer and the editing protocol share, and
+a `null` written by it is a document the loader then refuses on the way back in.
 """
 
 from __future__ import annotations
@@ -43,7 +42,7 @@ from swcraft_tools.schema import (
     Delegation,
     SWComponent,
 )
-from swcraft_tools.writer.yaml_documents import connector_to_dict, swc_to_dict
+from swcraft_tools.writer.elements import element_to_dict
 
 # ---------------------------------------------------------------------------
 # Composition
@@ -99,7 +98,8 @@ def test_a_composition_carries_its_three_collections() -> None:
 def test_a_composition_port_declares_the_same_four_fields_as_a_component_port() -> None:
     port = CompositionPort(name="pOut", direction="provide", interface="ISpeed")
 
-    assert tuple(CompositionPort.model_fields) == ("name", "direction", "interface", "description")
+    # `uuid` since contract 12.10.0, on a component port too.
+    assert tuple(CompositionPort.model_fields) == ("name", "direction", "interface", "description", "uuid")
     assert (port.name, port.direction, port.interface, port.description) == ("pOut", "provide", "ISpeed", "")
 
 
@@ -191,21 +191,21 @@ def test_a_connector_declares_no_composition_by_default() -> None:
 
 
 def test_a_connector_composition_is_absent_from_the_written_file_when_it_is_none() -> None:
-    written = connector_to_dict(_connector())
+    written = element_to_dict(_connector())
 
     assert "composition" not in written
     assert written["from"] == {"swc": "SpeedSensor", "port": "pOut"}
 
 
 def test_a_connector_composition_is_written_when_it_is_set() -> None:
-    written = connector_to_dict(_connector(composition="ControlSw"))
+    written = element_to_dict(_connector(composition="ControlSw"))
 
     assert written["composition"] == "ControlSw"
 
 
 def test_a_composition_typed_endpoint_is_written_under_its_own_key_alone() -> None:
     """Never `swc: null` beside it: the loader's exactly-one rule would refuse it."""
-    written = connector_to_dict(_connector(**{"from": {"composition": "BswComposition", "port": "pOut"}}))
+    written = element_to_dict(_connector(**{"from": {"composition": "BswComposition", "port": "pOut"}}))
 
     assert written["from"] == {"composition": "BswComposition", "port": "pOut"}
     assert "swc" not in written["from"]
@@ -238,7 +238,7 @@ def test_a_stub_carries_the_sources_reference_and_dest_verbatim_and_no_ports() -
 
 def test_a_component_that_is_no_stub_writes_none_of_the_three_keys() -> None:
     """The additive-delta rule at the serializer: a file without the stub keys round-trips."""
-    written = swc_to_dict(SWComponent(name="SpeedSensor"))
+    written = element_to_dict(SWComponent(name="SpeedSensor"))
 
     assert "external" not in written
     assert "external_ref" not in written
@@ -246,7 +246,7 @@ def test_a_component_that_is_no_stub_writes_none_of_the_three_keys() -> None:
 
 
 def test_a_stub_writes_all_three_and_keeps_the_dest_the_source_carried() -> None:
-    written = swc_to_dict(
+    written = element_to_dict(
         SWComponent(
             name="Rte",
             external=True,

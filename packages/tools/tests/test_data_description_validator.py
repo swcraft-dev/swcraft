@@ -39,9 +39,10 @@ from typing import Any
 import pytest
 import validator_package
 import yaml
-from conftest import REPO_ROOT, model_element_path, write_model_element
 from model_contract_fixtures import load_binding, load_contract
+from model_files import model_element_path, write_model_element
 from project_support import files_of
+from repo_paths import REPO_ROOT
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import RULE_CODES
@@ -280,10 +281,10 @@ class TestTheRulesAreDeclaredBoundAndAnswered:
 
     def test_the_contract_counts(self) -> None:
         families = [entry["family"] for entry in load_contract()["rules"]]
-        # The contract's rules in all and per family (the one other rule is schema-config); a rule added,
+        # The contract's rules in all and per family (the other two rules are schema-config); a rule added,
         # removed or moved between families moves them.
-        assert len(families) == 352
-        assert (families.count("cross-element"), families.count("element-local")) == (207, 144)
+        assert len(families) == 355
+        assert (families.count("cross-element"), families.count("element-local")) == (209, 144)
 
     def test_the_conversion_rule_names_the_reference_field(self) -> None:
         (declared,) = [
@@ -764,7 +765,8 @@ class TestTheElementsClaimTheirNames:
             read_mapping_sets,
             read_swc_model,
         )
-        from swcraft_tools.writer.arxml_generation import _check_name_space_collisions
+        from swcraft_tools.validator import NameSpaceMembers
+        from swcraft_tools.writer.arxml_generation.document import _check_name_space_collisions
 
         model = _basic(tmp_path) / "model"
         _unit(model, "Kmh")
@@ -773,13 +775,15 @@ class TestTheElementsClaimTheirNames:
 
         with pytest.raises(ValueError, match="rule:name.name-space-collision") as refused:
             _check_name_space_collisions(
-                read_swc_model(str(model)),
-                read_interfaces(str(model)),
-                list(description.data_types),
-                read_compositions(str(model)),
-                read_connectors(str(model)),
-                read_mapping_sets(str(model)),
-                description.elements,
+                NameSpaceMembers(
+                    swcs=read_swc_model(str(model)),
+                    interfaces=read_interfaces(str(model)),
+                    data_types=list(description.data_types),
+                    compositions=read_compositions(str(model)),
+                    connectors=read_connectors(str(model)),
+                    mapping_sets=read_mapping_sets(str(model)),
+                    elements=description.elements,
+                )
             )
 
         assert _messages(model, self.RULE)[0] in str(refused.value)

@@ -16,12 +16,8 @@ import pytest
 import swcraft_tools.arxml_validation as _validation
 import swcraft_tools.env as swcraft_env
 import yaml
-from conftest import (
-    REPO_ROOT,
-    TEMPLATE_ROOT,
-    dev_context,
-    dev_module,
-)
+from repo_paths import REPO_ROOT, TEMPLATE_ROOT
+from repo_scripts import dev_context, dev_module
 from swcraft_tools.arxml_validation import (
     MODE_STRUCTURAL,
     MODE_XSD,

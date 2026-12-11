@@ -4,7 +4,7 @@
 (`CONSTANT-SPECIFICATION` = `SHORT-NAME` then `VALUE-SPEC`; `VALUE-SPECIFICATION`'s `SHORT-LABEL` ahead of
 every subtype's own content; `ARRAY-VALUE-SPECIFICATION/ELEMENTS` and `RECORD-VALUE-SPECIFICATION/FIELDS`,
 both a repeated choice of value specifications), in the serialization `test_arxml_xml.py` pins. A slice is
-addressed by `SHORT-NAME` through `conftest.golden_slice()`, never by line number.
+addressed by `SHORT-NAME` through `golden_models.golden_slice()`, never by line number.
 
 What this module is **not**:
 
@@ -14,7 +14,7 @@ What this module is **not**:
 * the round trip (`test_arxml_golden.py`): the one reader-facing property here is that every emitted leaf
   is a spelling the reader reads back as the type it went in as.
 
-The refusal tests drive `_emit_init_constants` directly, because the property is that the package holds
+The refusal tests drive `emit_init_constants` directly, because the property is that the package holds
 nothing when the refusal is raised; a whole-document generation would only witness "no file on disk".
 """
 
@@ -26,17 +26,14 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import golden_slice, make_empty_model_root, model_element_storage_name
+from golden_models import golden_slice
+from model_files import make_empty_model_root, model_element_storage_name
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.reader import read_data_types, read_interfaces, read_layer
 from swcraft_tools.schema import SRInterface
 from swcraft_tools.validator import check_cross_layer_consistency
-from swcraft_tools.writer.arxml_generation import (
-    INIT_CONSTANT_SUFFIX,
-    _emit_init_constants,
-    generate_arxml,
-    init_constant_name,
-)
+from swcraft_tools.writer.arxml_generation import INIT_CONSTANT_SUFFIX, generate_arxml, init_constant_name
+from swcraft_tools.writer.arxml_generation.init_values import emit_init_constants
 from swcraft_tools.writer.arxml_xml import ArxmlDocument, find_element
 
 # The throwaway model root the whole module generates from
@@ -702,7 +699,7 @@ class TestTheInitValueOnTheTwoComSpecs:
 class TestEveryConstantReferenceResolves:
     """No reference points at a constant the same document does not carry, or at another element's.
 
-    The walk resolves through the writer's own `find_element()`, the way `arxml_reader.py` does.
+    The walk resolves through the writer's own `find_element()`, the way `arxml_reader` does.
     """
 
     @staticmethod
@@ -759,9 +756,9 @@ class TestTheWriterRefusesAValueItCannotSpell:
 
     @staticmethod
     def _emit(interface: SRInterface, types: list[Any]) -> ArxmlDocument:
-        """Drive `_emit_init_constants` directly against a fresh document."""
+        """Drive `emit_init_constants` directly against a fresh document."""
         document = ArxmlDocument()
-        _emit_init_constants(
+        emit_init_constants(
             document.port_interfaces, interface, DataDescription.last_declared({dt.name: dt for dt in types}.values())
         )
         return document
@@ -805,7 +802,7 @@ class TestTheWriterRefusesAValueItCannotSpell:
         document = ArxmlDocument()
 
         with pytest.raises(ValueError) as excinfo:
-            _emit_init_constants(
+            emit_init_constants(
                 document.port_interfaces,
                 interface,
                 DataDescription.last_declared({dt.name: dt for dt in types}.values()),
@@ -834,7 +831,7 @@ class TestTheWriterRefusesAValueItCannotSpell:
         document = ArxmlDocument()
 
         with pytest.raises(ValueError, match="huge"):
-            _emit_init_constants(
+            emit_init_constants(
                 document.port_interfaces,
                 interface,
                 DataDescription.last_declared({dt.name: dt for dt in types}.values()),

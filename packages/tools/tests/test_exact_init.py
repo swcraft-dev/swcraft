@@ -28,8 +28,8 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path
 from lxml import etree
+from model_files import model_element_path
 from project_support import init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.merge import _coefficient, _denominator_is_one, linear_scale_limits
@@ -38,11 +38,11 @@ from swcraft_tools.arxml_reader import (
     CompuMethodInfo,
     CompuRationalScaleInfo,
     SkipCategory,
-    _read_constant_scalar,
-    _stated_decimal,
     exact_decimal,
     parse_exact_number,
 )
+from swcraft_tools.arxml_reader.number_grammar import stated_decimal
+from swcraft_tools.arxml_reader.type_readers import _read_constant_scalar
 from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.cli import main
 from swcraft_tools.writer.arxml_generation import generate_arxml
@@ -386,12 +386,12 @@ class TestAZeroMantissaWithAnExponentInAFormulaFieldIsNoNumber:
 
 
 class TestEveryExactnessJudgementRefusesSuchAnExponentWithoutRaising:
-    """The one conversion (``arxml_reader._stated_decimal``) and each of its callers, asked directly."""
+    """The one conversion (``arxml_reader.number_grammar.stated_decimal``) and each of its callers, asked directly."""
 
     @pytest.mark.parametrize("grammar", ["pattern", "formula"])
     @pytest.mark.parametrize("text", BEYOND_DECIMAL)
     def test_the_shared_conversion_answers_none(self, text: str, grammar: str) -> None:
-        assert _stated_decimal(text) is None
+        assert stated_decimal(text) is None
         assert exact_decimal(text, grammar=grammar) is None
 
     @pytest.mark.parametrize("text", BEYOND_DECIMAL)

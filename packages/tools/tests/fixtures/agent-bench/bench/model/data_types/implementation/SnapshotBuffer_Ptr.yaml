@@ -3,3 +3,4 @@ kind: pointer
 target: WheelTemperatures_Impl
 description: A pointer to a buffer of wheel temperatures, declared for illustration and referenced by no port.
 package: Diagnostics
+uuid: aa0c6126-43d6-4605-8b42-29b5295ac0e8

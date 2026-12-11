@@ -173,7 +173,7 @@ good when `validate` exits 0, and not before.
 **Nothing is lost silently.** What SWCraft reads it writes back the same, and what it cannot
 carry it reports by name. A value an AUTOSAR file can hold is never changed or dropped on the
 way through; when a tool export and its re-export differ, each difference is one of the
-maintainer's closed list of allowed differences, every entry justified against the standard's own text.
+maintainer's own closed list of allowed differences, each with its ground recorded.
 
 **The standard first.** Where AUTOSAR says how something is written, SWCraft writes it that
 way; where it leaves a choice and nothing is lost, SWCraft takes the smaller change. Matching

@@ -26,6 +26,7 @@ no symbol is stated -- always passes it.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 #: The ``IDENTIFIER--SIMPLE`` ``pattern`` facet, verbatim from both licensed
 #: schemas (4.2.2 and 4.3.0 agree), unanchored.
@@ -61,6 +62,30 @@ REASON_C_IDENTIFIER = (
 
 #: The reason a name fails the length half; the advice differs from the pattern's.
 REASON_LENGTH = f"must be at most {MAX_IDENTIFIER_LENGTH} characters"
+
+
+@dataclass(frozen=True)
+class GeneratedForm:
+    """A ``SHORT-NAME`` the writer generates from declared names, as its identifier guards take it.
+
+    A reader of ``declared`` unpacks it to the arity it takes, so a form of the other arity raises ``ValueError``
+    where it is read.
+
+    Attributes:
+        declared: the declared names the form derives from: one name, or a pair
+            (first, second) that shares one budget.
+        emitted: the generated ``SHORT-NAME``, in its final shape.
+        added_length: how many characters the writer adds to the declared names
+            together (a count, since an event's collision counter adds a prefix
+            **and** a suffix).
+        stated_field: the field that can state the emitted name instead, or None
+            for a form with no stated twin.
+    """
+
+    declared: tuple[str, ...]
+    emitted: str
+    added_length: int
+    stated_field: str | None = None
 
 
 def check_identifier(name: str) -> str | None:

@@ -30,10 +30,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
 from external_stubs_support import change, put
+from fixed_uuids import without_uuids
 from lxml import etree
 from project_support import init_project
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_reader import read_arxml
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.capability_markers import (
@@ -87,7 +88,8 @@ def _export(model_root: Path, arxml: Path, version: str = "4.2.2", name: str = C
 
 
 def _component(model_root: Path) -> SWComponent:
-    (swc,) = [swc for swc in read_swc_model(str(model_root)) if swc.name == CONTROLLER]
+    # The UUIDs an import gives a new part are `test_component_exchange_uuid.py`'s subject, not this module's.
+    (swc,) = [without_uuids(swc) for swc in read_swc_model(str(model_root)) if swc.name == CONTROLLER]
     return swc
 
 
@@ -244,7 +246,9 @@ class TestTheClosureCheckJudgesTheForms:
             assert refusal.value.rules == ("swc.call.async-without-result",)
             assert not arxml.exists()
         else:
-            assert "<ASYNCHRONOUS-SERVER-CALL-POINT>" in _export(source, arxml, version).read_text(encoding="utf-8")
+            assert '<ASYNCHRONOUS-SERVER-CALL-POINT UUID="' in _export(source, arxml, version).read_text(
+                encoding="utf-8"
+            )
 
 
 # The markers
@@ -1111,7 +1115,14 @@ class TestTheDifferReportsTheNewFields:
     ) -> None:
         assert _field_change(old, new, field) == expected
 
-    _EVENT = {"type": "call_returned", "port": "rNvStorage", "operation": "WriteBlock", "result": None, "name": None}
+    _EVENT = {
+        "type": "call_returned",
+        "port": "rNvStorage",
+        "operation": "WriteBlock",
+        "result": None,
+        "name": None,
+        "uuid": None,
+    }
     _OTHER = {**_EVENT, "operation": "ReadBlock"}
 
     def test_an_added_event(self) -> None:

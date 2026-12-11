@@ -47,7 +47,13 @@ import yaml
 from pydantic import BaseModel
 from swcraft_tools.component_exchange import import_component
 from swcraft_tools.model_registry import ModelRegistry, current_registry
-from swcraft_tools.model_state import ModelState, free_storage_path, load_model_state, stored_element_files
+from swcraft_tools.model_state import (
+    ModelState,
+    StorageAddress,
+    free_storage_path,
+    load_model_state,
+    stored_element_files,
+)
 from swcraft_tools.passport import Locator, compute_passport
 from swcraft_tools.project import require_project
 from swcraft_tools.query import dependents, ordered_elements
@@ -1202,7 +1208,8 @@ def write_element(
     if files:
         path = files[0].path
     else:
-        path = model_root / free_storage_path(model_root, layer, identity, placement, registry=registry).path
+        address = StorageAddress(model_root, layer, identity, placement)
+        path = model_root / free_storage_path(address, registry=registry).path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(element_text(element), encoding="utf-8", newline="\n")
 

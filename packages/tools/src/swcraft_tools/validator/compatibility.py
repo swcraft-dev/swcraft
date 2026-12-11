@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from swcraft_tools.data_description import DataDescription
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.schema import (
     ApplicationDataType,
     BaseDataType,
@@ -43,7 +44,6 @@ from swcraft_tools.validator.description_elements import (
     stated_range,
     stated_unit_text,
 )
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import CompatibilityResult
 from swcraft_tools.validator.rules import EXTERNAL_INTERFACE_DESTS
 

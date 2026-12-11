@@ -6,11 +6,14 @@ format 1, built in memory by :func:`build_needs_json`. Refusals: :class:`NeedsEx
 **What it publishes.** Every architecture requirement as a need of type ``arch_req`` or ``arch_spec`` (by
 ``req_type``), with its declared non-``QM`` level as ``asil``; and every element of the five linkable layers that
 carries a ``satisfies`` member, or that a ``derived_from`` names in the element form, as an ``arch_element`` with
-its kind in ``tags``, under a kind-and-path id (``SWC-Brake``, ``PORT-Brake-pTemp``; a port or runnable is a need
-of its own). Every need carries ``swcraft_path``, the model-root-relative POSIX storage name of the file declaring
-it (a port's is its component's). A requirement-form link is ``satisfies``/``derived_from`` when
+its kind in ``tags``; a port or runnable is a need of its own. Its id is the prefix and its usable UUID
+(:func:`usable_uuid`), ``SWC-<uuid>``, ``PORT-<uuid>``, so a rename keeps it; else kind and path, ``SWC-Brake``,
+``PORT-Brake-pTemp``. A requirement's id is its own, never replaced. An element need whose holder states ``uuid``
+carries it as held. Every need carries ``swcraft_path``, the model-root-relative POSIX storage name of the file
+declaring it (a port's is its component's). A requirement-form link is ``satisfies``/``derived_from`` when
 :func:`swcraft_tools.trace.link_confirmed` confirms it, ``*_unconfirmed`` otherwise; an element-form
-``derived_from`` is confirmed when the element is in the model. ``current_version`` is the ``baseline`` the
+``derived_from`` is confirmed when the element is in the model, and one naming no element is refused when the id it
+would link to is another need's. ``current_version`` is the ``baseline`` the
 non-stub incoming requirements carry, or ``""``. A ``[`` in a link's target id is published as it stands.
 
 **What it never publishes.** An incoming requirement (``source: external``) is named only by its id in the links
@@ -19,8 +22,8 @@ need.
 
 **What it does not reach.** A requirement-form link is not resolved against the model. A confirmed link to an
 incoming requirement resolves in the team's build only while the team still holds it. The ``[[`` rule never
-judges ``swcraft_path``. Whether the team's ``conf.py`` declares the need types, fields and link types is not
-checked. A blank title or description is published as it stands.
+judges ``swcraft_path`` or ``uuid``. Whether the team's ``conf.py`` declares the need types, fields and link types
+is not checked. A blank title or description is published as it stands.
 """
 
 from __future__ import annotations
@@ -33,17 +36,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 
+from swcraft_tools.element_identity import UUID_FIELD, usable_uuid
 from swcraft_tools.exclusive_create import open_unique_sibling
-from swcraft_tools.model_registry import current_registry
-from swcraft_tools.model_state import stored_storage_names
-from swcraft_tools.reader import (
-    read_compositions,
-    read_hardware,
-    read_interfaces,
-    read_requirements,
-    read_swc_model,
-    read_tasks,
-)
+from swcraft_tools.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.safety import NO_ASIL, parse_asil
 from swcraft_tools.trace import (
     element_link_sites,
@@ -99,12 +94,14 @@ _NO_DELIVERY = "none"
 class NeedsExportRefused(ValueError):
     """The file cannot be written as the model stands; raised before anything is written.
 
-    Six causes, every instance joined into one text: two needs under one id; a need whose id is an incoming
-    requirement's, which the team's own need would replace in their build; a title or a description holding ``[[``
-    (:func:`_dynamic_functions`); a link whose target id holds ``.``, which Sphinx-Needs reads as an id and a part;
-    a published element more than one file declares, so ``swcraft_path`` would name no one file; and incoming
-    requirements from more than one delivery. Its text names each side by ``requirement <id>`` or
-    ``element <need id>``, never a path, and is the CLI's ``Error:`` line as it stands.
+    Seven causes, every instance joined into one text: two needs under one id; a need whose id is an incoming
+    requirement's, which the team's own need would replace in their build; an element-form ``derived_from`` naming no
+    element, whose id is a published need's or an incoming requirement's, so it would resolve to that need; a title or a
+    description holding ``[[`` (:func:`_dynamic_functions`); a link whose target id holds ``.``, which Sphinx-Needs
+    reads as an id and a part; a published element more than one file declares, so ``swcraft_path`` would name no one
+    file; and incoming requirements from more than one delivery. Its text names each side by ``requirement <id>`` or
+    ``element <need id>``, a UUID-form id followed by the element's title in parentheses, never a path, and is the CLI's
+    ``Error:`` line as it stands.
     """
 
 
@@ -143,28 +140,29 @@ def _dynamic_functions(side: str, values: Iterable[tuple[str, str]]) -> list[str
     ]
 
 
-def _element_id(layer: str, name: str) -> str:
-    """The id of an element of a linkable *layer*: the layer's prefix, then its name as written."""
-    return f"{_LAYER_PREFIX[layer]}-{name}"
+def _element_id(layer: str, name: str, uuid: str | None = None) -> str:
+    """The id of an element of a linkable *layer*: the layer's prefix, then its usable *uuid*, else its name."""
+    return f"{_LAYER_PREFIX[layer]}-{usable_uuid(uuid) or name}"
 
 
-def _member_id(kind: str, swc_name: str, member_name: str) -> str:
-    """The id of a component's port or runnable: the kind's prefix, the component's name, its own."""
-    return f"{_MEMBER_PREFIX[kind]}-{swc_name}-{member_name}"
+def _member_id(kind: str, swc_name: str, member_name: str, uuid: str | None = None) -> str:
+    """The id of a component's port or runnable: the kind's prefix, then its usable *uuid*, else both names."""
+    usable = usable_uuid(uuid)
+    return f"{_MEMBER_PREFIX[kind]}-{usable}" if usable else f"{_MEMBER_PREFIX[kind]}-{swc_name}-{member_name}"
 
 
 def _split(
     values: Iterable[str],
     versions: Mapping[str, Sequence[int]],
     stubs: AbstractSet[str],
-    held: AbstractSet[tuple[str, str]] | None,
+    held: Mapping[tuple[str, str], str] | None,
 ) -> tuple[list[str], list[str]]:
     """The confirmed and the unconfirmed target ids of *values*, each once, in file order.
 
-    An id a confirmed member names is not repeated among the unconfirmed. With *held* (the ``(layer, name)`` of every
-    element, given for ``derived_from``) an element reference is written by the element's need id, confirmed when the
-    element is held. Without it (``satisfies``) an element-form member is skipped. A member that names nothing
-    (``@3``, ``swc:``, ``foo:bar``) writes nothing.
+    An id a confirmed member names is not repeated among the unconfirmed. With *held* (every element's
+    ``(layer, name)`` with its need id, given for ``derived_from``) an element reference is written by the element's
+    need id, confirmed when the element is held. Without it (``satisfies``) an element-form member is skipped. A
+    member that names nothing (``@3``, ``swc:``, ``foo:bar``) writes nothing.
     """
     confirmed: dict[str, None] = {}
     unconfirmed: dict[str, None] = {}
@@ -172,7 +170,10 @@ def _split(
         reference = parse_element_reference(value) if held is not None else None
         if reference is not None and held is not None:
             if reference[1]:
-                (confirmed if reference in held else unconfirmed).setdefault(_element_id(*reference))
+                if reference in held:
+                    confirmed.setdefault(held[reference])
+                else:
+                    unconfirmed.setdefault(_element_id(*reference))
             continue
         if is_element_form(value):
             continue
@@ -196,9 +197,9 @@ class _Collector:
         self,
         versions: Mapping[str, Sequence[int]],
         stubs: AbstractSet[str],
-        held: AbstractSet[tuple[str, str]],
+        held: Mapping[tuple[str, str], str],
         incoming: AbstractSet[str],
-        model_root: str,
+        view: ModelView,
     ) -> None:
         self._versions = versions
         self._stubs = stubs
@@ -206,9 +207,12 @@ class _Collector:
         self._incoming = incoming
         self.needs: list[tuple[str, dict[str, object]]] = []
         self.claims: dict[str, list[str]] = {}
+        self._spellings: dict[str, list[str | None]] = {}
+        self._elements: dict[str, tuple[str, str]] = {}
         self.problems: list[str] = []
         self._unplaced: dict[str, str] = {}
-        self._root = Path(model_root)
+        self._dangling: list[tuple[str, str, str]] = []
+        self._view = view
         self._stored: dict[str, dict[str, list[str]]] = {}
 
     def storage_names(self, layer: str, identity: str) -> list[str]:
@@ -218,7 +222,7 @@ class _Collector:
         """
         stored = self._stored.get(layer)
         if stored is None:
-            stored = self._stored[layer] = stored_storage_names(self._root, layer, registry=current_registry())
+            stored = self._stored[layer] = self._view.storage_names(layer)
         return list(stored.get(identity, ()))
 
     def unplaced_clauses(self) -> list[str]:
@@ -231,7 +235,7 @@ class _Collector:
 
     def add(
         self,
-        side_kind: str,
+        side: str,
         need: dict[str, object],
         judged: Iterable[tuple[str, str]],
         field: str,
@@ -241,13 +245,12 @@ class _Collector:
     ) -> None:
         """*need* recorded under its id, its ``swcraft_path``, its *field* links and the refusal clauses of its side.
 
-        *side_kind* (``requirement`` or ``element``) names the side in a refusal; *judged* are the ``(field, value)``
+        *side* (:func:`_side`) names the need in a refusal; *judged* are the ``(field, value)``
         pairs the ``[[`` rule reads; *field* is ``satisfies`` or ``derived_from`` (which reads the element form too).
         *files* are the storage names declaring the need's element; for more than one, the clause naming *declared* is
         kept aside (:meth:`unplaced_clauses`), because a need refused anyway by its id would repeat that refusal.
         """
         need_id = str(need["id"])
-        side = f"{side_kind} {_shown(need_id)}"
         if files:
             need[SWCRAFT_PATH] = files[0]
         if len(files) > 1:
@@ -262,6 +265,13 @@ class _Collector:
                 "requirements team's own need would replace it in their build"
             )
         held = self._held if field == DERIVED_FROM else None
+        values = list(values)
+        if held is not None:
+            self._dangling.extend(
+                (side, value, _element_id(*reference))
+                for value in values
+                if (reference := parse_element_reference(value)) is not None and reference[1] and reference not in held
+            )
         confirmed, unconfirmed = _split(values, self._versions, self._stubs, held)
         for target in (*confirmed, *unconfirmed):
             if unpublishable_link_id(target):
@@ -275,20 +285,79 @@ class _Collector:
         if unconfirmed:
             need[_UNCONFIRMED[field]] = unconfirmed
         self.claims.setdefault(need_id, []).append(side)
+        held_uuid = need.get(UUID_FIELD)
+        self._spellings.setdefault(need_id, []).append(held_uuid if isinstance(held_uuid, str) else None)
         self.needs.append((need_id, need))
 
     def collisions(self) -> list[str]:
-        """One clause per id more than one need claims, in id order."""
+        """One clause per id more than one need claims, in id order.
+
+        When every claimant is an element holding a usable UUID and their values differ, they hold spellings of one
+        UUID, which ``identity.duplicate-uuid`` reports too: the clause names that cause and the repair,
+        ``swcraft uuid renew`` naming the last claimant's element, which then yields.
+        """
         return [
             f"the id {_shown(need_id)} would be taken by more than one need: {', '.join(sides)}"
+            + self._spelling_repair(need_id)
             for need_id, sides in sorted(self.claims.items())
             if len(sides) > 1
         ]
 
+    def alias_clauses(self) -> list[str]:
+        """One clause per element-form ``derived_from`` naming no element whose id a published need takes.
 
-def _element_need(need_id: str, title: str, tag: str, description: str) -> dict[str, object]:
-    """An architecture element's need, before its links: no field of its own."""
-    return {"id": need_id, "type": ELEMENT_TYPE, "title": title, "content": description, "tags": [tag]}
+        Such a link is written by the id the element would have (:func:`_element_id`), so a name spelling another
+        element's UUID, or another need's id, would resolve in the team's build to that unrelated need; read after
+        every need is added. A dangling link whose id no need takes stays an unconfirmed link.
+        """
+        clauses = []
+        for side, value, target in self._dangling:
+            if target in self.claims:
+                taken = f"is {', '.join(self.claims[target])}'s, so the unconfirmed link would resolve to that need"
+            elif target in self._incoming:
+                taken = "is an incoming requirement's, so the unconfirmed link would resolve to the team's own need"
+            else:
+                continue
+            clauses.append(
+                f"{side} cannot be published: its {DERIVED_FROM} names {_shown(value)}, which the model does not hold, "
+                f"and the id it would link to, {_shown(target)}, {taken}"
+            )
+        return clauses
+
+    def place(self, need_id: str, layer: str, name: str) -> None:
+        """Record that the element need *need_id* last added is the element *name* of *layer*."""
+        self._elements[need_id] = (layer, name)
+
+    def _spelling_repair(self, need_id: str) -> str:
+        held = self._spellings[need_id]
+        if any(usable_uuid(uuid) is None for uuid in held) or len(set(held)) < 2:
+            return ""
+        return (
+            ", which hold different spellings of one UUID: give one of them a new value with "
+            f"`swcraft uuid renew --element {_shown(':'.join(self._elements[need_id]))}`"
+        )
+
+
+def _side(kind: str, need_id: str, title: str = "", uuid: str | None = None) -> str:
+    """A need as a refusal names it: ``requirement <id>`` or ``element <id>``, a UUID-form id followed by *title*.
+
+    A UUID-form id says nothing a reader recognises, and two spellings of one UUID publish one id.
+    """
+    return f"{kind} {_shown(need_id)}" + (f" ({_shown(title)})" if usable_uuid(uuid) else "")
+
+
+def _element_need(need_id: str, title: str, tag: str, description: str, uuid: str | None) -> dict[str, object]:
+    """An architecture element's need, before its links: its one field of its own is the *uuid* it holds."""
+    need: dict[str, object] = {
+        "id": need_id,
+        "type": ELEMENT_TYPE,
+        "title": title,
+        "content": description,
+        "tags": [tag],
+    }
+    if uuid is not None:
+        need[UUID_FIELD] = uuid
+    return need
 
 
 def _add_component(collector: _Collector, swc, derived: bool) -> None:
@@ -301,18 +370,32 @@ def _add_component(collector: _Collector, swc, derived: bool) -> None:
         by_owner.setdefault(site.owner, []).append(site.value)
     files = collector.storage_names("swc", swc.name)
     if None in by_owner or derived:
-        need = _element_need(_element_id("swc", swc.name), swc.name, "swc", swc.description)
+        need_id = _element_id("swc", swc.name, swc.uuid)
+        need = _element_need(need_id, swc.name, "swc", swc.description, swc.uuid)
         judged = (("name", swc.name), ("description", swc.description))
-        collector.add("element", need, judged, SATISFIES, by_owner.get(None, ()), files)
+        side = _side("element", need_id, swc.name, swc.uuid)
+        collector.add(side, need, judged, SATISFIES, by_owner.get(None, ()), files)
+        collector.place(need_id, "swc", swc.name)
     for kind, members in (("port", swc.ports), ("runnable", swc.runnables)):
         for member in members:
             values = by_owner.get((kind, member.name))
             if values is None:
                 continue
-            need_id = _member_id(kind, swc.name, member.name)
-            need = _element_need(need_id, f"{swc.name}.{member.name}", kind, member.description)
+            need_id = _member_id(kind, swc.name, member.name, member.uuid)
+            title = f"{swc.name}.{member.name}"
+            need = _element_need(need_id, title, kind, member.description, member.uuid)
             judged = (("name", member.name), ("description", member.description))
-            collector.add("element", need, judged, SATISFIES, values, files, f"its component {_shown(swc.name)}")
+            side = _side("element", need_id, title, member.uuid)
+            collector.add(side, need, judged, SATISFIES, values, files, f"its component {_shown(swc.name)}")
+            collector.place(need_id, "swc", swc.name)
+
+
+def _interface_uuid(interface) -> str | None:
+    """The UUID *interface* holds; an external interface stub declares none.
+
+    *interface* is a ``schema`` interface kind and stays unannotated: this module imports no ``schema`` class.
+    """
+    return None if interface.kind == "external_interface" else interface.uuid
 
 
 def _delivery(requirements) -> tuple[str, str | None]:
@@ -338,31 +421,36 @@ def _delivery(requirements) -> tuple[str, str | None]:
     )
 
 
-def build_needs_json(model_root: str, project_name: str) -> str:
-    """The text of ``needs.json`` for the model under *model_root*, or :class:`NeedsExportRefused`.
+def build_needs_json(model_root: ModelInput, project_name: str) -> str:
+    """The text of ``needs.json`` for the model under *model_root* (a root or a view), or :class:`NeedsExportRefused`.
 
     Every refusal comes before rendering. The text is sorted-key JSON with a final line break: the same model gives
     the same bytes.
     """
-    requirements = list(read_requirements(model_root))
-    components = sorted(read_swc_model(model_root), key=lambda component: component.name)
-    # Every linkable layer but `swc`, each element paired with the kind written into
-    # `tags`: a hardware element's is its own `kind`.
+    view = as_view(model_root)
+    requirements = view.requirements
+    components = sorted(view.swcs, key=lambda component: component.name)
+    # Every linkable layer but `swc`, each element with the kind written into `tags` (a hardware
+    # element's is its own `kind`) and its UUID: a hardware element and an external interface stub
+    # declare none, and a task's is a model identity its need does not publish (its id stays TASK-<name>).
     others = (
-        ("interfaces", [("interface", interface) for interface in read_interfaces(model_root)]),
-        ("compositions", [("composition", composition) for composition in read_compositions(model_root)]),
-        ("tasks", [("task", task) for task in read_tasks(model_root)]),
-        ("hardware", [(hardware.kind, hardware) for hardware in read_hardware(model_root)]),
+        ("interfaces", [("interface", interface, _interface_uuid(interface)) for interface in view.interfaces]),
+        ("compositions", [("composition", composition, composition.uuid) for composition in view.compositions]),
+        ("tasks", [("task", task, None) for task in view.tasks]),
+        ("hardware", [(hardware.kind, hardware, None) for hardware in view.hardware]),
     )
-    held = {("swc", swc.name) for swc in components} | {
-        (layer, element.name) for layer, entries in others for _tag, element in entries
-    }
+    held: dict[tuple[str, str], str] = {}
+    for swc in components:
+        held.setdefault(("swc", swc.name), _element_id("swc", swc.name, swc.uuid))
+    for layer, entries in others:
+        for _tag, element, uuid in entries:
+            held.setdefault((layer, element.name), _element_id(layer, element.name, uuid))
     collector = _Collector(
         requirement_versions(requirements),
         requirement_stubs(requirements),
         held,
         {req.id for req in requirements if req.source == "external"},
-        model_root,
+        view,
     )
     architecture = [req for req in requirements if req.source == "architecture"]
     derived_targets = {
@@ -385,24 +473,28 @@ def build_needs_json(model_root: str, project_name: str) -> str:
             need["asil"] = req.asil
         judged = (("title", req.title), ("description", req.description))
         files = collector.storage_names("requirements", req.id)
-        collector.add("requirement", need, judged, DERIVED_FROM, req.derived_from, files)
+        collector.add(_side("requirement", req.id), need, judged, DERIVED_FROM, req.derived_from, files)
 
     for swc in components:
         _add_component(collector, swc, ("swc", swc.name) in derived_targets)
 
     for layer, entries in others:
-        for tag, element in sorted(entries, key=lambda entry: entry[1].name):
+        for tag, element, uuid in sorted(entries, key=lambda entry: entry[1].name):
             values = [site.value for site in element_link_sites(element)]
             if not values and (layer, element.name) not in derived_targets:
                 continue
-            need = _element_need(_element_id(layer, element.name), element.name, tag, element.description)
+            need_id = _element_id(layer, element.name, uuid)
+            need = _element_need(need_id, element.name, tag, element.description, uuid)
             judged = (("name", element.name), ("description", element.description))
-            collector.add("element", need, judged, SATISFIES, values, collector.storage_names(layer, element.name))
+            side = _side("element", need_id, element.name, uuid)
+            collector.add(side, need, judged, SATISFIES, values, collector.storage_names(layer, element.name))
+            collector.place(need_id, layer, element.name)
 
     current_version, several = _delivery(requirements)
     problems = [
         *collector.problems,
         *collector.collisions(),
+        *collector.alias_clauses(),
         *collector.unplaced_clauses(),
         *([several] if several else []),
     ]
@@ -462,7 +554,7 @@ def remove_previous_needs_json(output_file: str, refused: NeedsExportRefused) ->
     return refused
 
 
-def generate_needs(model_root: str, output_file: str, project_name: str) -> str:
+def generate_needs(model_root: ModelInput, output_file: str, project_name: str) -> str:
     """``needs.json``, :func:`build_needs_json`'s text, written to *output_file*.
 
     A failed build leaves no output: every refusal comes before anything is written, and a refusal removes a previous

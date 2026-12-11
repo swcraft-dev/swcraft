@@ -36,7 +36,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools.contract import load_contract
 from swcraft_tools.resource_report import format_report_json, report_markdown, resource_report
 from swcraft_tools.validator import check_hardware_topology

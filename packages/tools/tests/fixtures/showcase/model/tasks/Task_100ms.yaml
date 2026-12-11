@@ -6,5 +6,8 @@ wcet: 6000us
 runnables:
 - swc: DiagnosticManager
   runnable: ProcessDiagnosticEvent
+  uuid: ea46ff49-db18-4e15-8a75-366bc6584771
 - swc: InstrumentCluster
   runnable: UpdateThermalStatus
+  uuid: 55042bed-69c4-421a-ba2d-42be8e54d2b7
+uuid: a81a6fc7-e4a8-45f3-a986-865fedee15ee

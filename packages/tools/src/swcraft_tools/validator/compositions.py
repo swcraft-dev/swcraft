@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.diagnostics import Subject, field_step, member_step
+from swcraft_tools.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.scheduling_identity import composition_index as _composition_index
 from swcraft_tools.schema import (
     STUB_MEMBER_DEST,
@@ -29,7 +30,6 @@ from swcraft_tools.validator.compatibility import interface_compatibility, inter
 from swcraft_tools.validator.connectors import COMPOSITION_LAYER, endpoint_type_field
 from swcraft_tools.validator.data_types import REF_PATH, external_pair_problems, own_package_problem
 from swcraft_tools.validator.description_elements import article, duplicates
-from swcraft_tools.validator.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result, deduplicated
 from swcraft_tools.validator.rules import EXTERNAL_INTERFACE_DESTS
 

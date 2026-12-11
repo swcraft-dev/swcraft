@@ -3,9 +3,14 @@ kind: record
 fields:
 - name: low
   type: Sample_T
+  uuid: cbcfce7e-7e59-47cc-ae0b-0131e9363a70
 - name: high
   type: Sample_T
+  uuid: 35bd2713-453a-4544-a8ef-bd95a243a237
 - name: tiny
   type: Sample_T
+  uuid: db388c3f-5514-4d18-8b68-e0be301395cf
 - name: whole
   type: Sample_T
+  uuid: 56a591ba-1498-454b-85e7-9df5610c19cc
+uuid: 1c0d43be-e560-4bc5-ae49-a462127639ac

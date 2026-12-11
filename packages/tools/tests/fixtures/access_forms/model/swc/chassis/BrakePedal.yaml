@@ -5,12 +5,17 @@ ports:
 - name: pPedal
   direction: provide
   interface: PedalIf
+  uuid: a0ca127e-d5cb-4ab8-ae54-b7a7bbaf8e6f
 runnables:
 - name: SamplePedal
   events:
   - type: timing
     period: 0.01
+    uuid: b4c56193-ab3c-4bde-b828-efabf6bb984f
   writes:
   - port: pPedal
     element: position
+    uuid: 61e3f69f-77db-4461-9565-2dbea0df4a36
+  uuid: 3024896b-3b4b-40d7-a78c-c775d2e2c169
 handle_termination_and_restart: no_support
+uuid: c7246dd2-e75c-49e2-b089-64fcecd32ffb

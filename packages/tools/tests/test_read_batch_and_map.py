@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, agent_task_bench_module, copy_specimen
+from repo_paths import REPO_ROOT
+from repo_scripts import agent_task_bench_module
+from specimen_cache import copy_specimen
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.engine import handle_request
 from swcraft_tools.editing.protocol import MODEL_MAP_LIST_MAX

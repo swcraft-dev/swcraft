@@ -20,7 +20,8 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, dev_module
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_module
 
 _PROTOTOOLS = REPO_ROOT / ".prototools"
 _GITIGNORE = REPO_ROOT / ".gitignore"
@@ -218,21 +219,18 @@ class TestTheArchitectureProjectKeepsMoon:
 # The docs instruct the native commands
 # ---------------------------------------------------------------------------
 
-#: The open root document swept; the closed half of this check applies this module's readings to the
-#: closed ones.
-_DOC_FILES = ("README.md",)
-
-#: Directories of *authored guidance* swept for Moon task references as well: none in the open
-#: tree. The closed half of this check sets this tuple to the record trees it sweeps.
-_SWEPT_DOC_DIRS: tuple[str, ...] = ()
+#: Directories of *authored guidance* swept for Moon task references: the user guide, whose
+#: architecture-project build is the allowed command. The closed half of this check sets this tuple
+#: to the record trees it sweeps.
+_SWEPT_DOC_DIRS: tuple[str, ...] = ("docs/guide",)
 
 #: A Moon *task target* reference in prose, backticked or not; only ALLOWED_MOON_COMMAND may survive.
 _MOON_TASK_PATTERN = re.compile(r"moon run \S+")
 
 
 def swept_doc_files() -> list[Path]:
-    """Every authored guidance document, plus README.md."""
-    found = [REPO_ROOT / name for name in _DOC_FILES]
+    """Every Markdown document under the swept directories, in POSIX order per directory."""
+    found: list[Path] = []
     for directory in _SWEPT_DOC_DIRS:
         found.extend(sorted((REPO_ROOT / directory).rglob("*.md"), key=lambda path: path.as_posix()))
     return found
@@ -250,10 +248,12 @@ def named_moon_tasks(text: str) -> list[str]:
 
 class TestDocsInstructTheNativeCommands:
     def test_no_authored_document_instructs_a_deleted_moon_task(self):
-        """The sweep reaches every authored guidance document, not only the roots."""
+        """No swept document names a Moon task but the allowed build, and the sweep reads at least one file."""
+        swept = swept_doc_files()
+        assert swept, f"the sweep over {_SWEPT_DOC_DIRS} found no Markdown file"
         offenders = {
             path.relative_to(REPO_ROOT).as_posix(): named
-            for path in swept_doc_files()
+            for path in swept
             if (named := named_moon_tasks(path.read_text(encoding="utf-8")))
         }
         assert offenders == {}, f"documents naming Moon tasks this repository no longer declares: {offenders}"

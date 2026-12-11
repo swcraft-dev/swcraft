@@ -19,7 +19,6 @@ import copy
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
 from model_contract_fixtures import (
     CONTRACT_PACKAGE_ROOT,
     NORMATIVE_CONTRACT_FILES,
@@ -33,6 +32,7 @@ from model_contract_fixtures import (
     meta_schema_validator,
     validation_messages,
 )
+from repo_paths import REPO_ROOT
 
 #: The synthetic layer's identifier and its one kind's, named once.
 SYNTHETIC_LAYER = "layer:synthetic"

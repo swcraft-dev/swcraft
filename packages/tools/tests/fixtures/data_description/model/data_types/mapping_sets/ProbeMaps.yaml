@@ -10,3 +10,4 @@ maps:
   implementation: ProbeU8
 - application: ProbePair
   implementation: ProbePair
+uuid: 1d3498a9-2380-43f4-a0ad-f11ff69557ed

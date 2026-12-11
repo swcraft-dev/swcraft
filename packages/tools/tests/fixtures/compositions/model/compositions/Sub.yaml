@@ -9,20 +9,25 @@ ports:
   - name: rTrigger
     direction: require
     interface: ITrigger
+    uuid: 1299ba98-8dd6-4147-92a9-5358e347aef4
   - name: pSignalOut
     direction: provide
     interface: ISignal
+    uuid: e4a88bdd-c977-4420-b312-670996eb091f
 
 members:
   - name: Alpha
     type: Beta
     description: The member whose name differs from the type it instantiates.
+    uuid: f0081dea-ec4a-440a-8d80-6d596f085ac7
   - name: Gamma
     type: Gamma
     description: A member named after its own type, the ordinary case.
+    uuid: 6d5f7777-df70-4c2b-b4e4-ae2b5413400d
   - name: Ext
     type: ExternalStub
     description: The external stub; it declares no port, so nothing delegates to it.
+    uuid: 382ada2d-992e-45fc-a0e6-8e2f28e40cac
 
 delegations:
   - name: Sub_pSignalOut_Alpha
@@ -30,8 +35,11 @@ delegations:
     member: Alpha
     member_port: pOut
     description: The provide-side delegation, an INNER-PORT-IREF of the P variant.
+    uuid: d013268c-780b-4485-acd5-b4326ebb0c60
   - name: Sub_rTrigger_Gamma
     port: rTrigger
     member: Gamma
     member_port: rTrig
     description: A require-side delegation, an INNER-PORT-IREF of the R variant.
+    uuid: 145c13d2-fc0d-4d8a-be68-6864f7e9de3f
+uuid: c10e98a6-091f-4815-adf7-dd9a9270880b

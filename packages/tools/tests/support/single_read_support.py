@@ -10,9 +10,9 @@ under test, and a raise there would be swallowed: ``_run_with_error_shape`` catc
 ``Exception``, the engine turns ``ElementParseError`` into a refusal and the server masks
 the rest. So the difference goes on a list and the fixture's teardown fails the test.
 
-``packages/tools/tests/conftest.py`` and ``packages/mcp/tests/conftest.py`` both import this one
-definition (and the ``reads`` spy), the second through the ``packages/tools/tests`` entry it
-appends to ``sys.path``: a fixture cannot otherwise cross a project boundary.
+``tools_plugin.py`` and ``packages/mcp/mcp_tests/conftest.py`` both import this one definition (and the
+``reads`` spy), the second through the tools support directory on its declared ``pythonpath``: a
+fixture cannot otherwise cross a project boundary.
 
 **What it does not reach.** A block in a subprocess CLI, a path no test takes, and the
 ``agent`` tree, whose conftest does not import it. A block opened by a fixture of a wider

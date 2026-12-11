@@ -7,3 +7,4 @@ to:
   swc: BrakeController
   port: rRearBrakeTemperature
 description: The rear sensor on the chassis, the second occurrence of the sensor type, feeds the brake controller.
+uuid: 03ae0c52-dedf-4d85-8119-d7889ddb7ef9

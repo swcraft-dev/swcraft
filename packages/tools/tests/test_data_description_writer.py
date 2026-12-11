@@ -33,8 +33,9 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, model_element_path, write_model_element
 from lxml import etree
+from model_files import model_element_path, write_model_element
+from repo_paths import REPO_ROOT
 
 FIXTURE = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "data_description" / "model"
 
@@ -360,7 +361,7 @@ class TestAnEnumerationInitNamesAnEntryOfItsTable:
         """The emitter tests ``NOT_RESOLVED`` rather than iterate it; the refusals run first."""
         from swcraft_tools.data_description import DataDescription
         from swcraft_tools.schema import EnumDataType
-        from swcraft_tools.writer.arxml_generation import _emit_value_specification
+        from swcraft_tools.writer.arxml_generation.init_values import emit_value_specification
 
         description = DataDescription(
             [EnumDataType(name="ProbeGear", kind="enum", compu_method_ref="ProbeMissing", description="")]
@@ -368,7 +369,7 @@ class TestAnEnumerationInitNamesAnEntryOfItsTable:
         parent = etree.Element("VALUE-SPEC")
 
         with pytest.raises(TypeError, match="^enum type 'ProbeGear' names no texttable"):
-            _emit_value_specification(parent, "ProbeOn", "ProbeGear", description, application=True, own=True)
+            emit_value_specification(parent, "ProbeOn", "ProbeGear", description, application=True, own=True)
 
 
 # The refusals, each before anything is written

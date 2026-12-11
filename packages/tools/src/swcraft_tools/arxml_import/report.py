@@ -2,9 +2,9 @@
 
 Covers the deferred-tag skip sweep (``deferred_tag_skips``); the ``--packages`` selection and its
 dependency closure (``in_selected_package``, ``selection_reach``, ``select_swc_names``,
-``closure_data_type_names``), which keeps every element a selected one depends on; the YAML dump shape of
-an interface (``interface_to_dict``); ``ImportReport`` itself and its one text renderer; the file
-allocation both importers share; and the report lines for generated names the writer does not write back.
+``closure_data_type_names``), which keeps every element a selected one depends on; ``ImportReport`` itself
+and its one text renderer; the file allocation both importers share; and the report lines for generated names
+the writer does not write back.
 """
 
 from __future__ import annotations
@@ -53,18 +53,16 @@ from swcraft_tools.arxml_reader import (
 )
 from swcraft_tools.arxml_version import ArxmlVersion, release_of_schema_filename
 from swcraft_tools.model_registry import compose_storage_path, current_registry, reserved_device_name
-from swcraft_tools.model_state import FreePath, LayerFile, free_storage_path
+from swcraft_tools.model_state import FreePath, LayerFile, StorageAddress, free_storage_path
 from swcraft_tools.schema import (
     ApplicationDataType,
     CSArgument,
     CSInterface,
-    CSOperation,
     DataDescriptionElement,
     DataElement,
     DataEvent,
     DataType,
     EnumDataType,
-    ExternalInterface,
     Interface,
     MappingSet,
     SRInterface,
@@ -512,102 +510,6 @@ def _prototype_key(prototype: DataElement | CSArgument | Variable) -> tuple[str,
     return (LAYER_IMPLEMENTATION_TYPES, prototype.implementation_type)
 
 
-def _data_element_to_dict(element: DataElement) -> dict[str, Any]:
-    """One sender-receiver data element, in the writer's dump shape.
-
-    Mirrors ``writer/yaml_documents.py``'s ``data_element_to_dict`` key for key, each optional field omitted
-    when unset. Hand-written, so a field missing here is erased silently.
-    """
-    d: dict[str, Any] = {"name": element.name}
-    if element.application_type is not None:
-        d["application_type"] = element.application_type
-    else:
-        d["implementation_type"] = element.implementation_type
-    if element.init is not None:
-        d["init"] = element.init
-    if element.asil is not None:
-        d["asil"] = element.asil
-    if element.description:
-        d["description"] = element.description
-    if element.sw_impl_policy is not None:
-        d["sw_impl_policy"] = element.sw_impl_policy
-    if element.sw_calibration_access is not None:
-        d["sw_calibration_access"] = element.sw_calibration_access
-    return d
-
-
-def _cs_operation_to_dict(operation: CSOperation) -> dict[str, Any]:
-    """One client-server operation with its arguments, in the writer's dump shape.
-
-    Mirrors ``writer/yaml_documents.py``'s ``cs_operation_to_dict`` key for key.
-    """
-    arguments: list[dict[str, Any]] = []
-    for arg in operation.arguments:
-        a: dict[str, Any] = {"name": arg.name, "direction": arg.direction}
-        if arg.application_type is not None:
-            a["application_type"] = arg.application_type
-        else:
-            a["implementation_type"] = arg.implementation_type
-        if arg.description:
-            a["description"] = arg.description
-        arguments.append(a)
-    d: dict[str, Any] = {"name": operation.name, "arguments": arguments}
-    if operation.description:
-        d["description"] = operation.description
-    return d
-
-
-def interface_to_dict(iface: Interface) -> dict[str, Any]:
-    """Convert a mapped `Interface` to a YAML-serialisable dict, in the writer's dump shape.
-
-    The SR and CS arms mirror the writer's interface dumps key for key; the external stub arm follows the
-    derived serializer's key order and omission rule (``writer.elements.element_to_dict``)."""
-    if isinstance(iface, ExternalInterface):
-        d: dict[str, Any] = {"name": iface.name, "kind": iface.kind}
-        if iface.external_ref:
-            d["external_ref"] = iface.external_ref
-        if iface.external_dest:
-            d["external_dest"] = iface.external_dest
-        if iface.operations:
-            d["operations"] = list(iface.operations)
-        if iface.data_elements:
-            d["data_elements"] = list(iface.data_elements)
-        if iface.description:
-            d["description"] = iface.description
-        if iface.satisfies:
-            d["satisfies"] = list(iface.satisfies)
-        return d
-    if isinstance(iface, SRInterface):
-        d = {
-            "name": iface.name,
-            "kind": iface.kind,
-            "data_elements": [_data_element_to_dict(el) for el in iface.data_elements],
-        }
-        if iface.description:
-            d["description"] = iface.description
-        if iface.package is not None:
-            d["package"] = iface.package
-        if iface.is_service:
-            d["is_service"] = True
-        if iface.satisfies:
-            d["satisfies"] = list(iface.satisfies)
-    else:
-        d = {
-            "name": iface.name,
-            "kind": iface.kind,
-            "operations": [_cs_operation_to_dict(op) for op in iface.operations],
-        }
-        if iface.description:
-            d["description"] = iface.description
-        if iface.package is not None:
-            d["package"] = iface.package
-        if iface.is_service:
-            d["is_service"] = True
-        if iface.satisfies:
-            d["satisfies"] = list(iface.satisfies)
-    return d
-
-
 @dataclass
 class ImportReport:
     """Totals, skip reasons and lossy-transformation lines for one `run_import()` call.
@@ -642,6 +544,10 @@ class ImportReport:
     #: same `(port, member)` pair under another SHORT-NAME. Not a skip entry: a collapse loses no model
     #: content, and a skip would abort `import component`.
     access_collapse_lines: list[str] = field(default_factory=list)
+    #: One line per element or member that does not keep the UUID its source or the model it replaces states,
+    #: because another holder has that one (``identities.settle_uuids``). Not a skip entry: the element is
+    #: imported, and the model is left with one holder per UUID.
+    uuid_lines: list[str] = field(default_factory=list)
     #: The mapping sets this import wrote; rendered only when it counts something.
     imported_mapping_sets: int = 0
     #: The units, compu methods and data constraints this import wrote; each rendered only when it counts.
@@ -977,6 +883,12 @@ class ImportReport:
             for line in self.access_collapse_lines:
                 lines.append(f"  - {line}")
 
+        if self.uuid_lines:
+            lines.append("")
+            lines.append(f"{UUIDS_NOT_KEPT_HEADING} ({len(self.uuid_lines)}; {UUIDS_NOT_KEPT_HEADING_TAIL}):")
+            for line in self.uuid_lines:
+                lines.append(f"  - {line}")
+
         if self.replaced_scaffold_lines:
             lines.append("")
             lines.append("Replaced scaffolded compositions:")
@@ -1297,6 +1209,10 @@ def write_yaml(dir_path: Path, filename: str, data: dict[str, Any], written: lis
     written.append(str(target))
 
 
+#: The heading over the UUIDs an import does not keep, ``import model``'s and ``import component``'s alike.
+UUIDS_NOT_KEPT_HEADING = "UUIDs not kept"
+UUIDS_NOT_KEPT_HEADING_TAIL = "another element holds the one stated"
+
 #: The report heading over the base types written without a native declaration.
 NATIVE_DECLARATION_MISSING_HEADING = "Base types written without a native declaration (check-model reports each)"
 
@@ -1339,15 +1255,12 @@ def _file_suffix_line(subject: str, written: str, plain: str) -> str:
 
 
 def allocated_file(
-    model_root: Path,
-    layer: str,
-    identity: str,
+    address: StorageAddress,
     subject: str,
     *,
-    placement: Mapping[str, str] | None = None,
     reserved: Iterable[str] = (),
 ) -> tuple[FreePath, str | None]:
-    """The file *identity* takes in *layer*, and the report line a collision suffix costs.
+    """The file the address's identity takes in its layer, and the report line a collision suffix costs.
 
     The one decision both importers make: :func:`~swcraft_tools.model_state.free_storage_path` over the
     tree as it stands, with the paths the caller already decided passed as *reserved*, and one
@@ -1357,27 +1270,24 @@ def allocated_file(
     re-ordered. :attr:`~swcraft_tools.model_state.FreePath.occupied_by_self` is the caller's to refuse.
     """
     registry = current_registry()
-    free = free_storage_path(model_root, layer, identity, placement, registry=registry, reserved=reserved)
+    free = free_storage_path(address, registry=registry, reserved=reserved)
     if not free.suffixed:
         return free, None
-    plain = compose_storage_path(registry.storage(layer), identity, placement)
+    plain = compose_storage_path(registry.storage(address.layer), address.identity, address.placement)
     return free, _file_suffix_line(subject, free.path, plain)
 
 
 def imported_file_path(
-    model_root: Path,
-    layer: str,
-    identity: str,
+    address: StorageAddress,
     suffix_lines: list[str],
     *,
     source: str,
     stored: Mapping[str, Sequence[LayerFile]],
-    placement: Mapping[str, str] | None = None,
     reserved: Iterable[str] = (),
 ) -> Path:
-    """The file one mapped element is written to, decided now.
+    """The file one mapped element, at *address*, is written to, decided now.
 
-    An element *layer* already stores (found in *stored* by its declared identity in its own placement
+    An element the address's layer already stores (found in *stored* by its declared identity in its own placement
     directory, the first in listing order when two declare it) goes back into that file, so ``--force``
     overwrites it without forking a second file. Any other element takes the plain file name or the nearest
     free ``~N``, and a suffix appends one line to *suffix_lines* naming the element and its *source* ARXML
@@ -1386,28 +1296,26 @@ def imported_file_path(
 
     Raises:
         ValueError: the plain file name is held by a file that already declares
-            *identity* and that no reader of the layer lists (``Foo.YAML``
+            the identity and that no reader of the layer lists (``Foo.YAML``
             beside no ``Foo.yaml``: the ``*.yaml`` glob does not match it).
             Writing there would report the element written and lose it from the
             model, so it is refused -- the fail-closed twin ``create_*`` and
             ``import component`` already have.
     """
-    wanted = dict(placement or {})
-    for entry in stored.get(identity, ()):
+    wanted = dict(address.placement or {})
+    for entry in stored.get(address.identity, ()):
         if dict(entry.placement) == wanted:
             return entry.path
-    free, suffix_line = allocated_file(
-        model_root, layer, identity, f"{identity} ({source})", placement=placement, reserved=reserved
-    )
+    free, suffix_line = allocated_file(address, f"{address.identity} ({source})", reserved=reserved)
     if free.occupied_by_self:
         raise ValueError(
-            f"cannot import '{identity}' into layer '{layer}': the file {free.path} already declares it, but no "
-            "reader of the layer lists that file, so writing there would lose the element from the model; rename "
-            "or remove that file and import again"
+            f"cannot import '{address.identity}' into layer '{address.layer}': the file {free.path} already "
+            "declares it, but no reader of the layer lists that file, so writing there would lose the element "
+            "from the model; rename or remove that file and import again"
         )
     if suffix_line is not None:
         suffix_lines.append(suffix_line)
-    return model_root / free.path
+    return address.model_root / free.path
 
 
 def reserved_device_name_skip(identity: str, source_path: str, tag: str) -> SkipEntry | None:
@@ -1520,11 +1428,10 @@ def generated_name_losses(
     data_types: Sequence[DataType],
     swcs: Sequence[ImportedSwc],
     type_source_paths: Mapping[tuple[str, str], str],
-    skip_log: SkipLog,
     *,
     not_stated: Mapping[str, str],
-) -> None:
-    """Record, into *skip_log*, every generated name the writer will not write back.
+) -> SkipLog:
+    """Return a skip log of every generated name the writer will not write back.
 
     The writer names an internal behaviour, an event, an access point, a result point, an execution-time
     budget, a component's ``SWC-TIMING``, a compu method, a unit and a constraint itself, unless the model
@@ -1551,65 +1458,113 @@ def generated_name_losses(
         raw = raw_by_path.get(imported.path)
         if imported.swc.external or raw is None:
             continue
-        swc = imported.swc
-        if raw.behavior_name is not None and raw.behavior_name != emitted_behavior_name(swc):
-            losses.append((f"{raw.path}/{raw.behavior_name}", "SWC-INTERNAL-BEHAVIOR", "an internal behaviour"))
-        pairs = [(runnable, index) for runnable in swc.runnables for index, _event in enumerate(runnable.events)]
-        event_names = dict(
-            zip(
-                ((runnable.name, index) for runnable, index in pairs),
-                emitted_event_names(swc),
-                strict=True,
-            )
-        )
-        access_names: dict[tuple[str, str, int], str] = {}
-        for runnable in swc.runnables:
-            for (collection, index), name in zip(access_slots(runnable), emitted_access_names(runnable), strict=True):
-                access_names[(runnable.name, collection, index)] = name
-            # The result points: a poll's at its call, an event's at the event.
-            for (collection, index), name in zip(
-                result_slots(runnable), emitted_result_point_names(runnable), strict=True
-            ):
-                access_names[(runnable.name, collection, index)] = name
-        for source in imported.generated_sources:
-            if source.collection == "events":
-                written = event_names.get((source.runnable_name, source.index))
-                what = "an event"
-            elif source.collection.endswith(".result"):
-                written = access_names.get((source.runnable_name, source.collection, source.index))
-                what = "a result point"
-            else:
-                written = access_names.get((source.runnable_name, source.collection, source.index))
-                what = "an access point"
-            if written is not None and source.name != written:
-                losses.append((source.path, source.tag, what))
-        # The writer writes one SWC-TIMING beside the component, so a source package or split is not carried.
-        timing_names = {source.timing_path: source.timing_name for source in imported.budget_sources}
-        timing_written = f"{swc.name}{TIMING_SUFFIX}"
-        for budget in imported.budget_sources:
-            if budget.constraint_name != f"{budget.runnable_name}{BUDGET_SUFFIX}":
-                losses.append((budget.constraint_path, EXECUTION_TIME_CONSTRAINT, "an execution-time budget"))
-        component_package = imported.path.rsplit("/", 1)[0]
-        for timing_path, timing_name in timing_names.items():
-            if timing_name != timing_written:
-                losses.append((timing_path, "SWC-TIMING", "a component's timing"))
-            if timing_path.rsplit("/", 1)[0] != component_package:
-                placements.append(
-                    (
-                        timing_path,
-                        f"package of the SWC-TIMING not carried: SWCraft writes {timing_written} beside the "
-                        f"component's SWC-IMPLEMENTATION, in the component's own package",
-                    )
-                )
-            if len(timing_names) > 1:
-                placements.append(
-                    (
-                        timing_path,
-                        f"split of a component's budgets over {len(timing_names)} SWC-TIMINGs not carried: "
-                        f"SWCraft writes them as one {timing_written}",
-                    )
-                )
+        _component_name_losses(imported, raw, losses, placements)
 
+    forms = _generated_form_referrers(model, data_types, type_source_paths)
+    return _record_generated_name_losses(forms, placements, losses, not_stated)
+
+
+def _component_name_losses(
+    imported: ImportedSwc,
+    raw: SwcInfo,
+    losses: list[tuple[str, str, str]],
+    placements: list[tuple[str, str]],
+) -> None:
+    """Append one carried component's generated-name losses and its timing placements."""
+    swc = imported.swc
+    if raw.behavior_name is not None and raw.behavior_name != emitted_behavior_name(swc):
+        losses.append((f"{raw.path}/{raw.behavior_name}", "SWC-INTERNAL-BEHAVIOR", "an internal behaviour"))
+    event_names, access_names = _emitted_member_names(swc)
+    for source in imported.generated_sources:
+        if source.collection == "events":
+            written = event_names.get((source.runnable_name, source.index))
+            what = "an event"
+        elif source.collection.endswith(".result"):
+            written = access_names.get((source.runnable_name, source.collection, source.index))
+            what = "a result point"
+        else:
+            written = access_names.get((source.runnable_name, source.collection, source.index))
+            what = "an access point"
+        if written is not None and source.name != written:
+            losses.append((source.path, source.tag, what))
+    _timing_name_losses(imported, swc, losses, placements)
+
+
+def _emitted_member_names(
+    swc: SWComponent,
+) -> tuple[dict[tuple[str, int], str], dict[tuple[str, str, int], str]]:
+    """The names the writer emits for *swc*'s events, and for its access and result points, by slot."""
+    pairs = [(runnable, index) for runnable in swc.runnables for index, _event in enumerate(runnable.events)]
+    event_names = dict(
+        zip(
+            ((runnable.name, index) for runnable, index in pairs),
+            emitted_event_names(swc),
+            strict=True,
+        )
+    )
+    access_names: dict[tuple[str, str, int], str] = {}
+    for runnable in swc.runnables:
+        for (collection, index), name in zip(access_slots(runnable), emitted_access_names(runnable), strict=True):
+            access_names[(runnable.name, collection, index)] = name
+        # The result points: a poll's at its call, an event's at the event.
+        for (collection, index), name in zip(result_slots(runnable), emitted_result_point_names(runnable), strict=True):
+            access_names[(runnable.name, collection, index)] = name
+    return event_names, access_names
+
+
+def _timing_name_losses(
+    imported: ImportedSwc,
+    swc: SWComponent,
+    losses: list[tuple[str, str, str]],
+    placements: list[tuple[str, str]],
+) -> None:
+    """Append the budget and ``SWC-TIMING`` name losses of one component, and its timing placements."""
+    # The writer writes one SWC-TIMING beside the component, so a source package or split is not carried.
+    timing_names = {source.timing_path: source.timing_name for source in imported.budget_sources}
+    timing_written = f"{swc.name}{TIMING_SUFFIX}"
+    for budget in imported.budget_sources:
+        if budget.constraint_name != f"{budget.runnable_name}{BUDGET_SUFFIX}":
+            losses.append((budget.constraint_path, EXECUTION_TIME_CONSTRAINT, "an execution-time budget"))
+    component_package = imported.path.rsplit("/", 1)[0]
+    for timing_path, timing_name in timing_names.items():
+        if timing_name != timing_written:
+            losses.append((timing_path, "SWC-TIMING", "a component's timing"))
+        if timing_path.rsplit("/", 1)[0] != component_package:
+            placements.append(
+                (
+                    timing_path,
+                    f"package of the SWC-TIMING not carried: SWCraft writes {timing_written} beside the "
+                    f"component's SWC-IMPLEMENTATION, in the component's own package",
+                )
+            )
+        if len(timing_names) > 1:
+            placements.append(
+                (
+                    timing_path,
+                    f"split of a component's budgets over {len(timing_names)} SWC-TIMINGs not carried: "
+                    f"SWCraft writes them as one {timing_written}",
+                )
+            )
+
+
+def _refer_form(
+    forms: dict[str, tuple[str, str, list[str]]],
+    names_by_path: Mapping[str, tuple[str, str]],
+    path: str | None,
+    written: str,
+) -> None:
+    """Note that the form at *path*, if the file declares one there, is written as *written*."""
+    if path and path in names_by_path:
+        tag, name = names_by_path[path]
+        forms.setdefault(path, (tag, name, []))[2].append(written)
+
+
+def _generated_form_referrers(
+    model: ImportModel,
+    data_types: Sequence[DataType],
+    type_source_paths: Mapping[tuple[str, str], str],
+) -> dict[str, tuple[str, str, list[str]]]:
+    """Each referenced compu method, unit and constraint by path: its tag, its name and the names written for it."""
     app_by_path = {app.path: app for app in model.app_primitive_data_types}
     impl_by_path = {impl.path: impl for impl in model.impl_data_types}
     forms: dict[str, tuple[str, str, list[str]]] = {}
@@ -1623,17 +1578,12 @@ def generated_name_losses(
         for form in collection
     }
 
-    def refer(path: str | None, written: str) -> None:
-        if path and path in names_by_path:
-            tag, name = names_by_path[path]
-            forms.setdefault(path, (tag, name, []))[2].append(written)
-
     for dt in data_types:
         if isinstance(dt, ValueDataType):
             # A value type's `{name}_Range` is emitted exactly where a bound is declared.
             impl = impl_by_path.get(type_source_paths.get(data_type_key(dt), ""))
             if impl is not None and RANGE_SUFFIX in generated_data_type_forms(dt):
-                refer(impl.data_constr_ref, f"{dt.name}{RANGE_SUFFIX}")
+                _refer_form(forms, names_by_path, impl.data_constr_ref, f"{dt.name}{RANGE_SUFFIX}")
             continue
         app = app_by_path.get(type_source_paths.get(data_type_key(dt), ""))
         if app is None:
@@ -1641,7 +1591,7 @@ def generated_name_losses(
         if isinstance(dt, EnumDataType):
             # Generated from `literals` alone; an enumeration naming a table keeps the table's name.
             if dt.literals is not None:
-                refer(app.compu_method_ref, f"{dt.name}{COMPU_METHOD_SUFFIX}")
+                _refer_form(forms, names_by_path, app.compu_method_ref, f"{dt.name}{COMPU_METHOD_SUFFIX}")
         elif isinstance(dt, ApplicationDataType):
             # The writer's own presence rule: a form is emitted exactly where the
             # field that produces it is declared.
@@ -1652,7 +1602,22 @@ def generated_name_losses(
                 (RANGE_SUFFIX, app.data_constr_ref),
             ):
                 if suffix in emitted:
-                    refer(ref, f"{dt.name}{suffix}")
+                    _refer_form(forms, names_by_path, ref, f"{dt.name}{suffix}")
+    return forms
+
+
+def _record_generated_name_losses(
+    forms: Mapping[str, tuple[str, str, list[str]]],
+    placements: Sequence[tuple[str, str]],
+    component_losses: Sequence[tuple[str, str, str]],
+    not_stated: Mapping[str, str],
+) -> SkipLog:
+    """Return a log recording the shared forms, the timing placements and every name loss, in that order.
+
+    The name losses are *component_losses* followed by the forms' own.
+    """
+    skip_log = SkipLog()
+    losses = list(component_losses)
     for path, (tag, name, written_names) in forms.items():
         if name not in written_names:
             losses.append((path, tag, _GENERATED_FORM_NOUNS[tag]))
@@ -1675,6 +1640,7 @@ def generated_name_losses(
             category=SkipCategory.NOT_SUPPORTED,
             effect=REPORT,
         )
+    return skip_log
 
 
 def data_event_counts(swcs: Iterable[SWComponent]) -> dict[str, int]:

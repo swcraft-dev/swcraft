@@ -34,9 +34,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, build_artifacts_module
+from fixed_uuids import MINT_FIXED_UUIDS_SOURCE, fixed_uuid
+from repo_paths import REPO_ROOT
+from repo_scripts import artifact_base_module, build_artifacts_module, runtime_payloads_module
 
 _ARTIFACTS = build_artifacts_module()
+_RUNTIME = runtime_payloads_module()
+_BASE = artifact_base_module()
 
 _VERSION = "9.9.9"
 
@@ -45,7 +49,7 @@ _VERSION = "9.9.9"
 # The MCP inventory, derived from the frozen decision table
 # ---------------------------------------------------------------------------
 #
-# Read from `tool-projections.json`, as `packages/mcp/tests/test_protocol_surface.py`
+# Read from `tool-projections.json`, as `packages/mcp/mcp_tests/test_protocol_surface.py`
 # does (that suite cannot be imported from here), and pinned in the fast gate by
 # `test_the_derived_inventory_is_thirteen_and_the_removed_set_is_thirty_two`.
 # Scoped to `tools/list`: most removed names are also internal `swcraft_tools`
@@ -145,10 +149,10 @@ def _make_repo_with_wheels(tmp_path: Path, version: str = _VERSION) -> Path:
             'dependencies = ["PyYAML>=6.0,<7", "numpy>=2.4.6,<3", "scipy>=1.17.1,<2"]\n',
         ),
     ):
-        (repo_root / _ARTIFACTS.PACKAGES_DIR / project).mkdir(parents=True, exist_ok=True)
-        (repo_root / _ARTIFACTS.PACKAGES_DIR / project / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+        (repo_root / _BASE.PACKAGES_DIR / project).mkdir(parents=True, exist_ok=True)
+        (repo_root / _BASE.PACKAGES_DIR / project / "pyproject.toml").write_text(pyproject, encoding="utf-8")
 
-    python_dir = repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME
+    python_dir = repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME
     python_dir.mkdir(parents=True)
     for distribution in _ARTIFACTS.SWCRAFT_DISTRIBUTIONS:
         _write_wheel(python_dir / f"{distribution}-{version}-py3-none-any.whl", distribution)
@@ -184,9 +188,9 @@ def _seed_the_lock(repo_root: Path, lock: str = _FIXTURE_LOCK) -> None:
 
     They are the committed runtime pins (the runtime's CPython version) and a fixture lock.
     """
-    runtime_pins = repo_root / _ARTIFACTS.RUNTIME_PINS_FILE
+    runtime_pins = repo_root / _RUNTIME.RUNTIME_PINS_FILE
     runtime_pins.parent.mkdir(parents=True, exist_ok=True)
-    runtime_pins.write_bytes((REPO_ROOT / _ARTIFACTS.RUNTIME_PINS_FILE).read_bytes())
+    runtime_pins.write_bytes((REPO_ROOT / _RUNTIME.RUNTIME_PINS_FILE).read_bytes())
     constraints = repo_root / _ARTIFACTS.DEV_LOCK_FILE
     constraints.parent.mkdir(parents=True, exist_ok=True)
     constraints.write_text(lock, encoding="utf-8", newline="\n")
@@ -286,7 +290,7 @@ def _the_stand_in_python_answers_as_this_interpreter(monkeypatch: pytest.MonkeyP
     ``wheelhouse_platform`` asks the interpreter it resolved on, and the bare name would
     reach whatever the host's ``PATH`` holds; every other path is asked for real.
     """
-    asked = _ARTIFACTS.probe_interpreter
+    asked = _BASE.probe_interpreter
 
     def probe(executable):
         if executable == "python":
@@ -321,7 +325,7 @@ def test_check_wheelhouse_platform_reports_a_never_populated_wheelhouse(tmp_path
     wheelhouse = tmp_path / "wheelhouse"
     wheelhouse.mkdir()
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError, match="--wheelhouse"):
+    with pytest.raises(_BASE.BuildArtifactsError, match="--wheelhouse"):
         _ARTIFACTS.check_wheelhouse_platform(wheelhouse)
 
 
@@ -334,7 +338,7 @@ def test_check_wheelhouse_platform_rejects_a_foreign_platform_actionably(tmp_pat
     stamp["python_version"] = "3.9"
     (wheelhouse / _ARTIFACTS.WHEELHOUSE_PLATFORM_FILENAME).write_text(json.dumps(stamp), encoding="utf-8")
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError) as error:
+    with pytest.raises(_BASE.BuildArtifactsError) as error:
         _ARTIFACTS.check_wheelhouse_platform(wheelhouse)
 
     message = str(error.value)
@@ -365,7 +369,7 @@ def test_check_wheelhouse_platform_reads_a_macos_deployment_target_the_way_the_i
     assert _ARTIFACTS.check_wheelhouse_platform(wheelhouse)["platform_tag"] == "macosx-11.0-arm64"
 
     monkeypatch.setattr(sysconfig, "get_platform", lambda: "macosx-26.0-x86_64")
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError, match="this interpreter is 'macosx-26.0-x86_64'"):
+    with pytest.raises(_BASE.BuildArtifactsError, match="this interpreter is 'macosx-26.0-x86_64'"):
         _ARTIFACTS.check_wheelhouse_platform(wheelhouse)
 
 
@@ -376,7 +380,7 @@ def test_check_wheelhouse_platform_against_the_carried_python_is_exact(tmp_path:
     carried = {"python_version": stamp["python_version"], "platform_tag": "macosx-11.0-arm64"}
 
     assert _ARTIFACTS.check_wheelhouse_platform(wheelhouse, carried)["platform_tag"] == "macosx-11.0-arm64"
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError, match="the Python the archive carries is 'macosx-26.0-arm64'"):
+    with pytest.raises(_BASE.BuildArtifactsError, match="the Python the archive carries is 'macosx-26.0-arm64'"):
         _ARTIFACTS.check_wheelhouse_platform(wheelhouse, dict(carried, platform_tag="macosx-26.0-arm64"))
 
 
@@ -402,7 +406,7 @@ def test_wheelhouse_platform_asks_a_named_interpreter_and_not_the_running_one(mo
 
 
 def test_probe_interpreter_answers_what_a_real_interpreter_is() -> None:
-    assert _ARTIFACTS.probe_interpreter(sys.executable) == {
+    assert _BASE.probe_interpreter(sys.executable) == {
         "python_version": ".".join(str(part) for part in sys.version_info[:3]),
         "platform_tag": sysconfig.get_platform(),
     }
@@ -411,8 +415,8 @@ def test_probe_interpreter_answers_what_a_real_interpreter_is() -> None:
 def test_probe_interpreter_names_an_interpreter_that_will_not_start(tmp_path: Path) -> None:
     missing = tmp_path / "no-python-here"
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError) as excinfo:
-        _ARTIFACTS.probe_interpreter(missing)
+    with pytest.raises(_BASE.BuildArtifactsError) as excinfo:
+        _BASE.probe_interpreter(missing)
 
     assert str(missing) in str(excinfo.value)
 
@@ -441,15 +445,15 @@ def test_probe_interpreter_refuses_an_answer_it_cannot_use(
         asked.append(list(argv))
         return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
 
-    monkeypatch.setattr(_ARTIFACTS.subprocess, "run", run)
+    monkeypatch.setattr(_BASE.subprocess, "run", run)
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError) as excinfo:
-        _ARTIFACTS.probe_interpreter(interpreter)
+    with pytest.raises(_BASE.BuildArtifactsError) as excinfo:
+        _BASE.probe_interpreter(interpreter)
 
     message = str(excinfo.value)
     assert message.startswith(f"{interpreter} did not say which Python and platform it is (exit {returncode}): ")
     assert (stderr or stdout).strip() in message
-    assert asked == [[str(interpreter), "-I", "-c", _ARTIFACTS._INTERPRETER_STAMP_PROGRAM]]
+    assert asked == [[str(interpreter), "-I", "-c", _BASE._INTERPRETER_STAMP_PROGRAM]]
 
 
 def test_check_wheelhouse_platform_reports_unreadable_json(tmp_path: Path) -> None:
@@ -457,7 +461,7 @@ def test_check_wheelhouse_platform_reports_unreadable_json(tmp_path: Path) -> No
     wheelhouse.mkdir()
     (wheelhouse / _ARTIFACTS.WHEELHOUSE_PLATFORM_FILENAME).write_text("{not json", encoding="utf-8")
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError, match="not readable JSON"):
+    with pytest.raises(_BASE.BuildArtifactsError, match="not readable JSON"):
         _ARTIFACTS.check_wheelhouse_platform(wheelhouse)
 
 
@@ -469,9 +473,7 @@ def test_check_wheelhouse_platform_reports_unreadable_json(tmp_path: Path) -> No
 def test_require_swcraft_wheels_returns_all_four(tmp_path: Path) -> None:
     repo_root = _make_repo_with_wheels(tmp_path)
 
-    wheels = _ARTIFACTS.require_swcraft_wheels(
-        repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME, _VERSION
-    )
+    wheels = _ARTIFACTS.require_swcraft_wheels(repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME, _VERSION)
 
     assert [path.name for path in wheels] == [
         f"swcraft_tools-{_VERSION}-py3-none-any.whl",
@@ -483,10 +485,10 @@ def test_require_swcraft_wheels_returns_all_four(tmp_path: Path) -> None:
 
 def test_require_swcraft_wheels_names_a_missing_artifact(tmp_path: Path) -> None:
     repo_root = _make_repo_with_wheels(tmp_path)
-    python_dir = repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME
+    python_dir = repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME
     (python_dir / f"swcraft_mcp-{_VERSION}-py3-none-any.whl").unlink()
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError) as error:
+    with pytest.raises(_BASE.BuildArtifactsError) as error:
         _ARTIFACTS.require_swcraft_wheels(python_dir, _VERSION)
 
     assert f"swcraft_mcp-{_VERSION}-*.whl is missing" in str(error.value)
@@ -494,11 +496,11 @@ def test_require_swcraft_wheels_names_a_missing_artifact(tmp_path: Path) -> None
 
 def test_require_swcraft_wheels_names_a_corrupt_artifact(tmp_path: Path) -> None:
     repo_root = _make_repo_with_wheels(tmp_path)
-    python_dir = repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME
+    python_dir = repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME
     corrupt = python_dir / f"swcraft_agent-{_VERSION}-py3-none-any.whl"
     corrupt.write_text("truncated download", encoding="utf-8")
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError) as error:
+    with pytest.raises(_BASE.BuildArtifactsError) as error:
         _ARTIFACTS.require_swcraft_wheels(python_dir, _VERSION)
 
     assert corrupt.name in str(error.value)
@@ -516,7 +518,7 @@ def test_build_wheelhouse_downloads_the_closure_and_copies_our_wheels(tmp_path: 
 
     wheelhouse = _ARTIFACTS.build_wheelhouse(repo_root, run=runner, python_executable="python", now=None)
 
-    assert wheelhouse == repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME
+    assert wheelhouse == repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME
 
     assert len(runner.calls) == 1
     argv = runner.calls[0]
@@ -623,7 +625,7 @@ def test_one_lock_line_for_one_interpreter(line: str, python_version: str, kept:
 
 
 def test_a_lock_line_that_is_no_pin_is_refused_by_name() -> None:
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError) as error:
+    with pytest.raises(_BASE.BuildArtifactsError) as error:
         _ARTIFACTS.lock_constraints_text("numpy>=2\n", "3.11.16")
     assert "constraints/dev.txt" in str(error.value) and "numpy>=2" in str(error.value)
 
@@ -633,12 +635,12 @@ def test_an_unreadable_lock_is_a_sentence_and_nothing_is_downloaded(tmp_path: Pa
     (repo_root / _ARTIFACTS.DEV_LOCK_FILE).unlink()
     runner = WheelhouseRunner()
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError) as error:
+    with pytest.raises(_BASE.BuildArtifactsError) as error:
         _ARTIFACTS.build_wheelhouse(repo_root, run=runner, python_executable="python")
 
     assert "constraints/dev.txt cannot be read" in str(error.value)
     assert runner.calls == []
-    assert not (repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME).exists()
+    assert not (repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME).exists()
 
 
 def test_a_conflict_only_pip_sees_is_refused_naming_the_lock(tmp_path: Path) -> None:
@@ -648,7 +650,7 @@ def test_a_conflict_only_pip_sees_is_refused_naming_the_lock(tmp_path: Path) -> 
     def failing(argv, cwd) -> None:
         raise subprocess.CalledProcessError(1, list(argv))
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError) as error:
+    with pytest.raises(_BASE.BuildArtifactsError) as error:
         _ARTIFACTS.build_wheelhouse(repo_root, run=failing, python_executable="python")
 
     message = str(error.value)
@@ -673,14 +675,14 @@ def test_the_retired_closure_readers_are_gone() -> None:
 def test_build_wheelhouse_replaces_a_same_version_wheel_from_an_earlier_build(tmp_path: Path) -> None:
     """A stale wheel of the same version would shadow the one just built."""
     repo_root = _make_repo_with_wheels(tmp_path)
-    wheelhouse = repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME
+    wheelhouse = repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME
     wheelhouse.mkdir(parents=True)
     stale = wheelhouse / f"swcraft_tools-{_VERSION}-py3-none-any.whl"
     stale.write_text("yesterday's build", encoding="utf-8")
 
     _ARTIFACTS.build_wheelhouse(repo_root, run=WheelhouseRunner(), python_executable="python")
 
-    fresh = repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME / stale.name
+    fresh = repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME / stale.name
     assert stale.read_bytes() == fresh.read_bytes()
     assert zipfile.is_zipfile(stale)
 
@@ -692,7 +694,7 @@ def test_build_wheelhouse_empties_the_directory_before_it_downloads(tmp_path: Pa
     install picks is decided by pip's ordering over a directory listing.
     """
     repo_root = _make_repo_with_wheels(tmp_path)
-    wheelhouse = repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME
+    wheelhouse = repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME
     wheelhouse.mkdir(parents=True)
     (wheelhouse / "lxml-6.1.1-cp311-cp311-macosx_11_0_arm64.whl").write_text("older", encoding="utf-8")
     (wheelhouse / _ARTIFACTS.WHEELHOUSE_PLATFORM_FILENAME).write_text("{}", encoding="utf-8")
@@ -717,15 +719,15 @@ def test_build_wheelhouse_keeps_the_previous_closure_when_the_download_fails(tmp
     swapped in only when complete.
     """
     repo_root = _make_repo_with_wheels(tmp_path)
-    wheelhouse = repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME
+    wheelhouse = repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME
     wheelhouse.mkdir(parents=True)
     good = wheelhouse / "lxml-6.1.3-cp311-cp311-macosx_11_0_arm64.whl"
     good.write_text("yesterday's working closure", encoding="utf-8")
 
     def failing(argv, cwd) -> None:
-        raise _ARTIFACTS.BuildArtifactsError("the index could not be reached")
+        raise _BASE.BuildArtifactsError("the index could not be reached")
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError):
+    with pytest.raises(_BASE.BuildArtifactsError):
         _ARTIFACTS.build_wheelhouse(repo_root, run=failing, python_executable="python")
 
     assert good.read_text(encoding="utf-8") == "yesterday's working closure"
@@ -745,7 +747,7 @@ def test_a_wheelhouse_that_cannot_be_removed_is_one_sentence_and_not_a_traceback
     between the two renames.
     """
     repo_root = _make_repo_with_wheels(tmp_path)
-    dist_root = repo_root / _ARTIFACTS.DIST_DIRNAME
+    dist_root = repo_root / _BASE.DIST_DIRNAME
     wheelhouse = dist_root / _ARTIFACTS.WHEELHOUSE_DIRNAME
     wheelhouse.mkdir(parents=True)
     good = wheelhouse / "lxml-6.1.3-cp311-cp311-macosx_11_0_arm64.whl"
@@ -758,7 +760,7 @@ def test_a_wheelhouse_that_cannot_be_removed_is_one_sentence_and_not_a_traceback
     superseded.chmod(0o555)
 
     try:
-        with pytest.raises(_ARTIFACTS.BuildArtifactsError) as excinfo:
+        with pytest.raises(_BASE.BuildArtifactsError) as excinfo:
             _ARTIFACTS.build_wheelhouse(repo_root, run=WheelhouseRunner(), python_executable="python")
     finally:
         superseded.chmod(0o755)
@@ -774,11 +776,11 @@ def test_a_wheelhouse_that_cannot_be_removed_is_one_sentence_and_not_a_traceback
 
 def test_build_wheelhouse_refuses_to_run_before_the_wheels_are_built(tmp_path: Path) -> None:
     repo_root = _make_repo_with_wheels(tmp_path)
-    for wheel in (repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME).glob("*.whl"):
+    for wheel in (repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME).glob("*.whl"):
         wheel.unlink()
     runner = WheelhouseRunner()
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError, match="is missing from"):
+    with pytest.raises(_BASE.BuildArtifactsError, match="is missing from"):
         _ARTIFACTS.build_wheelhouse(repo_root, run=runner, python_executable="python")
 
     assert runner.calls == [], "nothing is downloaded before the local wheels are known to exist"
@@ -786,7 +788,7 @@ def test_build_wheelhouse_refuses_to_run_before_the_wheels_are_built(tmp_path: P
 
 def _carried_interpreter(repo_root: Path, token: str) -> Path:
     """What `dev.py runtime` leaves for `--wheelhouse` to resolve on."""
-    interpreter = _ARTIFACTS.runtime_python(repo_root.resolve() / _ARTIFACTS.DIST_DIRNAME, token)
+    interpreter = _RUNTIME.runtime_python(repo_root.resolve() / _BASE.DIST_DIRNAME, token)
     interpreter.parent.mkdir(parents=True, exist_ok=True)
     interpreter.write_bytes(b"")
     return interpreter
@@ -798,7 +800,7 @@ def test_main_wheelhouse_flag_populates_and_reports(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(
         _ARTIFACTS,
         "build_wheelhouse",
-        lambda root, **_: root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME,
+        lambda root, **_: root / _BASE.DIST_DIRNAME / _ARTIFACTS.WHEELHOUSE_DIRNAME,
     )
 
     assert _ARTIFACTS.main(["--repo-root", str(repo_root), "--wheelhouse"]) == 0
@@ -808,7 +810,7 @@ def test_main_wheelhouse_flag_populates_and_reports(tmp_path, monkeypatch, capsy
 def test_main_reports_a_missing_wheelhouse_input_with_a_non_zero_exit(tmp_path, capsys, mapped_build_host) -> None:
     repo_root = _make_repo_with_wheels(tmp_path)
     _carried_interpreter(repo_root, mapped_build_host)
-    for wheel in (repo_root / _ARTIFACTS.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME).glob("*.whl"):
+    for wheel in (repo_root / _BASE.DIST_DIRNAME / _ARTIFACTS.PYTHON_DIRNAME).glob("*.whl"):
         wheel.unlink()
 
     assert _ARTIFACTS.main(["--repo-root", str(repo_root), "--wheelhouse"]) == 1
@@ -855,7 +857,7 @@ def test_verify_clean_install_rejects_a_wheelhouse_with_a_corrupt_wheel(tmp_path
     corrupt.write_text("truncated copy", encoding="utf-8")
     runner = WheelhouseRunner()
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError) as error:
+    with pytest.raises(_BASE.BuildArtifactsError) as error:
         _ARTIFACTS.verify_clean_install(repo_root, venv_dir=tmp_path / "venv", run=runner, python_executable="python")
 
     assert corrupt.name in str(error.value)
@@ -866,7 +868,7 @@ def test_verify_clean_install_rejects_an_unpopulated_wheelhouse(tmp_path: Path) 
     repo_root = _make_repo_with_wheels(tmp_path)
     runner = WheelhouseRunner()
 
-    with pytest.raises(_ARTIFACTS.BuildArtifactsError, match="--wheelhouse"):
+    with pytest.raises(_BASE.BuildArtifactsError, match="--wheelhouse"):
         _ARTIFACTS.verify_clean_install(repo_root, venv_dir=tmp_path / "venv", run=runner, python_executable="python")
 
     assert runner.calls == []
@@ -917,7 +919,7 @@ def local_artifacts() -> dict[str, object]:
     alone is constant through development.
     """
     version = _ARTIFACTS.read_version(REPO_ROOT)
-    dist_root = REPO_ROOT / _ARTIFACTS.DIST_DIRNAME
+    dist_root = REPO_ROOT / _BASE.DIST_DIRNAME
     manifest_path = dist_root / _ARTIFACTS.MANIFEST_FILENAME
 
     def current() -> dict[str, object] | None:
@@ -952,27 +954,25 @@ def wheelhouse(local_artifacts: dict[str, object]) -> Path:
     ``dist/python``'s, since a same-version wheel from an earlier build would shadow
     the new one.
     """
-    dist_root = REPO_ROOT / _ARTIFACTS.DIST_DIRNAME
+    dist_root = REPO_ROOT / _BASE.DIST_DIRNAME
     directory = dist_root / _ARTIFACTS.WHEELHOUSE_DIRNAME
     version = str(local_artifacts["version"])
     built = dist_root / _ARTIFACTS.PYTHON_DIRNAME
     # Outside the `try`: no runtime payload is an error to report, not a reason to repopulate.
-    carried = _ARTIFACTS.runtime_interpreter_stamp(dist_root / _ARTIFACTS.RUNTIME_DIRNAME)
+    carried = _RUNTIME.runtime_interpreter_stamp(dist_root / _RUNTIME.RUNTIME_DIRNAME)
 
     def repopulate() -> Path:
-        return _ARTIFACTS.build_wheelhouse(
-            REPO_ROOT, python_executable=str(_ARTIFACTS.require_runtime_python(REPO_ROOT))
-        )
+        return _ARTIFACTS.build_wheelhouse(REPO_ROOT, python_executable=str(_RUNTIME.require_runtime_python(REPO_ROOT)))
 
     try:
         _ARTIFACTS.check_wheelhouse_platform(directory, carried)
         present = _ARTIFACTS.require_swcraft_wheels(directory, version)
         current = _ARTIFACTS.require_swcraft_wheels(built, version)
-    except _ARTIFACTS.BuildArtifactsError:
+    except _BASE.BuildArtifactsError:
         return repopulate()
 
-    digests = {path.name: _ARTIFACTS.sha256_file(path) for path in present}
-    if any(digests.get(path.name) != _ARTIFACTS.sha256_file(path) for path in current):
+    digests = {path.name: _BASE.sha256_file(path) for path in present}
+    if any(digests.get(path.name) != _BASE.sha256_file(path) for path in current):
         return repopulate()
     return directory
 
@@ -1063,7 +1063,7 @@ def test_installed_cli_reports_the_manifest_version(
 
 @pytest.mark.artifact
 def test_the_vsix_is_a_well_formed_installable_artifact(local_artifacts: dict[str, object]) -> None:
-    dist_root = REPO_ROOT / _ARTIFACTS.DIST_DIRNAME
+    dist_root = REPO_ROOT / _BASE.DIST_DIRNAME
     entries = local_artifacts["artifacts"]
     assert isinstance(entries, list)
     vsix_entries = [entry for entry in entries if entry["kind"] == "vsix"]
@@ -1095,7 +1095,7 @@ def test_the_guide_archive_and_the_wheel_payload_carry_the_release_notes(
     only; its contents are the producer's tests'). Not reached: whether a browser
     renders the pages.
     """
-    dist_root = REPO_ROOT / _ARTIFACTS.DIST_DIRNAME
+    dist_root = REPO_ROOT / _BASE.DIST_DIRNAME
     entries = local_artifacts["artifacts"]
     assert isinstance(entries, list)
     carried = [note.stem for note in _ARTIFACTS.guide_release_notes(REPO_ROOT)]
@@ -1235,9 +1235,11 @@ emit(report)
 
 #: Probe 2: the whole greenfield flow from the installed distributions. The scenario
 #: definition (test code, in no wheel) is imported from the checkout; product code
-#: must still come from the venv (`swcraft_modules_in_repo`).
+#: must still come from the venv (`swcraft_modules_in_repo`). The installed mint counts
+#: from 1, as the in-repo twin's does, so the UUIDs the flow mints are known values.
 _INSTALLED_GREENFIELD_PROBE = (
     _PROBE_PRELUDE
+    + MINT_FIXED_UUIDS_SOURCE
     + """
 sys.path.insert(0, PAYLOAD["scenario_root"])
 
@@ -1443,7 +1445,7 @@ def installed_greenfield(clean_install: dict[str, object], tmp_path_factory: pyt
         _ARTIFACTS.venv_interpreter(Path(str(clean_install["venv_dir"]))),
         _INSTALLED_GREENFIELD_PROBE,
         {
-            "scenario_root": str(REPO_ROOT / "packages" / "mcp" / "tests" / "support"),
+            "scenario_root": str(REPO_ROOT / "packages" / "mcp" / "mcp_tests" / "support"),
             "project": str(workdir / "project"),
         },
         workdir,
@@ -1469,7 +1471,9 @@ def test_the_installed_probes_ran_against_the_venv_and_not_the_checkout(
         assert report["swcraft_modules_in_repo"] == [], report["swcraft_modules_in_repo"]
         assert report["swcraft_modules_outside_purelib"] == [], report["swcraft_modules_outside_purelib"]
 
-    assert installed_greenfield["scenario_module"].startswith(str(REPO_ROOT / "packages" / "mcp" / "tests" / "support"))
+    assert installed_greenfield["scenario_module"].startswith(
+        str(REPO_ROOT / "packages" / "mcp" / "mcp_tests" / "support")
+    )
 
 
 @pytest.mark.artifact
@@ -1572,6 +1576,7 @@ def test_the_installed_greenfield_flow_discovers_creates_reads_updates_and_remov
             "poll": False,
             "result": None,
             "timeout": None,
+            "uuid": fixed_uuid(41),
         },
     ]
     member = "/Synthetic/PortInterfaces/ISyntheticDiagnosis/ReadFault"

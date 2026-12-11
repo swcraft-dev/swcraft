@@ -5,3 +5,5 @@ data_elements:
   application_type: ThermalProtectionState
   asil: A
   sw_impl_policy: queued
+  uuid: 0f0a0e82-1532-4e34-ace8-e1a6dec1d971
+uuid: 1be748ea-6092-4595-a014-d7cbb24a0669

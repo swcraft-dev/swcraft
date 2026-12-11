@@ -20,7 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from conftest import specimens_module
+from repo_scripts import specimens_module
 
 _SPECIMENS = specimens_module()
 

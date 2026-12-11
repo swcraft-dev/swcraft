@@ -1,8 +1,8 @@
 """Helpers and constants the ``swcraft guard`` test modules share: payloads, judges, projects and reasons.
 
 The project fixtures (``project_dir`` and the ``*_dir`` of each dialect, ``user_home``, ``elsewhere``) and the
-isolation every ``test_copilot_guard_*`` module runs under (``_copilot_guard_isolation``) are the suite's
-``conftest.py``'s; they take the hook-file writers and the deadline from here.
+isolation every ``test_copilot_guard_*`` module runs under (``_copilot_guard_isolation``) are the
+``tools_plugin``'s; they take the hook-file writers and the deadline from here.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from model_files import write_project_manifest
 from swcraft_tools import cli, copilot_guard
 
 #: A Codex judgement's deadline under the guard's tests: no run on any host reaches it.
@@ -140,7 +141,6 @@ def codex_project(root: Path, model_root: str = "model") -> Path:
     """A project at *root* with *model_root* as its model root and the Codex hook file.
 
     The hook file makes the Codex dialect guard it."""
-    from conftest import _write_manifest  # imported here: conftest imports this module for its fixtures
 
     data = {
         "name": "p",
@@ -150,7 +150,7 @@ def codex_project(root: Path, model_root: str = "model") -> Path:
         "views_root": "views",
         "outputs": {"arxml": "dist/model.arxml", "needs": "dist/needs.json"},
     }
-    _write_manifest(root, data)
+    write_project_manifest(root, data)
     write_codex_hook(root)
     return root
 

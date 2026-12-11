@@ -3,3 +3,4 @@ kind: base_type
 size: 32
 encoding: IEEE754
 native_declaration: float32
+uuid: 3abbc130-f5cc-4126-a749-838caef8cd2a

@@ -6,6 +6,9 @@ runnables:
     events:
       - type: timing
         period: 0.01
+        uuid: b1d910b8-9c1b-4efd-a429-d340d5c8fa32
+    uuid: ad43fc5e-ca17-4fb5-8b3b-023197d3410b
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_COLLISIONS_001@1
+uuid: b3206365-83b6-4a10-9beb-7a0b09d8f626

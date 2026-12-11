@@ -291,8 +291,9 @@ DEFINITIONS: tuple[tuple[str, str], ...] = (
         "so a change only there reads as no figure changed. The change is the working tree's figure minus "
         "the base's; a ratio's change is the difference of the two figures as shown, and a coverage row "
         "shows a count, not a share. A rename reads as a "
-        "removal and an addition. A finding is the same at both revisions when its rule and message are, "
-        "counted per occurrence, so a changed message reads as one resolved and one introduced. Where a "
+        "removal and an addition. A finding is the same at both revisions when its rule and the place it "
+        "names are, counted per occurrence, so a reworded message is the same finding; one naming no place "
+        "is compared by its message. Where a "
         "change of the dependencies shows is named among the components present at both revisions; an "
         "added or removed component is named in the sentence on components.",
     ),

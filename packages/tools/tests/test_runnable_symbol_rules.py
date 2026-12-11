@@ -37,9 +37,9 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from model_contract_fixtures import load_binding, load_contract
 from project_support import files_of
+from repo_paths import REPO_ROOT
 from swcraft_tools.component_exchange import export_component
 from swcraft_tools.component_exchange.export import ClosureValidationError
 from swcraft_tools.editing.authorization import ApprovalDecision
@@ -148,11 +148,11 @@ class TestTheRules:
     def test_the_contract_counts(self) -> None:
         families = [entry["family"] for entry in load_contract()["rules"]]
         # The contract's rules by family; moves whenever the contract adds or retires a rule.
-        assert len(families) == 352
+        assert len(families) == 355
         assert (families.count("cross-element"), families.count("element-local"), families.count("schema-config")) == (
-            207,
+            209,
             144,
-            1,
+            2,
         )
 
 

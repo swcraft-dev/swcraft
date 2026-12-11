@@ -26,9 +26,9 @@ from typing import Any
 
 import editing_vector_fixtures as fixtures
 import pytest
-from conftest import AGENT_TASK_BENCH_MANIFEST
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
+from repo_scripts import AGENT_TASK_BENCH_MANIFEST
 from swcraft_tools import query
 from swcraft_tools.editing import read
 from swcraft_tools.editing.address import Address

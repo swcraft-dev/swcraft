@@ -193,7 +193,7 @@ HARDWARE_TOPOLOGY_RULES: tuple[str, ...] = (
     "rule:hardware.unreachable-memory",
 )
 
-#: The three budget rules ``resource_analysis`` mints and ``validator._RESOURCE_FINDING_RULES`` maps onto
+#: The three budget rules ``resource_analysis`` mints and ``validator/hardware._RESOURCE_FINDING_RULES`` maps onto
 #: identifiers: a second tuple because the two halves have different producers, which the page does not show.
 HARDWARE_BUDGET_RULES: tuple[str, ...] = (
     "rule:hardware.missing-budget",
@@ -341,6 +341,8 @@ SHIPPED_WARNING_RULES: tuple[str, ...] = (
     "rule:trace.link-unpublishable-id",
     "rule:trace.requirement-blank-text",
     "rule:swc.variable.read-without-init",
+    # What the exports for testing cannot name by a UUID.
+    "rule:identity.missing-uuid",
 )
 
 #: A shipped error rule the synthetic cases make a warning on a deep copy, chosen by identifier so the
@@ -387,7 +389,7 @@ def test_the_warning_paragraph_names_each_warning_rule_of_the_contract() -> None
         assert page.count(_row_cell(rule_id)) == 1, rule_id
 
 
-def test_the_shipped_contract_declares_exactly_the_seven_warning_rules() -> None:
+def test_the_shipped_contract_declares_exactly_the_eight_warning_rules() -> None:
     """The fixed pin beside the derived check: the shipped set, and the page says so."""
     assert tuple(_warning_rules(load_contract())) == SHIPPED_WARNING_RULES
     assert _WARNING_SENTENCE.findall(_warning_paragraph_of(_page())) == list(SHIPPED_WARNING_RULES)
@@ -567,7 +569,7 @@ def test_every_contract_rule_has_exactly_one_anchor_on_the_rendered_page() -> No
 def _emitted_rule_ids() -> frozenset[str]:
     """The finding rule ids the model check declares it can put in a finding, from the three declared sets.
 
-    ``validator.CONSISTENCY_RULES``, the values of ``validator._RESOURCE_FINDING_RULES``, and the element-local
+    ``validator.CONSISTENCY_RULES``, the values of ``validator/hardware._RESOURCE_FINDING_RULES``, and the element-local
     rules ``binding.json`` attaches to a schema class's validator, each as the bare id a finding carries.
     """
     element_local = {
@@ -582,7 +584,7 @@ def test_every_emitted_rule_has_an_anchor() -> None:
     No list of rules ships with the extension, so the page must carry every rule a finding's link names.
     **What this does not reach:** a rule string built at run time outside the three sets (its link opens
     the page at the top), a guide of another release, and whether each set is what the checks emit
-    (``test_model_contract_conformance.py``, ``test_coverage_oracle.py``).
+    (``test_contract_rule_conformance.py``, ``test_coverage_oracle.py``).
     """
     emitted = _emitted_rule_ids()
     assert len(emitted) > len(validator.CONSISTENCY_RULES), "the element-local rules read as empty"

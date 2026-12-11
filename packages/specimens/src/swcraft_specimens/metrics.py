@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from .architecture import Architecture, ArchitectureComponent
 from .model import BaseType, Project, hardware_names
@@ -17,6 +17,7 @@ from .preset import ASIL, Preset
 
 if TYPE_CHECKING:
     from .placement import PlacementResult
+    from .sidecar import WatersGeneration
 
 
 @dataclass(frozen=True)
@@ -281,14 +282,9 @@ def _placement_metric(result: PlacementResult, label: str, preset: Preset) -> Pl
     )
 
 
-def build_metrics(
-    architecture: Architecture, result: PlacementResult, project: Project, preset: Preset
-) -> GenerationMetrics:
-    components = tuple(
-        ComponentCount(c.name, c.domain, c.architectural_role, c.asil, len(c.runnables))
-        for c in architecture.components
-    )
-    domain_counts = tuple(
+def _domain_counts(architecture: Architecture) -> tuple[DomainCount, ...]:
+    """Each domain's component and runnable counts."""
+    return tuple(
         DomainCount(
             d.name,
             len(d.components),
@@ -296,30 +292,48 @@ def build_metrics(
         )
         for d in architecture.domains
     )
+
+
+def _runnable_tallies(architecture: Architecture) -> tuple[dict[int, int], list[tuple[str, str, int]]]:
+    """The runnable count per period, and each runnable's WCET, in component and runnable order."""
     periods: dict[int, int] = {}
     wcets: list[tuple[str, str, int]] = []
     for component in architecture.components:
         for runnable in component.runnables:
             periods[runnable.period_us] = periods.get(runnable.period_us, 0) + 1
             wcets.append((component.name, runnable.name, runnable.wcet_us))
-    domain_asil = tuple(AsilCount(asil, sum(d.asil is asil for d in architecture.domains)) for asil in ASIL)
-    component_asil = tuple(AsilCount(asil, sum(c.asil is asil for c in architecture.components)) for asil in ASIL)
+    return periods, wcets
+
+
+def _degree_graph(architecture: Architecture) -> tuple[GraphDegree, ...]:
+    """Each component's connector in-degree, out-degree and total degree."""
     indegree = {c.name: 0 for c in architecture.components}
     outdegree = dict(indegree)
     for link in architecture.connectors:
         outdegree[link.provider] += 1
         indegree[link.consumer] += 1
-    graph = tuple(
+    return tuple(
         GraphDegree(c.name, indegree[c.name], outdegree[c.name], indegree[c.name] + outdegree[c.name])
         for c in architecture.components
     )
-    planted_map = dict(result.planted.mapping)
-    emitted_map = dict(result.emitted.mapping)
+
+
+class _RateTotals(NamedTuple):
+    """The rates summed over every connector, by kind and by domain, and the fan-out connector count."""
+
+    sr: Fraction | int
+    cs: Fraction | int
+    intra_domain: Fraction | int
+    inter_domain: Fraction | int
+    fan_out: int
+
+
+def _rate_totals(architecture: Architecture) -> _RateTotals:
+    """The sender-receiver, client-server, intra-domain and inter-domain rates, and the fan-out connector count."""
     sr: Fraction | int = 0
     cs: Fraction | int = 0
     intra_domain: Fraction | int = 0
     inter_domain: Fraction | int = 0
-    fan_out = 0
     provider_counts: dict[str, int] = {}
     for link in architecture.connectors:
         provider_counts[link.provider] = provider_counts.get(link.provider, 0) + 1
@@ -340,6 +354,14 @@ def build_metrics(
         else:
             inter_domain += rate
     fan_out = sum(max(0, count - 1) for count in provider_counts.values())
+    return _RateTotals(sr, cs, intra_domain, inter_domain, fan_out)
+
+
+def _communication_summary(architecture: Architecture, result: PlacementResult) -> CommunicationSummary:
+    """The communication rates by kind, by domain and by planted and emitted core."""
+    planted_map = dict(result.planted.mapping)
+    emitted_map = dict(result.emitted.mapping)
+    totals = _rate_totals(architecture)
     rates = {
         connector.name: (
             sender_receiver_rate(connector.payload_bytes, connector.period_us)
@@ -364,31 +386,36 @@ def build_metrics(
         ),
         Fraction(),
     )
-    comm = CommunicationSummary(
-        int(sr + cs),
-        int(sr),
-        int(cs),
-        int(intra_domain),
-        int(inter_domain),
+    return CommunicationSummary(
+        int(totals.sr + totals.cs),
+        int(totals.sr),
+        int(totals.cs),
+        int(totals.intra_domain),
+        int(totals.inter_domain),
         int(planted_intra),
-        int(sr + cs - planted_intra),
+        int(totals.sr + totals.cs - planted_intra),
         int(emitted_intra),
-        int(sr + cs - emitted_intra),
+        int(totals.sr + totals.cs - emitted_intra),
         len(architecture.connectors),
-        fan_out,
+        totals.fan_out,
     )
 
-    def role(name: str) -> str | None:
-        values = sorted(c.name for c in architecture.components if c.architectural_role == name)
-        return values[0] if values else None
 
+def _role(architecture: Architecture, name: str) -> str | None:
+    """The first component, by name, with the architectural role ``name``."""
+    values = sorted(c.name for c in architecture.components if c.architectural_role == name)
+    return values[0] if values else None
+
+
+def _stable_landmarks(architecture: Architecture, graph: tuple[GraphDegree, ...]) -> StableLandmarks:
+    """The landmark components, interfaces and requirements a scenario can name."""
     high_in = sorted(graph, key=lambda g: (-g.in_degree, g.component))[0].component if graph else None
     high_out = sorted(graph, key=lambda g: (-g.out_degree, g.component))[0].component if graph else None
-    landmarks = StableLandmarks(
-        role("domain_gateway"),
-        role("shared_service"),
-        role("diagnostics"),
-        role("safety_monitor"),
+    return StableLandmarks(
+        _role(architecture, "domain_gateway"),
+        _role(architecture, "shared_service"),
+        _role(architecture, "diagnostics"),
+        _role(architecture, "safety_monitor"),
         high_in,
         high_out,
         next((i.name for i in architecture.interfaces if i.kind == "sender_receiver"), None),
@@ -403,8 +430,23 @@ def build_metrics(
         ),
         next((r.id for r in architecture.requirements if "ARCHITECTURE_INTERACTION" in r.id), None),
     )
+
+
+def build_metrics(generation: WatersGeneration) -> GenerationMetrics:
+    architecture, result = generation.architecture, generation.result
+    components = tuple(
+        ComponentCount(c.name, c.domain, c.architectural_role, c.asil, len(c.runnables))
+        for c in architecture.components
+    )
+    domain_counts = _domain_counts(architecture)
+    periods, wcets = _runnable_tallies(architecture)
+    domain_asil = tuple(AsilCount(asil, sum(d.asil is asil for d in architecture.domains)) for asil in ASIL)
+    component_asil = tuple(AsilCount(asil, sum(c.asil is asil for c in architecture.components)) for asil in ASIL)
+    graph = _degree_graph(architecture)
+    comm = _communication_summary(architecture, result)
+    landmarks = _stable_landmarks(architecture, graph)
     return GenerationMetrics(
-        layer_counts(project),
+        layer_counts(generation.project),
         domain_counts,
         components,
         tuple(PeriodSummary(p, periods[p]) for p in sorted(periods)),
@@ -413,8 +455,8 @@ def build_metrics(
         tuple(wcets),
         comm,
         graph,
-        memory_consumption(project),
-        _placement_metric(result, "planted", preset),
-        _placement_metric(result, "emitted", preset),
+        memory_consumption(generation.project),
+        _placement_metric(result, "planted", generation.preset),
+        _placement_metric(result, "emitted", generation.preset),
         landmarks,
     )

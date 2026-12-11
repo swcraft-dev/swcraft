@@ -16,7 +16,7 @@ import dataclasses
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 
 #: The closed list, ``(module, enclosing qualname)``, spelled as ``__qualname__`` spells it. A new
 #: opener is a decision on rule 2 of ``single_read``'s docstring, never a row added to pass this.

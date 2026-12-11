@@ -22,6 +22,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from engine_model import assign_uuids
 from external_stubs_support import change, put
 from inter_runnable_variable_support import MONITOR as VARIABLE_MONITOR
 from inter_runnable_variable_support import WRITER as VARIABLE_WRITER
@@ -57,9 +58,10 @@ ROOT_COMPOSITION: dict[str, Any] = {
 
 
 def area_model(destination: Path) -> Path:
-    """Copy the exclusive area fixture to *destination*, add its root composition and return *destination*."""
+    """Copy the exclusive area fixture to *destination*, add its root and assign its UUIDs; return *destination*."""
     shutil.copytree(AREA_MODEL_ROOT, destination)
     put(destination, "compositions/Root.yaml", ROOT_COMPOSITION)
+    assign_uuids(destination)
     return destination
 
 
@@ -82,7 +84,7 @@ def every_area_shape_model(destination: Path) -> Path:
       ``runs_inside: [SpeedState]`` -- two entries in one list, in declared order
       against the alphabet, and one area in both roles, which is silence.
 
-    ``check-model`` over it reports nothing. Returns *destination*.
+    Its UUIDs are assigned, so ``check-model`` over it reports nothing. Returns *destination*.
     """
     root = every_variable_shape_model(destination)
 
@@ -98,4 +100,5 @@ def every_area_shape_model(destination: Path) -> Path:
         runnables[VARIABLE_MONITOR]["runs_inside"] = [{"area": SPEED_STATE}]
 
     change(root, COMPONENT_FILE, mutate)
+    assign_uuids(root)
     return root

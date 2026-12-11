@@ -207,7 +207,8 @@
             "description": "",
             "measures": {},
             "com_specs": [],
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleConsumerSWC: + ports[rDiag]"
         },
@@ -240,7 +241,8 @@
             "port": "rDiag",
             "operation": "ReadDtc",
             "result": null,
-            "name": null
+            "name": null,
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "swc/ExampleConsumerSWC: + runnables[ExampleConsumerRun].events[{type: call_returned, port: rDiag, operation: ReadDtc}]"
         },
@@ -274,7 +276,8 @@
             "poll": false,
             "result": null,
             "timeout": null,
-            "name": null
+            "name": null,
+            "uuid": "00000000-0000-4000-8000-000000000003"
           },
           "summary": "swc/ExampleConsumerSWC: + runnables[ExampleConsumerRun].calls[{port: rDiag, operation: ReadDtc}]"
         }

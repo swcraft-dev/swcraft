@@ -3,5 +3,7 @@ kind: sender_receiver
 data_elements:
 - name: deShared
   implementation_type: Vt001abcde
+  uuid: 3bfcecc1-322e-448e-8c44-63a019049ab4
 satisfies:
 - Rq01abcdefghijk@2
+uuid: f36ea366-6524-47ac-9157-f471b574b362

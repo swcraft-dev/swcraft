@@ -32,6 +32,7 @@ from exclusive_area_support import (
     area_model,
     every_area_shape_model,
 )
+from fixed_uuids import without_uuids
 from project_support import init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.report import ImportReport
@@ -113,7 +114,7 @@ def _import(tmp_path: Path, source: Path, packages: list[str] | None = None) -> 
 
 def _component(model_root: Path, name: str = COMPONENT) -> dict[str, Any]:
     (path,) = [path for path in (model_root / "swc").rglob(f"{name}.yaml")]
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    return without_uuids(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
 def _runnable(document: dict[str, Any], name: str) -> dict[str, Any]:
@@ -131,7 +132,7 @@ def _area_entries(report: ImportReport) -> list[tuple[str, str, str]]:
 
 
 def _unread(container: str, parent_tag: str) -> str:
-    """The closed tables' sentence for an unread child (``arxml_reader._unread_reason``)."""
+    """The closed tables' sentence for an unread child (``arxml_reader.reporting._unread_reason``)."""
     return (
         f"{container} of a {parent_tag} is not read by SWCraft -- no SWCraft representation, not imported or preserved"
     )

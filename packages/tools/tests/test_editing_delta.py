@@ -22,7 +22,9 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import pytest
 import yaml
-from conftest import AGENT_TASK_BENCH, REPO_ROOT, model_element_storage_name, write_model_element
+from model_files import model_element_storage_name, write_model_element
+from repo_paths import REPO_ROOT
+from repo_scripts import AGENT_TASK_BENCH
 from swcraft_tools.differ import diff_snapshots
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import Address
@@ -86,6 +88,9 @@ _ALIAS = {
     "description": "Vehicle speed in kilometres per hour",
 }
 
+#: The UUID `examples/basic` states for `ExampleRun`'s timing event.
+_EVENT_UUID = "783213aa-11d0-4643-a3e7-f16c8f983545"
+
 _EVENT_ADDRESS = [
     {"field": "runnables"},
     {"member": "ExampleRun"},
@@ -143,7 +148,7 @@ class TestElementShapes:
         assert delta[0]["address"] == {"layer": "implementation_types", "element": "VehicleSpeed_kph"}
         # The published element carries every declared field, the defaults
         # among them, though the file names none of them.
-        assert delta[0]["after"] == {**_ALIAS, "compu_method_ref": None, "package": None}
+        assert delta[0]["after"] == {**_ALIAS, "compu_method_ref": None, "package": None, "uuid": None}
         assert "before" not in delta[0]
 
     def test_a_removed_element_is_one_remove_carrying_the_whole_element(self, project: Path) -> None:
@@ -255,6 +260,7 @@ class TestListMemberShapes:
             "measures": {},
             "com_specs": [],
             "satisfies": [],
+            "uuid": None,
         }
 
     def test_a_removed_member_is_one_remove_at_the_member(self, project: Path) -> None:
@@ -355,8 +361,14 @@ class TestWholeValueMembersAreNeverUpdated:
         # default; the value is the full one the model holds.
         assert delta[0]["address"]["path"] == [*_EVENT_ADDRESS, {"member": {"type": "timing", "period": 0.01}}]
         assert delta[1]["address"]["path"] == [*_EVENT_ADDRESS, {"member": {"type": "timing", "period": 0.02}}]
-        assert delta[0]["before"] == {"type": "timing", "period": 0.01, "disabled_modes": [], "name": None}
-        assert delta[1]["after"] == {"type": "timing", "period": 0.02, "disabled_modes": [], "name": None}
+        assert delta[0]["before"] == {
+            "type": "timing",
+            "period": 0.01,
+            "disabled_modes": [],
+            "name": None,
+            "uuid": _EVENT_UUID,
+        }
+        assert delta[1]["after"] == {"type": "timing", "period": 0.02, "disabled_modes": [], "name": None, "uuid": None}
 
     def test_no_entry_is_an_update(self, project: Path) -> None:
         assert "update" not in {entry["operation"] for entry in _delta(project, self._events(0.02))}
@@ -381,9 +393,15 @@ class TestWholeValueMembersAreNeverUpdated:
         assert delta[0] == delta[1], "one entry per occurrence, each at the member's own address"
 
     def test_a_second_occurrence_of_an_existing_value_is_one_create(self, project: Path) -> None:
-        delta = _delta(project, self._events(0.01, 0.01))
+        # The held event stays as it is, its `uuid` included; the second occurrence is written beside it.
+        delta = _delta(
+            project,
+            lambda model_root: _runnable(
+                model_root, lambda runnable: runnable["events"].append({"type": "timing", "period": 0.01})
+            ),
+        )
         assert [entry["operation"] for entry in delta] == ["create"]
-        assert delta[0]["after"] == {"type": "timing", "period": 0.01, "disabled_modes": [], "name": None}
+        assert delta[0]["after"] == {"type": "timing", "period": 0.01, "disabled_modes": [], "name": None, "uuid": None}
 
     def test_a_whole_value_string_member_is_the_same_shape(self, project: Path) -> None:
         # `SWComponent.satisfies` is a `whole_value` list of strings, so confirming
@@ -923,7 +941,8 @@ class TestTheElisionAtTheEdge:
         assert entries[0].before["composition"] is None
         assert "composition" not in summarised.before
         assert counted == {}
-        assert hidden == 3
+        # The summary's hidden fields: the connector's `uuid` is one of them since contract 12.10.0.
+        assert hidden == 4
         assert hidden == len(entries[0].before) - len(summarised.before) - 1
 
     def test_a_before_the_summary_does_not_narrow_carries_no_flag(self) -> None:

@@ -3,10 +3,14 @@ kind: sender_receiver
 description: >-
   The wider sender-receiver interface: three data elements, written in `Count`,
   of which the narrower one asks for two.
+uuid: c8416ce6-e921-4685-8b82-7411bb6f6e52
 data_elements:
   - name: speed
     implementation_type: Count
+    uuid: 3c1a3af5-43c3-46fd-8f1b-c14a5c722c3b
   - name: level
     implementation_type: Count
+    uuid: 01094c28-b1ff-4308-981b-3f19421b5adb
   - name: mode
     implementation_type: Count
+    uuid: 62549bcd-6914-4106-b19f-8f798fe75dd4

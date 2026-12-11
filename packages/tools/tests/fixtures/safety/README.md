@@ -13,7 +13,7 @@ level on a requirement, a component and a data element, the two declared argumen
 capability of a core and of a memory, and the level and the argument of a partition. The capability
 half is why the tree carries a memory and a budget on every component.
 
-The constant that names this root is `SAFETY_MODEL_ROOT` in `packages/tools/tests/conftest.py`, beside
+The constant that names this root is `SAFETY_MODEL_ROOT` in `packages/tools/tests/support/golden_models.py`, beside
 `ACCESS_POINTS_MODEL_ROOT`.
 
 ## What it is, in one line

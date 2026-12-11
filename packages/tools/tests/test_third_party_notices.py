@@ -17,11 +17,12 @@ import json
 import re
 
 import pytest
-from conftest import REPO_ROOT, build_artifacts_module
+from repo_paths import REPO_ROOT
+from repo_scripts import runtime_payloads_module
 
 NOTICES = REPO_ROOT / "THIRD-PARTY-NOTICES.md"
 #: The pins file the archive build reads, from the build itself: a moved file moves here too.
-RUNTIME_PINS = REPO_ROOT / build_artifacts_module().RUNTIME_PINS_FILE
+RUNTIME_PINS = REPO_ROOT / runtime_payloads_module().RUNTIME_PINS_FILE
 
 #: The heading of the part this test holds; the table under it is read row by row.
 BUNDLED_HEADING = "## 2. What a release archive bundles"

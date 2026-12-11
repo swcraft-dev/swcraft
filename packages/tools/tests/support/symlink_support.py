@@ -1,7 +1,7 @@
 """Create a symlink, or skip when the platform refuses to make one.
 
-Lives beside ``conftest.py`` because ``test_reproducibility`` and ``test_template_acceptance``
-fail on any skip in ``conftest.py``. The guard is a real attempt rather than a ``sys.platform``
+Lives outside ``tools_helpers.HELPER_MODULES`` because ``test_reproducibility`` and ``test_template_acceptance``
+fail on any skip in the files their skip scan reads. The guard is a real attempt rather than a ``sys.platform``
 check: Windows creates symlinks only with ``SeCreateSymbolicLinkPrivilege`` (administrator or
 Developer Mode), and on a machine that has it the test runs and proves what it claims.
 
@@ -50,7 +50,7 @@ def skip_without_symlink_support(scratch: Path) -> None:
     """Skip unless this host lets *this* process make a symlink in *scratch*.
 
     Guards a test whose symlink is made by the code under test (``replace_link`` given the
-    ``"posix"`` platform in ``test_workstation_install.py``), where a Windows host without
+    ``"posix"`` platform in ``test_workstation_install_execution.py``), where a Windows host without
     ``SeCreateSymbolicLinkPrivilege`` raises ``WinError 1314`` for its configuration, not for the
     installer.
 

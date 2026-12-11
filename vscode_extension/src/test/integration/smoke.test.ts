@@ -86,7 +86,7 @@ export async function run(): Promise<void> {
  * The Pending Change Sets view (the panel review's fallback list): its two commands are
  * registered, the host registers the view's focus command, and the view can be focused and
  * refreshed in the fixture workspace. No approve or reject command exists: the review tab's
- * buttons are the only answer (packageCommands.test.ts holds that on the sources). What this
+ * buttons are the only answer (packageCommands.test.ts holds that on the command table). What this
  * does NOT reach: a review tab opening by itself, which needs a SWCraft server waiting in
  * `panel` mode.
  */
@@ -119,8 +119,8 @@ async function assertTraceLinksView(
   const views = (extension.packageJSON?.contributes?.views?.swcraft ?? []) as Array<{ id: string }>;
   assert.deepEqual(
     views.map((view) => view.id),
-    ["swcraftView", "swcraftTrace", "swcraftReview"],
-    "expected the Trace Links view below the panel, and the Pending Change Sets view below it",
+    ["swcraftView", "swcraftTrace", "swcraftResources", "swcraftImpact", "swcraftReview"],
+    "expected the Trace Links, Resources and Impact views below the panel, and the Pending Change Sets view last",
   );
   for (const id of [
     "swcraft.traceChooseMode",

@@ -13,6 +13,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from swcraft_tools.diagnostics import Subject, field_step, member_step
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.rendering import render_model_scalar
 from swcraft_tools.safety import parse_asil
 from swcraft_tools.schema import Composition, Hardware, Interface, Requirement, SWComponent, Task
@@ -34,7 +35,6 @@ from swcraft_tools.trace import (
     stale_link,
     unpublishable_link_id,
 )
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result, deduplicated
 
 # ---------------------------------------------------------------------------

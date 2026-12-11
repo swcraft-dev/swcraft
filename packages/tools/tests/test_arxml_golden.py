@@ -26,19 +26,19 @@ import xml.etree.ElementTree as ET
 
 import pytest
 import yaml
-from conftest import (
+from golden_models import (
     ACCESS_POINTS_MODEL_ROOT,
     COMPOSITIONS_MODEL_ROOT,
     GOLDEN_DIR,
     GOLDEN_MODEL_ROOTS,
     INIT_VALUES_MODEL_ROOT,
-    REPO_ROOT,
-    _root_composition,
     golden_slice,
-    make_empty_model_root,
     read_golden,
 )
-from swcraft_tools.arxml_import import map_data_types, map_interfaces, map_swcs
+from model_builders import write_root_composition
+from model_files import make_empty_model_root
+from repo_paths import REPO_ROOT
+from swcraft_tools.arxml_import import ExportDecisions, MappedInterfaces, map_data_types, map_interfaces, map_swcs
 from swcraft_tools.arxml_import.connectors import map_compositions
 from swcraft_tools.arxml_reader import read_arxml
 from swcraft_tools.arxml_validation import (
@@ -228,7 +228,7 @@ class TestGoldenShape:
         text = output.read_text(encoding="utf-8")
         assert "COMPOSITION-SW-COMPONENT-TYPE" in text
         assert "APPLICATION-SW-COMPONENT-TYPE" in text
-        assert "<SW-COMPONENT-PROTOTYPE>" in text
+        assert '<SW-COMPONENT-PROTOTYPE UUID="' in text
         assert "<CONNECTORS>" not in text
 
     def test_ports_are_emitted_provide_first_in_declaration_order(self) -> None:
@@ -279,12 +279,16 @@ class TestSemanticRoundTrip:
         model = read_arxml(arxml_path)
         forms: list = []
         data_types, registry, dt_skips = map_data_types(model, elements=forms)
-        interfaces, iface_skips = map_interfaces(model, registry, data_types, elements=forms)
+        interfaces, iface_skips = map_interfaces(ExportDecisions(model), registry, data_types, elements=forms)
         imported_swcs, swc_skips = map_swcs(
-            model, interfaces, iface_skip_log=iface_skips, port_inits={}, variable_types={}
+            ExportDecisions(model), MappedInterfaces(interfaces, iface_skips), port_inits={}, variable_types={}
         )
         mapped, composition_skips = map_compositions(
-            model, imported_swcs, interfaces, iface_skips, registry, swc_skip_log=swc_skips
+            ExportDecisions(model),
+            imported_swcs,
+            MappedInterfaces(interfaces, iface_skips),
+            registry,
+            swc_skip_log=swc_skips,
         )
         skips = [
             entry for log in (model.skip_log, dt_skips, iface_skips, swc_skips, composition_skips) for entry in log
@@ -664,7 +668,7 @@ class TestShapesNoGoldenReaches:
         target = model_root / "swc" / "group" / f"{swc['name']}.yaml"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(yaml.safe_dump(swc, default_flow_style=False, sort_keys=False), encoding="utf-8")
-        _root_composition(model_root, [swc["name"]])
+        write_root_composition(model_root, [swc["name"]])
         return str(model_root)
 
     def _generate(self, tmp_path, swc: dict) -> str:
@@ -771,7 +775,7 @@ class TestGoldenSlice:
     def test_slices_a_known_section_and_dedents_it(self) -> None:
         fragment = golden_slice(read_golden("composite-4.2.2"), "float32_base", tag="SW-BASE-TYPE")
         assert fragment == (
-            "<SW-BASE-TYPE>\n"
+            '<SW-BASE-TYPE UUID="3abbc130-f5cc-4126-a749-838caef8cd2a">\n'
             "  <SHORT-NAME>float32_base</SHORT-NAME>\n"
             "  <CATEGORY>FIXED_LENGTH</CATEGORY>\n"
             "  <BASE-TYPE-SIZE>32</BASE-TYPE-SIZE>\n"
@@ -787,7 +791,7 @@ class TestGoldenSlice:
 
     def test_slices_a_deeply_nested_section(self) -> None:
         fragment = golden_slice(read_golden("composite-4.2.2"), "TMT_ActuatorMain")
-        assert fragment.splitlines()[0] == "<TIMING-EVENT>"
+        assert fragment.splitlines()[0] == '<TIMING-EVENT UUID="b10024c6-f3f1-4845-9c63-ae84258b19b0">'
         assert "  <PERIOD>0.02</PERIOD>" in fragment.splitlines()
 
     def test_a_sliced_section_is_well_formed_xml(self) -> None:
@@ -811,7 +815,7 @@ class TestGoldenSlice:
     def test_tag_disambiguates_an_ambiguous_short_name(self) -> None:
         fragment = golden_slice(read_golden("composite-4.2.2"), "SensorSwc", tag="SW-COMPONENT-PROTOTYPE")
         assert fragment == (
-            "<SW-COMPONENT-PROTOTYPE>\n"
+            '<SW-COMPONENT-PROTOTYPE UUID="1d5b09eb-c2c5-4035-a2f6-38c2050a4a3f">\n'
             "  <SHORT-NAME>SensorSwc</SHORT-NAME>\n"
             '  <TYPE-TREF DEST="APPLICATION-SW-COMPONENT-TYPE">/ComponentTypes/SensorSwc</TYPE-TREF>\n'
             "</SW-COMPONENT-PROTOTYPE>"
@@ -838,9 +842,8 @@ class TestTheSemanticRoundTripOverARootWithRealCompositionStructure:
     gate and the closed round-trip suite are for that); the bytes; a shape this one root does not declare.
     """
 
-    @staticmethod
     @pytest.fixture
-    def round_tripped(tmp_path):
+    def round_tripped(self, tmp_path):
         output = tmp_path / "model.arxml"
         generate_arxml(str(COMPOSITIONS_MODEL_ROOT), str(output))
         return TestSemanticRoundTrip._round_trip(str(output))

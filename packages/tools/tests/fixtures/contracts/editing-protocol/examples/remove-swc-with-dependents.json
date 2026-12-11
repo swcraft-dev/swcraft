@@ -167,7 +167,8 @@
             "name": "ExampleConsumerSWC",
             "type": "ExampleConsumerSWC",
             "composition": null,
-            "description": "The consumer of IExample."
+            "description": "The consumer of IExample.",
+            "uuid": "dec20890-f98f-4f77-b6f8-3d4e81a5c348"
           },
           "summary": "compositions/Root: - members[ExampleConsumerSWC]",
           "origin": "server"
@@ -193,7 +194,8 @@
           "before": {
             "swc": "ExampleConsumerSWC",
             "instance": null,
-            "runnable": "ExampleConsumerRun"
+            "runnable": "ExampleConsumerRun",
+            "uuid": "fab71dcd-c3d2-4a90-b516-a88f27d61b89"
           },
           "summary": "tasks/Task_10ms: - runnables[{swc: ExampleConsumerSWC, instance: None, runnable: Example…]",
           "origin": "server"

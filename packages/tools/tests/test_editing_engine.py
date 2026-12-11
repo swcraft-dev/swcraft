@@ -32,7 +32,7 @@ import swcraft_tools.editing.audit as audit_mod
 import swcraft_tools.editing.engine as engine_mod
 import swcraft_tools.session as session_mod
 import yaml
-from conftest import model_element_path
+from model_files import model_element_path
 from swcraft_tools.auditor import AuditLog
 from swcraft_tools.authorization import SafetyChangeKind
 from swcraft_tools.differ import ModelDiff
@@ -247,8 +247,11 @@ class TestTheReviewBoundaryIsInjected:
         assert proposal.delta
         assert CHANGE_SET_ID_PATTERN.fullmatch(proposal.change_set_id)
         # No handle that could name the staged transaction: `safety` is the guard's
-        # verdict, `rewritten` names elements and fixed reasons, never a file.
-        assert set(vars(proposal)) == {"change_set_id", "baseline", "intent", "delta", "safety", "rewritten"}
+        # verdict, `rewritten` names elements and fixed reasons, `texts` names elements
+        # and holds their files' text, never a file.
+        fields = {"change_set_id", "baseline", "intent", "delta", "safety", "rewritten", "texts"}
+        assert set(vars(proposal)) == fields
+        assert [(text.layer, text.identity) for text in proposal.texts] == [("tasks", "Task_10ms")]
         assert proposal.safety.changes == ()  # a priority update weakens no check
 
     def test_a_boundary_that_declines_leaves_a_declined_record(self, project: Path) -> None:
@@ -458,6 +461,7 @@ class TestACommitWhoseTrailIsIncomplete:
         )
 
         assert response["status"] == "committed"
+        assert response["baseline"] == baseline_token(_model_root(project))
         assert "audit_ref" not in response
         assert _tree_state(_model_root(project)) != before
         assert notes

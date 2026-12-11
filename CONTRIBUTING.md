@@ -133,6 +133,19 @@ python scripts/dev.py docs-reference  # docs/guide/reference/ + mkdocs.yml's ref
                                       #   + the agent profiles' guide index
 ```
 
+The test fixtures recorded from a run are change detectors. Regenerate one only after a difference you
+intended, read the diff, then commit it:
+
+```sh
+.venv/bin/python scripts/diagram_goldens.py --freeze          # or --record-layouts, --freeze-svg
+.venv/bin/python scripts/panel_fixtures.py impact             # or test-tables
+.venv/bin/python scripts/scripts_parity_vector.py
+.venv/bin/python -m pytest <test module> --regenerate-fixtures
+```
+
+A `--regenerate-fixtures` run rewrites the module's fixture and then always fails, so it is never
+mistaken for a passing run; run the module again without the option, which must pass.
+
 ## The AUTOSAR schemas
 
 The official AUTOSAR XSDs require an AUTOSAR account and are not redistributable, so none is
@@ -276,7 +289,7 @@ those three.
    `<WHAT>_HANG_SECONDS` constant with its margin; `scripts/tests/test_no_wall_clock_assertions.py`
    holds it.
 3. **A scratch git repository goes through the shared helper.** Call `quiet_maintenance` of
-   `scratch_git.py` (`packages/tools/tests/support/`; `packages/agent/tests/support/` for `agent`) right
+   `scratch_git.py` (`packages/tools/tests/support/`; `packages/agent/agent_tests/support/` for `agent`) right
    after its `git init` or `git clone` and before the first commit, so no background maintenance runs
    after a command returns.
 4. **New tests go in new files; a giant file never grows.** A test file is held to 3,000 lines, and a

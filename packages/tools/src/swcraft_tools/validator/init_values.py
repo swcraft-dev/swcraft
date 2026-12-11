@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypeGuard
 
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.diagnostics import Subject, SubjectStep, field_step, member_step
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.rendering import render_model_scalar
 from swcraft_tools.schema import (
     ApplicationDataType,
@@ -52,7 +53,6 @@ from swcraft_tools.validator.description_elements import (
     stated_literals,
     stated_range,
 )
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 
 # ---------------------------------------------------------------------------
@@ -64,7 +64,7 @@ from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult,
 class _InitViolation:
     """One way a value fails the type it was judged against, before it is a record.
 
-    A violation is plain data until :func:`check_init_conformance` turns it into a :class:`ConsistencyIssue` at one
+    A violation is plain data until :func:`_init_site_records` turns it into a :class:`ConsistencyIssue` at one
     literal site per rule, because the contract's gates read the emission site.
 
     Args:
@@ -143,16 +143,63 @@ def _is_init_number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+@dataclass(frozen=True)
+class _InitAt:
+    """Where an init-value walk stands.
+
+    Attributes:
+        types: the data description the walk looks its types up in.
+        path: where in the value it sits, in the reader's own spelling (``init``, ``init.load``, ``init[1].x``).
+        resolving: the type names already being resolved on this branch.
+    """
+
+    types: DataDescription
+    path: str
+    resolving: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _RecordShape:
+    """A record's shape, as the walk judges a map against it.
+
+    Attributes:
+        type_name: the declared record type.
+        noun: ``record`` or ``implementation record``, for the message.
+        collection: the field declaring the members, ``fields`` or ``elements``.
+        members: each member's name and its declared type.
+    """
+
+    type_name: str
+    noun: str
+    collection: str
+    members: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class _ArrayShape:
+    """An array's shape, as the walk judges a list against it.
+
+    Attributes:
+        type_name: the declared array type.
+        noun: ``array`` or ``implementation array``, for the message.
+        length: the declared length.
+        element_type: the declared type of each member.
+    """
+
+    type_name: str
+    noun: str
+    length: int
+    element_type: str
+
+
 def _init_violations(
     value: object,
     type_name: str,
-    type_map: DataDescription,
-    path: str,
-    resolving: tuple[str, ...],
+    at: _InitAt,
     *,
     application: bool,
 ) -> list[_InitViolation]:
-    """How *value* fails the declared type *type_name*, recursively.
+    """How *value* fails the declared type *type_name*, recursively, from the position *at*.
 
     The shape follows the declared type: a value type or an application type takes a scalar within the bounds it
     declares, an `enum` the **name** of one of its literals, a `record` a map keyed by exactly its declared fields, an
@@ -174,53 +221,51 @@ def _init_violations(
     and a number on a type that declares no range is admitted. A ``bool`` is refused under a bounded value type and
     accepted without a bound (:func:`_init_scalar_violations`).
     """
-    declared = declared_type(type_map, type_name, application=application)
-    if declared is None or type_name in resolving:
+    declared = declared_type(at.types, type_name, application=application)
+    if declared is None or type_name in at.resolving:
         return []
-    resolving = (*resolving, type_name)
+    at = replace(at, resolving=(*at.resolving, type_name))
 
     if isinstance(declared, ReferenceDataType):
         # A reference type that states a table,
         # itself or along its chain, takes the name of one of the table's entries
         # (`[constr_1225]`), never a number.
-        table = implementation_table(declared, type_map)
+        table = implementation_table(declared, at.types)
         if table is not None:
-            return _init_table_violations(value, type_name, table, path)
-        bottom = reference_chain_end(declared, type_map)
+            return _init_table_violations(value, type_name, table, at.path)
+        bottom = reference_chain_end(declared, at.types)
         if isinstance(bottom, ValueDataType):
-            return _init_scalar_violations(value, bottom.name, bottom, type_map, path)
+            return _init_scalar_violations(value, bottom.name, bottom, at.types, at.path)
         if isinstance(bottom, (ImplementationRecordDataType, ImplementationArrayDataType, PointerDataType)):
-            return _init_violations(value, bottom.name, type_map, path, resolving, application=False)
+            return _init_violations(value, bottom.name, at, application=False)
         return []
     if isinstance(declared, ImplementationRecordDataType):
         return _init_map_violations(
             value,
-            type_name,
-            "implementation record",
-            "elements",
-            {implementation_element.name: implementation_element.type for implementation_element in declared.elements},
+            _RecordShape(
+                type_name,
+                "implementation record",
+                "elements",
+                {
+                    implementation_element.name: implementation_element.type
+                    for implementation_element in declared.elements
+                },
+            ),
             _init_member_violations,
-            type_map,
-            path,
-            resolving,
+            at,
         )
     if isinstance(declared, ImplementationArrayDataType):
         return _init_list_violations(
             value,
-            type_name,
-            "implementation array",
-            declared.length,
-            declared.element_type,
+            _ArrayShape(type_name, "implementation array", declared.length, declared.element_type),
             _init_member_violations,
-            type_map,
-            path,
-            resolving,
+            at,
         )
     if isinstance(declared, PointerDataType):
         return [
             _InitViolation(
                 rule="interface.init-shape-mismatch",
-                path=path,
+                path=at.path,
                 detail=f"is {_init_value_word(value)}, but type '{type_name}' is a pointer, which takes no init "
                 f"value: an address is the RTE's to supply, and no value specification can spell one.",
                 type_name=type_name,
@@ -228,37 +273,32 @@ def _init_violations(
             )
         ]
     if isinstance(declared, ValueDataType):
-        table = implementation_table(declared, type_map)
+        table = implementation_table(declared, at.types)
         if table is not None:
-            return _init_table_violations(value, type_name, table, path)
-        return _init_scalar_violations(value, type_name, declared, type_map, path)
+            return _init_table_violations(value, type_name, table, at.path)
+        return _init_scalar_violations(value, type_name, declared, at.types, at.path)
     if isinstance(declared, ApplicationDataType):
-        return _init_application_violations(value, type_name, declared, type_map, path)
+        return _init_application_violations(value, type_name, declared, at.types, at.path)
     if isinstance(declared, EnumDataType):
-        return _init_enum_violations(value, type_name, declared, type_map, path)
+        return _init_enum_violations(value, type_name, declared, at.types, at.path)
     if isinstance(declared, RecordDataType):
         return _init_map_violations(
             value,
-            type_name,
-            "record",
-            "fields",
-            {record_field.name: record_field.type for record_field in declared.fields},
+            _RecordShape(
+                type_name,
+                "record",
+                "fields",
+                {record_field.name: record_field.type for record_field in declared.fields},
+            ),
             _init_application_member_violations,
-            type_map,
-            path,
-            resolving,
+            at,
         )
     if isinstance(declared, ArrayDataType):
         return _init_list_violations(
             value,
-            type_name,
-            "array",
-            declared.length,
-            declared.element_type,
+            _ArrayShape(type_name, "array", declared.length, declared.element_type),
             _init_application_member_violations,
-            type_map,
-            path,
-            resolving,
+            at,
         )
     # A base type, reached only through a caller's own index, or a kind this function has no rule for.
     return []
@@ -581,143 +621,194 @@ def _named_value_violations(
 #: How one composite's member is walked: :func:`_init_violations` for an
 #: application record's or array's, :func:`_init_member_violations` for an
 #: implementation record's or array's.
-_InitMemberWalker = Callable[[object, str, DataDescription, str, tuple[str, ...]], list[_InitViolation]]
+_InitMemberWalker = Callable[[object, str, _InitAt], list[_InitViolation]]
 
 
 def _init_map_violations(
     value: object,
-    type_name: str,
-    noun: str,
-    collection: str,
-    members: dict[str, str],
+    shape: _RecordShape,
     walk: _InitMemberWalker,
-    type_map: DataDescription,
-    path: str,
-    resolving: tuple[str, ...],
+    at: _InitAt,
 ) -> list[_InitViolation]:
-    """A map keyed by exactly the declared *members*, then each member's own value, walked by *walk*.
+    """A map keyed by exactly the declared ``shape.members``, then each member's own value, walked by *walk*.
 
-    For both record kinds: *noun* is ``record`` or ``implementation record``, *collection* the field declaring the
-    members (``fields`` or ``elements``). A non-map is ``interface.init-shape-mismatch``, keys other than exactly the
-    member names ``interface.init-record-field-mismatch``.
+    For both record kinds: ``shape.noun`` is ``record`` or ``implementation record``, ``shape.collection``
+    the field declaring the members (``fields`` or ``elements``). A non-map is ``interface.init-shape-mismatch``,
+    keys other than exactly the member names ``interface.init-record-field-mismatch``.
     """
     if not isinstance(value, dict):
         return [
             _InitViolation(
                 rule="interface.init-shape-mismatch",
-                path=path,
-                detail=f"is {_init_value_word(value)}, but type '{type_name}' is {article(noun)}, "
-                f"which takes a map keyed by its declared {collection}.",
-                type_name=type_name,
+                path=at.path,
+                detail=f"is {_init_value_word(value)}, but type '{shape.type_name}' is {article(shape.noun)}, "
+                f"which takes a map keyed by its declared {shape.collection}.",
+                type_name=shape.type_name,
                 steps=(),
             )
         ]
-    missing = sorted(set(members) - set(value))
-    undeclared = sorted(set(value) - set(members))
+    missing = sorted(set(shape.members) - set(value))
+    undeclared = sorted(set(value) - set(shape.members))
     violations: list[_InitViolation] = []
     if missing or undeclared:
         violations.append(
             _InitViolation(
                 rule="interface.init-record-field-mismatch",
-                path=path,
-                detail=f"does not name the {collection} {noun} '{type_name}' declares: "
+                path=at.path,
+                detail=f"does not name the {shape.collection} {shape.noun} '{shape.type_name}' declares: "
                 f"missing {missing}, undeclared {undeclared}.",
-                type_name=type_name,
-                steps=(field_step(collection),),
+                type_name=shape.type_name,
+                steps=(field_step(shape.collection),),
             )
         )
-    for name in members:
+    for name in shape.members:
         if name in value:
-            violations.extend(walk(value[name], members[name], type_map, f"{path}.{name}", resolving))
+            violations.extend(walk(value[name], shape.members[name], replace(at, path=f"{at.path}.{name}")))
     return violations
 
 
 def _init_list_violations(
     value: object,
-    type_name: str,
-    noun: str,
-    length: int,
-    element_type: str,
+    shape: _ArrayShape,
     walk: _InitMemberWalker,
-    type_map: DataDescription,
-    path: str,
-    resolving: tuple[str, ...],
+    at: _InitAt,
 ) -> list[_InitViolation]:
-    """A list of exactly the declared *length*, then each member's own value, walked by *walk*.
+    """A list of exactly the declared ``shape.length``, then each member's own value, walked by *walk*.
 
-    One statement of the array shape for both array kinds (*noun* ``array`` or
+    One statement of the array shape for both array kinds (``shape.noun`` ``array`` or
     ``implementation array``).
     """
     if not isinstance(value, list):
         return [
             _InitViolation(
                 rule="interface.init-shape-mismatch",
-                path=path,
-                detail=f"is {_init_value_word(value)}, but type '{type_name}' is {article(noun)}, "
+                path=at.path,
+                detail=f"is {_init_value_word(value)}, but type '{shape.type_name}' is {article(shape.noun)}, "
                 f"which takes a list of its declared length.",
-                type_name=type_name,
+                type_name=shape.type_name,
                 steps=(),
             )
         ]
     violations: list[_InitViolation] = []
-    if len(value) != length:
+    if len(value) != shape.length:
         violations.append(
             _InitViolation(
                 rule="interface.init-array-length-mismatch",
-                path=path,
-                detail=f"has {len(value)} member(s), but {noun} '{type_name}' declares length {length}.",
-                type_name=type_name,
+                path=at.path,
+                detail=f"has {len(value)} member(s), but {shape.noun} '{shape.type_name}' declares length "
+                f"{shape.length}.",
+                type_name=shape.type_name,
                 steps=(field_step("length"),),
             )
         )
     for index, member in enumerate(value):
-        violations.extend(walk(member, element_type, type_map, f"{path}[{index}]", resolving))
+        violations.extend(walk(member, shape.element_type, replace(at, path=f"{at.path}[{index}]")))
     return violations
 
 
-def _init_member_violations(
-    value: object,
-    member_type: str,
-    type_map: DataDescription,
-    path: str,
-    resolving: tuple[str, ...],
-) -> list[_InitViolation]:
-    """One member of an implementation composite's value, against the member's declared type.
+def _init_member_violations(value: object, member_type: str, at: _InitAt) -> list[_InitViolation]:
+    """One member of an implementation composite's value at *at*, against the member's declared type.
 
     A member typed by an external data type stub, directly or through a chain of reference types, shapes no value and is
     refused under ``rule:interface.init-on-external-type`` with the stub as the second subject; every other member is
     walked by :func:`_init_violations`.
     """
-    chain = external_type_chain(member_type, type_map, application=False)
+    chain = external_type_chain(member_type, at.types, application=False)
     if chain is not None:
-        reached = (
-            f"'{chain[-1]}' is an external data type stub"
-            if len(chain) == 1
-            else f"'{member_type}' resolves through the reference chain {chain_text(chain)} to an external data "
-            "type stub"
-        )
+        reached = _stub_reached(member_type, chain)
         return [
             _InitViolation(
                 rule="interface.init-on-external-type",
-                path=path,
+                path=at.path,
                 detail=f"sits where {reached} whose content is outside the project: no value can be shaped against "
                 "it. Remove the init, or type the member by a declared type.",
                 type_name=chain[-1],
                 steps=(),
             )
         ]
-    return _init_violations(value, member_type, type_map, path, resolving, application=False)
+    return _init_violations(value, member_type, at, application=False)
 
 
-def _init_application_member_violations(
+def _init_application_member_violations(value: object, member_type: str, at: _InitAt) -> list[_InitViolation]:
+    """One member of a record's or an application array's value at *at*, against the member's application type."""
+    return _init_violations(value, member_type, at, application=True)
+
+
+def _stub_reached(type_name: str, chain: tuple[str, ...]) -> str:
+    """How *type_name* reaches the external data type stub its chain ends at, for a message."""
+    if len(chain) == 1:
+        return f"'{chain[-1]}' is an external data type stub"
+    return f"'{type_name}' resolves through the reference chain {chain_text(chain)} to an external data type stub"
+
+
+def _init_site_records(
     value: object,
-    member_type: str,
+    type_name: str,
     type_map: DataDescription,
-    path: str,
-    resolving: tuple[str, ...],
-) -> list[_InitViolation]:
-    """One member of a record's or an application array's value, against the member's application type."""
-    return _init_violations(value, member_type, type_map, path, resolving, application=True)
+    *,
+    application: bool,
+    where: Subject,
+    value_lead: str,
+    stub_lead: str,
+    stub_repair: str,
+) -> list[ConsistencyIssue]:
+    """The eight init rules over one ``init``: *value*, declared as *type_name*, addressed by *where*.
+
+    A type that ends at an external data type stub refuses any value, before the walk; otherwise each
+    :class:`_InitViolation` becomes one record. *value_lead* opens a violation's message, *stub_lead* and
+    *stub_repair* frame the stub's. The second subject is the declaration that refused the value.
+    """
+    chain = external_type_chain(type_name, type_map, application=application)
+    if chain is not None:
+        # Decided before the walk, which would abstain on the stub and let the writer emit a value for a type it
+        # cannot see.
+        reached = _stub_reached(type_name, chain)
+        return [
+            ConsistencyIssue(
+                rule="interface.init-on-external-type",
+                message=f"{stub_lead} {reached} whose content is outside the project: no value can be shaped against "
+                f"it. {stub_repair}",
+                subjects=(where, Subject("implementation_types", chain[-1])),
+            )
+        ]
+    records: list[ConsistencyIssue] = []
+    for violation in _init_violations(value, type_name, _InitAt(type_map, "init", ()), application=application):
+        message = f"{value_lead} at '{violation.path}' {violation.detail}"
+        subjects = (
+            where,
+            Subject(
+                "application_types" if application else "implementation_types", violation.type_name, violation.steps
+            ),
+        )
+        # The stub rule names its layer literally, for the emission scan; the literal rule takes `subjects`, of
+        # either layer.
+        stub_subjects = (where, Subject("implementation_types", violation.type_name, violation.steps))
+        # One branch per rule rather than `rule=violation.rule`: the contract gates read each emission's rule
+        # literal statically, and a table lookup would need a second `tableBinding`, which the conformance gate
+        # allows only once.
+        if violation.rule == "interface.init-shape-mismatch":
+            issue = ConsistencyIssue(rule="interface.init-shape-mismatch", message=message, subjects=subjects)
+        elif violation.rule == "interface.init-unknown-enum-literal":
+            issue = ConsistencyIssue(rule="interface.init-unknown-enum-literal", message=message, subjects=subjects)
+        elif violation.rule == "interface.init-record-field-mismatch":
+            issue = ConsistencyIssue(rule="interface.init-record-field-mismatch", message=message, subjects=subjects)
+        elif violation.rule == "interface.init-array-length-mismatch":
+            issue = ConsistencyIssue(rule="interface.init-array-length-mismatch", message=message, subjects=subjects)
+        elif violation.rule == "interface.init-out-of-range":
+            issue = ConsistencyIssue(rule="interface.init-out-of-range", message=message, subjects=subjects)
+        elif violation.rule == "interface.init-string-scalar":
+            issue = ConsistencyIssue(rule="interface.init-string-scalar", message=message, subjects=subjects)
+        elif violation.rule == "interface.init-unwritable-integer":
+            issue = ConsistencyIssue(rule="interface.init-unwritable-integer", message=message, subjects=subjects)
+        elif violation.rule == "interface.init-on-external-type":
+            # Reached inside an implementation composite; the second subject is the stub.
+            issue = ConsistencyIssue(rule="interface.init-on-external-type", message=message, subjects=stub_subjects)
+        else:
+            # Not a catch-all: a ninth rule, or a typo in a helper, would otherwise be emitted under the last
+            # branch's identifier, and no gate would notice.
+            raise AssertionError(f"unmapped init violation rule {violation.rule!r}")
+        records.append(issue)
+    return records
 
 
 def check_init_conformance(model_root: ModelInput) -> ConsistencyResult:
@@ -726,7 +817,8 @@ def check_init_conformance(model_root: ModelInput) -> ConsistencyResult:
     Three positions are judged: a data element's own `init`; a port's own `init` on a ``com_specs`` entry, against the
     type of the data element the entry names (:func:`port_init_records`); and an inter-runnable variable's `init`,
     against the variable's own type (:func:`variable_init_records`). Each finding has two subjects: the `init`, and the
-    declaration that refused the value. The eight rules:
+    declaration that refused the value. The eight rules, decided and reported for one `init` by
+    :func:`_init_site_records`:
 
     1. ``interface.init-shape-mismatch``
     2. ``interface.init-unknown-enum-literal``
@@ -766,83 +858,21 @@ def check_init_conformance(model_root: ModelInput) -> ConsistencyResult:
                 iface.name,
                 (field_step("data_elements"), member_step(de.name), field_step("init")),
             )
-            # Decided before the walk, which would abstain on the stub and let the writer emit a value for a type it
-            # cannot see.
             de_type, de_application = prototype_type_ref(de)
             if de_type is None:
                 continue  # a prototype stating no type resolves to nothing: no chain, no walk
-            chain = external_type_chain(de_type, type_map, application=de_application)
-            if chain is not None:
-                stub_name = chain[-1]
-                reached = (
-                    f"'{stub_name}' is an external data type stub"
-                    if len(chain) == 1
-                    else f"'{de_type}' resolves through the reference chain "
-                    + chain_text(chain)
-                    + " to an external data type stub"
+            records.extend(
+                _init_site_records(
+                    de.init,
+                    de_type,
+                    type_map,
+                    application=de_application,
+                    where=where,
+                    value_lead=f"Interface '{iface.name}' element '{de.name}' init value",
+                    stub_lead=f"Interface '{iface.name}' element '{de.name}' declares an init value, but its type",
+                    stub_repair="Remove the init, or type the element by a declared type.",
                 )
-                records.append(
-                    ConsistencyIssue(
-                        rule="interface.init-on-external-type",
-                        message=(
-                            f"Interface '{iface.name}' element '{de.name}' declares an init value, but its type "
-                            f"{reached} whose content is outside the project: no value can be shaped against "
-                            "it. Remove the init, or type the element by a declared type."
-                        ),
-                        subjects=(where, Subject("implementation_types", stub_name)),
-                    )
-                )
-                continue
-            for violation in _init_violations(de.init, de_type, type_map, "init", (), application=de_application):
-                message = (
-                    f"Interface '{iface.name}' element '{de.name}' init value at '{violation.path}' {violation.detail}"
-                )
-                subjects = (
-                    where,
-                    Subject(
-                        "application_types" if de_application else "implementation_types",
-                        violation.type_name,
-                        violation.steps,
-                    ),
-                )
-                # The stub rule names its layer literally, for the emission scan; the literal rule takes `subjects`, of
-                # either layer.
-                stub_subjects = (where, Subject("implementation_types", violation.type_name, violation.steps))
-                # One branch per rule rather than `rule=violation.rule`: the contract gates read each emission's rule
-                # literal statically, and a table lookup would need a second `tableBinding`, which the conformance gate
-                # allows only once.
-                if violation.rule == "interface.init-shape-mismatch":
-                    issue = ConsistencyIssue(rule="interface.init-shape-mismatch", message=message, subjects=subjects)
-                elif violation.rule == "interface.init-unknown-enum-literal":
-                    issue = ConsistencyIssue(
-                        rule="interface.init-unknown-enum-literal", message=message, subjects=subjects
-                    )
-                elif violation.rule == "interface.init-record-field-mismatch":
-                    issue = ConsistencyIssue(
-                        rule="interface.init-record-field-mismatch", message=message, subjects=subjects
-                    )
-                elif violation.rule == "interface.init-array-length-mismatch":
-                    issue = ConsistencyIssue(
-                        rule="interface.init-array-length-mismatch", message=message, subjects=subjects
-                    )
-                elif violation.rule == "interface.init-out-of-range":
-                    issue = ConsistencyIssue(rule="interface.init-out-of-range", message=message, subjects=subjects)
-                elif violation.rule == "interface.init-string-scalar":
-                    issue = ConsistencyIssue(rule="interface.init-string-scalar", message=message, subjects=subjects)
-                elif violation.rule == "interface.init-unwritable-integer":
-                    issue = ConsistencyIssue(
-                        rule="interface.init-unwritable-integer", message=message, subjects=subjects
-                    )
-                elif violation.rule == "interface.init-on-external-type":
-                    # Reached inside an implementation composite; the second subject is the stub.
-                    issue = ConsistencyIssue(
-                        rule="interface.init-on-external-type", message=message, subjects=stub_subjects
-                    )
-                else:
-                    # Not a catch-all: a ninth rule, or a typo in a helper, would otherwise be emitted under the last
-                    # branch's identifier, and no gate would notice.
-                    raise AssertionError(f"unmapped init violation rule {violation.rule!r}")
-                records.append(issue)
+            )
 
     # Ports after every element, then variables after every port.
     swcs = view.swcs
@@ -891,81 +921,20 @@ def port_init_records(
                 element_type, element_application = prototype_type_ref(element)
                 if element_type is None:
                     continue  # a prototype stating no type resolves to nothing: no chain, no walk
-                chain = external_type_chain(element_type, type_map, application=element_application)
-                if chain is not None:
-                    stub_name = chain[-1]
-                    reached = (
-                        f"'{stub_name}' is an external data type stub"
-                        if len(chain) == 1
-                        else f"'{element_type}' resolves through the reference chain "
-                        + chain_text(chain)
-                        + " to an external data type stub"
+                owner = f"SWC '{swc.name}' port '{port.name}'"
+                records.extend(
+                    _init_site_records(
+                        entry.init,
+                        element_type,
+                        type_map,
+                        application=element_application,
+                        where=where,
+                        value_lead=f"{owner} com_specs init value for data element '{entry.data_element}'",
+                        stub_lead=f"{owner} states an init value of its own for data element "
+                        f"'{entry.data_element}', but the element's type",
+                        stub_repair="Remove the port's init, or type the element by a declared type.",
                     )
-                    records.append(
-                        ConsistencyIssue(
-                            rule="interface.init-on-external-type",
-                            message=(
-                                f"SWC '{swc.name}' port '{port.name}' states an init value of its own for data "
-                                f"element '{entry.data_element}', but the element's type {reached} whose content "
-                                "is outside the project: no value can be shaped against it. Remove the port's "
-                                "init, or type the element by a declared type."
-                            ),
-                            subjects=(where, Subject("implementation_types", stub_name)),
-                        )
-                    )
-                    continue
-                for violation in _init_violations(
-                    entry.init, element_type, type_map, "init", (), application=element_application
-                ):
-                    message = (
-                        f"SWC '{swc.name}' port '{port.name}' com_specs init value for data element "
-                        f"'{entry.data_element}' at '{violation.path}' {violation.detail}"
-                    )
-                    subjects = (
-                        where,
-                        Subject(
-                            "application_types" if element_application else "implementation_types",
-                            violation.type_name,
-                            violation.steps,
-                        ),
-                    )
-                    # The stub rule names its layer literally, for the emission scan; the literal rule takes `subjects`,
-                    # of either layer.
-                    stub_subjects = (where, Subject("implementation_types", violation.type_name, violation.steps))
-                    # One branch per rule: the contract gates read each emission's rule literal statically.
-                    if violation.rule == "interface.init-shape-mismatch":
-                        issue = ConsistencyIssue(
-                            rule="interface.init-shape-mismatch", message=message, subjects=subjects
-                        )
-                    elif violation.rule == "interface.init-unknown-enum-literal":
-                        issue = ConsistencyIssue(
-                            rule="interface.init-unknown-enum-literal", message=message, subjects=subjects
-                        )
-                    elif violation.rule == "interface.init-record-field-mismatch":
-                        issue = ConsistencyIssue(
-                            rule="interface.init-record-field-mismatch", message=message, subjects=subjects
-                        )
-                    elif violation.rule == "interface.init-array-length-mismatch":
-                        issue = ConsistencyIssue(
-                            rule="interface.init-array-length-mismatch", message=message, subjects=subjects
-                        )
-                    elif violation.rule == "interface.init-out-of-range":
-                        issue = ConsistencyIssue(rule="interface.init-out-of-range", message=message, subjects=subjects)
-                    elif violation.rule == "interface.init-string-scalar":
-                        issue = ConsistencyIssue(
-                            rule="interface.init-string-scalar", message=message, subjects=subjects
-                        )
-                    elif violation.rule == "interface.init-unwritable-integer":
-                        issue = ConsistencyIssue(
-                            rule="interface.init-unwritable-integer", message=message, subjects=subjects
-                        )
-                    elif violation.rule == "interface.init-on-external-type":
-                        issue = ConsistencyIssue(
-                            rule="interface.init-on-external-type", message=message, subjects=stub_subjects
-                        )
-                    else:
-                        raise AssertionError(f"unmapped init violation rule {violation.rule!r}")
-                    records.append(issue)
+                )
     return records
 
 
@@ -993,73 +962,18 @@ def variable_init_records(swcs: Sequence[SWComponent], type_map: DataDescription
             variable_type, variable_application = prototype_type_ref(variable)
             if variable_type is None:
                 continue  # a prototype stating no type resolves to nothing: no chain, no walk
-            chain = external_type_chain(variable_type, type_map, application=variable_application)
-            if chain is not None:
-                stub_name = chain[-1]
-                reached = (
-                    f"'{stub_name}' is an external data type stub"
-                    if len(chain) == 1
-                    else f"'{variable_type}' resolves through the reference chain "
-                    + chain_text(chain)
-                    + " to an external data type stub"
+            records.extend(
+                _init_site_records(
+                    variable.init,
+                    variable_type,
+                    type_map,
+                    application=variable_application,
+                    where=where,
+                    value_lead=f"SWC '{swc.name}' variable '{variable.name}' init value",
+                    stub_lead=f"SWC '{swc.name}' variable '{variable.name}' declares an init value, but its type",
+                    stub_repair="Remove the init, or type the variable by a declared type.",
                 )
-                records.append(
-                    ConsistencyIssue(
-                        rule="interface.init-on-external-type",
-                        message=(
-                            f"SWC '{swc.name}' variable '{variable.name}' declares an init value, but its type "
-                            f"{reached} whose content is outside the project: no value can be shaped against it. "
-                            "Remove the init, or type the variable by a declared type."
-                        ),
-                        subjects=(where, Subject("implementation_types", stub_name)),
-                    )
-                )
-                continue
-            for violation in _init_violations(
-                variable.init, variable_type, type_map, "init", (), application=variable_application
-            ):
-                message = (
-                    f"SWC '{swc.name}' variable '{variable.name}' init value at '{violation.path}' {violation.detail}"
-                )
-                subjects = (
-                    where,
-                    Subject(
-                        "application_types" if variable_application else "implementation_types",
-                        violation.type_name,
-                        violation.steps,
-                    ),
-                )
-                stub_subjects = (where, Subject("implementation_types", violation.type_name, violation.steps))
-                # One branch per rule: the contract gates read each emission's rule literal statically.
-                if violation.rule == "interface.init-shape-mismatch":
-                    issue = ConsistencyIssue(rule="interface.init-shape-mismatch", message=message, subjects=subjects)
-                elif violation.rule == "interface.init-unknown-enum-literal":
-                    issue = ConsistencyIssue(
-                        rule="interface.init-unknown-enum-literal", message=message, subjects=subjects
-                    )
-                elif violation.rule == "interface.init-record-field-mismatch":
-                    issue = ConsistencyIssue(
-                        rule="interface.init-record-field-mismatch", message=message, subjects=subjects
-                    )
-                elif violation.rule == "interface.init-array-length-mismatch":
-                    issue = ConsistencyIssue(
-                        rule="interface.init-array-length-mismatch", message=message, subjects=subjects
-                    )
-                elif violation.rule == "interface.init-out-of-range":
-                    issue = ConsistencyIssue(rule="interface.init-out-of-range", message=message, subjects=subjects)
-                elif violation.rule == "interface.init-string-scalar":
-                    issue = ConsistencyIssue(rule="interface.init-string-scalar", message=message, subjects=subjects)
-                elif violation.rule == "interface.init-unwritable-integer":
-                    issue = ConsistencyIssue(
-                        rule="interface.init-unwritable-integer", message=message, subjects=subjects
-                    )
-                elif violation.rule == "interface.init-on-external-type":
-                    issue = ConsistencyIssue(
-                        rule="interface.init-on-external-type", message=message, subjects=stub_subjects
-                    )
-                else:
-                    raise AssertionError(f"unmapped init violation rule {violation.rule!r}")
-                records.append(issue)
+            )
     return records
 
 
@@ -1135,6 +1049,21 @@ _ON_STUB_WHY = {
 }
 
 
+@dataclass(frozen=True, kw_only=True)
+class _PortReading:
+    """What one port's ``com_specs`` entries are judged against, read once per port.
+
+    Attributes:
+        stub: the port's external interface stub, or ``None``.
+        elements: its declared interface's data elements (first declaration winning).
+        unresolvable: why no entry of the port can name one (:func:`_unresolvable_com_spec_reason`), or ``None``.
+    """
+
+    stub: ExternalInterface | None
+    elements: Mapping[str, DataElement]
+    unresolvable: str | None
+
+
 def port_com_spec_records(swcs: Sequence[SWComponent], interfaces: Sequence[Interface]) -> list[ConsistencyIssue]:
     """``rule:swc.port.com-spec-unknown-element``, ``…-inapplicable`` and ``rule:swc.port.com-spec-on-stub``.
 
@@ -1169,8 +1098,9 @@ def port_com_spec_records(swcs: Sequence[SWComponent], interfaces: Sequence[Inte
             unresolvable = _unresolvable_com_spec_reason(port, interface)
             stub = interface if isinstance(interface, ExternalInterface) else None
             elements = first_elements(interface) if isinstance(interface, SRInterface) else {}
+            reading = _PortReading(stub=stub, elements=elements, unresolvable=unresolvable)
             for entry in port.com_specs:
-                records.extend(_com_spec_entry_records(swc, port, entry, stub, elements, unresolvable))
+                records.extend(_com_spec_entry_records(swc, port, entry, reading))
     return records
 
 
@@ -1227,20 +1157,16 @@ def _com_spec_entry_records(
     swc: SWComponent,
     port: Port,
     entry: PortComSpec,
-    stub: ExternalInterface | None,
-    elements: Mapping[str, DataElement],
-    unresolvable: str | None,
+    reading: _PortReading,
 ) -> list[ConsistencyIssue]:
     """The three rules of :func:`port_com_spec_records` over one ``com_specs`` entry of *port*.
 
-    *stub* is the port's external interface stub, *elements* its declared
-    interface's data elements (first declaration winning), and *unresolvable*
-    why no entry of the port can name one (:func:`_unresolvable_com_spec_reason`).
+    *reading* is the port's :class:`_PortReading`, read once per port.
     """
     records: list[ConsistencyIssue] = []
     subject = _com_spec_subject(swc, port, entry)
-    element = elements.get(entry.data_element)
-    unknown = _unknown_com_spec_element(port, entry, stub, element, unresolvable)
+    element = reading.elements.get(entry.data_element)
+    unknown = _unknown_com_spec_element(port, entry, reading.stub, element, reading.unresolvable)
     if unknown is not None:
         records.append(
             ConsistencyIssue(
@@ -1253,7 +1179,7 @@ def _com_spec_entry_records(
             )
         )
         return records
-    if stub is not None:
+    if reading.stub is not None:
         # A listed element meets the direction half of the inapplicable rule; the policy half abstains, as a stub holds
         # no `sw_impl_policy`. On a provide port `queue_length` is the direction half's.
         misplaced = _receiver_only_attributes(entry) if port.direction == "provide" else []
@@ -1290,7 +1216,7 @@ def _com_spec_entry_records(
                     message=(
                         f"SWC '{swc.name}' {port.direction} port '{port.name}' states "
                         f"{quoted_list(refused)} for data element '{entry.data_element}' of external "
-                        f"interface stub '{stub.name}', which lists the element by name only: "
+                        f"interface stub '{reading.stub.name}', which lists the element by name only: "
                         f"{' and '.join(_ON_STUB_WHY[name] for name in refused)}. Remove "
                         f"{'them' if len(refused) > 1 else 'it'} from the entry."
                     ),

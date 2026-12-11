@@ -5,13 +5,18 @@ ports:
 - name: rBrakeTorque
   direction: require
   interface: BrakeTorqueIf
+  uuid: 676b91c5-8783-469e-9f5d-c32d119c6bf2
 runnables:
 - name: ApplyTorque
   events:
   - type: timing
     period: 0.1
+    uuid: 13f660fd-09ce-46d4-bba0-2829685ad89e
   reads:
   - port: rBrakeTorque
     element: torque
     by: implicit
+    uuid: 652ce4b6-2032-4182-af5a-1ac47355dd06
+  uuid: 080e2eb2-f38c-4413-b158-fd100a5ee459
 handle_termination_and_restart: no_support
+uuid: 369bbd43-471c-456b-a8ef-168f579b6f6c

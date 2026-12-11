@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import ast
 import importlib
-import pkgutil
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import package_patch
 import pytest
 
 PACKAGE = "swcraft_tools.validator"
@@ -21,8 +21,7 @@ PACKAGE = "swcraft_tools.validator"
 
 def modules() -> tuple[ModuleType, ...]:
     """Every module of the package, the facade excluded, in name order."""
-    package = importlib.import_module(PACKAGE)
-    return tuple(importlib.import_module(f"{PACKAGE}.{info.name}") for info in pkgutil.iter_modules(package.__path__))
+    return package_patch.package_modules(PACKAGE)[1:]
 
 
 def paths() -> tuple[Path, ...]:
@@ -63,21 +62,17 @@ def defines(name: str) -> bool:
 
 def binding_modules(name: str) -> tuple[ModuleType, ...]:
     """Every module of the package whose namespace binds *name*, the facade included: where a lookup happens."""
-    package = importlib.import_module(PACKAGE)
-    return tuple(module for module in (package, *modules()) if name in vars(module))
+    return package_patch.binding_modules(PACKAGE, name)
 
 
 def patch_everywhere(monkeypatch: pytest.MonkeyPatch, name: str, value: Any) -> tuple[ModuleType, ...]:
     """Set *name* to *value* on every module of the package that binds it, and return those modules.
 
     Fails when no module binds *name*, so a patch that would reach nothing is an error and never a
-    silent no-op.
+    silent no-op, and when two modules bind different objects under it:
+    ``package_patch.patch_everywhere`` holds the contract.
     """
-    bound = binding_modules(name)
-    assert bound, f"no module of {PACKAGE} binds {name}"
-    for module in bound:
-        monkeypatch.setattr(module, name, value)
-    return bound
+    return package_patch.patch_everywhere(monkeypatch, PACKAGE, name, value)
 
 
 def module_functions(module: ModuleType) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:

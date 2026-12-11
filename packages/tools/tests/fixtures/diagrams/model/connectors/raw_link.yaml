@@ -1,5 +1,6 @@
 name: raw_link
 composition: Chassis
+uuid: b269ba34-c0b0-45f5-8629-5f8e0d863d8a
 from:
   swc: Sensor
   port: pRaw

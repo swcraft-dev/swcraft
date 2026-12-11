@@ -31,9 +31,27 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import BaseModel
 
-from swcraft_tools.arxml_import import map_data_types, map_interfaces, map_swcs
-from swcraft_tools.arxml_import.merge import ELEMENT_LAYERS, ELEMENT_TAG_BY_LAYER
+from swcraft_tools.arxml_import import ExportDecisions, MappedInterfaces, map_data_types, map_interfaces, map_swcs
+from swcraft_tools.arxml_import.identities import (
+    ExistingUuids,
+    WrittenElement,
+    collapsed_onto_kept,
+    held_source_paths,
+    holders_by_uuid,
+    settle_uuids,
+    uncarried_uuid_entries,
+    unread_layer_line,
+)
+from swcraft_tools.arxml_import.merge import (
+    ELEMENT_LAYERS,
+    ELEMENT_TAG_BY_LAYER,
+    LAYER_INTERFACES,
+    LAYER_MAPPING_SETS,
+    LAYER_SWC,
+)
+from swcraft_tools.arxml_import.port_mapping import report_port_init_labels
 from swcraft_tools.arxml_import.reconcile import (
     PlacementMember,
     data_type_key,
@@ -49,12 +67,11 @@ from swcraft_tools.arxml_import.report import (
     allocated_file,
     deferred_tag_skips,
     generated_name_losses,
-    interface_to_dict,
     package_placement_line,
     reserved_device_name_skips,
     skip_section_heading,
 )
-from swcraft_tools.arxml_import.swc_mapping import ImportedSwc, report_port_init_labels, settle_stated_names
+from swcraft_tools.arxml_import.swc_mapping import ImportedSwc, settle_stated_names
 from swcraft_tools.arxml_import.type_mapping import (
     HeldUnreadInit,
     MappedSets,
@@ -62,20 +79,17 @@ from swcraft_tools.arxml_import.type_mapping import (
     map_variable_types,
 )
 from swcraft_tools.arxml_import.unresolved import UnresolvedReferences
-from swcraft_tools.arxml_reader import ABORT, ImportModel, SkipEntry, SkipLog, StandardRule, cite, read_arxml
+from swcraft_tools.arxml_reader import ABORT, ImportModel, SkipEntry, StandardRule, cite, read_arxml
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.capability_markers import DATA_TYPES
-from swcraft_tools.data_description import DataDescription, read_data_description
+from swcraft_tools.data_description import DataDescription
 from swcraft_tools.diagnostics import Subject
 from swcraft_tools.differ import diff_layer, format_layer
-from swcraft_tools.model_registry import current_registry
-from swcraft_tools.reader import (
-    read_compositions,
-    read_interfaces,
-    read_mapping_sets,
-    read_swc_model,
-    swc_placement,
-)
+from swcraft_tools.element_identity import UUID_FIELD
+from swcraft_tools.model_registry import current_registry, element_identity_of
+from swcraft_tools.model_state import ElementParseError, StorageAddress
+from swcraft_tools.model_view import ModelInput, ModelView, as_view
+from swcraft_tools.reader import swc_placement
 from swcraft_tools.schema import (
     BaseDataType,
     Composition,
@@ -90,6 +104,7 @@ from swcraft_tools.schema import (
 from swcraft_tools.validator import (
     NAME_SPACE_LEVEL_ELEMENT,
     NAME_SPACE_LEVEL_PACKAGE,
+    NameSpaceMembers,
     data_type_layer,
     duplicate_event_names,
     name_space_collisions,
@@ -97,7 +112,6 @@ from swcraft_tools.validator import (
     runnable_event_collisions,
 )
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.yaml_documents import data_type_to_dict, swc_to_dict
 
 from .capabilities import (
     ACCESS_LISTS,
@@ -152,10 +166,12 @@ from .target_carry import (
     carry_target_descriptions,
     carry_target_links,
     carry_target_measures,
+    carry_target_uuids,
     incoming_descriptions_differ,
     keep_target_com_spec_spelling,
     kept_termination_handling,
     untaken_description_lines,
+    untaken_uuid_lines,
 )
 from .target_project import (
     Ordered,
@@ -246,36 +262,27 @@ class ReservedNameError(ComponentExchangeError):
         self.violations: list[str] = list(violations)
 
 
-def _planned_create_path(
-    root: Path,
-    layer: str,
-    name: str,
-    label: str,
-    planned: list[str],
-    suffix_lines: list[str],
-    *,
-    placement: Mapping[str, str] | None = None,
-) -> Path:
-    """Return the file a planned "create" of *name* is written to, decided now and reserved.
+def _planned_create_path(address: StorageAddress, label: str, writes: _PlannedWrites) -> Path:
+    """Return the file a planned "create" of the address's identity is written to, decided now and reserved.
 
-    *planned* holds the paths this plan already placed, compared ignoring case; the decided path is
-    appended to it, a suffix line to *suffix_lines*.
+    The writes' ``planned_paths`` hold the paths this plan already placed, compared ignoring case; the decided
+    path is appended to them, a suffix line to their ``suffix_lines``.
 
     Raises:
-        AmbiguousTargetProjectError: the plain file already declares *name* -- the fail-closed twin
+        AmbiguousTargetProjectError: the plain file already declares the identity -- the fail-closed twin
             of the conflict policy, which plans a create only for a name no file declares.
     """
-    free, suffix_line = allocated_file(root, layer, name, f"{label} '{name}'", placement=placement, reserved=planned)
+    free, suffix_line = allocated_file(address, f"{label} '{address.identity}'", reserved=writes.planned_paths)
     if free.occupied_by_self:
         line = (
-            f"cannot create {label} '{name}': the target project's file {free.path} already declares it, "
-            "but the project was not read as holding it"
+            f"cannot create {label} '{address.identity}': the target project's file {free.path} already declares "
+            "it, but the project was not read as holding it"
         )
         raise AmbiguousTargetProjectError(f"component import aborted with nothing written: {line}", [line])
-    planned.append(free.path)
+    writes.planned_paths.append(free.path)
     if suffix_line is not None:
-        suffix_lines.append(suffix_line)
-    return root / free.path
+        writes.suffix_lines.append(suffix_line)
+    return address.model_root / free.path
 
 
 def _format_skip(entry: SkipEntry, release: ArxmlVersion | None) -> str:
@@ -336,18 +343,17 @@ def _lossy_import_message(blocking: list[SkipEntry], model: ImportModel) -> str:
     )
 
 
-def _swc_target(swc: SWComponent, path: Path, root: Path) -> PlannedTarget:
+def _swc_target(swc: SWComponent, path: Path, root: Path) -> _PlannedWrite:
     """Return one planned SWC write, in both the storage and the model vocabulary.
 
     The ``group`` placement value is read back off the chosen path, relative to the SWC layer's
     storage directory, with the reader's own function, so the plan and a later read agree.
     """
-    return PlannedTarget(
-        layer="swc",
+    return _PlannedWrite(
+        layer=LAYER_SWC,
         element=swc,
-        placement=swc_placement(path, root / current_registry().storage("swc").directory),
+        placement=swc_placement(path, root / current_registry().storage(LAYER_SWC).directory),
         path=path,
-        payload=swc_to_dict(swc),
     )
 
 
@@ -423,7 +429,7 @@ def _atomic_apply(writes: list[tuple[Path, dict[str, Any]]]) -> list[str]:
 
 def import_component(
     source: str,
-    model_root: str,
+    model_root: ModelInput,
     update: bool = False,
     dry_run: bool = False,
     replace_access_lists: bool = False,
@@ -434,7 +440,8 @@ def import_component(
     :func:`plan_component_import` plus the staged write-then-rename apply.
 
     Args:
-        model_root: the target project's **resolved model root directory**.
+        model_root: the target project's **resolved model root directory**, or a view over it. A view passed
+            in is stale once the import writes; read the result through a new view.
         update: allow replacing the target's own divergent definition of this SWC (only its file),
             with a preview on ``swc_diff_preview``. No effect on a divergent shared interface or data
             type, which always aborts.
@@ -476,7 +483,7 @@ def import_component(
 
 def plan_component_import(
     source: str,
-    model_root: str,
+    model_root: ModelInput,
     update: bool = False,
     dry_run: bool = False,
     replace_access_lists: bool = False,
@@ -494,12 +501,13 @@ def plan_component_import(
     Raises:
         Everything :func:`import_component` documents.
     """
-    root = Path(model_root)
+    view = as_view(model_root)
+    root = Path(view.model_root)
     model, signals = _read_source(source, update, replace_access_lists)
     closure = _map_source(root, model)
     _check_identifiers(closure, model)
     files = _scan_target_files(root)
-    target = _read_target(model_root)
+    target = _read_target(view)
     closure, late = _late_pass(closure, model, target)
     closure, kept = _carry_and_check_reserved_names(closure, target, late.missing_references)
     closure, placement_lines = _place(closure, target)
@@ -507,16 +515,14 @@ def plan_component_import(
     # The SWC's own write first, so the rename loop touches the one possibly pre-existing file
     # first and a mid-loop failure exercises the restore-prior-bytes rollback, not only deletions.
     writes = _PlannedWrites()
+    plan = _WritePlan(target=target, files=files, writes=writes, root=root)
     capabilities = _decide_capabilities(closure, signals, target, kept.existing_swc)
     closure, outcome = _plan_swc_write(
         closure=closure,
         kept=kept,
         capabilities=capabilities,
-        target=target,
+        plan=plan,
         late=late,
-        writes=writes,
-        files=files,
-        root=root,
         update=update,
         arxml_version=arxml_version,
     )
@@ -535,11 +541,14 @@ def plan_component_import(
     # takes the plain file and `~1` the same way round in both importers.
     type_paths = closure.registry.source_paths
     interface_paths = closure.registry.interface_source_paths
-    type_creates = _plan_type_creates(closure, target, type_paths, writes, root)
-    element_creates = _plan_element_creates(closure, target, type_paths, writes, root)
-    interface_creates = _plan_interface_creates(closure, target, interface_paths, late.reused_stubs, writes, root)
-    set_creates = _plan_mapping_set_creates(closure, kept.existing_swc, target, files, writes, root)
+    type_creates = _plan_type_creates(closure, plan, type_paths)
+    element_creates = _plan_element_creates(closure, plan, type_paths)
+    interface_creates = _plan_interface_creates(closure, plan, interface_paths, late.reused_stubs)
+    set_creates = _plan_mapping_set_creates(closure, kept.existing_swc, plan)
     _raise_on_conflicts(writes, outcome.divergence)
+    sources = _closure_paths(closure.swc, closure.imported_swcs[0].path, closure.registry, closure.mapped_sets)
+    _settle_uuids(writes, view, model, sources)
+    outcome = _settled_preview(outcome, kept.existing_swc, writes)
     report = _build_report(
         source=source,
         dry_run=dry_run,
@@ -639,21 +648,51 @@ class _Capabilities:
     variable_mappings: frozenset[str]
 
 
+@dataclass(frozen=True)
+class _PlannedWrite:
+    """One element a planning phase writes, dumped through ``element_to_dict`` once its UUIDs are settled."""
+
+    layer: str
+    element: BaseModel
+    placement: Mapping[str, str]
+    path: Path
+
+
 @dataclass
 class _PlannedWrites:
     """The ordered lists every write-planning phase appends to; the order of the appends is the plan's order.
 
-    ``planned_paths`` are the model-root-relative paths already given to a planned create, handed to the
-    kernel as ``reserved`` because nothing is written until the atomic apply; ``suffix_lines`` report
-    the creates that took a collision suffix; ``descriptions_not_taken`` is the report-only block of
-    :func:`untaken_description_lines`.
+    ``planned`` is what the phases append; ``targets`` is empty until :func:`_settle_uuids` settles the planned
+    elements' identities and dumps each through ``element_to_dict``. ``planned_paths`` are the
+    model-root-relative paths already given to a planned create, handed to the kernel as ``reserved`` because
+    nothing is written until the atomic apply; ``suffix_lines`` report the creates that took a collision suffix;
+    ``descriptions_not_taken`` is the report-only block of :func:`untaken_description_lines`, ``uuids_not_taken``
+    the one of :func:`untaken_uuid_lines` and :func:`carry_target_uuids`, ``uuid_lines`` the re-mint lines of
+    :func:`_settle_uuids`.
     """
 
+    planned: list[_PlannedWrite] = field(default_factory=list)
     targets: list[PlannedTarget] = field(default_factory=list)
     planned_paths: list[str] = field(default_factory=list)
     suffix_lines: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     descriptions_not_taken: list[str] = field(default_factory=list)
+    uuids_not_taken: list[str] = field(default_factory=list)
+    uuid_lines: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _WritePlan:
+    """What every write-planning phase writes against: the target project, its files, the planned writes, the root.
+
+    ``writes`` is the one :class:`_PlannedWrites` every phase appends to; ``root`` the model root the planned
+    paths are relative to.
+    """
+
+    target: _TargetModel
+    files: _TargetFiles
+    writes: _PlannedWrites
+    root: Path
 
 
 @dataclass(frozen=True)
@@ -762,7 +801,7 @@ def _map_source(root: Path, model: ImportModel) -> _Closure:
     # records it once the target has answered the path.
     held_unread_inits: list[HeldUnreadInit] = []
     interfaces, iface_skips = map_interfaces(
-        model, registry, data_types, elements=elements, held_unread_inits=held_unread_inits
+        ExportDecisions(model), registry, data_types, elements=elements, held_unread_inits=held_unread_inits
     )
     registry.variable_types = map_variable_types(model, registry, data_types, elements=elements)
     # Between the two mappers, as in `run_import`: both sides of a map resolve through the
@@ -773,10 +812,8 @@ def _map_source(root: Path, model: ImportModel) -> _Closure:
     unresolved = UnresolvedReferences.for_component_import(model)
     mapped_sets, set_skips = map_mapping_sets(model, registry, data_types)
     mapped_swcs, swc_skips = map_swcs(
-        model,
-        interfaces,
-        iface_skip_log=iface_skips,
-        unresolved=unresolved,
+        ExportDecisions(model, unresolved=unresolved),
+        MappedInterfaces(interfaces, iface_skips),
         mapping_set_name_by_path=mapped_sets.name_by_path,
         port_inits=registry.port_inits,
         variable_types=registry.variable_types,
@@ -796,13 +833,33 @@ def _map_source(root: Path, model: ImportModel) -> _Closure:
         *iface_skips,
         *swc_skips,
         *_reserved_device_name_skips(model, registry, data_types, mapped_sets, interfaces, mapped_swcs, elements),
+        # A source UUID of a read element that no mapped element holds (a collapse, a form written inline).
+        *uncarried_uuid_entries(
+            model.source_uuids,
+            _carried_source_paths(
+                model,
+                registry.collapsed_paths,
+                [
+                    *((data_type_key(each)[0], each) for each in [*data_types, *elements]),
+                    *((LAYER_MAPPING_SETS, each) for each in mapped_sets.sets),
+                    *((LAYER_INTERFACES, each) for each in interfaces),
+                    *((LAYER_SWC, imported.swc) for imported in mapped_swcs),
+                ],
+                {
+                    **registry.source_paths,
+                    **{(LAYER_INTERFACES, name): path for name, path in registry.interface_source_paths.items()},
+                    **{(LAYER_MAPPING_SETS, name): path for name, path in mapped_sets.source_paths.items()},
+                    **{(LAYER_SWC, imported.swc.name): imported.path for imported in mapped_swcs},
+                },
+            ),
+            (record.path for imported in mapped_swcs for record in imported.held_stub_records),
+        ),
     ]
     # The source's stated names of the behaviour, its events and access points.
     imported_swcs, names_not_stated = settle_stated_names(model, mapped_swcs)
     # The names the writer generates itself: descriptive, so they join the preview's block.
-    generated_skips = SkipLog()
-    generated_name_losses(
-        model, data_types, imported_swcs, registry.source_paths, generated_skips, not_stated=names_not_stated
+    generated_skips = generated_name_losses(
+        model, data_types, imported_swcs, registry.source_paths, not_stated=names_not_stated
     )
     mapped_entries = list(all_entries)
     all_entries.extend(generated_skips)
@@ -852,14 +909,7 @@ def _check_identifiers(closure: _Closure, model: ImportModel) -> None:
     # SHORT-NAME is broken for every target) and before the reserved-name check (an illegal name
     # gives schema-invalid ARXML whatever else is true).
     registry = closure.registry
-    _refuse_incoming_name_defects(
-        closure.swc,
-        closure.interfaces,
-        closure.data_types,
-        registry.source_names,
-        closure.mapped_sets.sets,
-        closure.elements,
-    )
+    _refuse_incoming_name_defects(closure)
 
     # The check's blind spot: the shared `PathRegistry` renames on a bare-name collision, right
     # for a bulk import into a fresh project and wrong in a populated one, and a `_app` suffix is a
@@ -874,16 +924,7 @@ def _check_identifiers(closure: _Closure, model: ImportModel) -> None:
 
     # Two declarations of ONE source package whose names differ only in case: the file's own
     # `[constr_2508]` defect, a property of the closure alone.
-    _refuse_case_only_pairs_in_one_package(
-        model,
-        closure.swc,
-        closure.imported_swcs[0].path,
-        closure.data_types,
-        closure.interfaces,
-        registry,
-        closure.mapped_sets,
-        closure.elements,
-    )
+    _refuse_case_only_pairs_in_one_package(model, closure)
 
 
 def _scan_target_files(root: Path) -> _TargetFiles:
@@ -925,19 +966,19 @@ def _scan_target_files(root: Path) -> _TargetFiles:
     return _TargetFiles(swc_files, mapping_set_files)
 
 
-def _read_target(model_root: str) -> _TargetModel:
-    """Read the target project's validated model at *model_root*, the conflict policy's other side."""
-    target_swcs = {s.name: s for s in read_swc_model(model_root)}
-    target_interfaces = {i.name: i for i in read_interfaces(model_root)}
-    target_description = read_data_description(model_root)
+def _read_target(view: ModelView) -> _TargetModel:
+    """Read the target project's validated model through *view*, the conflict policy's other side."""
+    target_swcs = {s.name: s for s in view.swcs}
+    target_interfaces = {i.name: i for i in view.interfaces}
+    target_description = view.data_description
     target_types = {(data_type_layer(d), d.name): d for d in target_description.data_types}
     target_elements: dict[tuple[str, str], DataDescriptionElement] = {
         data_type_key(element): element for element in target_description.elements
     }
     # Compositions are read only for the component-type SHORT-NAMEs they claim; none is written.
-    target_compositions = read_compositions(model_root)
+    target_compositions = view.compositions
     target_composition_names = {c.name for c in target_compositions}
-    target_mapping_sets = {s.name: s for s in read_mapping_sets(model_root)}
+    target_mapping_sets = {s.name: s for s in view.mapping_sets}
     return _TargetModel(
         target_swcs,
         target_interfaces,
@@ -1005,22 +1046,17 @@ def _late_pass(closure: _Closure, model: ImportModel, target: _TargetModel) -> t
             mapped_entries = without_withheld_lines(mapped_entries, model, imported_swcs[0])
             late_entries = without_withheld_lines(late_entries, model, imported_swcs[0])
         swc = imported_swcs[0].swc
-        generated_skips = SkipLog()
-        generated_name_losses(
+        generated_skips = generated_name_losses(
             model,
             closure.data_types,
             imported_swcs,
             registry.source_paths,
-            generated_skips,
             not_stated=names_not_stated,
         )
         not_carried = _format_skips(
             _descriptive([*mapped_entries, *late_entries, *generated_skips]), model.declared_release
         )
         access_collapses = [line for imported in imported_swcs for line in imported.access_collapses]
-        _refuse_incoming_name_defects(
-            swc, interfaces, closure.data_types, registry.source_names, mapped_sets.sets, closure.elements
-        )
         closure = replace(
             closure,
             swc=swc,
@@ -1030,6 +1066,7 @@ def _late_pass(closure: _Closure, model: ImportModel, target: _TargetModel) -> t
             not_carried=not_carried,
             access_collapses=access_collapses,
         )
+        _refuse_incoming_name_defects(closure)
     return closure, _LateResult(missing_references, resulting_description, reused_stubs)
 
 
@@ -1042,7 +1079,7 @@ def _carry_and_check_reserved_names(
     :class:`ReservedNameError`.
     """
     # Reserved names, over the MERGED model: a `{base}_Implementation` collision is only visible
-    # once both sides are known, and the import path never passes `create_swc`'s guard.
+    # once both sides are known, and the import path never passes `write_element`'s guard.
     swc = closure.swc
     existing_swc = target.swcs.get(swc.name)
     behaviour_kept = existing_swc is not None and not existing_swc.external and bool(missing_references)
@@ -1090,21 +1127,7 @@ def _place(closure: _Closure, target: _TargetModel) -> tuple[_Closure, list[str]
     """
     # After the reserved names and before anything is planned, so every payload carries the
     # recorded `package`.
-    placed = _place_closure(
-        closure.swc,
-        closure.imported_swcs[0].path,
-        closure.data_types,
-        closure.interfaces,
-        closure.registry,
-        closure.mapped_sets,
-        target.swcs,
-        target.interfaces,
-        target.types,
-        target.compositions,
-        target.mapping_sets,
-        closure.elements,
-        target.elements,
-    )
+    placed = _place_closure(closure, target)
     closure = replace(
         closure,
         swc=placed.swc,
@@ -1144,20 +1167,18 @@ def _plan_swc_write(
     closure: _Closure,
     kept: _Kept,
     capabilities: _Capabilities,
-    target: _TargetModel,
+    plan: _WritePlan,
     late: _LateResult,
-    writes: _PlannedWrites,
-    files: _TargetFiles,
-    root: Path,
     update: bool,
     arxml_version: ArxmlVersion | None,
 ) -> tuple[_Closure, _SwcOutcome]:
-    """Decide the component's own action and plan its write first, appending to *writes*.
+    """Decide the component's own action and plan its write first, appending to the plan's ``writes``.
 
     The first conflict it may append is a target stub of another name standing for the component's
     own path. Returns the closure with the component as it will be written, and the outcome. Raises
     the collision refusals an update's carries can reach.
     """
+    target, writes, files, root = plan.target, plan.writes, plan.files, plan.root
     writes.conflicts.extend(component_stub_conflict(closure.swc, target.swcs, closure.imported_swcs[0].path))
     swc, existing_swc, preserved_termination = closure.swc, kept.existing_swc, kept.preserved_termination
     decisions, variable_mappings = capabilities.decisions, capabilities.variable_mappings
@@ -1178,17 +1199,14 @@ def _plan_swc_write(
         swc_action = "created"
         record = current_registry().storage("swc")
         swc_path = _planned_create_path(
-            root,
-            "swc",
-            swc.name,
+            StorageAddress(root, "swc", swc.name, placement={record.nesting: _IMPORT_TARGET_SWC_GROUP}),
             "SWC",
-            writes.planned_paths,
-            writes.suffix_lines,
-            placement={record.nesting: _IMPORT_TARGET_SWC_GROUP},
+            writes,
         )
-        writes.targets.append(_swc_target(swc, swc_path, root))
+        writes.planned.append(_swc_target(swc, swc_path, root))
     elif projected_swc(existing_swc, decisions, variable_mappings) == projected_swc(swc, decisions, variable_mappings):
         swc_action = "unchanged"
+        writes.uuids_not_taken.extend(untaken_uuid_lines(LAYER_SWC, existing_swc, swc))
     elif update:
         # Replaces the exact file step 4 recorded, never a re-derived path.
         swc_action = "updated"
@@ -1208,6 +1226,9 @@ def _plan_swc_write(
         swc, preserved_measures, dropped_measures = carry_target_measures(existing_swc, swc)
         swc, preserved_links, dropped_links = carry_target_links(existing_swc, swc)
         swc = keep_target_com_spec_spelling(existing_swc, swc)
+        # The target's identity is kept, the component's and each part's it holds one for.
+        swc, uuids_not_taken = carry_target_uuids(existing_swc, swc)
+        writes.uuids_not_taken.extend(uuids_not_taken)
         preserved_descriptions = kept.carried_descriptions
         # Each family's carry runs under the `carried` regime alone. Under the other regimes nothing
         # is carried and the preview names every removed declaration, so the loss is visible BEFORE the
@@ -1249,9 +1270,8 @@ def _plan_swc_write(
                     arxml_version=arxml_version,
                 )
             )
-        preview = diff_layer([existing_swc], [swc], "name", "swcs")
-        swc_diff_preview = format_layer(preview, "SWCs", "name")
-        writes.targets.append(_swc_target(swc, files.swc_files[swc.name][0], root))
+        # The preview is taken once the UUIDs are settled (`_settled_preview`), so it shows what is written.
+        writes.planned.append(_swc_target(swc, files.swc_files[swc.name][0], root))
     else:
         swc_action = "conflict"
         preserved_termination = None
@@ -1289,14 +1309,12 @@ def _plan_swc_write(
 
 def _plan_type_creates(
     closure: _Closure,
-    target: _TargetModel,
+    plan: _WritePlan,
     type_paths: Mapping[tuple[str, str], str],
-    writes: _PlannedWrites,
-    root: Path,
 ) -> _TypeCreates:
     """Plan a create for each incoming data type the target lacks, in source-path order.
 
-    Appends to *writes* a target per created type, a conflict per type the target holds as a stub or
+    Appends to the plan's ``writes`` a target per created type, a conflict per type the target holds as a stub or
     defines otherwise, and the descriptions a reused type does not take. Returns what it created and
     reused.
     """
@@ -1305,29 +1323,31 @@ def _plan_type_creates(
     created_type_keys: set[tuple[str, str]] = set()
     reused_types: list[str] = []
     for dt in _in_source_path_order(closure.data_types, type_paths, data_type_key):
-        existing_dt = target_type_or_stub(target.types, data_type_key(dt), type_paths.get(data_type_key(dt)))
+        existing_dt = target_type_or_stub(plan.target.types, data_type_key(dt), type_paths.get(data_type_key(dt)))
         if existing_dt is None:
             created_types.append(dt.name)
             created_type_keys.add(data_type_key(dt))
             dt_path = _planned_create_path(
-                root, data_type_layer(dt), dt.name, "data type", writes.planned_paths, writes.suffix_lines
+                StorageAddress(plan.root, data_type_layer(dt), dt.name),
+                "data type",
+                plan.writes,
             )
-            writes.targets.append(
-                PlannedTarget(
+            plan.writes.planned.append(
+                _PlannedWrite(
                     layer=data_type_layer(dt),
                     element=dt,
                     placement={},
                     path=dt_path,
-                    payload=data_type_to_dict(dt),
                 )
             )
         elif isinstance(existing_dt, ExternalDataType):
-            writes.conflicts.append(external_stub_conflict("data type", dt.name, existing_dt))
+            plan.writes.conflicts.append(external_stub_conflict("data type", dt.name, existing_dt))
         elif projected_data_type(existing_dt) == projected_data_type(dt):
             reused_types.append(dt.name)
-            writes.descriptions_not_taken.extend(untaken_description_lines(existing_dt, dt))
+            plan.writes.descriptions_not_taken.extend(untaken_description_lines(existing_dt, dt))
+            plan.writes.uuids_not_taken.extend(untaken_uuid_lines(data_type_layer(dt), existing_dt, dt))
         else:
-            writes.conflicts.append(
+            plan.writes.conflicts.append(
                 f"shared data type '{dt.name}' diverges from the target project's "
                 f"existing definition ({SHARED_DEFINITION_NOTE})"
             )
@@ -1336,14 +1356,12 @@ def _plan_type_creates(
 
 def _plan_element_creates(
     closure: _Closure,
-    target: _TargetModel,
+    plan: _WritePlan,
     type_paths: Mapping[tuple[str, str], str],
-    writes: _PlannedWrites,
-    root: Path,
 ) -> _ElementCreates:
     """Plan a create for each incoming data description element the target lacks, in source-path order.
 
-    Appends to *writes* as :func:`_plan_type_creates` does. Returns what it created and reused.
+    Appends to the plan's ``writes`` as :func:`_plan_type_creates` does. Returns what it created and reused.
     """
     # A unit, compu method or data constraint is a shared definition like a data type: absent is
     # created, equal reused, divergent a conflict with no override.
@@ -1351,22 +1369,21 @@ def _plan_element_creates(
     reused_elements: dict[str, list[str]] = {}
     for element in _in_source_path_order(closure.elements, type_paths, data_type_key):
         layer = data_type_layer(element)
-        existing_element = target.elements.get((layer, element.name))
+        existing_element = plan.target.elements.get((layer, element.name))
         if existing_element is None:
             created_elements.setdefault(layer, []).append(element.name)
             element_path = _planned_create_path(
-                root, layer, element.name, PLACEMENT_WHAT[layer], writes.planned_paths, writes.suffix_lines
+                StorageAddress(plan.root, layer, element.name),
+                PLACEMENT_WHAT[layer],
+                plan.writes,
             )
-            writes.targets.append(
-                PlannedTarget(
-                    layer=layer, element=element, placement={}, path=element_path, payload=element_to_dict(element)
-                )
-            )
+            plan.writes.planned.append(_PlannedWrite(layer=layer, element=element, placement={}, path=element_path))
         elif projected_element(existing_element) == projected_element(element):
             reused_elements.setdefault(layer, []).append(element.name)
-            writes.descriptions_not_taken.extend(untaken_description_lines(existing_element, element))
+            plan.writes.descriptions_not_taken.extend(untaken_description_lines(existing_element, element))
+            plan.writes.uuids_not_taken.extend(untaken_uuid_lines(layer, existing_element, element))
         else:
-            writes.conflicts.append(
+            plan.writes.conflicts.append(
                 f"shared {PLACEMENT_WHAT[layer]} '{element.name}' diverges from the target project's "
                 f"existing definition ({SHARED_DEFINITION_NOTE})"
             )
@@ -1375,15 +1392,13 @@ def _plan_element_creates(
 
 def _plan_interface_creates(
     closure: _Closure,
-    target: _TargetModel,
+    plan: _WritePlan,
     interface_paths: Mapping[str, str],
     reused_stubs: Sequence[str],
-    writes: _PlannedWrites,
-    root: Path,
 ) -> _InterfaceCreates:
     """Plan a create for each incoming interface the target lacks, in source-path order.
 
-    Appends to *writes* as :func:`_plan_type_creates` does, and a conflict for a reused interface
+    Appends to the plan's ``writes`` as :func:`_plan_type_creates` does, and a conflict for a reused interface
     whose incoming ``init`` the target contradicts. *reused_stubs* are the target stubs the late pass
     re-pointed a port at. Returns what it created and reused, and the stubs among them.
     """
@@ -1391,39 +1406,41 @@ def _plan_interface_creates(
     reused_interfaces: list[str] = []
     stub_interfaces: list[str] = list(reused_stubs)
     for iface in _in_source_path_order(closure.interfaces, interface_paths):
-        existing_iface = target_interface_or_stub(target.interfaces, iface.name, interface_paths.get(iface.name))
+        existing_iface = target_interface_or_stub(plan.target.interfaces, iface.name, interface_paths.get(iface.name))
         if existing_iface is None:
             created_interfaces.append(iface.name)
             if isinstance(iface, ExternalInterface):
                 stub_interfaces.append(iface.name)
             iface_path = _planned_create_path(
-                root, "interfaces", iface.name, "interface", writes.planned_paths, writes.suffix_lines
+                StorageAddress(plan.root, LAYER_INTERFACES, iface.name),
+                "interface",
+                plan.writes,
             )
-            writes.targets.append(
-                PlannedTarget(
-                    layer="interfaces",
+            plan.writes.planned.append(
+                _PlannedWrite(
+                    layer=LAYER_INTERFACES,
                     element=iface,
                     placement={},
                     path=iface_path,
-                    payload=interface_to_dict(iface),
                 )
             )
         elif isinstance(existing_iface, ExternalInterface):
-            writes.conflicts.append(external_stub_conflict("interface", iface.name, existing_iface))
+            plan.writes.conflicts.append(external_stub_conflict("interface", iface.name, existing_iface))
         elif projected_interface(existing_iface) == projected_interface(iface):
             # The projection blanked `init` on both sides, so an incoming value the target contradicts is
             # still to be decided; a plain reuse would drop it silently.
             init_disagreements = incoming_init_disagreements(existing_iface, iface)
             if init_disagreements:
-                writes.conflicts.append(
+                plan.writes.conflicts.append(
                     f"shared interface '{iface.name}' diverges from the target project's "
                     f"existing definition: {'; '.join(init_disagreements)} ({INIT_ASYMMETRY_NOTE})"
                 )
             else:
                 reused_interfaces.append(iface.name)
-                writes.descriptions_not_taken.extend(untaken_description_lines(existing_iface, iface))
+                plan.writes.descriptions_not_taken.extend(untaken_description_lines(existing_iface, iface))
+                plan.writes.uuids_not_taken.extend(untaken_uuid_lines(LAYER_INTERFACES, existing_iface, iface))
         else:
-            writes.conflicts.append(
+            plan.writes.conflicts.append(
                 f"shared interface '{iface.name}' diverges from the target project's "
                 f"existing definition ({SHARED_DEFINITION_NOTE})"
             )
@@ -1435,15 +1452,12 @@ def _plan_interface_creates(
 def _plan_mapping_set_creates(
     closure: _Closure,
     existing_swc: SWComponent | None,
-    target: _TargetModel,
-    files: _TargetFiles,
-    writes: _PlannedWrites,
-    root: Path,
+    plan: _WritePlan,
 ) -> _SetCreates:
     """Plan a create for each incoming mapping set the target lacks, and an extension of each it holds in part.
 
-    Appends to *writes* a target per created or extended set, rewriting an extended one at the exact
-    file the target scan recorded in *files*, a conflict per set whose maps contradict the target's, and
+    Appends to the plan's ``writes`` a target per created or extended set, rewriting an extended one at the exact
+    file the target scan recorded in the plan's ``files``, a conflict per set whose maps contradict the target's, and
     then one for the double mappings the whole import would leave (*existing_swc* is the target's component
     of the incoming name). Returns what it created, reused and extended.
     """
@@ -1452,28 +1466,32 @@ def _plan_mapping_set_creates(
     extended_mapping_sets: dict[str, list[str]] = {}
     extended_mapping_set_components: dict[str, list[str]] = {}
     # Every set as it will stand after the WHOLE import, read once the loop has planned them all.
-    sets_after: dict[str, MappingSet] = dict(target.mapping_sets)
+    sets_after: dict[str, MappingSet] = dict(plan.target.mapping_sets)
     for mapping_set in _in_source_path_order(closure.mapped_sets.sets, closure.mapped_sets.source_paths):
-        existing_set = target.mapping_sets.get(mapping_set.name)
+        existing_set = plan.target.mapping_sets.get(mapping_set.name)
         if existing_set is None:
             created_mapping_sets.append(mapping_set.name)
             sets_after[mapping_set.name] = mapping_set
             set_path = _planned_create_path(
-                root, "mapping_sets", mapping_set.name, "mapping set", writes.planned_paths, writes.suffix_lines
+                StorageAddress(plan.root, LAYER_MAPPING_SETS, mapping_set.name),
+                "mapping set",
+                plan.writes,
             )
-            writes.targets.append(
-                PlannedTarget(
-                    layer="mapping_sets",
+            plan.writes.planned.append(
+                _PlannedWrite(
+                    layer=LAYER_MAPPING_SETS,
                     element=mapping_set,
                     placement={},
                     path=set_path,
-                    payload=element_to_dict(mapping_set),
                 )
             )
         else:
             added, contradictions = compare_carried_set(existing_set, mapping_set)
+            if not contradictions:
+                # Reused or extended, the target's set keeps its own identity.
+                plan.writes.uuids_not_taken.extend(untaken_uuid_lines(LAYER_MAPPING_SETS, existing_set, mapping_set))
             if contradictions:
-                writes.conflicts.append(
+                plan.writes.conflicts.append(
                     f"shared mapping set '{mapping_set.name}' diverges from the target project's "
                     f"existing definition: {'; '.join(contradictions)} ({CONTRADICTING_SET_NOTE})"
                 )
@@ -1489,25 +1507,24 @@ def _plan_mapping_set_creates(
                 ]
                 extended_mapping_set_components[mapping_set.name] = [
                     name
-                    for name in sorted(target.swcs)
-                    if name != closure.swc.name and mapping_set.name in target.swcs[name].data_type_mappings
+                    for name in sorted(plan.target.swcs)
+                    if name != closure.swc.name and mapping_set.name in plan.target.swcs[name].data_type_mappings
                 ]
-                writes.targets.append(
-                    PlannedTarget(
-                        layer="mapping_sets",
+                plan.writes.planned.append(
+                    _PlannedWrite(
+                        layer=LAYER_MAPPING_SETS,
                         element=extended,
                         placement={},
-                        path=files.mapping_set_files[mapping_set.name][0],
-                        payload=element_to_dict(extended),
+                        path=plan.files.mapping_set_files[mapping_set.name][0],
                     )
                 )
     # After the loop, over the merged view: a map one incoming set adds can contradict one another
     # set adds, or one a reused set holds.
     double_mappings = double_mappings_after_import(
-        closure.swc, existing_swc, target.swcs, target.mapping_sets, sets_after
+        closure.swc, existing_swc, plan.target.swcs, plan.target.mapping_sets, sets_after
     )
     if double_mappings:
-        writes.conflicts.append(
+        plan.writes.conflicts.append(
             "mapping sets would pair one application type with two implementation types: "
             f"{'; '.join(double_mappings)} ({CONTRADICTING_SET_NOTE})"
         )
@@ -1517,6 +1534,67 @@ def _plan_mapping_set_creates(
         extended=extended_mapping_sets,
         extended_components=extended_mapping_set_components,
     )
+
+
+def _settle_uuids(
+    writes: _PlannedWrites, view: ModelView, model: ImportModel, sources: Mapping[tuple[str, str], str]
+) -> None:
+    """Give every element *writes* plans one UUID no other holder has, and record the re-mint lines.
+
+    A UUID the file repeats is judged in the file's document order (*model*'s), each planned element at its source
+    path in *sources*, by ``(layer, name)``.
+
+    Each planned element is replaced by a settled deep copy (``identities.settle_uuids``) and becomes a target, its
+    payload dumped through its planning site's dump. An element written over the target's (an update, an extended
+    set) keeps the target's identity, and a part the target states none for stays without unless the file states
+    one. A UUID an element the import does not write over holds, or an earlier planned one, is re-minted with one
+    line naming both. A new part stating none is minted. A layer of the target that does not load reserves nothing,
+    one line naming it.
+    """
+    registry = current_registry()
+    planned = [replace(each, element=each.element.model_copy(deep=True)) for each in writes.planned]
+    held: dict[tuple[str, str], Any] = {}
+    unread: list[str] = []
+    for layer in registry.layers_declaring(UUID_FIELD):
+        try:
+            elements = view.elements(layer)
+        except ElementParseError as error:
+            unread.append(unread_layer_line(layer, error))
+            continue
+        held.update(((layer, element_identity_of(layer, element, registry)), element) for element in elements)
+    keys = [(target.layer, element_identity_of(target.layer, target.element, registry)) for target in planned]
+    written = [
+        WrittenElement(target.layer, target.element, target.placement, sources.get(key), held.pop(key, None))
+        for target, key in zip(planned, keys, strict=True)
+    ]
+    retained = holders_by_uuid(((key[0], element) for key, element in held.items()), registry)
+    settlement = settle_uuids(
+        written,
+        registry,
+        sources=model.source_uuids,
+        rank={path: position for position, path in enumerate(model.path_index)},
+        existing=ExistingUuids(retained=retained, lines=unread),
+    )
+    writes.targets = [
+        PlannedTarget(
+            layer=each.layer,
+            element=each.element,
+            placement=each.placement,
+            path=each.path,
+            payload=element_to_dict(each.element),
+        )
+        for each in planned
+    ]
+    writes.uuid_lines = settlement.lines
+
+
+def _settled_preview(outcome: _SwcOutcome, existing_swc: SWComponent | None, writes: _PlannedWrites) -> _SwcOutcome:
+    """*outcome* with an update's preview taken over the component as it is written, its UUIDs settled."""
+    if outcome.action != "updated" or existing_swc is None:
+        return outcome
+    settled = next(target.element for target in writes.targets if target.layer == LAYER_SWC)
+    preview = diff_layer([existing_swc], [settled], "name", "swcs")
+    return replace(outcome, diff_preview=format_layer(preview, "SWCs", "name"))
 
 
 def _raise_on_conflicts(writes: _PlannedWrites, divergence: str | None) -> None:
@@ -1633,6 +1711,8 @@ def _build_report(
         **outcome.family_fields,
         queue_length_lines=list(closure.imported_swcs[0].queue_length_losses),
         descriptions_not_taken_lines=writes.descriptions_not_taken,
+        uuids_not_taken_lines=writes.uuids_not_taken,
+        uuid_lines=writes.uuid_lines,
         not_carried_lines=closure.not_carried,
         package_placement_lines=placement_lines,
         missing_references=[record.line() for record in late.missing_references],
@@ -1766,20 +1846,20 @@ def _reserved_device_name_skips(
 # ---------------------------------------------------------------------------
 
 
-def _refuse_incoming_name_defects(
-    swc: SWComponent,
-    interfaces: list[Interface],
-    data_types: list[DataType],
-    source_names: Mapping[tuple[str, str], str],
-    mapping_sets: Sequence[MappingSet],
-    elements: Sequence[DataDescriptionElement],
-) -> None:
+def _refuse_incoming_name_defects(closure: _Closure) -> None:
     """Run step 3a's name judgements of the incoming closure, each raising its own refusal.
 
     Asked before the target is read and again after the late pass, over the resolved component. Each
     check returns findings or raises, so a re-run over a clean component duplicates no line.
     """
-    identifier_violations = illegal_identifiers(swc, interfaces, data_types, source_names, mapping_sets, elements)
+    identifier_violations = illegal_identifiers(
+        closure.swc,
+        closure.interfaces,
+        closure.data_types,
+        closure.registry.source_names,
+        closure.mapped_sets.sets,
+        closure.elements,
+    )
     if identifier_violations:
         raise ReservedNameError(
             "component import aborted with nothing written: the export declares a name that is not a "
@@ -1790,7 +1870,7 @@ def _refuse_incoming_name_defects(
 
     # The access-point collision is a property of the incoming closure too. Its own sentence:
     # every name involved is a legal Identifier.
-    access_collisions = access_point_collisions(swc)
+    access_collisions = access_point_collisions(closure.swc)
     if access_collisions:
         raise ReservedNameError(
             "component import aborted with nothing written: two access entries of one runnable are written "
@@ -1802,11 +1882,13 @@ def _refuse_incoming_name_defects(
     # A runnable named like a generated event: a foreign export's event `TE_Foo` still makes the
     # writer emit `TMT_Foo` beside a runnable `TMT_Foo`. The `--update` path asks again after its
     # carried events, the one place target state takes part.
-    _refuse_runnable_event_collisions(swc)
+    _refuse_runnable_event_collisions(closure.swc)
 
     # Names equal ignoring case in one name space below the package level; the package level is
     # asked once, later, over what the import leaves (`_place_closure`).
-    _refuse_element_name_space_collisions(swc, interfaces, data_types, mapping_sets, elements)
+    _refuse_element_name_space_collisions(
+        closure.swc, closure.interfaces, closure.data_types, closure.mapped_sets.sets, closure.elements
+    )
 
 
 def _refuse_runnable_event_collisions(swc: SWComponent, *, already: SWComponent | None = None) -> None:
@@ -1856,7 +1938,17 @@ def _refuse_element_name_space_collisions(
     """
     collisions = [
         collision.sentence
-        for collision in name_space_collisions([swc], interfaces, data_types, [], [], mapping_sets, elements)
+        for collision in name_space_collisions(
+            NameSpaceMembers(
+                swcs=[swc],
+                interfaces=interfaces,
+                data_types=data_types,
+                compositions=[],
+                connectors=[],
+                mapping_sets=mapping_sets,
+                elements=elements,
+            )
+        )
         if collision.level == NAME_SPACE_LEVEL_ELEMENT
     ]
     if collisions:
@@ -1884,6 +1976,22 @@ class _PlacedClosure:
     elements: list[DataDescriptionElement]
 
 
+def _carried_source_paths(
+    model: ImportModel,
+    collapsed: Mapping[str, str],
+    written: Sequence[tuple[str, Any]],
+    paths: Mapping[tuple[str, str], str],
+) -> frozenset[str]:
+    """Return the source paths whose UUID a mapped ``(layer, element)`` of *written* states, each at its own path.
+
+    *paths* is each mapped element's source path by ``(layer, name)``; a duplicate *collapsed* into a held path
+    stating the same value is carried with it.
+    """
+    elements = [WrittenElement(layer, each, source=paths.get((layer, each.name))) for layer, each in written]
+    held = held_source_paths(elements, current_registry(), model.source_uuids)
+    return held | collapsed_onto_kept(model.source_uuids, held, collapsed)
+
+
 def _closure_paths(
     swc: SWComponent,
     swc_path: str,
@@ -1899,16 +2007,7 @@ def _closure_paths(
     }
 
 
-def _refuse_case_only_pairs_in_one_package(
-    model: ImportModel,
-    swc: SWComponent,
-    swc_path: str,
-    data_types: list[DataType],
-    interfaces: list[Interface],
-    registry: PathRegistry,
-    mapped_sets: MappedSets,
-    elements: Sequence[DataDescriptionElement],
-) -> None:
+def _refuse_case_only_pairs_in_one_package(model: ImportModel, closure: _Closure) -> None:
     """Refuse a closure declaring two names of one package that differ only in case.
 
     ``[constr_2508]`` makes a ``SHORT-NAME`` unique ignoring case within its package, so two such
@@ -1919,9 +2018,18 @@ def _refuse_case_only_pairs_in_one_package(
     Raises:
         ReservedNameError: at least one such pair.
     """
-    paths = _closure_paths(swc, swc_path, registry, mapped_sets)
+    paths = _closure_paths(closure.swc, closure.imported_swcs[0].path, closure.registry, closure.mapped_sets)
     lines: list[str] = []
-    for root, members in root_package_members([swc], interfaces, data_types, [], mapped_sets.sets, elements).items():
+    space = NameSpaceMembers(
+        swcs=[closure.swc],
+        interfaces=closure.interfaces,
+        data_types=closure.data_types,
+        compositions=[],
+        connectors=[],
+        mapping_sets=closure.mapped_sets.sets,
+        elements=closure.elements,
+    )
+    for root, members in root_package_members(space).items():
         decided = place_case_variants(
             root,
             (PlacementMember(member.layer, member.name, paths[(member.layer, member.name)]) for member in members),
@@ -1940,21 +2048,7 @@ def _refuse_case_only_pairs_in_one_package(
         )
 
 
-def _place_closure(
-    swc: SWComponent,
-    swc_path: str,
-    data_types: list[DataType],
-    interfaces: list[Interface],
-    registry: PathRegistry,
-    mapped_sets: MappedSets,
-    target_swcs: Mapping[str, SWComponent],
-    target_interfaces: Mapping[str, Interface],
-    target_types: Mapping[tuple[str, str], DataType],
-    target_compositions: Sequence[Composition],
-    target_mapping_sets: Mapping[str, MappingSet],
-    elements: Sequence[DataDescriptionElement],
-    target_elements: Mapping[tuple[str, str], DataDescriptionElement],
-) -> _PlacedClosure:
+def _place_closure(closure: _Closure, target: _TargetModel) -> _PlacedClosure:
     """Place the incoming definitions this import **creates** in their packages.
 
     Over the model the import will leave: the target's elements **never move**, and an incoming
@@ -1970,21 +2064,21 @@ def _place_closure(
             hand); or the placed model still holds a package-level group.
     """
     created = {
-        **({} if swc.name in target_swcs else {("swc", swc.name): swc}),
+        **({} if closure.swc.name in target.swcs else {("swc", closure.swc.name): closure.swc}),
         **{
             (data_type_layer(dt), dt.name): dt
-            for dt in data_types
-            if (data_type_layer(dt), dt.name) not in target_types and not isinstance(dt, ExternalDataType)
+            for dt in closure.data_types
+            if (data_type_layer(dt), dt.name) not in target.types and not isinstance(dt, ExternalDataType)
         },
         **{
             ("interfaces", iface.name): iface
-            for iface in interfaces
-            if iface.name not in target_interfaces and not isinstance(iface, ExternalInterface)
+            for iface in closure.interfaces
+            if iface.name not in target.interfaces and not isinstance(iface, ExternalInterface)
         },
-        **{("mapping_sets", s.name): s for s in mapped_sets.sets if s.name not in target_mapping_sets},
-        **{data_type_key(e): e for e in elements if data_type_key(e) not in target_elements},
+        **{("mapping_sets", s.name): s for s in closure.mapped_sets.sets if s.name not in target.mapping_sets},
+        **{data_type_key(e): e for e in closure.elements if data_type_key(e) not in target.elements},
     }
-    paths = _closure_paths(swc, swc_path, registry, mapped_sets)
+    paths = _closure_paths(closure.swc, closure.imported_swcs[0].path, closure.registry, closure.mapped_sets)
 
     def after(
         packages: Mapping[tuple[str, str], str],
@@ -1994,13 +2088,13 @@ def _place_closure(
             return element if package is None else element.model_copy(update={"package": package})
 
         return (
-            [*target_swcs.values(), *(placed("swc", e) for (layer, _), e in created.items() if layer == "swc")],
+            [*target.swcs.values(), *(placed("swc", e) for (layer, _), e in created.items() if layer == "swc")],
             [
-                *target_interfaces.values(),
+                *target.interfaces.values(),
                 *(placed("interfaces", e) for (layer, _), e in created.items() if layer == "interfaces"),
             ],
             [
-                *target_types.values(),
+                *target.types.values(),
                 *(
                     placed(layer, e)
                     for (layer, _), e in created.items()
@@ -2008,11 +2102,11 @@ def _place_closure(
                 ),
             ],
             [
-                *target_mapping_sets.values(),
+                *target.mapping_sets.values(),
                 *(placed("mapping_sets", e) for (layer, _), e in created.items() if layer == "mapping_sets"),
             ],
             [
-                *target_elements.values(),
+                *target.elements.values(),
                 *(placed(layer, e) for (layer, _), e in created.items() if layer in ELEMENT_LAYERS),
             ],
         )
@@ -2027,9 +2121,16 @@ def _place_closure(
     packages = dict(kept)
     lines: list[str] = []
     refusals: list[str] = []
-    for root, members in root_package_members(
-        swcs_now, interfaces_now, types_now, target_compositions, sets_now, elements_now
-    ).items():
+    space = NameSpaceMembers(
+        swcs=swcs_now,
+        interfaces=interfaces_now,
+        data_types=types_now,
+        compositions=target.compositions,
+        connectors=[],
+        mapping_sets=sets_now,
+        elements=elements_now,
+    )
+    for root, members in root_package_members(space).items():
         decided = place_case_variants(
             root,
             (
@@ -2070,7 +2171,15 @@ def _place_closure(
     collisions = [
         collision.sentence
         for collision in name_space_collisions(
-            swcs_after, interfaces_after, types_after, target_compositions, [], sets_after, elements_after
+            NameSpaceMembers(
+                swcs=swcs_after,
+                interfaces=interfaces_after,
+                data_types=types_after,
+                compositions=target.compositions,
+                connectors=[],
+                mapping_sets=sets_after,
+                elements=elements_after,
+            )
         )
         if collision.level == NAME_SPACE_LEVEL_PACKAGE
         and any(replace(subject, path=()) in created_subjects for subject in collision.subjects)
@@ -2089,12 +2198,12 @@ def _place_closure(
         return element.model_copy(update={"package": package})
 
     return _PlacedClosure(
-        swc=own("swc", swc),
-        data_types=[own(data_type_layer(dt), dt) for dt in data_types],
-        interfaces=[own("interfaces", iface) for iface in interfaces],
-        mapping_sets=[own("mapping_sets", s) for s in mapped_sets.sets],
+        swc=own("swc", closure.swc),
+        data_types=[own(data_type_layer(dt), dt) for dt in closure.data_types],
+        interfaces=[own("interfaces", iface) for iface in closure.interfaces],
+        mapping_sets=[own("mapping_sets", s) for s in closure.mapped_sets.sets],
         lines=lines,
-        elements=[own(data_type_layer(e), e) for e in elements],
+        elements=[own(data_type_layer(e), e) for e in closure.elements],
     )
 
 

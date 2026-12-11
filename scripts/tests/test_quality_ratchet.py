@@ -15,8 +15,12 @@ import sys
 import textwrap
 from pathlib import Path
 
+import node_support
 import pytest
-from conftest import REPO_ROOT, quality_ratchet_module
+import test_no_conftest_import as conftest_scan
+import test_platform_io as platform_io
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_module, quality_ratchet_module
 
 _Q = quality_ratchet_module()
 
@@ -35,6 +39,7 @@ def _measurement(**overrides):
         "line_citations": [],
         "test_rule": {},
         "private_crossings": {},
+        "extension_source_reads": [],
     }
     values.update(overrides)
     return _Q.Measurement(limited=limited, **values)
@@ -82,6 +87,16 @@ class TestTheSourcesAreMeasured:
             "swcraft_tools.sub.mod::C.m": 2,
         }
         assert measured["module_lines"] == {"scripts/tool.py": 3, "swcraft_tools.sub": 5, "swcraft_tools.sub.mod": 3}
+
+    def test_a_line_ends_only_where_the_parser_ends_one(self, tmp_path):
+        planted = 'BREAKS = "\x0b\x0c\x1c\x1d\x1e\x85  "  #   \nX = 1\n'
+        _write(tmp_path / "scripts/tool.py", planted)
+        _write(tmp_path / "scripts/tests/test_tool.py", planted)
+        _write(tmp_path / "vscode_extension/src/core.ts", "const a = ' ';\nconst b = 1;\n")
+        assert _Q.measure_sources(tmp_path)["module_lines"] == {"scripts/tool.py": 2}
+        assert _Q.measure_test_files(tmp_path) == {"scripts/tests/test_tool.py": 2}
+        assert _Q.measure_extension_modules(tmp_path) == {"vscode_extension/src/core.ts": 2}
+        assert [_Q.physical_lines(text) for text in ("", "a", "a\n", "a\nb", "a\r\nb\rc\n")] == [0, 1, 1, 2, 3]
 
     def test_a_function_spans_its_closures_and_a_closure_is_an_entry_of_its_own(self, tmp_path):
         inner = textwrap.indent(_long_function("inner", 10), "    ")
@@ -153,6 +168,7 @@ _LIMITED = [
     ("module_lines", "swcraft_tools.mod", 3500),
     ("test_file_lines", "packages/tools/tests/test_big.py", 3500),
     ("docstring_lines", "swcraft_tools.mod::f", 40),
+    ("parameters", "swcraft_tools.mod::f", 9),
 ]
 
 
@@ -297,13 +313,207 @@ class TestTheDocstrings:
         assert run(["check"]) == 1
 
 
+def _parameters(tmp_path: Path, source: str) -> dict[str, int]:
+    _write(tmp_path / "scripts/tool.py", source)
+    return _Q.measure_parameters(tmp_path)
+
+
+class TestTheParameters:
+    """The parameter ratchet counts as pylint's ``too-many-arguments`` does and keys as the docstring ratchet."""
+
+    def test_a_plain_function_counts_every_named_parameter(self, tmp_path: Path) -> None:
+        assert _parameters(tmp_path, "def f(a, b, c=1):\n    return a\n") == {"scripts/tool.py::f": 3}
+
+    def test_a_methods_self_and_a_classmethods_cls_are_not_counted(self, tmp_path: Path) -> None:
+        source = """
+            class C:
+                def m(self, a, b):
+                    return a
+                @classmethod
+                def k(cls, a):
+                    return a
+                if True:
+                    def n(self, a):
+                        return a
+            """
+        assert _parameters(tmp_path, source) == {
+            "scripts/tool.py::C.m": 2,
+            "scripts/tool.py::C.k": 1,
+            "scripts/tool.py::C.n": 1,
+        }
+
+    def test_a_staticmethods_first_parameter_is_counted(self, tmp_path: Path) -> None:
+        source = "class C:\n    @staticmethod\n    def s(a, b):\n        return a\n"
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::C.s": 2}
+
+    def test_a_qualified_staticmethod_is_static(self, tmp_path: Path) -> None:
+        source = "import builtins\nclass C:\n    @builtins.staticmethod\n    def s(a, b):\n        return a\n"
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::C.s": 2}
+
+    def test_an_aliased_staticmethod_counts_as_bound_as_pylint_counts_it(self, tmp_path: Path) -> None:
+        source = (
+            "import builtins as b\nfrom builtins import staticmethod as sm\nclass C:\n"
+            "    @b.staticmethod\n    def s(a, b):\n        return a\n"
+            "    @sm\n    def t(a, b):\n        return a\n"
+        )
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::C.s": 1, "scripts/tool.py::C.t": 1}
+
+    def test_a_descriptor_assigned_in_the_class_body_decides_as_pylint_reads_it(self, tmp_path: Path) -> None:
+        # Each count is pylint 4.1.5's on this source (too-many-arguments, --max-args=0).
+        source = """
+            import builtins
+            class C:
+                def s(a, b):
+                    return a
+                s = staticmethod(s)
+                def k(cls, a, b):
+                    return a
+                k = classmethod(k)
+                def q(a, b):
+                    return a
+                q = builtins.staticmethod(q)
+                def n(a, b):
+                    return a
+                if True:
+                    n = staticmethod(len)
+                def m(a, b):
+                    return a
+                def helper(self):
+                    m = staticmethod(m)
+                    return m
+                p = staticmethod(len)
+                def p(a, b):
+                    return a
+                @staticmethod
+                def f(a, b):
+                    return a
+                f = classmethod(f)
+                @staticmethod
+                def __new__(a, b):
+                    return a
+            """
+        assert _parameters(tmp_path, source) == {
+            "scripts/tool.py::C.s": 2,
+            "scripts/tool.py::C.k": 2,
+            "scripts/tool.py::C.q": 1,
+            "scripts/tool.py::C.n": 2,
+            "scripts/tool.py::C.m": 1,
+            "scripts/tool.py::C.helper": 0,
+            "scripts/tool.py::C.p": 1,
+            "scripts/tool.py::C.f": 1,
+            "scripts/tool.py::C.__new__": 1,
+        }
+
+    def test_a_method_without_a_positional_parameter_counts_every_keyword_only_one(self, tmp_path: Path) -> None:
+        source = "class C:\n    def m(*, a, b):\n        return a\n"
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::C.m": 2}
+
+    def test_a_function_nested_in_a_method_has_no_bound_parameter(self, tmp_path: Path) -> None:
+        source = "class C:\n    def m(self):\n        def inner(a, b):\n            return a\n        return inner\n"
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::C.m": 0, "scripts/tool.py::C.m.<locals>.inner": 2}
+
+    def test_keyword_only_and_positional_only_parameters_are_counted(self, tmp_path: Path) -> None:
+        source = "def f(a, /, b, *, c, d=1):\n    return a\n"
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::f": 4}
+
+    def test_a_methods_positional_only_self_is_not_counted(self, tmp_path: Path) -> None:
+        source = "class C:\n    def m(self, /, a, *, b):\n        return a\n"
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::C.m": 2}
+
+    def test_star_args_and_star_star_kwargs_are_not_counted(self, tmp_path: Path) -> None:
+        source = "def f(a, *args, b, **kwargs):\n    return a\n"
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::f": 2}
+
+    def test_an_ignored_argument_name_is_not_counted(self, tmp_path: Path) -> None:
+        source = "def f(a, _b, ignored_c, unused_d, used_e, *, _f):\n    return a\n"
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::f": 2}
+
+    def test_a_nested_function_a_local_class_and_an_async_function_are_keyed_as_the_docstrings(
+        self, tmp_path: Path
+    ) -> None:
+        source = """
+            def outer(a):
+                '''Outer.'''
+                def inner(b, c):
+                    '''Inner.'''
+                    return b
+                class Local:
+                    '''Local.'''
+                    def method(self, d):
+                        '''Method.'''
+                        return d
+                return inner, Local
+            async def waiting(a, b):
+                '''Waiting.'''
+                return a
+            """
+        assert _parameters(tmp_path, source) == {
+            "scripts/tool.py::outer": 1,
+            "scripts/tool.py::outer.<locals>.inner": 2,
+            "scripts/tool.py::outer.<locals>.Local.method": 1,
+            "scripts/tool.py::waiting": 2,
+        }
+        docstrings = set(_Q.measure_docstrings(tmp_path))
+        assert set(_Q.measure_parameters(tmp_path)) == docstrings - {"scripts/tool.py::outer.<locals>.Local"}
+
+    def test_a_lambda_is_not_measured(self, tmp_path: Path) -> None:
+        assert _parameters(tmp_path, "F = lambda a, b, c, d, e, f: a\n") == {}
+
+    def test_two_definitions_of_one_qualname_keep_the_larger(self, tmp_path: Path) -> None:
+        source = "def f(a):\n    return a\ndef f(a, b, c):\n    return a\n"
+        assert _parameters(tmp_path, source) == {"scripts/tool.py::f": 3}
+
+    def test_a_package_module_is_keyed_by_import_name_and_a_test_tree_is_not_measured(self, tmp_path: Path) -> None:
+        _write(tmp_path / "packages/tools/src/swcraft_tools/mod.py", "def f(a, b):\n    return a\n")
+        _write(tmp_path / "packages/tools/tests/test_x.py", "def test_x(a, b, c, d, e, f):\n    assert a\n")
+        assert _Q.measure_parameters(tmp_path) == {"swcraft_tools.mod::f": 2}
+
+    def test_measure_fills_the_parameters_metric(self, tmp_path: Path) -> None:
+        _write(tmp_path / "scripts/tool.py", "def f(a, b, c, d, e, f):\n    return a\n")
+        measurement = _Q.measure(
+            tmp_path,
+            mypy_runner=lambda root, package: (0, "Success: no issues found in 1 source file\n"),
+            citation_files=lambda root: ([], set()),
+        )
+        assert measurement.limited["parameters"] == {"scripts/tool.py::f": 6}
+
+    def test_a_planted_wide_function_fails_check_and_a_narrowed_one_is_dropped_by_update(self, tmp_path: Path) -> None:
+        module = tmp_path / "packages/tools/src/swcraft_tools/mod.py"
+        _write(module, "def f(a, b, c, d, e, f, g):\n    return a\n")
+        (tmp_path / "scripts").mkdir()
+
+        def run(command: list[str]) -> int:
+            return _Q.run(
+                [*command, "--repo-root", str(tmp_path)],
+                measure_tree=lambda root: _measurement(parameters=_Q.measure_parameters(root)),
+            )
+
+        def listed() -> dict[str, int]:
+            return _Q.read_baseline(tmp_path / _Q.BASELINE)["parameters"]
+
+        assert run(["update", "--initial"]) == 0
+        assert listed() == {"swcraft_tools.mod::f": 7}
+        _write(module, "def f(a, b, c, d, e, f, g, h):\n    return a\n")
+        assert run(["check"]) == 1
+        _write(module, "def f(a, b, c, d, e, f):\n    return a\n")
+        assert run(["check"]) == 0
+        assert run(["update"]) == 0
+        assert listed() == {"swcraft_tools.mod::f": 6}
+        _write(module, "def f(a, b, c, d, e):\n    return a\n")
+        assert run(["check"]) == 1
+        assert run(["update"]) == 0
+        assert listed() == {}
+        _write(tmp_path / "scripts/tool.py", "def g(a, b, c, d, e, f):\n    return a\n")
+        assert run(["check"]) == 1
+
+
 class TestTheTestFiles:
     """The test-file ratchet, measured over planted trees and run through the command line."""
 
     def test_every_test_tree_is_measured_and_keyed_by_its_path(self, tmp_path):
         _write(tmp_path / "packages/tools/tests/test_a.py", _lines(4))
         _write(tmp_path / "packages/tools/tests/support/helper.py", _lines(2))
-        _write(tmp_path / "packages/newpkg/tests/conftest.py", _lines(1))
+        _write(tmp_path / "packages/mcp/mcp_tests/conftest.py", _lines(1))
         _write(tmp_path / "scripts/tests/test_b.py", _lines(3))
         _write(tmp_path / "internal/tests/test_c.py", _lines(5))
         _write(tmp_path / "vscode_extension/src/core.test.ts", "a;\nb;\n")
@@ -312,7 +522,7 @@ class TestTheTestFiles:
         _write(tmp_path / "packages/specimens/tests/scenarios/runner.py", _lines(9))
         assert _Q.measure_test_files(tmp_path) == {
             "internal/tests/test_c.py": 5,
-            "packages/newpkg/tests/conftest.py": 1,
+            "packages/mcp/mcp_tests/conftest.py": 1,
             "packages/tools/tests/support/helper.py": 2,
             "packages/tools/tests/test_a.py": 4,
             "scripts/tests/test_b.py": 3,
@@ -643,6 +853,24 @@ def _scan(tmp_path: Path, body: str, *, extra: dict[str, str] | None = None) -> 
 
 _KEY = "packages/tools/tests/test_planted.py::test_it"
 
+#: A script loader and the script it loads, whose constant names the concept document.
+_LOADED_SCRIPT = {
+    "packages/tools/tests/support/repo_scripts.py": (
+        "def recipes_module():\n    return load_repo_script('swcraft_recipes', 'scripts/recipes.py')\n"
+    ),
+    "scripts/recipes.py": (
+        "from pathlib import Path\n\nPROFILE = Path(__file__).resolve().parents[1] / 'docs' / 'concepts' / 'x.md'\n"
+    ),
+}
+
+#: A test that reads that constant through a name bound by *binding*.
+_READS_THE_SCRIPT_CONSTANT = """\
+parser = {binding}()
+
+def test_it():
+    assert "the rule" in parser.PROFILE.read_text(encoding="utf-8")
+"""
+
 
 class TestTheScannerFires:
     def test_on_a_phrase_of_documentation_prose(self, tmp_path):
@@ -826,6 +1054,11 @@ class TestTheScannerFires:
         body = 'class TestX:\n    def test_it(self):\n        assert "rule" in CONCEPT.read_text(encoding="utf-8")\n'
         assert list(_scan(tmp_path, body)) == ["packages/tools/tests/test_planted.py::TestX::test_it"]
 
+    def test_on_a_constant_of_a_script_its_loader_returns(self, tmp_path):
+        body = _READS_THE_SCRIPT_CONSTANT.format(binding="recipes_module")
+        found = _scan(tmp_path, body, extra=_LOADED_SCRIPT)
+        assert list(found) == [_KEY] and found[_KEY].startswith("docs,")
+
 
 class TestTheScannerStaysSilent:
     @pytest.mark.parametrize(
@@ -882,6 +1115,10 @@ class TestTheScannerStaysSilent:
     )
     def test_on_what_the_rule_allows(self, tmp_path, body):
         assert _scan(tmp_path, body) == {}
+
+    def test_on_a_constant_of_a_module_no_script_loader_returns(self, tmp_path):
+        body = _READS_THE_SCRIPT_CONSTANT.format(binding="other_module")
+        assert _scan(tmp_path, body, extra=_LOADED_SCRIPT) == {}
 
 
 class TestTheDocumentedBlindSpots:
@@ -1084,6 +1321,612 @@ class TestThePrivateCrossingsRatchet:
 
 
 # ---------------------------------------------------------------------------
+# The extension's source reads and modules
+# ---------------------------------------------------------------------------
+
+
+def _source_reads(tmp_path: Path, text: str) -> list[str]:
+    _write(tmp_path / "vscode_extension/src/a.test.ts", text)
+    return _Q.measure_extension_source_reads(tmp_path)
+
+
+class TestTheExtensionSourceReadsScanner:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param('readSource("src/commands.ts");', id="adapter-literal"),
+            pytest.param("readSource('src/extension.ts');", id="activation-literal"),
+            pytest.param('fs.readFileSync(path.join(SRC_DIR, "commands.ts"), "utf8");', id="src-dir-join"),
+            pytest.param('read(path.join(PROJECT_ROOT, "src", "extension.ts"));', id="project-root-join"),
+            pytest.param("for (const file of adapterModules()) { read(file); }", id="adapter-modules-call"),
+            pytest.param(
+                "productionModules().filter(isAdapterModule).map((m) => readSource(m));", id="adapter-filter-read"
+            ),
+            pytest.param('readSource("src/reportViewsAdapter.ts");', id="adapter-module-literal"),
+            pytest.param("adapterModules().map(readSource);", id="adapter-modules-point-free-reader"),
+            pytest.param(
+                "productionModules().filter(isAdapterModule).map(readSource);", id="adapter-filter-point-free-reader"
+            ),
+            pytest.param("adapterModules().map(fs.readFileSync);", id="adapter-modules-qualified-reader"),
+            pytest.param(
+                "const a = productionModules().filter((m) => isAdapterModule(m));\n  a.map((m) => readSource(m));",
+                id="adapter-arrow-filter-read",
+            ),
+            pytest.param(
+                "productionModules().filter((m: string) => { return isAdapterModule(m); }).map(readSource);",
+                id="adapter-block-arrow-filter-read",
+            ),
+            pytest.param(
+                "productionModules().filter(function (m) { return isAdapterModule(m); }).map(readSource);",
+                id="adapter-function-filter-read",
+            ),
+            pytest.param(
+                "const fixture = `\nconst x = 1;\nfunction f() {}\n`;\n"
+                "  for (const m of adapterModules()) { readSource(`src/${m}`); }",
+                id="read-after-a-column-0-definition-in-a-template-literal",
+            ),
+        ],
+    )
+    def test_a_test_case_that_reads_an_adapter_is_listed(self, tmp_path, body):
+        text = f'test("reads", () => {{\n  {body}\n}});\ntest("reads nothing", () => {{\n  run();\n}});\n'
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::reads"]
+
+    def test_a_read_through_a_module_level_helper_is_followed_transitively(self, tmp_path):
+        text = (
+            'const ADAPTER_FILES = ["src/commands.ts"];\n'
+            "function adapterText() {\n  return ADAPTER_FILES.map(readSource);\n}\n"
+            "const ALL = () => adapterText();\n"
+            'test("through the helper", () => {\n  ALL();\n});\n'
+            'it("beside it", () => {\n  run();\n});\n'
+        )
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::through the helper"]
+
+    def test_a_helper_defined_between_or_after_the_test_cases_is_followed(self, tmp_path):
+        text = (
+            'test("first", () => {\n  run();\n});\n'
+            "function between() {\n  return adapterModules().map((m) => readSource(m));\n}\n"
+            'test("uses the one between", () => {\n  between();\n});\n'
+            'test("uses the one after", () => {\n  after();\n});\n'
+            "const after = () => adapterModules().map(readSource);\n"
+        )
+        assert _source_reads(tmp_path, text) == [
+            "vscode_extension/src/a.test.ts::uses the one after",
+            "vscode_extension/src/a.test.ts::uses the one between",
+        ]
+
+    def test_a_column_0_definition_in_a_template_literal_ends_no_helper(self, tmp_path):
+        text = (
+            "function fixtureThenRead() {\n  const source = `\nconst y = 1;\nlet z = 2;\n`;\n"
+            "  return adapterModules().map(readSource);\n}\n"
+            'test("through the helper", () => {\n  fixtureThenRead();\n});\n'
+            'test("after a fixture", () => {\n  const t = `\nexport const w = 3;\n`;\n  run(t);\n});\n'
+            'test("quiet", () => {\n  run();\n});\n'
+        )
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::through the helper"]
+
+    def test_the_adapter_list_and_the_read_may_sit_in_different_helpers(self, tmp_path):
+        text = (
+            "const adapters = () => adapterModules();\n"
+            'function load(name) {\n  return fs.readFileSync(name, "utf8");\n}\n'
+            'test("split", () => {\n  adapters().map(load);\n});\n'
+            'test("names", () => {\n  adapters();\n});\n'
+        )
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::split"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param('fs.writeFileSync(path.join(root, "src", "extension.ts"), "//");', id="temporary-tree-write"),
+            pytest.param('// readSource("src/commands.ts")', id="line-comment"),
+            pytest.param('/* readSource("src/commands.ts") */', id="block-comment"),
+            pytest.param("for (const m of productionModules()) { read(m); }", id="all-module-sweep"),
+            pytest.param('assert.ok(adapterModules().includes("extension.ts"));', id="adapter-names-only"),
+            pytest.param("const adapters = productionModules().filter(isAdapterModule);", id="adapter-filter-names"),
+            pytest.param(
+                "const adapters = productionModules().filter((m) => isAdapterModule(m));", id="arrow-filter-names"
+            ),
+            pytest.param(
+                "for (const m of productionModules()) { assert.ok(isAdapterModule(m) || read(m)); }",
+                id="adapter-test-outside-a-filter",
+            ),
+        ],
+    )
+    def test_a_test_case_that_reads_no_adapter_is_not_listed(self, tmp_path, body):
+        assert _source_reads(tmp_path, f'test("quiet", () => {{\n  {body}\n}});\n') == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param(
+                'test("adapterModules label", () => {\n  readSource("src/activityTree.ts");\n});\n',
+                id="the-reviewer-s-test-title",
+            ),
+            pytest.param(
+                'test("fixture", () => {\n  const f = "adapterModules()";\n  readSource("src/activityTree.ts");\n});\n',
+                id="a-fixture-string",
+            ),
+            pytest.param(
+                'test("fixture", () => {\n  const f = `x ${y} adapterModules()`;\n  readSource(f);\n});\n',
+                id="a-template-literal",
+            ),
+            pytest.param(
+                'test("regex", () => {\n  assert.match(readSource("src/a.ts"), /adapterModules\\(/);\n});\n',
+                id="a-regular-expression",
+            ),
+            pytest.param(
+                'test("reads", () => {\n  const s = "a";\n  readSource(s);\n});\n'
+                'test("adapterModules label", () => {\n  run();\n});\n',
+                id="a-title-beside-a-read",
+            ),
+        ],
+    )
+    def test_an_adapter_list_named_only_in_a_literal_lists_nothing(self, tmp_path, text):
+        assert _source_reads(tmp_path, text) == []
+
+    def test_an_adapter_list_in_a_template_substitution_is_code(self, tmp_path):
+        text = 'test("in a substitution", () => {\n  run(`${adapterModules().map(readSource)}`);\n});\n'
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::in a substitution"]
+
+    def test_a_regex_taken_back_as_a_division_is_code_again(self, tmp_path):
+        text = 'test("divides", () => {\n  const a = {} / 2; adapterModules().map(readSource);\n});\n'
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::divides"]
+
+    def test_a_nested_test_file_is_read_and_a_production_module_is_not(self, tmp_path):
+        _write(
+            tmp_path / "vscode_extension/src/test/integration/smoke.test.ts", 'test("t", () => "src/commands.ts");\n'
+        )
+        _write(tmp_path / "vscode_extension/src/core.ts", 'test("t", () => "src/commands.ts");\n')
+        assert _Q.measure_extension_source_reads(tmp_path) == ["vscode_extension/src/test/integration/smoke.test.ts::t"]
+
+
+#: The backtick shapes before a helper: each once flipped the parity count that told a template literal's line from
+#: a definition, the first three in the tree's own test files.
+_BACKTICK_SHAPES = [
+    pytest.param('const FENCE = "```";', id="fence-in-a-double-quoted-string"),
+    pytest.param("const OPEN = '\\n```js\\n';", id="fence-in-a-single-quoted-string"),
+    pytest.param('const SHELL = ["&&", "`"];', id="one-backtick-in-an-array"),
+    pytest.param("const TICK = /`/;", id="backtick-in-a-regex"),
+    pytest.param("const TICKS = /[`]+/g.test(x);", id="backtick-in-a-regex-class"),
+    pytest.param("// a `quoted` name, then `one more", id="backtick-in-a-line-comment"),
+    pytest.param("/* a ` in a block */ const x = 1;", id="backtick-in-a-block-comment-after-code-start"),
+    pytest.param("const ESCAPED = `a \\` b`;", id="escaped-backtick-in-a-template"),
+    pytest.param("const NESTED = `a ${`b ${'`'} c`} d`;", id="nested-template-holding-a-quoted-backtick"),
+    pytest.param("const OBJECT = `${{ a: { b: '`' } }.a.b}`;", id="braces-inside-a-substitution"),
+    pytest.param("const NOTE = `a ${b // a ` here\n} c`;", id="backtick-in-a-comment-inside-a-substitution"),
+    pytest.param("const SLASH = /[/`]/;", id="slash-and-backtick-in-a-regex-class"),
+    pytest.param("const RATIO = total / 2; const TICK = '`';", id="division-then-a-quoted-backtick"),
+]
+
+
+#: The ``/`` and line-break shapes before a helper: each once misled the lexer, or would have; every one a division
+#: or a regex whose misreading skips or counts a bracket.
+_SLASH_SHAPES = [
+    pytest.param("const half = (n++ / 2) / (4);", id="divisions-after-a-postfix-increment"),
+    pytest.param("const half = (n-- / 2) / (4);", id="divisions-after-a-postfix-decrement"),
+    pytest.param("const r = {} / (2 +\n  1);", id="division-after-a-brace-read-again-as-code"),
+    pytest.param("const r = [1][0] / (2) + (n) / [3][0];", id="divisions-after-brackets"),
+    pytest.param('const s = "a\\\n(";', id="string-continued-onto-the-next-line"),
+    pytest.param("const r = x.in / 2 + f(n / 3);", id="division-after-a-keyword-property"),
+    pytest.param("const r = x?.of / 2 + f(n / 3);", id="division-after-an-optional-keyword-property"),
+    pytest.param("if (f(x)) /\\(/.test(s);", id="regex-after-an-if-head"),
+    pytest.param("while (n) /\\(/.test(s);", id="regex-after-a-while-head"),
+    pytest.param("const r = g(x) / (2) + (n) / f(3);", id="divisions-after-a-call"),
+    pytest.param("const r = x! / 2 + f(n / 3);", id="division-after-a-non-null-assertion"),
+    pytest.param("const r = (x)! / 2 + f(n / 3);", id="division-after-a-parenthesised-non-null-assertion"),
+    pytest.param("const r = of / 2 + f(n / 3);", id="division-after-of-outside-a-for-head"),
+]
+
+#: Reserved and contextual words, each read after ``.`` as a property name in :data:`_SLASH_CONTEXTS`.
+_WORDS = (
+    "break case catch class const continue debugger default delete do else enum export extends false finally for "
+    "function if import in instanceof new null return super switch this throw true try typeof var void while with "
+    "yield let static implements interface package private protected public await async as of get set type "
+    "satisfies keyof readonly declare abstract namespace module infer is unique never any unknown from asserts"
+).split()
+
+#: What may precede a ``/``: each context's ``@`` stands for `` / 2 /g.length``, a regex where a regex may start and
+#: two divisions where it may not, so the TypeScript compiler, the oracle, decides which.
+_SLASH_CONTEXTS = {
+    **{
+        f"after {p}": f"x = a {p}@;"
+        for p in "= += -= *= /= %= &= |= ^= **= <<= >>= >>>= &&= ||= ??= && || ?? + - * %".split()
+    },
+    **{f"after {p}": f"x = a {p}@;" for p in "** & | ^ < > <= >= == === != !== << >> >>> / in instanceof".split()},
+    "after (": "f(@);",
+    "after ,": "f(a,@);",
+    "after [": "x = [@];",
+    "after {": "{@}",
+    "after ;": "f();@;",
+    "after a ternary's ?": "x = a ?@ : b;",
+    "after a ternary's :": "x = a ? b :@;",
+    "after =>": "f(() =>@);",
+    "after ...": "f(...@);",
+    "after a prefix !": "x = !@;",
+    "after ~": "x = ~@;",
+    "after a substitution's ${": "x = `a${@}`;",
+    "after a postfix ++": "x = n++@;",
+    "after a postfix --": "x = n--@;",
+    "after a call's )": "x = f(a)@;",
+    "after ]": "x = a[0]@;",
+    "after a block's }": "{ f() }\n@;",
+    "after a double-quoted string": 'x = "s"@;',
+    "after a single-quoted string": "x = 's'@;",
+    "after a template literal": "x = `t`@;",
+    "after a template's end": "x = `a${b}c`@;",
+    "after a number": "x = 1@;",
+    "after a decimal": "x = 1.5@;",
+    "after a regex": "x = /r/@;",
+    "after true": "x = true@;",
+    "after null": "x = null@;",
+    "after this": "x = this@;",
+    "after an identifier": "x = y@;",
+    "after a line comment": "x = y // c\n@;",
+    "after a block comment": "x = y /* c */@;",
+    **{f"after .{word}": f"x = y.{word}@;" for word in _WORDS},
+    "after ?.in": "x = y?.in@;",
+    "after a private #in": "class C { #in = 1; m() { return this.#in@; } }",
+    "after x!": "x = y!@;",
+    "after (x)!": "x = (y)!@;",
+    "after a[0]!": "x = a[0]!@;",
+    "after x.length!": "x = y.length!@;",
+    "after x! !=": "x = y! !=@;",
+    "after x as T": "x = y as T@;",
+    "after x as const": "x = y as const@;",
+    "after x as T[]": "x = y as T[]@;",
+    "after x satisfies T": "x = y satisfies T@;",
+    "after <T>x": "x = <T>y@;",
+    "after f<T>(x)": "x = f<T>(y)@;",
+    "after typeof x": "x = typeof y@;",
+    "after an arrow's returned value": "f(() => y@);",
+    "after of as a variable": "x = of@;",
+    "after async as a variable": "x = async@;",
+    "after typeof": "x = typeof@;",
+    "after void": "void@;",
+    "after delete": "delete@;",
+    "after new": "new@;",
+    "after throw": "throw@;",
+    "after return": "function g() { return@; }",
+    "after case": "switch (x) { case@: break; }",
+    "after do": "do@; while (x);",
+    "after else": "if (x) f(); else@;",
+    "after export default": "export default@;",
+    "after extends": "class C extends@ {}",
+    "after of in a for head": "for (const a of@);",
+    "after await": "async function g() { x = await@; }",
+    "after await x": "async function g() { x = await y@; }",
+    "after yield": "function* g() { yield@; }",
+    "after yield x": "function* g() { yield y@; }",
+    "after an if head": "if (f(x))@;",
+    "after a while head": "while (x)@;",
+    "after a for head": "for (;;)@;",
+    "after a for of head": "for (const a of b)@;",
+    "after a for await head": "async function g() { for await (const a of b)@; }",
+    "after a with head": "with (x)@;",
+    "after a do while head": "do f(); while (x)@;",
+    "after break": "for (;;) { break\n@; }",
+    "after continue": "for (;;) { continue\n@; }",
+    "after debugger": "debugger\n@;",
+}
+
+#: The contexts the lexer misreads, each asserted to disagree with the compiler: a division after an expression's
+#: ``}`` or a type argument list's ``>`` read as a regex, and a regex starting the line after a statement the line
+#: break alone ended read as a division. Their keys are the list the ratchet's documented limits name, held equal by
+#: a closed test.
+_LEXER_BLIND_SPOTS = {
+    "x = {} / 2": "x = {}@;",
+    "x = function () {} / 2": "x = function () {}@;",
+    "x = class {} / 2": "x = class {}@;",
+    "x = y as A<T> / 2": "x = y as A<T>@;",
+    "let x": "let x\n@;",
+    'import x from "y"': 'import x from "y"\n@;',
+    "break a": "a: for (;;) { break a\n@; }",
+}
+
+
+class TestTheExtensionSourceReadsLexer:
+    """The lexer that tells code from strings, templates, comments and regexes; each case once cut a body wrong."""
+
+    def test_the_reviewers_plant_a_column_0_const_in_a_template_literal_then_a_read_is_listed(self, tmp_path):
+        text = (
+            'test("earlier", () => {\n  assert.equal(fence(), "```");\n});\n'
+            'test("planted", () => {\n  const markup = `\nconst zzPlantedMarkup = "<p>";\n`;\n'
+            '  fs.readFileSync("src/commands.ts", "utf8");\n  run(markup);\n});\n'
+        )
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::planted"]
+
+    @pytest.mark.parametrize("shape", _BACKTICK_SHAPES)
+    def test_a_backtick_shape_before_a_helper_that_reads_names_the_test_using_it(self, tmp_path, shape):
+        text = (
+            f"{shape}\n"
+            'test("before", () => {\n  run();\n});\n'
+            'function reader() {\n  return readSource("src/commands.ts");\n}\n'
+            'test("uses the reader", () => {\n  reader();\n});\n'
+        )
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::uses the reader"]
+
+    @pytest.mark.parametrize("shape", _BACKTICK_SHAPES)
+    def test_a_backtick_shape_keeps_a_template_literals_column_0_lines_out(self, tmp_path, shape):
+        text = (
+            f"{shape}\n"
+            'test("reads", () => {\n  const fixture = `\nfunction f() {}\ntest("inner", () => {});\n`;\n'
+            '  readSource("src/commands.ts");\n  run(fixture);\n});\n'
+        )
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::reads"]
+
+    def test_a_definition_inside_a_block_is_no_top_level_name(self, tmp_path):
+        text = 'test("reads", () => {\n  {\nconst inner = 1;\n  }\n  readSource("src/commands.ts");\n});\n'
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::reads"]
+
+    def test_a_comment_after_code_is_blanked(self, tmp_path):
+        assert (
+            _source_reads(tmp_path, 'test("quiet", () => {\n  run(); /* readSource("src/commands.ts") */\n});\n') == []
+        )
+
+    @pytest.mark.parametrize(
+        "comment",
+        [
+            pytest.param("// adapterModules().map(readSource);", id="line-comment"),
+            pytest.param("/* adapterModules().map(readSource); */", id="block-comment"),
+            pytest.param("run(); // adapterModules().map(readSource);", id="line-comment-after-code"),
+        ],
+    )
+    def test_a_commented_out_adapter_list_read_is_no_read(self, tmp_path, comment):
+        assert _source_reads(tmp_path, f'test("quiet", () => {{\n  {comment}\n}});\n') == []
+
+    def test_an_adapter_list_read_in_code_is_listed(self, tmp_path):
+        text = 'test("reads", () => {\n  adapterModules().map(readSource);\n});\n'
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::reads"]
+
+    @pytest.mark.parametrize("division", ["x.in / 2", "x! / 2", "(x)! / 2"])
+    def test_the_reviewers_division_after_a_property_or_a_non_null_assertion_hides_no_adapter_read(
+        self, tmp_path, division
+    ):
+        text = (
+            'test("reads", () => {\n'
+            f'  {division}; adapterModules().map(m => readSource(path.posix.join("src", m))); 4 / 2\n'
+            "});\n"
+        )
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::reads"]
+
+    @pytest.mark.parametrize("line", _SLASH_SHAPES)
+    def test_a_division_or_a_continued_string_before_a_helper_that_reads_names_the_test_using_it(self, tmp_path, line):
+        text = (
+            f"{line}\n"
+            'test("before", () => {\n  run();\n});\n'
+            'function reader() {\n  return readSource("src/commands.ts");\n}\n'
+            'test("uses the reader", () => {\n  reader();\n});\n'
+        )
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::uses the reader"]
+
+    def test_a_division_after_an_object_literal_blames_a_later_helpers_read_on_the_test_before_it(self, tmp_path):
+        """A named blind spot: the division is read as a regex, which skips a ``(``, and the helper is dropped."""
+        text = (
+            "const r = {} / 2 + f(n / 3);\n"
+            'test("before", () => {\n  run();\n});\n'
+            'function reader() {\n  return readSource("src/commands.ts");\n}\n'
+            'test("uses the reader", () => {\n  reader();\n});\n'
+        )
+        assert _source_reads(tmp_path, text) == ["vscode_extension/src/a.test.ts::before"]
+
+    def test_the_tree_reads_no_adapter(self):
+        assert _Q.measure_extension_source_reads(REPO_ROOT) == []
+
+
+#: Read every test file through the TypeScript compiler: its top-level function and ``let``/``const`` names and its
+#: ``test``/``it`` statements with a string-literal name, each with its line (``\n`` alone breaks a line), and the
+#: offset (in code points) where each string, template literal and regular expression starts.
+_TS_ORACLE = r"""
+const ts = require(process.argv[2]);
+const fs = require("fs");
+const result = {};
+for (const file of process.argv.slice(3)) {
+  const text = fs.readFileSync(file, "utf8");
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const line = (node) => text.slice(0, node.getStart(sf)).split("\n").length;
+  const definitions = [];
+  for (const s of sf.statements) {
+    if (ts.isFunctionDeclaration(s) && s.name) definitions.push([line(s), s.name.text]);
+    if (ts.isVariableStatement(s) && s.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) {
+      for (const d of s.declarationList.declarations) {
+        if (ts.isIdentifier(d.name)) definitions.push([line(s), d.name.text]);
+      }
+    }
+  }
+  const cases = [];
+  const visit = (node) => {
+    if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
+      const callee = node.expression.expression;
+      const base = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
+      const first = node.expression.arguments[0];
+      const literal = first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)
+        || ts.isTemplateExpression(first));
+      if (ts.isIdentifier(base) && (base.text === "test" || base.text === "it") && literal) {
+        cases.push([line(node), first.getText(sf).slice(1, -1)]);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  const points = [];
+  for (let unit = 0, point = 0; unit <= text.length; point++) {
+    points[unit] = point;
+    unit += unit < text.length && text.codePointAt(unit) > 0xffff ? 2 : 1;
+  }
+  const literals = { string: [], template: [], regex: [] };
+  const kinds = new Map([
+    [ts.SyntaxKind.StringLiteral, "string"],
+    [ts.SyntaxKind.NoSubstitutionTemplateLiteral, "template"],
+    [ts.SyntaxKind.TemplateExpression, "template"],
+    [ts.SyntaxKind.RegularExpressionLiteral, "regex"],
+  ]);
+  const collect = (node) => {
+    const kind = kinds.get(node.kind);
+    if (kind) literals[kind].push(points[node.getStart(sf)]);
+    ts.forEachChild(node, collect);
+  };
+  collect(sf);
+  result[file] = { definitions, cases, literals };
+}
+process.stdout.write(JSON.stringify(result));
+"""
+
+
+#: The lexer's literal states by the oracle's names.
+_LITERAL_KINDS = {_Q._TsState.STRING: "string", _Q._TsState.TEMPLATE: "template", _Q._TsState.REGEX: "regex"}
+
+
+class TestTheLexerAgreesWithTheTypeScriptCompiler:
+    """An independent oracle: the TypeScript compiler's reading of every extension test file.
+
+    For each file the lexer's top-level definitions and test cases equal the compiler's (the extension's own
+    ``typescript``), line for line, and so does where each of its strings, template literals and regular
+    expressions starts, offset for offset: a ``/`` the lexer misreads moves or adds a regular expression.
+    """
+
+    @staticmethod
+    def _compiler(tmp_path, files):
+        node = node_support.requires_node()
+        typescript = REPO_ROOT / "vscode_extension/node_modules/typescript"
+        if not typescript.is_dir():
+            if node_support.SKIP_NODE:
+                pytest.skip("--skip-node was passed and vscode_extension/node_modules holds no typescript")
+            pytest.fail("vscode_extension/node_modules/typescript is absent: run `python scripts/dev.py install`")
+        script = tmp_path / "oracle.js"
+        script.write_text(_TS_ORACLE, encoding="utf-8", newline="\n")
+        run = subprocess.run(
+            [node, str(script), str(typescript), *map(str, files)], capture_output=True, encoding="utf-8", check=True
+        )
+        return json.loads(run.stdout)
+
+    @staticmethod
+    def _literals(text):
+        lexer = _Q._TsLexer(text)
+        lexer.run()
+        return {
+            kind: [offset for offset, state in lexer.literals if state is literal]
+            for literal, kind in _LITERAL_KINDS.items()
+        }
+
+    def test_the_lexers_shapes(self, tmp_path):
+        """Every slash and backtick shape the lexer tests name, its literals where the compiler finds them."""
+        files = []
+        for index, shape in enumerate([*_SLASH_SHAPES, *_BACKTICK_SHAPES]):
+            files.append(tmp_path / f"shape{index}.ts")
+            files[-1].write_text(f"{shape.values[0]}\nconst after = '(';\n", encoding="utf-8", newline="\n")
+        compiler = self._compiler(tmp_path, files)
+        for path in files:
+            literals = compiler[str(path)]["literals"]
+            assert self._literals(path.read_text(encoding="utf-8")) == {
+                kind: sorted(literals[kind]) for kind in _LITERAL_KINDS.values()
+            }, path.read_text(encoding="utf-8")
+
+    def test_every_slash_context(self, tmp_path):
+        """Each context's literals where the compiler finds them, but each blind spot's, which differ."""
+        contexts = {**_SLASH_CONTEXTS, **_LEXER_BLIND_SPOTS}
+        files = {}
+        for index, (name, context) in enumerate(contexts.items()):
+            files[name] = tmp_path / f"context{index}.ts"
+            files[name].write_text(
+                f"{context.replace('@', ' / 2 /g.length')}\nconst after = '(';\n", encoding="utf-8", newline="\n"
+            )
+        compiler = self._compiler(tmp_path, list(files.values()))
+        agree = {}
+        for name, path in files.items():
+            literals = compiler[str(path)]["literals"]
+            expected = {kind: sorted(literals[kind]) for kind in _LITERAL_KINDS.values()}
+            agree[name] = self._literals(path.read_text(encoding="utf-8")) == expected
+        assert sorted(name for name, same in agree.items() if not same) == sorted(_LEXER_BLIND_SPOTS)
+
+    def test_every_test_file_of_the_tree(self, tmp_path):
+        files = sorted((REPO_ROOT / _Q.EXTENSION_TEST_ROOT).rglob("*.test.ts"), key=Path.as_posix)
+        assert len(files) > 50
+        compiler = self._compiler(tmp_path, files)
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            segments = _Q._ts_segments(text)
+
+            def found(kind, segments=segments, text=text):
+                return {
+                    (
+                        text.count("\n", 0, match.start()) + 1,
+                        match.group(1) or match.group(2) if kind is _Q._TS_DEFINITION else match.group(2),
+                    )
+                    for match, _ in segments
+                    if match.re is kind
+                }
+
+            expected = compiler[str(path)]
+            assert found(_Q._TS_DEFINITION) == {tuple(item) for item in expected["definitions"]}, path.name
+            assert found(_Q._TS_TEST_CASE) == {tuple(item) for item in expected["cases"]}, path.name
+            literals = {kind: sorted(expected["literals"][kind]) for kind in _LITERAL_KINDS.values()}
+            assert self._literals(text) == literals, path.name
+
+
+class TestTheExtensionSourceReadsZeroCheck:
+    @staticmethod
+    def _run(tmp_path, command, reads):
+        measurement = _measurement(extension_source_reads=reads)
+        return _Q.run([*command, "--repo-root", str(tmp_path)], measure_tree=lambda root: measurement)
+
+    @staticmethod
+    def _baseline_at(tmp_path, baseline):
+        (tmp_path / "scripts").mkdir(exist_ok=True)
+        _Q.write_baseline(tmp_path / _Q.BASELINE, baseline)
+
+    def test_the_key_is_retired_and_the_first_baseline_lacks_it(self):
+        assert "extension_source_reads" in _Q.RETIRED_KEYS
+        assert "extension_source_reads" not in _Q.MEASURED_KEYS
+        assert "extension_source_reads" not in _baseline()
+
+    def test_a_planted_read_of_the_adapter_fails_check_and_update_naming_the_test_case(self, tmp_path, capsys):
+        reads = _source_reads(tmp_path, 'test("reads the adapter", () => {\n  readSource("src/commands.ts");\n});\n')
+        self._baseline_at(tmp_path, _baseline())
+        assert self._run(tmp_path, ["check"], reads) == 1
+        assert "vscode_extension/src/a.test.ts::reads the adapter" in capsys.readouterr().out
+        assert self._run(tmp_path, ["update"], reads) == 1
+        assert self._run(tmp_path, ["update", "--initial"], reads) == 1
+
+    def test_an_empty_measurement_passes(self, tmp_path):
+        self._baseline_at(tmp_path, _baseline())
+        assert self._run(tmp_path, ["check"], []) == 0
+
+    def test_a_baseline_holding_the_retired_key_fails_check_and_update_drops_it(self, tmp_path, capsys):
+        self._baseline_at(tmp_path, {**_baseline(), "extension_source_reads": []})
+        assert self._run(tmp_path, ["check"], []) == 1
+        assert "extension_source_reads" in capsys.readouterr().err
+        assert self._run(tmp_path, ["update"], []) == 0
+        assert "extension_source_reads" in capsys.readouterr().out
+        assert "extension_source_reads" not in _Q.read_baseline(tmp_path / _Q.BASELINE)
+        assert self._run(tmp_path, ["check"], []) == 0
+
+    def test_init_refuses_the_retired_key(self, tmp_path, capsys):
+        self._baseline_at(tmp_path, _baseline())
+        assert self._run(tmp_path, ["init", "extension_source_reads"], []) == 1
+        assert _Q.RETIRED_KEYS["extension_source_reads"] in capsys.readouterr().err
+        assert "extension_source_reads" not in _Q.read_baseline(tmp_path / _Q.BASELINE)
+
+
+def test_the_extensions_production_modules_are_sized_and_its_tests_are_not(tmp_path):
+    _write(tmp_path / "vscode_extension/src/commands.ts", _lines(3001))
+    _write(tmp_path / "vscode_extension/src/core.ts", _lines(4))
+    _write(tmp_path / "vscode_extension/src/core.test.ts", _lines(3100))
+    _write(tmp_path / "vscode_extension/src/test/integration/runTests.ts", _lines(3100))
+    measurement = _Q.measure(
+        tmp_path,
+        mypy_runner=lambda root, package: (0, "Success: no issues found in 1 source file\n"),
+        citation_files=lambda root: ([], set()),
+    )
+    assert {key: value for key, value in measurement.limited["module_lines"].items() if key.endswith(".ts")} == {
+        "vscode_extension/src/commands.ts": 3001,
+        "vscode_extension/src/core.ts": 4,
+    }
+    baseline = _baseline()
+    assert any(
+        "vscode_extension/src/commands.ts: new entry" in item for item in _Q.compare(baseline, measurement).growth
+    )
+
+
+# ---------------------------------------------------------------------------
 # The command line
 # ---------------------------------------------------------------------------
 
@@ -1189,7 +2032,9 @@ class TestInit:
         assert list(after) == list(_Q.initial_baseline(tree))
         assert self._run(tmp_path, ["check"], tree) == 1  # the grown m::f is still held at 300
 
-    @pytest.mark.parametrize("key", ["function_length", "docstring_lines", "mypy", "test_rule", "private_crossings"])
+    @pytest.mark.parametrize(
+        "key", ["function_length", "docstring_lines", "parameters", "mypy", "test_rule", "private_crossings"]
+    )
     def test_every_measured_kind_of_key_is_written_from_the_tree(self, tmp_path, key):
         before = self._without(tmp_path, key)
         if key in _Q.LIMITS:
@@ -1198,6 +2043,7 @@ class TestInit:
         tree = _measurement(
             function_length={"m::f": 301, "m::g": 5},
             test_file_lines={"t.py": 3100},
+            parameters={"m::f": 7, "m::g": 5},
             mypy={"swcraft_tools": 7, "swcraft_mcp": 0, "swcraft_agent": 1},
             test_rule={"tests/test_x.py::test_y": "a phrase"},
             private_crossings={"p/b.py::_x": "pkg.a"},
@@ -1287,6 +2133,29 @@ def test_every_measured_root_is_a_directory_of_this_checkout_holding_python() ->
     for root in sorted({*_Q.SOURCE_ROOTS, *_Q.TEST_TREES}):
         assert next((REPO_ROOT / root).rglob("*.py"), None) is not None, root
     open_test_trees = [tree for tree in _Q.TEST_FILE_TREES if tree not in _Q.CLOSED_TEST_TREES]
-    for pattern in open_test_trees:
-        assert any(base.is_dir() for base in REPO_ROOT.glob(pattern)), pattern
+    for tree in open_test_trees:
+        assert (REPO_ROOT / tree).is_dir(), tree
     assert next((REPO_ROOT / _Q.EXTENSION_TEST_ROOT).rglob("*.test.ts"), None) is not None
+
+
+def test_each_test_file_tree_holds_modules() -> None:
+    """Each scan of the test trees reads every project's test directory, and each holds tests.
+
+    Set equality, not non-emptiness: a pattern that still matched some projects would drop a tree silently.
+    Not reached: a project named neither in ``dev.py``'s ``TEST_PROJECTS`` nor here, and a scan with a list of
+    test trees of its own that this test does not name.
+    """
+    dev = dev_module()
+    assert set(dev.TEST_DIRECTORIES) == set(dev.TEST_PROJECTS)
+    project_trees = {
+        (dev.project_test_dir(REPO_ROOT, project) / dev.TEST_DIRECTORIES[project]).relative_to(REPO_ROOT).as_posix()
+        for project in dev.TEST_PROJECTS
+    }
+    assert set(_Q.TEST_TREES) == project_trees
+    assert set(platform_io.TEST_TREES) == project_trees
+    assert {tree.relative_to(REPO_ROOT).as_posix() for tree in conftest_scan.TEST_TREES} == project_trees
+    assert set(_Q.TEST_FILE_TREES) == project_trees | set(_Q.CLOSED_TEST_TREES)
+    for tree in sorted(_Q.TEST_FILE_TREES):
+        if tree in _Q.CLOSED_TEST_TREES and not (REPO_ROOT / tree).is_dir():
+            continue
+        assert next((REPO_ROOT / tree).rglob("test_*.py"), None) is not None, tree

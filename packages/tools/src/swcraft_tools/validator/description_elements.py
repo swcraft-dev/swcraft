@@ -20,6 +20,7 @@ from typing import NamedTuple
 from swcraft_tools.arxml_version import DATA_DESCRIPTION_PACKAGE_NAMES, ROOT_PACKAGE_NAMES
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.diagnostics import Subject, field_step, member_step
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.schema import (
     ApplicationDataType,
     ArrayDataType,
@@ -41,7 +42,6 @@ from swcraft_tools.schema import (
     ValueDataType,
     ValueRange,
 )
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 
 
@@ -465,7 +465,11 @@ def _compu_method_reference_records(
                     "method; an application type's conversion is a linear compu method, and a texttable's "
                     "entries are an enum's values (name the texttable from an enum)."
                 ),
-                subjects=(owner, Subject("compu_methods", reference)),
+                subjects=(
+                    # Equal to `owner` here, spelled literally: the emission scan would read owner's dead arm.
+                    Subject("application_types", data_type.name, (field_step("compu_method_ref"),)),
+                    Subject("compu_methods", reference),
+                ),
             )
         )
     elif not isinstance(data_type, ApplicationDataType) and isinstance(compu_method, Linear):

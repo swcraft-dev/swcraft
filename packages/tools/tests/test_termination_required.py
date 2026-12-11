@@ -17,7 +17,7 @@ refusal:
 * **the imports** do not refuse a source without the element; ``check-model`` then reports the component;
 * **no written file**, through any of the four writing paths, holds a behaviour without the element.
 
-The MCP ``import_component`` draft is ``packages/mcp/tests/test_import_component_termination.py``'s, and the
+The MCP ``import_component`` draft is ``packages/mcp/mcp_tests/test_import_component_termination.py``'s, and the
 editor-schema limitation row ``test_editor_schema_limits.py``'s.
 """
 
@@ -32,10 +32,10 @@ import pytest
 import yaml
 from behaviour_losses_support import MINIMAL_SWC
 from call_order_support import record_calls
-from conftest import REPO_ROOT
 from lxml import etree
 from model_contract_fixtures import load_binding, load_contract
 from project_support import files_of, init_project
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_import.pipeline import run_import
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.cli import main
@@ -57,8 +57,10 @@ from swcraft_tools.validator import (
     components_without_termination_handling,
     termination_handling_message,
 )
-from swcraft_tools.writer import arxml_generation
-from swcraft_tools.writer.arxml_generation import _emit_handle_termination_and_restart, generate_arxml
+from swcraft_tools.writer.arxml_generation import compositions as generation_compositions
+from swcraft_tools.writer.arxml_generation import document as generation_document
+from swcraft_tools.writer.arxml_generation import generate_arxml
+from swcraft_tools.writer.arxml_generation.components import _emit_handle_termination_and_restart
 from swcraft_tools.writer.arxml_xml import ar_qname
 from test_validator_storage import _composed_members
 
@@ -254,7 +256,7 @@ def test_the_message_is_the_one_sentence() -> None:
 class TestCheckModel:
     def test_the_check_is_the_composed_tuples_last_member(self) -> None:
         # Every check after it was appended later; it keeps its place after the name-space check.
-        assert _composed_members()[-10:] == [
+        assert _composed_members()[-12:] == [
             "check_name_space_collisions",
             "check_termination_and_restart",
             "check_runnable_costs",
@@ -265,6 +267,8 @@ class TestCheckModel:
             "check_unknown_keys",
             "check_implicit_reads",
             "check_async_calls",
+            "check_duplicate_uuids",
+            "check_missing_uuids",
         ]
 
     def test_the_example_has_no_finding(self, tmp_path: Path) -> None:
@@ -335,13 +339,14 @@ class TestTheWritersGuard:
         """The writer's check order: emission, connectors, containment, name spaces, then this."""
         model = _without(tmp_path) / "model"
         names = (
-            "_emit_compositions",
-            "_check_connectors",
+            "emit_compositions",
+            "check_connectors",
             "_check_package_containment",
             "_check_name_space_collisions",
             "_check_termination_and_restart",
         )
-        calls = record_calls(monkeypatch, arxml_generation, names)
+        calls = record_calls(monkeypatch, generation_document, tuple(n for n in names if n != "check_connectors"))
+        record_calls(monkeypatch, generation_compositions, ("check_connectors",), calls)
 
         with pytest.raises(ValueError, match=RULE_ID):
             generate_arxml(str(model), str(tmp_path / "model.arxml"))

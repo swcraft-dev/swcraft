@@ -7,13 +7,18 @@ ports:
 - name: pWheelSpeed
   direction: provide
   interface: WheelSpeedIf
+  uuid: 32b15493-70e5-457d-87c6-851f91f7ecd6
 runnables:
 - name: SampleSpeed
   events:
   - type: timing
     period: 0.01
+    uuid: b534d0bc-ebdc-4713-bbe7-d20fc1a512c6
   writes:
   - port: pWheelSpeed
     element: speed
     by: implicit
+    uuid: 65d82192-9bfe-4be8-853a-5fc6131c71c6
+  uuid: 8b123289-6b9b-4cb2-ad00-abf677f4f851
 handle_termination_and_restart: no_support
+uuid: 4af97a2d-ea56-42c0-8b65-aa6aa0df2433

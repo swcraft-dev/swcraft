@@ -21,9 +21,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
 from node_support import requires_node
+from repo_paths import REPO_ROOT
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.writer.diagrams import graph, layout
+from view_reads import count_view_reads_by_root
 
 FIXTURE_MODEL = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "diagrams" / "model"
 PACKAGE_DIR = REPO_ROOT / "packages" / "tools" / "src" / "swcraft_tools" / "writer" / "diagrams"
@@ -60,6 +62,34 @@ def _edge(frame: dict[str, Any], edge_id: str) -> dict[str, Any]:
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
+
+
+#: The layers the extractor reads, by the reader the view calls for each.
+_EXTRACTOR_READERS = (
+    "read_compositions",
+    "read_swc_model",
+    "read_connectors",
+    "read_tasks",
+    "read_sequences",
+    "read_hardware",
+    "read_requirements",
+    "read_interfaces",
+)
+
+
+def test_on_a_view_the_extractor_reads_each_layer_once_and_answers_as_for_the_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = str(FIXTURE_MODEL)
+    view = ModelView(root)
+    reads = count_view_reads_by_root(monkeypatch)
+
+    first = graph.build_graphs(view)
+    assert reads == {root: dict.fromkeys(_EXTRACTOR_READERS, 1)}
+    second = graph.build_graphs(view)
+
+    assert reads == {root: dict.fromkeys(_EXTRACTOR_READERS, 1)}
+    assert first == second == graph.build_graphs(root)
 
 
 # The internal block diagram
@@ -419,12 +449,7 @@ def test_a_connector_inside_an_undeclared_composition_is_reported_without_a_view
 
 def test_a_delegation_to_an_unknown_member_is_not_drawn_and_is_reported(model_copy: Path) -> None:
     chassis = model_copy / "compositions" / "Chassis.yaml"
-    chassis.write_text(
-        chassis.read_text(encoding="utf-8")
-        + "  - name: Chassis_rGhost\n    port: rDiag\n    member: Ghost\n    member_port: rDiag\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    _append_to(chassis, "  - name: Chassis_rGhost\n    port: rDiag\n    member: Ghost\n    member_port: rDiag\n")
     graphs = graph.build_graphs(str(model_copy))
     frame = _frame(_composition(graphs, "Chassis").ibd)
     assert "delegation.Chassis_rGhost" not in {edge["id"] for edge in frame["edges"]}
@@ -435,11 +460,7 @@ def test_a_delegation_to_an_unknown_member_is_not_drawn_and_is_reported(model_co
 
 def test_a_member_of_an_undeclared_type_is_a_box_without_ports_and_is_reported(model_copy: Path) -> None:
     vehicle = model_copy / "compositions" / "Vehicle.yaml"
-    vehicle.write_text(
-        vehicle.read_text(encoding="utf-8") + "  - name: Phantom\n    type: Missing\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    _append_to(vehicle, "  - name: Phantom\n    type: Missing\n")
     graphs = graph.build_graphs(str(model_copy))
     phantom = _member(_frame(_composition(graphs, "Vehicle").ibd), "Phantom")
     assert phantom["ports"] == []
@@ -449,11 +470,7 @@ def test_a_member_of_an_undeclared_type_is_a_box_without_ports_and_is_reported(m
 def test_a_member_name_declared_twice_is_drawn_once_and_reported(model_copy: Path) -> None:
     """ELK refuses two nodes of one id, so the second declaration is a record rather than a crash."""
     vehicle = model_copy / "compositions" / "Vehicle.yaml"
-    vehicle.write_text(
-        vehicle.read_text(encoding="utf-8") + "  - name: Diag\n    type: Logger\n",
-        encoding="utf-8",
-        newline="\n",
-    )
+    _append_to(vehicle, "  - name: Diag\n    type: Logger\n")
     graphs = graph.build_graphs(str(model_copy))
     frame = _frame(_composition(graphs, "Vehicle").ibd)
     assert [child["id"] for child in frame["children"]] == ["member.Chassis", "member.Diag"]
@@ -1009,7 +1026,9 @@ def test_a_long_boundary_label_is_laid_out_clear_of_every_member_box(node: str, 
 
 
 def _append_to(path: Path, text: str) -> None:
-    path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8", newline="\n")
+    """Add *text*, entries of the file's last list, before the element's own trailing ``uuid`` line."""
+    head, own_uuid = re.fullmatch(r"(.*?)((?:^uuid: .*\n)?)", path.read_text(encoding="utf-8"), re.S | re.M).groups()
+    path.write_text(head + text + own_uuid, encoding="utf-8", newline="\n")
 
 
 def test_a_boundary_port_declared_twice_is_drawn_once_and_reported(model_copy: Path) -> None:

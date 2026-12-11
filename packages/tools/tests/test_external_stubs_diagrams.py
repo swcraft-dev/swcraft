@@ -27,8 +27,9 @@ from typing import Any
 
 import external_stubs_support as stubs
 import pytest
-from conftest import REPO_ROOT
 from node_support import requires_node
+from repo_paths import REPO_ROOT
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.writer.diagrams import graph, layout, svg
 
 LAID_OUT_DIR = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "diagrams" / "laid-out"
@@ -136,14 +137,14 @@ def test_each_admitted_dest_names_one_glyph(tmp_path: Path, dest: str, glyph: st
     """Client-server and sender-receiver for the two ``DEST``s that declare them, the bare square for the other six."""
     model_root = stubs.baseline_model_root(tmp_path / "project")
     stubs.interface_stub(model_root, "IStub", "/Elsewhere/IStub", dest)
-    assert graph._interface_kinds(str(model_root))[0]["IStub"] == (glyph, "external")
+    assert graph._interface_kinds(ModelView(model_root))[0]["IStub"] == (glyph, "external")
 
 
 def test_a_dest_check_model_refuses_draws_the_bare_square_and_still_says_external(tmp_path: Path) -> None:
     """The one branch outside the admitted set: no glyph, and the word stays."""
     model_root = stubs.baseline_model_root(tmp_path / "project")
     stubs.interface_stub(model_root, "IStub", "/Elsewhere/IStub", "FOREIGN-SENDER-RECEIVER-INTERFACE")
-    assert graph._interface_kinds(str(model_root))[0]["IStub"] == (None, "external")
+    assert graph._interface_kinds(ModelView(model_root))[0]["IStub"] == (None, "external")
 
 
 def test_the_glyph_table_covers_every_admitted_dest() -> None:
@@ -154,7 +155,7 @@ def test_the_glyph_table_covers_every_admitted_dest() -> None:
 
 def test_an_undeclared_interface_has_neither_a_kind_nor_a_word(tmp_path: Path) -> None:
     model_root = stubs.baseline_model_root(tmp_path / "project")
-    kinds, interfaces = graph._interface_kinds(str(model_root))
+    kinds, interfaces = graph._interface_kinds(ModelView(model_root))
     assert "INowhere" not in kinds
     assert "INowhere" not in interfaces
     stubs.change(

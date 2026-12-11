@@ -19,8 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
+from fixed_uuids import fixed_uuid
 from pydantic import BaseModel
+from repo_paths import REPO_ROOT
 from swcraft_tools import authorization
 from swcraft_tools.authorization import _layer_fields, _layer_identity_fields, _layer_names
 from swcraft_tools.differ import diff_snapshots
@@ -409,6 +410,12 @@ _ELEMENT_SPECS = tuple(
     for cls, base, alts in _ELEMENT_SPECS
 )
 
+# The element's AUTOSAR UUID: a value stated where none was is a change of the element's own field.
+_ELEMENT_SPECS = tuple(
+    (cls, base, {**alts, "uuid": fixed_uuid(1)} if "uuid" in cls.model_fields else alts)
+    for cls, base, alts in _ELEMENT_SPECS
+)
+
 #: The base payload of each element kind, addressed by its class, so the cross-kind rows need no layer or index.
 _BASE_PAYLOADS: dict[type[BaseModel], dict] = {cls: base for cls, base, _alts in _ELEMENT_SPECS}
 
@@ -596,6 +603,7 @@ def test_swcs_vocabulary_lists_the_swcomponent_top_level_fields():
             "satisfies",
             "variables",
             "exclusive_areas",
+            "uuid",
         }
     )
 
@@ -809,6 +817,16 @@ ADDED_FIELDS_12_1: dict[str, frozenset[str]] = {"swcs": frozenset({"variables"})
 #: A component's `exclusive_areas`; the runnable's area lists are member fields.
 ADDED_FIELDS_12_2: dict[str, frozenset[str]] = {"swcs": frozenset({"exclusive_areas"})}
 
+#: The element's AUTOSAR `uuid`, a top-level field of every kind of these layers that SWCraft writes as an
+#: Identifiable, keyed through a kind of each layer like `ADDED_FIELDS_7_5`; the members' are member fields.
+ADDED_FIELDS_12_10: dict[str, frozenset[str]] = {
+    _adapter_layer_of(cls): frozenset({"uuid"}) for cls in (SWComponent, SRInterface, Connector, ValueDataType)
+}
+
+#: The task's `uuid`, a model identity with no ARXML implied, keyed through its kind like `ADDED_FIELDS_12_10`; its
+#: entries' are member fields.
+ADDED_FIELDS_12_11: dict[str, frozenset[str]] = {_adapter_layer_of(Task): frozenset({"uuid"})}
+
 #: Every added field the frozen vocabulary cannot carry, per layer, derived so a new table cannot be forgotten.
 ADDED_FIELDS: dict[str, frozenset[str]] = {
     layer: ADDED_FIELDS_4_0.get(layer, frozenset())
@@ -826,6 +844,8 @@ ADDED_FIELDS: dict[str, frozenset[str]] = {
     | ADDED_FIELDS_11_1.get(layer, frozenset())
     | ADDED_FIELDS_12_1.get(layer, frozenset())
     | ADDED_FIELDS_12_2.get(layer, frozenset())
+    | ADDED_FIELDS_12_10.get(layer, frozenset())
+    | ADDED_FIELDS_12_11.get(layer, frozenset())
     for layer in (
         ADDED_FIELDS_4_0.keys()
         | ADDED_FIELDS_4_4.keys()
@@ -842,6 +862,8 @@ ADDED_FIELDS: dict[str, frozenset[str]] = {
         | ADDED_FIELDS_11_1.keys()
         | ADDED_FIELDS_12_1.keys()
         | ADDED_FIELDS_12_2.keys()
+        | ADDED_FIELDS_12_10.keys()
+        | ADDED_FIELDS_12_11.keys()
     )
 }
 
@@ -949,7 +971,7 @@ def test_layer_fields_is_unchanged_by_the_removal_of_the_tool_keyed_gate():
         }
     )
     assert LAYER_FIELDS["compositions"] == frozenset(
-        {"title", "description", "root", "ports", "members", "delegations", "package", "satisfies"}
+        {"title", "description", "root", "ports", "members", "delegations", "package", "satisfies", "uuid"}
     )
 
 
@@ -1138,6 +1160,9 @@ def test_no_module_reaches_the_whole_authorization_module_wholesale():
         "packages/tools/tests/test_authorization_generic.py",
         "packages/tools/tests/test_authorization_scope.py",
         "packages/tools/tests/test_editing_authorization.py",
+        "packages/tools/tests/test_editing_authorization_capability_partition.py",
+        "packages/tools/tests/test_editing_authorization_minting.py",
+        "packages/tools/tests/test_editing_authorization_outcome.py",
     }, sorted(wholesale)
 
 

@@ -6,5 +6,8 @@ description: The root every project owes; both components stand in it once.
 members:
   - name: SensorSwc
     type: SensorSwc
+    uuid: 1d5b09eb-c2c5-4035-a2f6-38c2050a4a3f
   - name: ActuatorSwc
     type: ActuatorSwc
+    uuid: 495907b2-d878-4eee-a354-41f9f8cad6ad
+uuid: 9eb2bfe0-d436-4cd0-8109-34299a29e157

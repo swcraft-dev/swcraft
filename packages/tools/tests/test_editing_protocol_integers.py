@@ -14,7 +14,7 @@ Does not reach: an integer the schema does not type as one (a change operation's
 ``$defs/value``; ``confirm_links``' version is checked by
 :func:`~swcraft_tools.editing.protocol.is_positive_int`); ``vector.schema.json``, the harness's
 shape; the MCP tools' typed arguments, which FastMCP validates first
-(``packages/mcp/tests/test_protocol_integers.py``).
+(``packages/mcp/mcp_tests/test_protocol_integers.py``).
 """
 
 from __future__ import annotations

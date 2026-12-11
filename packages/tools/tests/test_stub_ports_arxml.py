@@ -24,8 +24,8 @@ from typing import Any
 import external_stubs_support as stubs
 import pytest
 import yaml
-from conftest import _write_manifest
 from lxml import etree
+from model_files import write_project_manifest
 from swcraft_tools.cli import main
 from swcraft_tools.component_exchange import ComponentExchangeError, export_all_components, export_component
 from swcraft_tools.component_exchange.closure import compute_closure
@@ -402,7 +402,7 @@ class TestTheComponentExportOfAStubWithPorts:
     ) -> None:
         project = tmp_path / "project"
         stubs.component_stub_ports_model_root(project / "model")
-        manifest = _write_manifest(
+        manifest = write_project_manifest(
             project,
             {
                 "name": "stub-ports",

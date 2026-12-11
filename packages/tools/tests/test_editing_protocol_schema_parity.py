@@ -28,9 +28,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
 from jsonschema import Draft202012Validator, ValidationError, validators
 from referencing import Registry, Resource
+from repo_paths import REPO_ROOT
 from swcraft_tools import query
 from swcraft_tools.editing import protocol
 from swcraft_tools.editing.address import LAYER_NAME_PATTERN

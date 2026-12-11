@@ -34,8 +34,9 @@ import editing_vector_fixtures as fixtures
 import pytest
 import validator_package
 import yaml
-from conftest import model_element_storage_name, write_model_element
-from model_contract_fixtures import load_binding
+from emission_scan import cross_element_layer_failures, emission_layers
+from model_contract_fixtures import load_binding, load_contract
+from model_files import model_element_storage_name, write_model_element
 from swcraft_tools import validator
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.diagnostics import Subject, SubjectStep
@@ -50,11 +51,6 @@ from swcraft_tools.validator import (
     check_mapping_set_references,
 )
 from swcraft_tools.validator.init_values import _init_application_violations
-from test_model_contract_conformance import (
-    cross_element_layer_failures,
-    emission_layers,
-    load_contract,
-)
 
 #: The nine summaries, written out by hand: the expected value may not be read
 #: from the document it checks.

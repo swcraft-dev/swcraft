@@ -54,6 +54,11 @@
         "rule": "hardware.missing-budget"
       },
       {
+        "class": "warning",
+        "count": 15,
+        "rule": "identity.missing-uuid"
+      },
+      {
         "class": "error",
         "count": 1,
         "rule": "swc.external-with-ports"

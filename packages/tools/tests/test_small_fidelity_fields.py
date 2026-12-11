@@ -11,7 +11,7 @@ the model-file half:
   generic writer (``writer.elements.write_element``) and by the hand-written
   dumps that write its owner, and the two
   agree;
-* every mutation that rewrites a component file keeps both values;
+* every engine edit that rewrites a component file keeps both values;
 * ``generate arxml`` and the component export write a model stating either.
 
 What it does not reach: the rules over the two fields (a symbol that is not a C
@@ -28,21 +28,14 @@ from typing import Any
 
 import pytest
 import yaml
+from engine_model import commit, commit_on_scaffold, create, float32_types, remove
 from model_contract_fixtures import load_contract
 from swcraft_tools.component_exchange import export_component
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import PortComSpec, Runnable, SWComponent
-from swcraft_tools.writer import (
-    add_init_event,
-    add_port,
-    add_runnable,
-    add_timing_event,
-    set_swc_memory_budget,
-    unset_swc_memory_budget,
-    write_element,
-)
+from swcraft_tools.writer import write_element
 from swcraft_tools.writer.arxml_generation import generate_arxml
-from swcraft_tools.writer.yaml_documents import _port_com_spec_to_dict, runnable_to_dict, swc_to_dict
+from swcraft_tools.writer.elements import element_to_dict
 
 TESTS = Path(__file__).resolve().parent
 EXCHANGE_MODEL_ROOT = TESTS / "fixtures" / "component_exchange" / "model"
@@ -60,6 +53,7 @@ _APPENDED_SINCE = frozenset(
         "field:swc.runnable.wcet_type",
         "field:swc.runnable.satisfies",
         "field:swc.port.satisfies",
+        "field:swc.runnable.uuid",
     }
 )
 
@@ -79,9 +73,9 @@ class TestTheContractDeclaresTheFields:
         kinds = [kind for layer in contract["layers"] for kind in layer["kinds"]]
         fields = [field for kind in kinds for field in kind["fields"]]
         # The shipped contract's version: every contract change moves it.
-        assert contract["contractVersion"] == "12.7.1"
+        assert contract["contractVersion"] == "12.11.0"
         # (layers, kinds, fields) of the shipped contract: a layer, kind or field added or removed moves it.
-        assert (len(contract["layers"]), len(kinds), len(fields)) == (15, 67, 359)
+        assert (len(contract["layers"]), len(kinds), len(fields)) == (15, 67, 403)
 
     @pytest.mark.parametrize("field_id", sorted(ADDED_FIELDS))
     def test_each_is_optional_and_last_in_its_kind(self, field_id: str) -> None:
@@ -176,13 +170,6 @@ class TestTheWritersWriteEachFieldLastAndOmitItUnset:
         text = (tmp_path / "swc/g/Plain.yaml").read_text(encoding="utf-8")
         assert "symbol" not in text and "init" not in text
 
-    def test_the_hand_written_component_dump_equals_the_generic_one(self, tmp_path: Path) -> None:
-        component = _component()
-        write_element(str(tmp_path), "swc/g/Carrier.yaml", component, create=True)
-        generic = (tmp_path / "swc/g/Carrier.yaml").read_text(encoding="utf-8")
-        hand = yaml.safe_dump(swc_to_dict(component), default_flow_style=False, sort_keys=False)
-        assert hand == generic
-
     @pytest.mark.parametrize(
         "init",
         [
@@ -206,12 +193,10 @@ class TestTheWritersWriteEachFieldLastAndOmitItUnset:
             "array-of-records",
         ],
     )
-    def test_a_port_init_of_every_shape_round_trips_through_both_writers(self, init: Any, tmp_path: Path) -> None:
-        """Loaded, written by the generic writer and by the hand-written component dump, reloaded equal.
+    def test_a_port_init_of_every_shape_round_trips(self, init: Any, tmp_path: Path) -> None:
+        """Written and reloaded equal, the shape the value was stated in included.
 
-        The two dumps agree byte for byte, and each file reads back to the model
-        it was written from -- the shape the value was stated in included: a
-        literal name spelled like a YAML 1.1 boolean stays a string, a float
+        A literal name spelled like a YAML 1.1 boolean stays a string, a float
         stays a float, and a map nested in a list stays in place.
         """
         component = SWComponent.model_validate(
@@ -231,77 +216,121 @@ class TestTheWritersWriteEachFieldLastAndOmitItUnset:
         assert component.ports[0].com_specs[0].init == init
 
         write_element(str(tmp_path), "swc/g/Shape.yaml", component, create=True)
-        generic = (tmp_path / "swc/g/Shape.yaml").read_text(encoding="utf-8")
-        hand = yaml.safe_dump(swc_to_dict(component), default_flow_style=False, sort_keys=False)
-
-        assert hand == generic
         (reloaded,) = read_swc_model(str(tmp_path))
         assert reloaded == component
-        assert SWComponent.model_validate(yaml.safe_load(hand)) == component
         assert type(reloaded.ports[0].com_specs[0].init) is type(init)
 
-    def test_the_two_member_dumps_write_only_what_is_stated(self) -> None:
-        assert runnable_to_dict(Runnable(name="Run")) == {"name": "Run", "events": []}
-        assert list(runnable_to_dict(Runnable(name="Run", symbol="Run", description="d"))) == [
+    def test_the_member_dumps_write_only_what_is_stated(self) -> None:
+        assert element_to_dict(Runnable(name="Run")) == {"name": "Run", "events": []}
+        assert list(element_to_dict(Runnable(name="Run", symbol="Run", description="d"))) == [
             "name",
             "events",
             "description",
             "symbol",
         ]
-        assert _port_com_spec_to_dict(PortComSpec(data_element="e")) == {"data_element": "e"}
+        assert element_to_dict(PortComSpec(data_element="e")) == {"data_element": "e"}
         # A stated `0`, `false` or empty list is a value, written as held; only `None` is left out.
         for value in (0, False, [], {}):
-            assert _port_com_spec_to_dict(PortComSpec(data_element="e", init=value)) == {
+            assert element_to_dict(PortComSpec(data_element="e", init=value)) == {
                 "data_element": "e",
                 "init": value,
             }
 
 
-def _seed(project_model: Path) -> None:
-    target = project_model / "swc" / "example" / "Carrier.yaml"
-    target.write_text(
-        yaml.safe_dump(swc_to_dict(_component()), default_flow_style=False, sort_keys=False),
-        encoding="utf-8",
-        newline="\n",
-    )
+_ADVISORY_CORE: dict[str, Any] = {"name": "CORE0", "kind": "core", "threshold": 1.0, "enforcement": "advisory"}
+_ADVISORY_RAM: dict[str, Any] = {
+    "name": "RAM0",
+    "kind": "memory",
+    "type": "RAM",
+    "size": 4096,
+    "accessible": ["CORE0"],
+    "threshold": 0.8,
+    "enforcement": "advisory",
+}
 
 
 @pytest.fixture
-def model_root(tmp_path: Path) -> Path:
-    import editing_vector_fixtures as fixtures
-
-    project = fixtures.build_fixture(tmp_path / "project", "read-swc-element")
-    root = project / "model"
-    _seed(root)
-    return root
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        pytest.param(lambda root: add_port(str(root), "Carrier", "pExtra", "provide", "IExample"), id="add_port"),
-        pytest.param(lambda root: add_runnable(str(root), "Carrier", "Extra"), id="add_runnable"),
-        pytest.param(
-            lambda root: (
-                add_runnable(str(root), "Carrier", "Extra"),
-                add_timing_event(str(root), "Carrier", "Extra", 0.02),
-            ),
-            id="add_timing_event",
+def project(tmp_path: Path) -> Path:
+    """:func:`_component` committed through the engine, ``value`` typed by a record :data:`_INIT` fits."""
+    commit_on_scaffold(
+        tmp_path / "model",
+        *float32_types(),
+        create(
+            "implementation_types",
+            "Pair",
+            {
+                "name": "Pair",
+                "kind": "implementation_array",
+                "element_type": "float32",
+                "length": 2,
+                "element_name": "item",
+            },
         ),
-        pytest.param(lambda root: add_init_event(str(root), "Carrier", "Run"), id="add_init_event"),
-        pytest.param(lambda root: set_swc_memory_budget(str(root), "Carrier", "RAM0", 64), id="set_memory"),
-        pytest.param(
-            lambda root: (
-                set_swc_memory_budget(str(root), "Carrier", "RAM0", 64),
-                unset_swc_memory_budget(str(root), "Carrier", "RAM0"),
-            ),
-            id="unset_memory",
+        create(
+            "implementation_types",
+            "Range",
+            {
+                "name": "Range",
+                "kind": "implementation_record",
+                "elements": [{"name": "lo", "type": "float32"}, {"name": "hi", "type": "Pair"}],
+            },
         ),
+        create(
+            "interfaces",
+            "IExample",
+            {
+                "name": "IExample",
+                "kind": "sender_receiver",
+                "data_elements": [
+                    {"name": "value", "implementation_type": "Range"},
+                    {"name": "other", "implementation_type": "float32"},
+                ],
+            },
+        ),
+        create("hardware", "CORE0", _ADVISORY_CORE),
+        create("hardware", "RAM0", _ADVISORY_RAM),
+        create("swc", "Carrier", {**element_to_dict(_component()), "type": "application", "group": "example"}),
+    )
+    return tmp_path
+
+
+def _runnable(*steps: dict[str, Any], name: str = "Extra") -> list[dict[str, Any]]:
+    return [{"field": "runnables"}, {"member": name}, *steps]
+
+
+def _event(runnable: str, event: dict[str, Any]) -> dict[str, Any]:
+    return create("swc", "Carrier", event, _runnable({"field": "events"}, {"member": event}, name=runnable))
+
+
+_EXTRA = create("swc", "Carrier", {"name": "Extra"}, _runnable())
+_BUDGET = create("swc", "Carrier", 64, [{"field": "memory"}, {"key": "RAM0"}])
+
+#: An engine edit of each shape a narrow writer rewrote a component in, as change sets committed in turn.
+COMPONENT_EDITS: dict[str, list[list[dict[str, Any]]]] = {
+    "add-port": [
+        [
+            create(
+                "swc",
+                "Carrier",
+                {"name": "pExtra", "direction": "provide", "interface": "IExample"},
+                [{"field": "ports"}, {"member": "pExtra"}],
+            )
+        ]
     ],
-)
-def test_every_mutation_rewriting_a_component_keeps_both_values(model_root: Path, mutation: Any) -> None:
-    mutation(model_root)
-    carrier = next(swc for swc in read_swc_model(str(model_root)) if swc.name == "Carrier")
+    "add-runnable": [[_EXTRA]],
+    "add-timing-event": [[_EXTRA], [_event("Extra", {"type": "timing", "period": 0.02})]],
+    "add-init-event": [[_event("Run", {"type": "init"})]],
+    "set-memory-budget": [[_BUDGET]],
+    "remove-memory-budget": [[_BUDGET], [remove("swc", "Carrier", [{"field": "memory"}, {"key": "RAM0"}])]],
+}
+
+
+@pytest.mark.parametrize("edit", sorted(COMPONENT_EDITS))
+def test_an_engine_edit_of_a_component_keeps_both_values(project: Path, edit: str) -> None:
+    for change_set in COMPONENT_EDITS[edit]:
+        commit(project, *change_set)
+
+    carrier = next(swc for swc in read_swc_model(str(project / "model")) if swc.name == "Carrier")
     run = next(runnable for runnable in carrier.runnables if runnable.name == "Run")
     assert run.symbol == "Carrier_Run"
     port = next(port for port in carrier.ports if port.name == "rIn")

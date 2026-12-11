@@ -3,9 +3,10 @@
 // button of the two refusals answered by a guide section, and the URI handler's
 // two routes, `/guide` and `/model`.
 //
-// No `vscode` import: it runs under plain `node --test`. The adapter
-// (commands.ts) calls `asExternalUri`, sets `Diagnostic.code`, registers the URI
-// handler and shows the notifications; every decision is made here. Pure but for
+// No `vscode` import: it runs under plain `node --test`. extensionLinks.ts's
+// `ExtensionLinks` routes the links and notifies through its host; commands.ts maps
+// through `asExternalUri` and registers the URI handler; problemsAdapter.ts sets
+// `Diagnostic.code`. Every decision is made here. Pure but for
 // one default: `storageName.ts`' `resolveModelFile()` reads real paths.
 //
 // A rule link is `<uriScheme>://<extension id>/guide?page=…&anchor=…`; the

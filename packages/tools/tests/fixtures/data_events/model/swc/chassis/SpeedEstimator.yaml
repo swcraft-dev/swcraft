@@ -8,25 +8,32 @@ ports:
   com_specs:
   - data_element: FrontRight
     queue_length: 4
+  uuid: 1fa2ee89-de12-4920-b1cb-4eeccedf128b
 - name: R_RearSpeed
   direction: require
   interface: RearSpeedIf
+  uuid: 96d25236-2ebb-4e73-9abd-d79e4c7c232a
 - name: R_EcuMode
   direction: require
   interface: EcuModeIf
+  uuid: cbd87498-2d6f-419f-a87b-ac25fdf1e9dc
 runnables:
 - name: FilterSpeed
   events:
   - type: data
     port: R_WheelSpeed
     element: FrontLeft
+    uuid: b998f589-ca10-480e-81d6-54a100ca285c
   reads:
   - port: R_WheelSpeed
     element: FrontLeft
+    uuid: 289cf91f-0267-4bc8-8bff-89f7048a7a96
+  uuid: 5e280c81-99ae-4e01-ad4e-9772e51efd39
 - name: MonitorSpeed
   events:
   - type: timing
     period: 0.1
+    uuid: 88342f41-b0e4-4bec-93d9-1bd48ba7faac
   - type: data
     port: R_WheelSpeed
     element: FrontRight
@@ -34,9 +41,14 @@ runnables:
     - port: R_EcuMode
       mode_group_ref: /Foreign/ModeInterfaces/EcuModeIf/EcuMode
       mode_ref: /Foreign/ModeDeclarationGroups/EcuMode/Sleep
+    uuid: 196a6989-8a5e-4bed-954e-75ac6a8c9d27
+  uuid: 717b255b-7277-4101-b325-a8d7cdb1fcb1
 - name: TrackRearSpeed
   events:
   - type: data
     port: R_RearSpeed
     element: RearLeft
+    uuid: 7c3f5dfb-1537-48ec-a656-4aa382653e78
+  uuid: 221f2fdc-124d-4ff9-9251-cc119eabfc8c
 handle_termination_and_restart: no_support
+uuid: 43c82e18-04f4-443e-99f0-d25dd70290ff

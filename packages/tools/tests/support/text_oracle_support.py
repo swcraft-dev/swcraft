@@ -1,6 +1,6 @@
 """The change-set text oracles' own machinery: the corpus, the mutations, the restyles, the proofs.
 
-A helper beside ``conftest.py``, imported by ``test_change_set_text_oracle.py`` alone. **Nothing here
+A helper module, imported by ``test_change_set_text_oracle.py`` alone. **Nothing here
 reads a position of the edit or calls into** :mod:`swcraft_tools.yaml_text_edit`: the mutations come
 from the writer's dictionaries through the schema, the foreign layouts from an emitter of this
 module's own, and the lines a change may touch from the old text and the two dictionaries. That
@@ -93,6 +93,7 @@ _LIMIT = "the change touches too many places in the file"
 _MATCH = "a list changed along too many items to match them"
 _RECOMPOSE = "the change touches too many places for a file of this size"
 _THROUGH_AN_ALIAS = "the file writes a value through an alias, an anchor or a tag"
+FLOW_OVER_LINES = "a flow collection over several lines would be replaced whole"
 
 
 def _holds_a_nested_list(value: Any) -> bool:
@@ -154,6 +155,34 @@ def _recomposed_past_the_budget(old: Any, new: Any) -> bool:
     hold: a close estimate, and a file of a size no corpus model reaches.
     """
     return _changed_places(old, new) * max(len(canonical(old)), len(canonical(new))) > 16_000_000
+
+
+def replaces_a_list(old: Any, new: Any) -> bool:
+    """Whether the walk from *old* to *new* replaces a non-empty list under a mapping key it keeps.
+
+    Under :data:`STYLES`' multi-line flow layout every such list is a flow list over several lines, which
+    the edit refuses to replace whole, so this is where that layout earns :data:`FLOW_OVER_LINES`.
+    """
+    if isinstance(old, dict) and isinstance(new, dict):
+        return any(replaces_a_list(old[key], new[key]) for key in old.keys() & new.keys())
+    return isinstance(old, list) and bool(old) and canonical(old) != canonical(new)
+
+
+def earned_unproved(outcome: EditedText, reference: str | None, new: dict[str, Any]) -> list[str]:
+    """What an earned whole write fails to show, as failure sentences; none when it holds.
+
+    A whole write owes two things in place of a line edit: an outcome staging turns into a ``RewrittenFile``
+    row with the reason, so the review warns before consent (no text, and a file not in the writer's form),
+    and *reference*, the real whole write read back type-strictly, equal to the staged element *new*.
+    """
+    sentences = []
+    if outcome.text is not None or outcome.in_writer_form:
+        sentences.append("the whole write would carry no rewritten-file row")
+    if reference is None:
+        sentences.append("the whole write was refused")
+    elif reference != canonical(new):
+        sentences.append("the whole write holds another value than the staged element")
+    return sentences
 
 
 CLOSED_LIST: Mapping[str, Callable[[dict[str, Any], dict[str, Any]], bool]] = {
@@ -513,6 +542,12 @@ class Ledger:
         if unexpected or allowed is None or not allowed(old, element_to_dict(mutation.model)):
             self.fail(element, mutation, oracle, f"fell back: {reason}")
         return None
+
+    def earned(self, mutation: Mutation, reason: str) -> None:
+        """Count a fallback the layout under test earns, which no closed-list entry stands for."""
+        self.mutations += 1
+        self.shapes[mutation.shape] += 1
+        self.fallbacks[reason] += 1
 
     def fail(self, element: Stored, mutation: Mutation, oracle: str, sentence: str) -> None:
         where = "/".join(str(step) for step in mutation.path)
@@ -1034,7 +1069,9 @@ def run_stability(
     """Oracle 3: each element in each style, each mutation, every line outside the change kept.
 
     And nothing else: no added line the writer's dump does not explain, and the value the whole
-    write gives, so a layout is held to more than the read-back inside the code under test.
+    write gives, so a layout is held to more than the read-back inside the code under test. A whole
+    write the multi-line flow layout earns (:func:`replaces_a_list`) is counted and held to
+    :func:`earned_unproved`: the row the review warns with, and the staged element written.
     """
     ledger = Ledger()
     for position, element in enumerate(elements):
@@ -1050,10 +1087,15 @@ def run_stability(
             for index, mutation in enumerate(selected):
                 outcome = edited_text(model_root, element.target, mutation.model, prior)
                 oracle = f"oracle 3, {style.name}"
+                new = element_to_dict(mutation.model)
+                if style.multi_line_flow and outcome.reason == FLOW_OVER_LINES and replaces_a_list(old, new):
+                    ledger.earned(mutation, FLOW_OVER_LINES)
+                    for sentence in earned_unproved(outcome, references.get(index), new):
+                        ledger.fail(element, mutation, oracle, sentence)
+                    continue
                 changed = ledger.judge(element, mutation, outcome, oracle, old)
                 if changed is None:
                     continue
-                new = element_to_dict(mutation.model)
                 lost = survives(text, changed, changed_lines(text, old, new))
                 if lost is not None:
                     ledger.fail(element, mutation, oracle, f"a line outside the change is gone: {lost!r}")

@@ -15,9 +15,11 @@ from pathlib import Path
 from typing import Any
 
 import editing_vector_fixtures as fixtures
+import editing_vector_seed_documents
+import editing_vector_seeds
 import pytest
-from conftest import model_element_path
 from fixture_scope_support import classes_consuming
+from model_files import model_element_path
 from swcraft_tools.validator import check_cross_layer_consistency
 
 #: Vector name -> the task that closes it. A listed vector runs as a strict ``xfail``, so one that
@@ -41,7 +43,8 @@ class TestVectors:
     """The acceptance suite proper: one case per shipped vector."""
 
     @pytest.mark.parametrize("vector_name", _vector_parameters())
-    def test_vector(self, vector_name: str, tmp_path: Path) -> None:
+    def test_vector(self, vector_name: str, tmp_path: Path, fixed_uuids: list[str]) -> None:
+        # The minted UUIDs a created element and its members get are recorded in the vectors as the fixture mints them.
         vector = fixtures.VECTORS[vector_name]
         project = fixtures.build_fixture(tmp_path / "project", vector_name)
         fixtures.check_preconditions(project, vector)
@@ -255,8 +258,8 @@ class TestTheBaselineTokenIsAFunctionOfTheModelState:
     vacuously under ``-k``, per worker under ``xdist``, and name the wrong pair on a collision.
     """
 
-    @staticmethod
     @pytest.fixture(scope="class")
+    @staticmethod
     def registry(tmp_path_factory: pytest.TempPathFactory) -> dict[str, tuple[str, str]]:
         root = tmp_path_factory.mktemp("token-registry")
         built: dict[str, tuple[str, str]] = {}
@@ -690,7 +693,12 @@ class TestTheEngineSeamIsLazy:
     A missing package then fails per vector instead of failing collection for the whole runner.
     """
 
-    MODULES = (Path(__file__), Path(fixtures.__file__))
+    MODULES = (
+        Path(__file__),
+        Path(fixtures.__file__),
+        Path(editing_vector_seed_documents.__file__),
+        Path(editing_vector_seeds.__file__),
+    )
 
     @staticmethod
     def _imports(node: ast.AST) -> list[str]:

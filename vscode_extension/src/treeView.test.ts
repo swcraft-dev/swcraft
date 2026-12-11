@@ -131,11 +131,12 @@ test("buildTree: a successful experiment reads 'ran HH:MM'", () => {
   assert.equal(item?.description, "ran 12:39");
 });
 
-test("buildTree: the Model section lists its ten commands in the decided order", () => {
+test("buildTree: the Model section lists its eleven commands in the decided order", () => {
   // Named by the want, not by the pipeline step: Build (which ends with `swcraft validate`)
   // keeps the top, Check Model stays directly under it, and Test Tables sits directly after
   // Diagrams (the tables are artifacts like the diagrams, and the press behaves like theirs).
-  // Impact is asked from the element's file. The ordering comment above
+  // Assign UUIDs closes the section, after the three imports: it writes the model too. Impact is
+  // asked from the element's file. The ordering comment above
   // TREE_COMMAND_DEFINITIONS says why.
   const model = sectionOf(buildTree({}, NOW), "model");
   assert.deepEqual(
@@ -151,6 +152,7 @@ test("buildTree: the Model section lists its ten commands in the decided order",
       "swcraft.exportComponent",
       "swcraft.importComponent",
       "swcraft.importRequirements",
+      "swcraft.assignUuids",
     ],
   );
   assert.deepEqual(
@@ -166,6 +168,7 @@ test("buildTree: the Model section lists its ten commands in the decided order",
       "Export Component",
       "Import Component",
       "Import Requirements",
+      "Assign UUIDs",
     ],
   );
 });
@@ -555,7 +558,7 @@ test("buildTree: a workspace with no manifest still offers Onboard Project under
   const sections = buildTree({}, NOW);
   const model = sectionOf(sections, "model");
   const setup = sectionOf(sections, "setup");
-  assert.equal(model.items.length, 10);
+  assert.equal(model.items.length, 11);
   assert.ok(setup.items.some((item) => item.commandId === "swcraft.onboardProject"));
   assert.deepEqual(setup.items.map((item) => item.commandId).slice(0, 2), [
     "swcraft.installToolchain",

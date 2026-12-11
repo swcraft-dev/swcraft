@@ -3,3 +3,4 @@ kind: base_type
 size: 32
 encoding: 2C
 native_declaration: int32_t
+uuid: d6bf8fd2-7262-48fb-9d24-2e8ad332c578

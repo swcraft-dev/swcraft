@@ -31,6 +31,13 @@ from swcraft_tools.arxml_import.merge import (
     LAYER_MAPPING_SETS,
     LAYER_SWC,
 )
+from swcraft_tools.arxml_import.port_mapping import (
+    COM_SPEC_BLOCK,
+    PortInitEquivalent,
+    PortInitLabels,
+    port_init_not_carried,
+    report_port_init_labels,
+)
 from swcraft_tools.arxml_import.reconcile import (
     PlacementMember,
     ReconciledModel,
@@ -45,14 +52,7 @@ from swcraft_tools.arxml_import.report import (
     package_placement_line,
     reserved_device_name_skips,
 )
-from swcraft_tools.arxml_import.swc_mapping import (
-    COM_SPEC_BLOCK,
-    ImportedSwc,
-    PortInitEquivalent,
-    PortInitLabels,
-    port_init_not_carried,
-    report_port_init_labels,
-)
+from swcraft_tools.arxml_import.swc_mapping import ImportedSwc
 from swcraft_tools.arxml_import.type_mapping import (
     MappedSets,
 )
@@ -99,6 +99,7 @@ from swcraft_tools.schema import (
 from swcraft_tools.validator import (
     ASYNC_WITHOUT_RESULT,
     NAME_SPACE_LEVEL_PACKAGE,
+    NameSpaceMembers,
     async_call_records,
     async_call_subject,
     composite_map_difference,
@@ -285,15 +286,32 @@ class ReservedSkip:
     skip: SkipEntry
 
 
-def skip_reserved_device_names(
-    model: ImportModel,
-    reconciled: ReconciledModel,
-    registry: PathRegistry,
-    mapped_sets: MappedSets,
-    mapped: MappedCompositions,
-    elements: Sequence[DataDescriptionElement],
-) -> list[ReservedSkip]:
-    """Every element of *reconciled* whose name Windows reserves for a device.
+@dataclass(frozen=True)
+class FinalElements:
+    """The final element set the two late passes read: after the ``--packages`` selection and the reserved-name pass.
+
+    Built once by the import pipeline and handed to :func:`skip_reserved_device_names` and
+    :func:`place_final_packages`.
+
+    Attributes:
+        model: the export, read whole.
+        reconciled: the layers after the reserved-name pass, with its source-name maps.
+        registry: the mappers' path registry: the data types' and interfaces' source paths.
+        mapped_sets: the mapping sets' source paths.
+        mapped: the composition mapper's records: the connectors' and compositions' source paths.
+        elements: the units, compu methods and data constraints the import writes.
+    """
+
+    model: ImportModel
+    reconciled: ReconciledModel
+    registry: PathRegistry
+    mapped_sets: MappedSets
+    mapped: MappedCompositions
+    elements: Sequence[DataDescriptionElement]
+
+
+def skip_reserved_device_names(final: FinalElements) -> list[ReservedSkip]:
+    """Every element of *final*'s reconciled layers and elements whose name Windows reserves for a device.
 
     Asked of the six layers this import writes, over the **final** names (after the
     ``--packages`` selection and the reserved-name pass), in layer and element
@@ -313,14 +331,14 @@ def skip_reserved_device_names(
     not written -- the caller drops it, since a stub exists only while a kept element
     names it.
     """
-    type_paths = registry.source_paths
+    type_paths = final.registry.source_paths
     # A mapping set's path is indexed rather than defaulted, as the write loop
     # indexes it: `map_mapping_sets` records a path for every set it maps, so a
     # missing one is a bug to surface, not an element to skip under a guessed tag.
     candidates: list[_ReservedCandidate] = [
         *(
             _ReservedCandidate(data_type_key(dt)[0], dt.name, type_paths.get(data_type_key(dt), ""), "DATA-TYPE")
-            for dt in reconciled.data_types
+            for dt in final.reconciled.data_types
         ),
         # The units, compu methods and data constraints, each under its layer's
         # tag; every element is registered, so its path is indexed.
@@ -331,52 +349,57 @@ def skip_reserved_device_names(
                 type_paths[data_type_key(element)],
                 ELEMENT_TAG_BY_LAYER[data_type_key(element)[0]],
             )
-            for element in elements
+            for element in final.elements
         ),
         *(
             _ReservedCandidate(
                 LAYER_MAPPING_SETS,
                 mapping_set.name,
-                mapped_sets.source_paths[mapping_set.name],
+                final.mapped_sets.source_paths[mapping_set.name],
                 "DATA-TYPE-MAPPING-SET",
             )
-            for mapping_set in reconciled.mapping_sets
+            for mapping_set in final.reconciled.mapping_sets
         ),
         *(
             _ReservedCandidate(
                 LAYER_INTERFACES,
                 iface.name,
-                registry.interface_source_paths.get(reconciled.interface_source_names.get(iface.name, iface.name), ""),
+                final.registry.interface_source_paths.get(
+                    final.reconciled.interface_source_names.get(iface.name, iface.name), ""
+                ),
                 "PORT-INTERFACE",
             )
-            for iface in reconciled.interfaces
+            for iface in final.reconciled.interfaces
         ),
         *(
             _ReservedCandidate(LAYER_SWC, imported.swc.name, imported.path, "SW-COMPONENT-TYPE")
-            for imported in reconciled.swcs
+            for imported in final.reconciled.swcs
         ),
         *(
             _ReservedCandidate(
-                LAYER_CONNECTORS, connector.name, mapped.connector_source_paths.get(connector.name, ""), "CONNECTOR"
+                LAYER_CONNECTORS,
+                connector.name,
+                final.mapped.connector_source_paths.get(connector.name, ""),
+                "CONNECTOR",
             )
-            for connector in reconciled.connectors
+            for connector in final.reconciled.connectors
         ),
         *(
             _ReservedCandidate(
                 LAYER_COMPOSITIONS,
                 composition.name,
-                mapped.composition_source_paths.get(
-                    reconciled.swc_source_names.get(composition.name, composition.name), ""
+                final.mapped.composition_source_paths.get(
+                    final.reconciled.swc_source_names.get(composition.name, composition.name), ""
                 ),
                 "COMPOSITION-SW-COMPONENT-TYPE",
             )
-            for composition in reconciled.compositions
+            for composition in final.reconciled.compositions
         ),
     ]
     return [
         ReservedSkip(candidates[index].layer, candidates[index].name, skip)
         for index, skip in reserved_device_name_skips(
-            model, ((candidate.name, candidate.path, candidate.fallback_tag) for candidate in candidates)
+            final.model, ((candidate.name, candidate.path, candidate.fallback_tag) for candidate in candidates)
         )
     ]
 
@@ -531,8 +554,8 @@ class PortOwner:
     """A component's or a composition's boundary ports, with what the mapper held for them.
 
     The ports, the own init values they carry by equivalence
-    (``swc_mapping.port_init_equivalents``), the held ``SHORT-LABEL`` lines
-    (``swc_mapping.port_init_labels``) -- each named by its port name -- and
+    (``port_mapping.port_init_equivalents``), the held ``SHORT-LABEL`` lines
+    (``port_mapping.port_init_labels``) -- each named by its port name -- and
     the log the owner's lines go to.
     """
 
@@ -880,16 +903,8 @@ class ImportPlacement:
     lines: list[str]
 
 
-def place_final_packages(
-    model: ImportModel,
-    reconciled: ReconciledModel,
-    registry: PathRegistry,
-    mapped_sets: MappedSets,
-    mapped: MappedCompositions,
-    reserved_skips: Sequence[ReservedSkip],
-    elements: Sequence[DataDescriptionElement],
-) -> ImportPlacement:
-    """Package placement over the final element set.
+def place_final_packages(final: FinalElements, reserved_skips: Sequence[ReservedSkip]) -> ImportPlacement:
+    """Package placement over the final element set, *final*.
 
     Runs after mapping, naming and the reserved-name pass, over the elements the
     device-name skip keeps, reading each root package's declared elements with
@@ -914,37 +929,40 @@ def place_final_packages(
             and refused rather than guessed.
     """
     skipped = {(entry.layer, entry.name) for entry in reserved_skips}
-    type_paths = registry.source_paths
+    type_paths = final.registry.source_paths
     # Indexed, never ``.get(..., "")``: a member without a source path would read as
     # declared in a package called "" -- two such members one shared package, one of
     # them skipped with a [constr_2508] line the file never earned -- so a miss is a
     # KeyError, a defect of the origin maps, and never a verdict.
     paths: dict[tuple[str, str], str] = {
-        **{data_type_key(dt): type_paths[data_type_key(dt)] for dt in reconciled.data_types},
+        **{data_type_key(dt): type_paths[data_type_key(dt)] for dt in final.reconciled.data_types},
         # Each element in its layer's package.
-        **{data_type_key(element): type_paths[data_type_key(element)] for element in elements},
-        **{(LAYER_MAPPING_SETS, s.name): mapped_sets.source_paths[s.name] for s in reconciled.mapping_sets},
+        **{data_type_key(element): type_paths[data_type_key(element)] for element in final.elements},
+        **{(LAYER_MAPPING_SETS, s.name): final.mapped_sets.source_paths[s.name] for s in final.reconciled.mapping_sets},
         **{
-            (LAYER_INTERFACES, i.name): registry.interface_source_paths[
-                reconciled.interface_source_names.get(i.name, i.name)
+            (LAYER_INTERFACES, i.name): final.registry.interface_source_paths[
+                final.reconciled.interface_source_names.get(i.name, i.name)
             ]
-            for i in reconciled.interfaces
+            for i in final.reconciled.interfaces
         },
-        **{(LAYER_SWC, imported.swc.name): imported.path for imported in reconciled.swcs},
+        **{(LAYER_SWC, imported.swc.name): imported.path for imported in final.reconciled.swcs},
         **{
-            (LAYER_COMPOSITIONS, c.name): mapped.composition_source_paths[
-                reconciled.swc_source_names.get(c.name, c.name)
+            (LAYER_COMPOSITIONS, c.name): final.mapped.composition_source_paths[
+                final.reconciled.swc_source_names.get(c.name, c.name)
             ]
-            for c in reconciled.compositions
+            for c in final.reconciled.compositions
         },
     }
     by_root = root_package_members(
-        [imported.swc for imported in reconciled.swcs if (LAYER_SWC, imported.swc.name) not in skipped],
-        [i for i in reconciled.interfaces if (LAYER_INTERFACES, i.name) not in skipped],
-        [dt for dt in reconciled.data_types if data_type_key(dt) not in skipped],
-        [c for c in reconciled.compositions if (LAYER_COMPOSITIONS, c.name) not in skipped],
-        [s for s in reconciled.mapping_sets if (LAYER_MAPPING_SETS, s.name) not in skipped],
-        [element for element in elements if data_type_key(element) not in skipped],
+        NameSpaceMembers(
+            swcs=[imported.swc for imported in final.reconciled.swcs if (LAYER_SWC, imported.swc.name) not in skipped],
+            interfaces=[i for i in final.reconciled.interfaces if (LAYER_INTERFACES, i.name) not in skipped],
+            data_types=[dt for dt in final.reconciled.data_types if data_type_key(dt) not in skipped],
+            compositions=[c for c in final.reconciled.compositions if (LAYER_COMPOSITIONS, c.name) not in skipped],
+            connectors=[],
+            mapping_sets=[s for s in final.reconciled.mapping_sets if (LAYER_MAPPING_SETS, s.name) not in skipped],
+            elements=[element for element in final.elements if data_type_key(element) not in skipped],
+        )
     )
     packages: dict[tuple[str, str], str] = {}
     skips: list[ReservedSkip] = []
@@ -977,14 +995,14 @@ def place_final_packages(
                 )
             )
         for pair in decided.same_package:
-            raw = model.path_index.get(pair.dropped.source_path)
+            raw = final.model.path_index.get(pair.dropped.source_path)
             tag = raw.tag if raw is not None else _PLACEMENT_FALLBACK_TAG[pair.dropped.layer]
             skip = case_only_duplicate_skip(
                 pair.dropped.source_path,
                 tag,
                 pair.kept.name,
                 pair.kept.source_path,
-                variant_rich=model.variant_rich,
+                variant_rich=final.model.variant_rich,
             )
             skips.append(ReservedSkip(pair.dropped.layer, pair.dropped.name, skip))
         for placed in decided.placed:
@@ -1001,15 +1019,7 @@ def with_package(element: _Placeable, package: str | None) -> _Placeable:
     return element.model_copy(update={"package": package})  # type: ignore[return-value]
 
 
-def refuse_package_level_collisions(
-    source: str,
-    data_types: Sequence[DataType],
-    mapping_sets: Sequence[MappingSet],
-    interfaces: Sequence[Interface],
-    imported_swcs: Sequence[ImportedSwc],
-    compositions: Sequence[Composition],
-    elements: Sequence[DataDescriptionElement],
-) -> None:
+def refuse_package_level_collisions(source: str, space: NameSpaceMembers) -> None:
     """Refuse, with nothing written, a placed model that still holds a package-level name-space group.
 
     A fail-closed check (``validator.name_space_collisions`` over the package name
@@ -1019,17 +1029,7 @@ def refuse_package_level_collisions(
     pair imports and is reported by ``check-model``.
     """
     collisions = [
-        collision
-        for collision in name_space_collisions(
-            [imported.swc for imported in imported_swcs],
-            interfaces,
-            data_types,
-            compositions,
-            [],
-            mapping_sets,
-            elements,
-        )
-        if collision.level == NAME_SPACE_LEVEL_PACKAGE
+        collision for collision in name_space_collisions(space) if collision.level == NAME_SPACE_LEVEL_PACKAGE
     ]
     if collisions:
         raise ValueError(

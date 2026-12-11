@@ -1,0 +1,15 @@
+{
+  "workstation": {
+    "cmdReparsedCharacters": "&|<>^%\"",
+    "platformTokens": {
+      "linux-x86_64": "linux-x64",
+      "macosx-11.0-arm64": "macos-arm64",
+      "win-amd64": "windows-x64"
+    },
+    "returnedTokens": [
+      "linux-x64",
+      "macos-arm64",
+      "windows-x64"
+    ]
+  }
+}

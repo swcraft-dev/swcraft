@@ -252,7 +252,8 @@
             "type": "timing",
             "period": 0.01,
             "disabled_modes": [],
-            "name": null
+            "name": null,
+            "uuid": null
           },
           "summary": "swc/ExampleSWC: - runnables[ExampleRun].events[{type: timing, period: 0.01}]"
         },
@@ -283,7 +284,8 @@
             "type": "timing",
             "period": 0.01,
             "disabled_modes": [],
-            "name": null
+            "name": null,
+            "uuid": null
           },
           "summary": "swc/ExampleSWC: - runnables[ExampleRun].events[{type: timing, period: 0.01}]"
         },
@@ -314,7 +316,8 @@
             "type": "timing",
             "period": 0.02,
             "disabled_modes": [],
-            "name": null
+            "name": null,
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleSWC: + runnables[ExampleRun].events[{type: timing, period: 0.02}]"
         }

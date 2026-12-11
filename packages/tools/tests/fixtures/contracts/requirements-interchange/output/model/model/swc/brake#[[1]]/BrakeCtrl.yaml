@@ -9,13 +9,17 @@ ports:
   satisfies:
   - SYS_001@2
   - AR_001@1
+  uuid: 29611c91-d25b-4a22-a58b-381659692185
 runnables:
 - name: BrakeRun
   min_start_interval: 0.01
   events:
   - type: timing
     period: 0.01
+    uuid: a9207c51-e539-4086-af89-d0e343d3f43a
   satisfies:
   - SYS_002@2
   - SYS_REQ[13]@1
+  uuid: 32fe32b0-c3ac-41c2-9a28-bff32935ce14
 handle_termination_and_restart: no_support
+uuid: 2eb833c9-26d0-4118-9c85-429e7af60c9c

@@ -1,12 +1,16 @@
 name: IRecords
 kind: client_server
 description: The one client-server interface the server runnable is started through.
+uuid: fd8e3580-4ecb-4c13-b14c-5f6551877fc2
 operations:
 - name: ReadRecord
   arguments:
   - name: id
     direction: in
     implementation_type: uint8
+    uuid: a69e7216-58d0-46e8-a4b7-d859f9c34f4d
   - name: value
     direction: out
     implementation_type: uint8
+    uuid: 892602e9-0670-44ef-b05f-22624c3c3284
+  uuid: 9cc74359-b21e-4ada-8f6f-0231f9e381d7

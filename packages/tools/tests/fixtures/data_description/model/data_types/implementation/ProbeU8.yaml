@@ -2,3 +2,4 @@ name: ProbeU8
 kind: value_type
 base: ProbeU8Base
 compu_method_ref: ProbeTable
+uuid: 6cf005e0-b40f-43c1-872f-1db83f6584ff

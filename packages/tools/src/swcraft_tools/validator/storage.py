@@ -18,13 +18,14 @@ from swcraft_tools.model_registry import (
     KindFacts,
     ModelRegistry,
     current_registry,
+    element_identity_of,
     kind_of_loaded,
     loaded_member_identity,
     published_value,
     reserved_device_name,
 )
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.undeclared_keys import held_keys, undeclared_keys, unknown_key_clauses
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 from swcraft_tools.yaml_load import load_yaml_document
 
@@ -203,22 +204,24 @@ def unknown_key_records(
 
     Args:
         files: ``{layer: [(element, text)]}``, each file's loaded element and its text, in
-            listing order. A key the registry does not declare is not read.
+            listing order. A key the registry does not declare is not read; the files of a layer
+            outside ``open_layer_names`` are ignored, since that layer refuses the key at load.
         registry: the model registry to read, or None for the one in effect.
 
     Returns:
-        One ``model.unknown-key`` finding per undeclared key (layers in registry order, files in
-        the given order, keys in document order). The subject is spelled from the loaded element,
-        each list item as a member step by its collection's identity; it ends with
-        ``{key: <the key>}``, or at the holding mapping for an empty key.
+        One ``model.unknown-key`` finding per undeclared key, over the layers that can load one
+        (``open_layer_names``, in registry order), files in the given order, keys in document order.
+        The subject is spelled from the loaded element, each list item as a member step by its
+        collection's identity; it ends with ``{key: <the key>}``, or at the holding mapping for an
+        empty key.
     """
     registry = registry or current_registry()
     records: list[ConsistencyIssue] = []
-    for layer in registry.layer_names:
+    for layer in registry.open_layer_names:
         facts = registry.layer(layer)
         for element, text in files.get(layer, ()):
             document = load_yaml_document(text)
-            identity = str(published_value(element, facts.identity_field))
+            identity = element_identity_of(layer, element, registry)
             for found in undeclared_keys(text, document, layer, registry=registry):
                 steps, places = _unknown_key_path(element, facts.top_level_kinds, found.locator, registry)
                 held = held_keys(document, found.locator)

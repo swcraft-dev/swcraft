@@ -35,7 +35,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import dev_module
+from repo_scripts import dev_module
 from swcraft_tools import yaml_load
 from swcraft_tools.cli import main
 from swcraft_tools.model_state import load_model_state
@@ -522,10 +522,10 @@ def test_a_model_file_too_deep_to_return_is_an_unparseable_element_file(command:
     output = result.stdout + result.stderr
     assert result.returncode == 1, output[-2000:]
     assert "Invalid base type YAML in " in output
-    # A YAML error names its line and column: the appended `deep:` key is the file's sixth line, and the
+    # A YAML error names its line and column: the appended `deep:` key is the file's seventh line, and the
     # 701st opening bracket is at column 706.
     assert (
-        "bool_base.yaml: line 6, column 706: found a collection nested 701 levels deep, too deep for this reader "
+        "bool_base.yaml: line 7, column 706: found a collection nested 701 levels deep, too deep for this reader "
         "to return"
     ) in output
     assert "maximum recursion depth" not in output

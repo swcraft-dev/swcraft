@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from heapq import merge
-from typing import Generic, Protocol, TypeVar
+from typing import Any, Generic, Protocol, TypeVar
 
 from swcraft_tools.reader import read_data_types, read_layer
 from swcraft_tools.schema import (
@@ -186,6 +186,18 @@ class DataDescription:
         """Every unit, compu method and data constraint, layer by layer in that order, repeats included."""
         return (*self.units, *self.compu_methods, *self.data_constraints)
 
+    def layer_elements(self, layer: str) -> tuple[_Element, ...]:
+        """Every element of the data description layer *layer*, repeats included, in the order given.
+
+        Raises:
+            ValueError: for a layer :func:`is_data_description_layer` refuses, a defect of the caller.
+        """
+        slot = _layer_slot(layer)
+        if slot is None:
+            raise ValueError(f"{layer!r} is no data description layer")
+        held: _Layer[Any] = getattr(self, slot)
+        return tuple(held.in_order)
+
     def application(self, name: str | None) -> DataType | None:
         """The application type *name* names in the ``application_types`` layer, or ``None``."""
         return self._application.get(name)
@@ -212,6 +224,23 @@ class DataDescription:
     def data_constr(self, name: str | None) -> DataConstr | None:
         """The data constraint *name* names in the ``data_constraints`` layer, or ``None``."""
         return self._data_constraints.get(name)
+
+
+def _layer_slot(layer: str) -> str | None:
+    """The :class:`DataDescription` slot holding *layer*, or ``None`` for any other layer."""
+    return {
+        "application_types": "_application",
+        "implementation_types": "_implementation",
+        "base_types": "_base",
+        "units": "_units",
+        "compu_methods": "_compu_methods",
+        "data_constraints": "_data_constraints",
+    }.get(layer)
+
+
+def is_data_description_layer(layer: str) -> bool:
+    """Whether *layer* is one of the six layers :func:`read_data_description` reads."""
+    return _layer_slot(layer) is not None
 
 
 def _by_name(data_type: DataType) -> str:

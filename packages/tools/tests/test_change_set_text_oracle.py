@@ -20,6 +20,9 @@ walked over ``examples/`` alone, and over no class that refuses the undeclared p
 reaches the writer's nested array or a value changed in kind, nor the fallback for it, so the closed list's first
 entry is held by :class:`TestTheClosedList` alone, and so is its third, the match budget, which no element of the
 corpus comes near; its second, the limit, is met on the hub, where more than 64 items of its longest list pair off.
+In the multi-line flow layout a change that replaces a list ends whole, as the edit refuses that list on purpose:
+oracle 3 allows that fallback where :func:`~text_oracle_support.replaces_a_list` holds, judges no line edit there, and
+holds the whole write to :func:`~text_oracle_support.earned_unproved`: the review's row, and the staged value written.
 """
 
 from __future__ import annotations
@@ -36,7 +39,8 @@ import pydantic
 import pytest
 import swcraft_tools.editing.staging as staging_mod
 import text_oracle_support as oracle
-from conftest import REPO_ROOT, copy_specimen
+from repo_paths import REPO_ROOT
+from specimen_cache import copy_specimen
 from swcraft_tools.auditor import AuditLog
 from swcraft_tools.differ import diff_snapshots
 from swcraft_tools.editing.address import FieldStep, KeyStep, MemberStep
@@ -196,7 +200,8 @@ class TestTheExamples:
         ledger = oracle.run_stability(tmp_path, elements, oracle.every_mutation)
         _held(ledger)
         _reaches_every_shape(ledger)
-        assert not ledger.fallbacks
+        # The multi-line flow layout's own: a change replacing such a list writes the file whole.
+        assert set(ledger.fallbacks) == {oracle.FLOW_OVER_LINES}
 
     def test_the_schema_refuses_no_more_than_it_takes(self, elements: list[oracle.Stored]) -> None:
         refused: Counter[str] = Counter()
@@ -376,7 +381,12 @@ class TestTheOraclesHaveTeeth:
 
     @pytest.mark.parametrize(
         "reason",
-        [READ_BACK_MISMATCH, UNEXPECTED_EXCEPTION.format("KeyError"), "a sentence nobody listed"],
+        [
+            READ_BACK_MISMATCH,
+            UNEXPECTED_EXCEPTION.format("KeyError"),
+            "a sentence nobody listed",
+            oracle.FLOW_OVER_LINES,
+        ],
     )
     def test_a_fallback_off_the_closed_list_is_a_failure(self, swc: oracle.Stored, reason: str) -> None:
         mutation = next(oracle.mutations(swc.model))
@@ -385,6 +395,80 @@ class TestTheOraclesHaveTeeth:
         assert ledger.judge(swc, mutation, EditedText(None, reason), "oracle 1", old) is None
         assert len(ledger.failures) == 1
         assert ledger.fallbacks == {reason: 1}
+
+    def test_the_multi_line_flow_layout_earns_its_fallback_only_where_a_list_is_replaced(
+        self, swc: oracle.Stored, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def refuse(*_args: Any) -> EditedText:
+            return EditedText(None, oracle.FLOW_OVER_LINES)
+
+        monkeypatch.setattr(oracle, "edited_text", refuse)
+        layout = next(style for style in oracle.STYLES if style.multi_line_flow)
+        old = oracle.writer_dict(swc.model)
+        replacing = [
+            mutation
+            for mutation in oracle.each_shape_once(swc)
+            if oracle.replaces_a_list(old, oracle.writer_dict(mutation.model))
+        ]
+
+        ledger = oracle.run_stability(tmp_path, [swc], oracle.each_shape_once, [layout])
+
+        assert replacing and ledger.fallbacks == {oracle.FLOW_OVER_LINES: len(oracle.each_shape_once(swc))}
+        assert len(ledger.failures) == len(oracle.each_shape_once(swc)) - len(replacing) > 0
+        other = oracle.run_stability(tmp_path / "other", [swc], oracle.each_shape_once, oracle.STYLES[:1])
+        assert len(other.failures) == len(oracle.each_shape_once(swc))
+
+    @staticmethod
+    def _earned_failures(swc: oracle.Stored, work: Path) -> tuple[list[str], int]:
+        """Oracle 3 over the multi-line flow layout alone: its failures, and how many mutations replace a list."""
+        layout = next(style for style in oracle.STYLES if style.multi_line_flow)
+        old = oracle.writer_dict(swc.model)
+        replacing = sum(
+            oracle.replaces_a_list(old, oracle.writer_dict(mutation.model)) for mutation in oracle.each_shape_once(swc)
+        )
+        return oracle.run_stability(work, [swc], oracle.each_shape_once, [layout]).failures, replacing
+
+    def test_an_earned_whole_write_without_its_row_is_a_failure(
+        self, swc: oracle.Stored, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A file in the writer's form gets no row from staging, so the review would not warn.
+        def unwarned(*_args: Any) -> EditedText:
+            return EditedText(None, oracle.FLOW_OVER_LINES, in_writer_form=True)
+
+        monkeypatch.setattr(oracle, "edited_text", unwarned)
+        failures, replacing = self._earned_failures(swc, tmp_path)
+        assert replacing
+        assert sum("no rewritten-file row" in failure for failure in failures) == replacing
+
+    def test_an_earned_whole_write_holding_another_value_is_a_failure(
+        self, swc: oracle.Stored, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        written = oracle.write_element
+
+        def stale(model_root: str, target: str, _element: Any) -> str:
+            return written(model_root, target, swc.model)
+
+        monkeypatch.setattr(oracle, "write_element", stale)
+        failures, replacing = self._earned_failures(swc, tmp_path)
+        assert replacing
+        assert sum("another value than the staged element" in failure for failure in failures) == replacing
+
+    @pytest.mark.parametrize(
+        ("old", "new", "replaces"),
+        [
+            ({"a": [1]}, {"a": [2]}, True),
+            ({"a": {"b": [1]}}, {"a": {"b": {"c": 1}}}, True),
+            ({"a": [1], "b": 1}, {"a": [1], "b": 2}, False),
+            ({"a": []}, {"a": [1]}, False),
+            ({"a": [1]}, {"a": 5}, True),
+            ({"a": [1]}, {}, False),
+        ],
+        ids=["changed", "to-a-mapping-below", "beside", "filled", "to-a-scalar", "removed"],
+    )
+    def test_a_list_is_replaced_where_the_edit_would_replace_it_whole(
+        self, old: dict[str, Any], new: dict[str, Any], replaces: bool
+    ) -> None:
+        assert oracle.replaces_a_list(old, new) is replaces
 
 
 class _Nested(pydantic.BaseModel):

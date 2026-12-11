@@ -5,6 +5,8 @@ ports:
   - name: pStatus
     direction: provide
     interface: IStatusFull
+    uuid: 65adffdd-28cb-4909-9697-ea1102b8ad5c
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_COMPATIBILITY_001@1
+uuid: 2e58fa34-e6a5-464e-bfa0-61b1371e4e3e

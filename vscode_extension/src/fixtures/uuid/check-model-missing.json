@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "findings": [
+    {
+      "rule": "identity.missing-uuid",
+      "severity": "warning",
+      "message": "Element 'ExampleConsumerSWC' of layer `swc` is missing 4 UUIDs (the element itself and 3 of its members): a rename cannot keep its identity, and `swcraft generate test-tables` refuses a model whose rows need one. Run `swcraft uuid assign --element swc:ExampleConsumerSWC` or the editor's Assign UUIDs; it gives each a fresh UUID and changes nothing else.",
+      "subjects": [
+        {
+          "layer": "swc",
+          "element": "ExampleConsumerSWC"
+        }
+      ],
+      "target": null
+    }
+  ]
+}

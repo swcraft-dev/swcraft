@@ -3,5 +3,8 @@ kind: record
 fields:
 - name: index
   type: Count_T
+  uuid: f8f17a12-acb5-48aa-b8f4-cca32a16f102
 - name: mode
   type: Mode_T
+  uuid: c49bd765-ef76-43da-92e9-0cb1a9ad6e1a
+uuid: c09f7d46-09d1-4ccb-aac1-5001ecb1a753

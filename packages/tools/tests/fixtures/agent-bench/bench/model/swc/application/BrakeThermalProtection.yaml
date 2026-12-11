@@ -16,14 +16,17 @@ ports:
     handle_out_of_range: saturate
     uses_end_to_end_protection: true
     init: 25
+  uuid: 0199ada2-d094-4c1c-8c51-99cc6bc704f9
   measures:
     wheelTemperatures: Feeds only the thermal status, never the permitted brake action; range-checked before use; illustrative.
 - name: rBrakeRequest
   direction: require
   interface: IBrakeRequest
+  uuid: 9affb702-6480-45f7-8d01-99849994589f
 - name: rOperatingState
   satisfies:
   - SWR-THP-008@1
+  uuid: 4a7679f9-5e1f-45c0-adff-b92afd5c77ce
   direction: require
   interface: IVehicleOperatingState
   description: A QM signal read by an ASIL B component.
@@ -34,28 +37,34 @@ ports:
   satisfies:
   - SWR-THP-003@1
   - REQ_SHOWCASE_FEATURE_001@1
+  uuid: 4f74a5e7-3c6c-4f47-b7fe-03099aeda4f0
   direction: provide
   interface: IPermittedBrakeAction
 - name: pThermalProtectionStatus
   satisfies:
   - SWR-THP-004@1
+  uuid: 137c5e80-a16d-4b46-b552-9c65ede431f8
   direction: provide
   interface: IThermalProtectionStatus
 - name: pThermalProtectionEvent
   satisfies:
   - SWR-THP-005@1
+  uuid: a5dc6b58-e58d-48f1-ac2e-b0e7e92dd6a6
   direction: provide
   interface: IThermalProtectionEvent
 runnables:
 - name: InitThermalProtection
   satisfies:
   - SWR-THP-002@1
+  uuid: a670fa8d-0e2f-42ea-8cfd-f88a67e7c70f
   events:
   - type: init
     name: IT_ThermalProtectionStart
+    uuid: 24dbcbe2-4b1b-4283-98ce-4ad4032c5f3e
   writes:
   - port: pPermittedBrakeAction
     element: permittedAction
+    uuid: 29d80dc7-0e9b-4ee0-897e-876df09863bc
 - name: EvaluateThermalProtection
   description: Compares the brake temperature against the derating thresholds and publishes the permitted action.
   symbol: Btp_EvaluateThermalProtection
@@ -64,6 +73,7 @@ runnables:
   - type: timing
     period: 0.05
     name: TMT_Evaluate50ms
+    uuid: c54a94f6-c599-4319-8477-c5c018805bf4
   wcet: 3500us
   wcet_type: gross
   reads:
@@ -71,24 +81,32 @@ runnables:
     element: temperature
     by: value
     name: R_BrakeTemperature
+    uuid: bbedf2a2-4a75-4dea-9685-aaf8aae8ed5f
   - port: rBrakeTemperature
     element: wheelTemperatures
+    uuid: 22ddd346-4a5d-49f0-8176-538441d2fe96
   - port: rBrakeRequest
     element: request
+    uuid: 54d77db1-15a4-46bd-bde2-6bebba30d500
   - port: rOperatingState
     element: state
+    uuid: 1ebe19f1-e79f-4fea-8512-a02a02888d4f
   writes:
   - port: pPermittedBrakeAction
     element: permittedAction
     name: W_PermittedAction
+    uuid: 2bffc8b2-8f22-4972-be4d-19b7d102cc35
   - port: pThermalProtectionStatus
     element: status
+    uuid: 8d26c1e8-c6a1-4514-aeb0-826663bea5eb
   - port: pThermalProtectionEvent
     element: event
+    uuid: 06e71cc0-e183-4fde-ba7b-41875f33fae6
   satisfies:
   - REQ_SHOWCASE_FEATURE_001@1
   - SWR-THP-001@1
   - SWR-THP-012@1
+  uuid: 38804e99-d351-4c5a-95d0-a2245887c9c7
 memory:
   RAM: 4096
 handle_termination_and_restart: no_support
@@ -96,3 +114,4 @@ data_type_mappings:
 - BrakeThermalMappings
 satisfies:
 - REQ_BTP_DECOMP_MONITOR@1
+uuid: be0e211e-7e66-4958-95c5-be588f1a45b5

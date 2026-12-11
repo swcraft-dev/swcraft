@@ -3,7 +3,7 @@
 A committed model tree used **in place**, on the precedent of
 `fixtures/compositions/model` and `fixtures/access_points/model`:
 no committed `.arxml` is generated from it and
-`conftest.GOLDEN_MODEL_ROOTS` does not name it.
+`golden_models.GOLDEN_MODEL_ROOTS` does not name it.
 
 It exists to carry the shape the widened compatibility condition makes legal: a
 connector whose two ports name **different** interfaces that the standard nevertheless

@@ -19,10 +19,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from scratch_git import git as _git
 from single_read_support import armed
 from swcraft_tools import change_report as change_report_module
+from swcraft_tools import element_identity
 from swcraft_tools import metrics as metrics_module
 from swcraft_tools import model_state as model_state_module
 from swcraft_tools.change_report import RevisionParseError
@@ -1735,8 +1736,11 @@ def connector_yaml(name: str, from_: str, to: str) -> str:
 
 
 def bad_connector(name: str) -> str:
-    """A connector from a port ExampleSWC does not have, named after the connector."""
-    return connector_yaml(name, f"ExampleSWC.pNo{name}", "ExampleConsumerSWC.rIn")
+    """A connector from a port ExampleSWC does not have, named after the connector, holding its UUID."""
+    return (
+        connector_yaml(name, f"ExampleSWC.pNo{name}", "ExampleConsumerSWC.rIn")
+        + f"uuid: {element_identity.mint_uuid()}\n"
+    )
 
 
 def requirement_yaml(identifier: str) -> str:

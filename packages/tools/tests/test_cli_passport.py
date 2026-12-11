@@ -26,7 +26,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import copy_specimen, load_repo_script
+from repo_scripts import load_repo_script
+from specimen_cache import copy_specimen
 from swcraft_tools import __version__
 from swcraft_tools.cli import main as cli_main
 from swcraft_tools.cli import project_args, read_failure_sentence, toolchain_pin_problem

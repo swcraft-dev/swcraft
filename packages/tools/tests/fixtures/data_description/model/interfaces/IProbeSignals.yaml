@@ -4,14 +4,21 @@ data_elements:
 - name: speed
   application_type: ProbeSpeed
   init: 100
+  uuid: f0ea4ea7-2564-41a5-9493-9e56f3a5cdc5
 - name: mixed
   application_type: ProbeMixed
+  uuid: 1a61208d-e4dc-4350-aca8-20cfbce50e87
 - name: length
   application_type: ProbeLength
+  uuid: bab2d144-0861-48ab-95f1-dc85c2926295
 - name: gear
   application_type: ProbeGear
   init: ProbeOn
+  uuid: deb36945-6921-486b-816d-97461eb22f05
 - name: pair
   application_type: ProbePair
+  uuid: 8dd4d124-dcaf-4a55-9ef2-ea036caf033e
 - name: raw
   implementation_type: ProbeU8Ref
+  uuid: 73aa2e52-72ff-4da9-a07f-1ace101bece9
+uuid: d549450e-ff73-499c-903b-9d2f6d88b3b6

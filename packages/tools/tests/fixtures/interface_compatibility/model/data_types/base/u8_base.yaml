@@ -4,3 +4,4 @@ size: 8
 encoding: NONE
 native_declaration: uint8
 description: The one base type every value type of this fixture rests on.
+uuid: 5a3e60c8-0363-48a0-b090-67563161d10e

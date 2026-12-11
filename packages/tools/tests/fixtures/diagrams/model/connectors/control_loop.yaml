@@ -1,5 +1,6 @@
 name: control_loop
 composition: Chassis
+uuid: 6f61c2b9-d218-40c6-8ae7-250b8a7798b2
 from:
   swc: Controller
   port: pLoop

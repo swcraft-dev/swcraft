@@ -738,12 +738,13 @@ def _renamed_connector(connector: Connector, renames: dict[str, str]) -> Connect
     composition = renames.get(connector.composition) if connector.composition is not None else None
     if from_ is connector.from_ and to is connector.to and composition is None:
         return connector
-    return Connector(
-        name=connector.name,
-        **{"from": from_},
-        to=to,
-        composition=composition if composition is not None else connector.composition,
-        description=connector.description,
+    # A copy, never a rebuild: every field the re-pointing does not touch, the UUID among them, is kept.
+    return connector.model_copy(
+        update={
+            "from_": from_,
+            "to": to,
+            "composition": composition if composition is not None else connector.composition,
+        }
     )
 
 

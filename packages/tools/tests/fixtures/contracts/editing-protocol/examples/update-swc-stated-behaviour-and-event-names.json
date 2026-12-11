@@ -140,7 +140,8 @@
           },
           "after": {
             "type": "init",
-            "name": "ExampleStartup"
+            "name": "ExampleStartup",
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleSWC: + runnables[ExampleRun].events[{type: init, name: ExampleStartup}]"
         },

@@ -68,7 +68,7 @@ TAKE_REFUSALS: tuple[type[Exception], ...] = (
 
 #: The specimen the large bench is (a key of the pin file).
 LARGE_SPECIMEN = "large-bench"
-#: The pin file's ``model_sha256`` of :data:`LARGE_SPECIMEN` (see :func:`digest`).
+#: The pin file's ``model_sha256`` of :data:`LARGE_SPECIMEN` (see :func:`digest`): the tree the cache serves.
 LARGE_DIGEST = _GENERATOR.load_pins(REPO_ROOT)["specimens"][LARGE_SPECIMEN]["model_sha256"]
 
 #: The large bench's manifest, the specimen cache's own.

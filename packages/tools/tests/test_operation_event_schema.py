@@ -16,7 +16,7 @@ component provides) beside ``timing`` and ``init``, and the runnable has ``concu
 What this module does **not** reach: no cross-element rule is exercised (the resolution family,
 ``duplicate-binding`` and ``incompatible-signatures`` are ``check-model``'s, tested with the
 validator); nothing here serializes YAML, emits ARXML, maps an event at import or compares a component
-export. The import merge's widened comparison is ``test_arxml_import_merges.py``'s.
+export. The import merge's widened comparison is ``test_arxml_import_merge_signatures.py``'s.
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ class TestTheContractDeclaresTheOperationEvent:
 
         The assertion is on the shipped version."""
         # The shipped contract version: every contract bump moves it.
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     def test_the_kind_is_a_member_of_the_runnables_events(self) -> None:
         kind = _kinds()["kind:swc.operation_event"]
@@ -100,8 +100,9 @@ class TestTheContractDeclaresTheOperationEvent:
 
         # The optional stated `name` is immutable as every field of a whole-value member is
         # (`test_stated_names_and_stub_lists.py`).
-        assert list(fields) == ["type", "port", "operation", "name"]
+        assert list(fields) == ["type", "port", "operation", "name", "uuid"]
         stated = fields.pop("name")
+        fields.pop("uuid")
         assert (stated["required"], stated["default"], stated["immutable"]) == (False, None, True)
         for name, field in fields.items():
             assert field["id"] == f"field:swc.operation_event.{name}"
@@ -175,6 +176,7 @@ class TestTheContractDeclaresTheOperationEvent:
             "wcet",
             "wcet_type",
             "satisfies",
+            "uuid",
         ]
 
 
@@ -466,7 +468,7 @@ class TestTheReaderCapturesTheServerSide:
         """Only the queue length is stripped.
 
         A reference path is compared against the model's own strings, so the reader normalizes none of them
-        (``_declared_text`` says why)."""
+        (``declared_text`` says why)."""
         document = _server_document(tmp_path, concurrency="false")
         text = document.read_text(encoding="utf-8")
         padded = text.replace(">/Pkg/IServe/Get</OPERATION-REF>", "> /Pkg/IServe/Get </OPERATION-REF>")

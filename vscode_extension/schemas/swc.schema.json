@@ -150,6 +150,13 @@
         "type": "string"
       },
       "default": []
+    },
+    "uuid": {
+      "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+      "type": [
+        "string",
+        "null"
+      ]
     }
   },
   "required": [
@@ -215,6 +222,13 @@
             "type": "string"
           },
           "default": []
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -446,6 +460,13 @@
             "type": "string"
           },
           "default": []
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -478,6 +499,13 @@
         },
         "name": {
           "description": "The event's SHORT-NAME, as stated. Optional: absent, the name is derived — `TMT_{runnable}`, with a counter over every event of the component where two would derive the same name — and a stated name is written as it is, keeping the event's place in that counter, so no other event's derived name moves. A name equal to the derived one states the same thing. Part of the event's identity while stated, and so immutable; absent, it is left out of the identity. It must be a legal AUTOSAR Identifier and unique, ignoring case, among the names of the component's events and runnables as written.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
           "type": [
             "string",
             "null"
@@ -531,6 +559,13 @@
             "string",
             "null"
           ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -559,6 +594,13 @@
         },
         "name": {
           "description": "The event's SHORT-NAME, as stated. Optional: absent, the name is derived — `OIT_{port}_{operation}`, with a counter over every event of the component where two would derive the same name — and a stated name is written as it is, keeping the event's place in that counter, so no other event's derived name moves. A name equal to the derived one states the same thing. Part of the event's identity while stated, and so immutable; absent, it is left out of the identity. It must be a legal AUTOSAR Identifier and unique, ignoring case, among the names of the component's events and runnables as written.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
           "type": [
             "string",
             "null"
@@ -605,6 +647,13 @@
             "string",
             "null"
           ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -642,6 +691,13 @@
         },
         "name": {
           "description": "The event's SHORT-NAME, as stated. Optional: absent, the name is derived — `ASRT_{port}_{operation}`, with a counter over every event of the component where two would derive the same name — and a stated name is written as it is, keeping the event's place in that counter, so no other event's derived name moves. A name equal to the derived one states the same thing. Part of the event's identity while stated, and so immutable; absent, it is left out of the identity. It must be a legal AUTOSAR Identifier and unique, ignoring case, among the names of the component's events and runnables as written.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
           "type": [
             "string",
             "null"
@@ -685,6 +741,13 @@
             "string",
             "null"
           ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -718,6 +781,13 @@
         },
         "name": {
           "description": "The access point's SHORT-NAME, as stated. Optional: absent, the name is derived as `W_{port}_{element}`; a stated name is written as it is, and one equal to the derived one states the same thing. Not part of the entry's identity. It must be a legal AUTOSAR Identifier and unique, ignoring case, among the names of the runnable's access points as written.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
           "type": [
             "string",
             "null"
@@ -768,6 +838,13 @@
         },
         "name": {
           "description": "The access point's SHORT-NAME, as stated. Optional: absent, the name is derived as `Call_{port}_{operation}`; a stated name is written as it is, and one equal to the derived one states the same thing. Not part of the entry's identity. It must be a legal AUTOSAR Identifier and unique, ignoring case, among the names of the runnable's access points as written.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
           "type": [
             "string",
             "null"
@@ -839,6 +916,13 @@
             "read_write",
             null
           ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -857,6 +941,13 @@
         },
         "name": {
           "description": "The variable access's SHORT-NAME, as stated. Optional: absent, the name is derived as `RV_{variable}`; a stated name is written as it is, and one equal to the derived one states the same thing. Not part of the entry's identity. It must be a legal AUTOSAR Identifier and unique, ignoring case, among the names of the runnable's access points as written.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
           "type": [
             "string",
             "null"
@@ -882,6 +973,13 @@
             "string",
             "null"
           ]
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -901,6 +999,13 @@
           "description": "Free text about the area. Written into the generated ARXML as the area's `DESC`, exactly as held; the empty default writes none.",
           "type": "string",
           "default": ""
+        },
+        "uuid": {
+          "description": "The AUTOSAR UUID of the element written for this one, kept exactly as stated and written as its `UUID` attribute: any non-empty text, prefixed (`DCE:…`) or bare. SWCraft never recomputes or derives it. An element or member SWCraft creates, renames or imports gets one, a version 4 UUID minted once where none is stated; one already in the model without a value gets none by itself. Immutable once held but to repair a value two elements share, which identifies neither; a rename keeps it, and a create continuing a renamed element in a change that also edits it states the removed one's value.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

@@ -14,17 +14,15 @@ it says otherwise:
    aborts with nothing written.
 5. **The chain**: a referrer of a skipped element keeps the name it spelled, `check-model` reports it and
    `generate arxml` refuses the project.
-6. **What does not change**: the `create_*` mutations accept the name, and the writer-refusals oracle stays.
 
-What this module does **not** reach: a Windows host (where `create_*`'s outcome is the filesystem's); a name with a
+What this module does **not** reach: a Windows host (where a write the kernel does not refuse meets the filesystem's
+answer); a name with a
 trailing space before its extension and the superscript digits, which Windows also treats as devices; and a `swc`
 group directory of a reserved name.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 import shutil
 import sys
@@ -35,8 +33,8 @@ import editing_vector_fixtures as fixtures
 import pytest
 import swcraft_tools.validator as validator
 import yaml
-from conftest import REPO_ROOT
 from filesystem_support import stores_a_device_named_file_under
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.cli import main
 from swcraft_tools.component_exchange.export import export_component
@@ -55,7 +53,6 @@ from swcraft_tools.model_registry import (
     segment_refusal,
 )
 from swcraft_tools.validator import CONSISTENCY_RULES, check_cross_layer_consistency
-from swcraft_tools.writer.mutations import create_interface
 
 RULE = "storage.reserved-device-name"
 
@@ -645,71 +642,3 @@ class TestImportComponentAborts:
             f"APPLICATION-SW-COMPONENT-TYPE /ComponentTypes/AUX: {_skip_reason('AUX')}"
         ]
         assert sorted(path.relative_to(model).as_posix() for path in model.rglob("*")) == before
-
-
-# ---------------------------------------------------------------------------
-# 6. What does not change
-# ---------------------------------------------------------------------------
-
-#: SHA-256 of the frozen `writer_refusals.json` oracle's data: its canonical JSON with the prose keys (``note``,
-#: ``reason``, any ``*_note``) left out, so a prose edit keeps it. It is never regenerated, so a new kernel refusal
-#: must not reach it: the `create_*` mutations deliberately accept what the guard refuses. It moves only with a
-#: re-recording of the fixture that moves no verdict (a seed's file content a contract change no longer loads).
-WRITER_REFUSALS_SHA256 = "9268e9b398110b3c09ad950e42a4dcf37a3d6802ebcfac252587534c3540eae5"
-
-#: The annotation keys of `writer_refusals.json`, which carry prose and no recorded value.
-_PROSE_KEYS = frozenset({"note", "reason"})
-
-
-def _without_prose(value: Any) -> Any:
-    """Return *value* with every mapping's prose keys (:data:`_PROSE_KEYS` and any ``*_note``) left out."""
-    if isinstance(value, dict):
-        return {
-            key: _without_prose(member)
-            for key, member in value.items()
-            if key not in _PROSE_KEYS and not key.endswith("_note")
-        }
-    if isinstance(value, list):
-        return [_without_prose(member) for member in value]
-    return value
-
-
-def _data_digest(text: str) -> str:
-    """Return the SHA-256 of *text*'s JSON without its prose, canonically serialised."""
-    canonical = json.dumps(_without_prose(json.loads(text)), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-class TestTheCreateMutationsAreUnchanged:
-    def test_create_interface_accepts_the_name_exactly_as_before(self, tmp_path: Path) -> None:
-        model = tmp_path / "model"
-        (model / "interfaces").mkdir(parents=True)
-
-        if stores_a_device_named_file_under(tmp_path, "NUL.yaml"):
-            written = create_interface(str(model), "NUL", [{"name": "v", "implementation_type": "uint8"}])
-            assert Path(written).name == "NUL.yaml"
-            assert yaml.safe_load((model / "interfaces" / "NUL.yaml").read_text(encoding="utf-8"))["name"] == "NUL"
-        else:
-            # Where the name opens a device the outcome is the filesystem's `O_EXCL`
-            # answer, not SWCraft's. What is asserted is only that no kernel refusal
-            # was added in front of it.
-            try:
-                create_interface(str(model), "NUL", [{"name": "v", "implementation_type": "uint8"}])
-            except OSError:
-                pass
-            except ValueError as refusal:
-                assert "reserved-device-name" not in str(refusal), refusal
-
-    def test_the_frozen_writer_oracle_does_not_move(self) -> None:
-        frozen = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "recorded_oracles" / "writer_refusals.json"
-        assert _data_digest(frozen.read_text(encoding="utf-8")) == WRITER_REFUSALS_SHA256
-
-    def test_the_digest_ignores_prose_and_sees_a_moved_verdict(self) -> None:
-        frozen = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "recorded_oracles" / "writer_refusals.json"
-        data = json.loads(frozen.read_text(encoding="utf-8"))
-        collision = data["collisions"][0]["cases"]["path_held_by_another_identity"]
-        collision["reason"] = "reworded"
-        data["note"] = "reworded"
-        assert _data_digest(json.dumps(data)) == WRITER_REFUSALS_SHA256
-        collision["accepted"] = not collision["accepted"]
-        assert _data_digest(json.dumps(data)) != WRITER_REFUSALS_SHA256

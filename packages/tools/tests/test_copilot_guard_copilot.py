@@ -2,7 +2,7 @@
 
 Also the project's states (absent, invalid, unreadable), the rendering, the console script and the entry points,
 and the command reference's hook tuple. The helpers the dialects share are
-``copilot_guard_support``'s, their project fixtures ``conftest.py``'s.
+``copilot_guard_support``'s, their project fixtures ``tools_plugin.py``'s.
 
 What this does not reach: whether VS Code's agent host honours the answer; no host runs here. Every case that makes
 a link goes through ``symlink_or_skip``, so on a Windows runner without the symbolic-link privilege those cases skip
@@ -19,9 +19,9 @@ import tempfile
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+import package_patch
 import pytest
 import yaml
-from conftest import REPO_ROOT, _write_manifest
 from copilot_guard_support import (
     CODEX_UNDECIDED_DENY,
     DEEPLY_NESTED,
@@ -34,6 +34,8 @@ from copilot_guard_support import (
     write_codex_hook,
     write_unreadable_manifest,
 )
+from model_files import write_project_manifest
+from repo_paths import REPO_ROOT
 from swcraft_tools import cli, copilot_guard, entry, project
 from swcraft_tools._version import __version__
 from swcraft_tools.cli import project_args
@@ -297,7 +299,7 @@ class TestSearchTools:
             "*/!(x)/!(x)/model/*",
             "{../model",
             "..*/model/*",
-            pytest.param("*/" + "x" * copilot_guard._MAX_GLOB_LENGTH, id="longer-than-the-limit"),
+            pytest.param("*/" + "x" * copilot_guard.shared.MAX_GLOB_LENGTH, id="longer-than-the-limit"),
         ],
     )
     @pytest.mark.parametrize("tool", ["Glob", "Grep"])
@@ -306,7 +308,7 @@ class TestSearchTools:
     ) -> None:
         """A component that could match ``..`` after the literal prefix cannot be judged against a root.
 
-        The rule is structural (``_can_climb``): escapes, ``[^...]``, a ``*`` beside dots and extglob are not named.
+        The rule is structural (``can_climb``): escapes, ``[^...]``, a ``*`` beside dots and extglob are not named.
         """
         (project_dir / "docs").mkdir()
         key = "pattern" if tool == "Glob" else "glob"
@@ -322,7 +324,7 @@ class TestSearchTools:
     def test_a_glob_past_the_expansion_bound_is_denied(self, project_dir: Path) -> None:
         (project_dir / "docs").mkdir()
         pattern = "{a,b}" * 9 + "/*.yaml"
-        assert len(copilot_guard._brace_expansions("{a,b}" * 8) or []) == copilot_guard._MAX_EXPANSIONS
+        assert len(copilot_guard.shared.brace_expansions("{a,b}" * 8) or []) == copilot_guard.shared._MAX_EXPANSIONS
         assert not decide_payload(guard_payload("Glob", project_dir, path="docs", pattern=pattern), project_dir).allow
 
     @pytest.mark.parametrize(
@@ -401,13 +403,13 @@ class TestSearchTools:
         ],
     )
     def test_can_climb_is_structural(self, component: str, climbs: bool) -> None:
-        assert copilot_guard._can_climb(component) is climbs
+        assert copilot_guard.shared.can_climb(component) is climbs
 
     def test_the_brace_scan_is_linear(self) -> None:
         """A long run of unbalanced braces finds no group in one linear pass."""
-        assert copilot_guard._first_brace_group("{" * copilot_guard._MAX_GLOB_LENGTH) is None
-        assert copilot_guard._first_brace_group("{x{a,{b}},c}") == (0, 11, ["x{a,{b}}", "c"])
-        assert copilot_guard._first_brace_group("{{a,b}") == (1, 5, ["a", "b"])
+        assert copilot_guard.shared._first_brace_group("{" * copilot_guard.shared.MAX_GLOB_LENGTH) is None
+        assert copilot_guard.shared._first_brace_group("{x{a,{b}},c}") == (0, 11, ["x{a,{b}}", "c"])
+        assert copilot_guard.shared._first_brace_group("{{a,b}") == (1, 5, ["a", "b"])
 
     def test_a_grep_pattern_is_a_regular_expression_and_never_a_path(self, project_dir: Path) -> None:
         """What the guard does not reach, stated: ``Grep``'s ``pattern`` is not judged as a path."""
@@ -437,7 +439,7 @@ class TestListedPaths:
         assert decision == copilot_guard.Decision(allow=False, reason=_SEARCH_REASON)
 
     def test_an_empty_list_falls_back_to_the_working_directory(self, project_dir: Path) -> None:
-        assert copilot_guard._written_paths({"paths": []}, copilot_guard.SEARCH_PATH_KEYS) == []
+        assert copilot_guard.shared.written_paths({"paths": []}, copilot_guard.SEARCH_PATH_KEYS) == []
         decision = decide_payload(guard_payload("Grep", project_dir, pattern="x", paths=[]), project_dir)
         assert decision == copilot_guard.Decision(allow=False, reason=_SEARCH_REASON), (
             "the project folder holds the model"
@@ -451,13 +453,13 @@ class TestListedPaths:
 
     @pytest.mark.parametrize(("paths", "allowed"), [(["", "docs"], True), (["", "model"], False)])
     def test_an_empty_string_member_names_no_path(self, project_dir: Path, paths: list[str], allowed: bool) -> None:
-        assert copilot_guard._written_paths({"paths": paths}, copilot_guard.SEARCH_PATH_KEYS) == paths[1:]
+        assert copilot_guard.shared.written_paths({"paths": paths}, copilot_guard.SEARCH_PATH_KEYS) == paths[1:]
         assert (
             decide_payload(guard_payload("Grep", project_dir, pattern="x", paths=paths), project_dir).allow is allowed
         )
 
     def test_a_list_of_empty_strings_falls_back_to_the_working_directory(self, project_dir: Path) -> None:
-        assert copilot_guard._written_paths({"paths": [""]}, copilot_guard.SEARCH_PATH_KEYS) == []
+        assert copilot_guard.shared.written_paths({"paths": [""]}, copilot_guard.SEARCH_PATH_KEYS) == []
         assert not decide_payload(guard_payload("Grep", project_dir, pattern="x", paths=[""]), project_dir).allow
         docs = project_dir / "docs"
         guarded = copilot_guard.read_project(project_dir)
@@ -497,15 +499,15 @@ class TestListedPaths:
         ).allow
 
     def test_the_unjudgeable_entry_never_reaches_resolve(self, project_dir: Path, monkeypatch) -> None:
-        """``_resolve`` takes strings alone: its ``_judgeable_here`` would raise on ``None``."""
-        real = copilot_guard._resolve
+        """``resolve`` takes strings alone: its ``judgeable_here`` would raise on ``None``."""
+        real = copilot_guard.shared.resolve
         seen: list[object] = []
 
         def recording(directory: Path, written: object) -> str | None:
             seen.append(written)
             return real(directory, written)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(copilot_guard, "_resolve", recording)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "resolve", recording)
         for payload in (
             guard_payload("Grep", project_dir, pattern="x", paths=[3]),
             guard_payload("Read", project_dir, path={}),
@@ -736,7 +738,7 @@ class TestCustomAgentAliases:
         def fail(*_: object) -> copilot_guard.Decision:
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(copilot_guard, "decide", fail)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "decide", fail)
         for tool in ("READ", "search"):
             stdin = json.dumps(guard_payload(tool, None, path="notes.md")).encode("utf-8")
             out, err = run_guard(stdin, monkeypatch, capsys, project_dir)
@@ -907,7 +909,7 @@ class TestTheProject:
         def refuse(path: str) -> project.SwcraftProject:
             raise PermissionError(13, "Permission denied", str(manifest.resolve()))
 
-        monkeypatch.setattr(copilot_guard, "require_project", refuse)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "require_project", refuse)
         guarded = copilot_guard.read_project(project_dir)
         assert guarded == copilot_guard.GuardedProject(
             present=True, problem="[Errno 13] Permission denied: swcraft.yaml"
@@ -927,7 +929,7 @@ class TestTheProject:
             "views_root": "views",
             "outputs": {"arxml": "dist/model.arxml", "needs": "dist/needs.json"},
         }
-        _write_manifest(root, data)
+        write_project_manifest(root, data)
         decision = decide_payload(guard_payload("Read", root, path="arch/model/x.yaml"), root)
         assert decision.reason == MODEL_READ_REASON.replace("`model`", "`arch/model`")
         assert str(tmp_path) not in decision.reason
@@ -1064,7 +1066,7 @@ class TestTheCommand:
         def fail(*_: object) -> copilot_guard.Decision:
             raise RuntimeError(f"broken at {project_dir}")
 
-        monkeypatch.setattr(copilot_guard, "decide", fail)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "decide", fail)
         cwd = project_dir if in_project else tmp_path
         stdin = json.dumps(guard_payload(tool, None, path="notes.md")).encode("utf-8")
         out, err = run_guard(stdin, monkeypatch, capsys, cwd)
@@ -1081,7 +1083,7 @@ class TestTheCommand:
         def fail(*_: object) -> copilot_guard.Decision:
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(copilot_guard, "decide", fail)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "decide", fail)
         (tmp_path / "swcraft.yaml").mkdir()
         stdin = json.dumps(guard_payload("Read", None, path="notes.md")).encode("utf-8")
         out, err = run_guard(stdin, monkeypatch, capsys, tmp_path)
@@ -1097,7 +1099,7 @@ class TestTheCommand:
         def fail(*_: object) -> copilot_guard.Decision:
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(copilot_guard, "decide", fail)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "decide", fail)
         stdin = json.dumps({"tool_name": snake, "toolName": camel}).encode("utf-8")
         out, err = run_guard(stdin, monkeypatch, capsys, project_dir)
         assert json.loads(out)["permissionDecision"] == "deny"
@@ -1112,7 +1114,7 @@ class TestTheCommand:
         def fail(*_: object) -> copilot_guard.Decision:
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(copilot_guard, "decide", fail)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "decide", fail)
         write_codex_hook(project_dir)
         stdin = json.dumps(guard_payload(tool, None, path="notes.md")).encode("utf-8")
         out, err = run_guard(stdin, monkeypatch, capsys, project_dir, entry.main, ("guard", "--host", "codex"))
@@ -1130,7 +1132,7 @@ class TestTheCommand:
         def fail(*_: object) -> copilot_guard.Decision:
             raise RuntimeError("broken")
 
-        monkeypatch.setattr(copilot_guard, "decide", fail)
+        package_patch.patch_everywhere(monkeypatch, copilot_guard, "decide", fail)
         stdin = json.dumps(guard_payload("Bash", None, command="cat model/swc/Engine.yaml")).encode("utf-8")
         out, err = run_guard(stdin, monkeypatch, capsys, project_dir, entry.main, ("guard", "--host", "codex"))
         assert out.strip() == "{}"
@@ -1151,7 +1153,9 @@ class TestTheCommand:
     ) -> None:
         """Both entry points hand the host to ``run_hook``; ``--host=codex`` reaches it through ``cli.main``."""
         seen: list[str] = []
-        monkeypatch.setattr(copilot_guard, "run_hook", lambda chosen="copilot": seen.append(chosen))
+        package_patch.patch_everywhere(
+            monkeypatch, copilot_guard, "run_hook", lambda chosen="copilot": seen.append(chosen)
+        )
         run_guard(b"{}", monkeypatch, capsys, project_dir, main, argv)
         assert seen == [host]
 

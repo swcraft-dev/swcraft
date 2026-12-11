@@ -36,8 +36,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, is_data_fixture_tree
 from node_support import requires_node
+from repo_paths import REPO_ROOT, is_data_fixture_tree
 from swcraft_tools.writer import generate_arxml, generate_diagrams
 from termination_strip_support import strip_recorded
 from test_diagram_switch_byte_identity import RECORDED
@@ -242,7 +242,7 @@ def test_every_committed_model_tree_is_covered() -> None:
 
     A tree is a YAML file in a ``compositions/`` directory under the three places the repository keeps
     model trees. Not reached: a tree elsewhere, the gitignored guide payload and
-    ``conftest.DATA_FIXTURE_ROOTS``.
+    ``repo_paths.DATA_FIXTURE_ROOTS``.
     """
     bases = (
         REPO_ROOT / "examples",

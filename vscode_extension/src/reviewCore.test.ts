@@ -1,7 +1,7 @@
 // The panel review's pure logic (reviewCore.ts). The pending record below and
 // its digest are the Python side's: `fixtures/review/pending.json` is the file
 // `panel_review.pending_record` and `record_json` write, which
-// `packages/mcp/tests/test_panel_review.py::TestTheSharedVectors` asserts byte for
+// `packages/mcp/mcp_tests/test_panel_review.py::TestTheSharedVectors` asserts byte for
 // byte, and `fixtures/review/decision.json` is this side's `decisionRecord` of
 // it, which the same Python test feeds through `read_decision`. A key added,
 // renamed or reordered on either side therefore fails a suite on both.
@@ -210,7 +210,7 @@ test("the shared vectors: both pending records are format 2, without deadline, a
 });
 
 test("the shared vectors: STALE_MS is panel_review.STALE_SECONDS, the same literal on both sides", () => {
-  // packages/mcp/tests/test_panel_review.py asserts STALE_SECONDS == 60.
+  // packages/mcp/mcp_tests/test_panel_review.py asserts STALE_SECONDS == 60.
   assert.equal(STALE_MS, 60_000);
 });
 
@@ -732,9 +732,10 @@ test("checkApproval: the record's digest differs from its text → refused", () 
 
 test("reviewNodes: label, description and tooltip", () => {
   const [node] = reviewNodes([record()], 0);
+  const changeSetId = "cs-20261025T120000Z-0a1b2c";
   assert.deepEqual(node, {
-    key: "cs-20261025T120000Z-0a1b2c.delta", // gitleaks:allow -- a review node key (change set id), not a secret
-    changeSetId: "cs-20261025T120000Z-0a1b2c",
+    key: `${changeSetId}.delta`,
+    changeSetId,
     question: "delta",
     label: "Add the wheel speed port",
     description: "delta question, since 12:00",

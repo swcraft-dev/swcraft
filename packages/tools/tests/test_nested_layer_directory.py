@@ -7,7 +7,7 @@ portability rule and the element order on a nested value, over a synthetic regis
 ``nest/alpha`` and ``nest/beta`` under one model root.
 
 The directory policy (equal and case-only directories refused, siblings accepted) is
-``test_model_registry.py``'s; the longest-directory match of the editing audit and of the commit gate
+``test_model_registry_layers.py``'s; the longest-directory match of the editing audit and of the commit gate
 is ``test_editing_audit.py``'s and ``test_session_generic.py``'s; the component import's target scan is
 ``test_component_exchange_storage.py``'s; the meta-schema's two-segment pattern is
 ``test_model_contract.py``'s.
@@ -26,7 +26,7 @@ from typing import Any
 import pytest
 import yaml
 from swcraft_tools.model_registry import ModelRegistry, StorageRecord, compose_storage_path, use_registry
-from swcraft_tools.model_state import free_storage_path, load_layer, load_model_state, scan_layer
+from swcraft_tools.model_state import StorageAddress, free_storage_path, load_layer, load_model_state, scan_layer
 from swcraft_tools.validator import storage_portability_records
 from synthetic_support import SIBLING_NESTED_LAYERS, nested_registry
 
@@ -92,25 +92,29 @@ class TestTheScan:
 
 class TestTheFreeStoragePath:
     def test_the_plain_name_is_free(self, tmp_path: Path, registry: ModelRegistry) -> None:
-        free = free_storage_path(tmp_path, ALPHA, "Foo", registry=registry)
+        free = free_storage_path(StorageAddress(tmp_path, ALPHA, "Foo"), registry=registry)
         assert (free.path, free.suffixed, free.occupied_by_self) == ("nest/alpha/Foo.yaml", False, False)
 
     def test_a_case_only_name_takes_the_suffix_in_the_nested_directory(
         self, tmp_path: Path, registry: ModelRegistry
     ) -> None:
         _write(tmp_path / "nest" / "alpha" / "Foo.yaml", "Foo")
-        free = free_storage_path(tmp_path, ALPHA, "foo", registry=registry)
+        free = free_storage_path(StorageAddress(tmp_path, ALPHA, "foo"), registry=registry)
         assert (free.path, free.suffixed) == ("nest/alpha/foo~1.yaml", True)
-        own = free_storage_path(tmp_path, ALPHA, "Foo", registry=registry)
+        own = free_storage_path(StorageAddress(tmp_path, ALPHA, "Foo"), registry=registry)
         assert (own.path, own.occupied_by_self) == ("nest/alpha/Foo.yaml", True)
 
     def test_a_sibling_directory_occupies_nothing(self, tmp_path: Path, registry: ModelRegistry) -> None:
         _write(tmp_path / "nest" / "beta" / "Foo.yaml", "Foo")
-        free = free_storage_path(tmp_path, ALPHA, "foo", registry=registry, reserved=("nest/beta/foo.yaml",))
+        free = free_storage_path(
+            StorageAddress(tmp_path, ALPHA, "foo"), registry=registry, reserved=("nest/beta/foo.yaml",)
+        )
         assert (free.path, free.suffixed) == ("nest/alpha/foo.yaml", False)
 
     def test_a_reserved_path_in_the_nested_directory_occupies(self, tmp_path: Path, registry: ModelRegistry) -> None:
-        free = free_storage_path(tmp_path, ALPHA, "Foo", registry=registry, reserved=("nest/alpha/FOO.yaml",))
+        free = free_storage_path(
+            StorageAddress(tmp_path, ALPHA, "Foo"), registry=registry, reserved=("nest/alpha/FOO.yaml",)
+        )
         assert (free.path, free.suffixed) == ("nest/alpha/Foo~1.yaml", True)
 
 

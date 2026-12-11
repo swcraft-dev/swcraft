@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import subprocess
 
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 
 
 def listed_files(*scopes: str, suffixes: tuple[str, ...] | None = None) -> list[str]:

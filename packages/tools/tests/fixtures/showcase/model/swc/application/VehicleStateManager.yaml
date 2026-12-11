@@ -4,13 +4,17 @@ ports:
 - name: pOperatingState
   direction: provide
   interface: IVehicleOperatingState
+  uuid: 2acb5f02-0fae-4bda-a570-64c906f78aa8
 runnables:
 - name: PublishOperatingState
   events:
   - type: timing
     period: 0.05
+    uuid: 977b79bf-dfd2-4077-833d-876b1ab25730
+  uuid: 3717dabb-26b0-4350-a534-c8a836129ec8
 memory:
   RAM: 2048
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_SHOWCASE_BASELINE_001@1
+uuid: e50934f1-574b-4b9b-85e5-e07155312a4d

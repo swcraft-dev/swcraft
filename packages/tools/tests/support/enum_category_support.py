@@ -1,12 +1,12 @@
 """Rewrite the ``CATEGORY`` line of every enum type in an ARXML document's text.
 
-Shared by ``test_enum_category_refreeze.py`` and ``test_component_import.py``. Both edit a
+Shared by ``test_enum_category_refreeze.py`` and ``test_component_import_data_types.py``. Both edit a
 document the writer generated, so the substitution is on the text -- never an XML
 re-serialization, so every other byte stays the writer's own.
 
 An *enum type* here is an ``APPLICATION-PRIMITIVE-DATA-TYPE`` whose ``COMPU-METHOD-REF`` names a
 ``COMPU-METHOD`` of ``CATEGORY`` ``TEXTTABLE``; the category it carries, and why, is
-``writer.arxml_generation._emit_enum_type``'s to state. A line is rewritten only when it is the
+``writer.arxml_generation.data_types._emit_enum_type``'s to state. A line is rewritten only when it is the
 ``CATEGORY`` line directly following the ``SHORT-NAME`` line of the type's opening tag -- the
 layout the writer emits; a hand-laid document with another layout substitutes nothing, which the
 callers' count assertions make visible.

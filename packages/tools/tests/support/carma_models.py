@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from conftest import model_element_storage_name
+from model_files import model_element_storage_name
 from swcraft_tools.allocation import AllocationConstraints, AllocationSearch
 
 #: A period in seconds -> the priority the builder gives a task of it: shorter
@@ -370,7 +370,7 @@ def config_document(**keys: Any) -> dict[str, Any]:
 
 #: The deadline :func:`write_project` writes unless the caller names its own. The shipped 10 s is
 #: wall-clock time, so a loaded host would cut an enumeration short and fail a test with no fault in
-#: the code. Deadline tests name theirs and replace the clock (``allocation._monotonic``). What this
+#: the code. Deadline tests name theirs and replace the clock (``allocation.search._monotonic``). What this
 #: does not reach: a test that rewrites the configuration file or runs with no file keeps the shipped 10 s.
 UNREACHABLE_TIME_LIMIT_S = 3600
 

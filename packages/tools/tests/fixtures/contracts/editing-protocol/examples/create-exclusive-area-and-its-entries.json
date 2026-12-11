@@ -228,7 +228,8 @@
           },
           "after": {
             "name": "ExampleGuard",
-            "description": "Guards the state ExampleRun keeps between its runs."
+            "description": "Guards the state ExampleRun keeps between its runs.",
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleSWC: + exclusive_areas[ExampleGuard]"
         }

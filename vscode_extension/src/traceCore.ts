@@ -3,7 +3,8 @@
 // evidence sentences, the CLI's argv and answer parsers, the pass picker's outcome, the Apply
 // wording, and where an element of an address is.
 //
-// No `vscode` import: it runs under plain `node --test`; `commands.ts` wires it. The panel judges
+// No `vscode` import: it runs under plain `node --test`; traceLinks.ts's `TraceLinks` wires it
+// and traceAdapter.ts draws the tree. The panel judges
 // nothing: every proposal is the search's and every write into the model is Apply's (`swcraft
 // experiment trace --apply`). The one file the panel writes is the proposals file the CLI named,
 // and only its decision slots (`decision`, `preselected`, the `chosen` list); `applied` and

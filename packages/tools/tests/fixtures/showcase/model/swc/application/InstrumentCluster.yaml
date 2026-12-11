@@ -4,13 +4,17 @@ ports:
 - name: rThermalProtectionStatus
   direction: require
   interface: IThermalProtectionStatus
+  uuid: c3877aab-c414-4578-9d30-e2b4f3726458
 runnables:
 - name: UpdateThermalStatus
   events:
   - type: timing
     period: 0.1
+    uuid: ac4d599a-ac77-46dd-9918-320aad911eeb
+  uuid: 2894af7f-54cf-4bdb-b95b-630414afa177
 memory:
   RAM: 1536
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_SHOWCASE_BASELINE_002@1
+uuid: 440ac1e3-f6f7-4838-9345-9a6d905c04e3

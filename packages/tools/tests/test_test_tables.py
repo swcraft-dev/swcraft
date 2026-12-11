@@ -1,9 +1,9 @@
-"""The test tables' fact rows, ids and hashes, and the test side's annotations.
+"""The test tables' rows, cells and hashes, and the test side's annotations read and joined.
 
-Every expected row here is written **by hand** from the YAML the test writes —
-never by calling the module under test or the resolver it uses — so the rows
-are checked against an oracle independent of the projection. The hash literals
-were computed outside the module, from the preimages spelled out beside them.
+Every expected row here is written **by hand** from the model ``test_tables_support.model`` writes — never by
+calling the module under test or the resolver it uses — so the rows are checked against an oracle independent of
+the projection. The hash literals were computed outside the module, from the preimages spelled out beside them.
+The verdict table, the 2.0.0 files and the refusals are ``test_test_tables_identity.py``'s.
 """
 
 from __future__ import annotations
@@ -12,22 +12,21 @@ import ast
 import copy
 import csv
 import io
-from collections.abc import Mapping
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
-from conftest import element_path, make_empty_model_root, model_element_path
+from fixed_uuids import minted
 from swcraft_tools import tables_for_testing
+from swcraft_tools.model_state import ModelRootNotFoundError
+from swcraft_tools.model_view import ModelView
+from swcraft_tools.project import require_project
 from swcraft_tools.tables_for_testing import (
     COMPONENTS,
     NO_PIN,
-    ORPHANS,
-    PLACEMENT,
     SCHEDULING,
     TEST_COLUMNS,
-    Annotations,
     AnnotationsError,
     Table,
     TestTables,
@@ -35,720 +34,548 @@ from swcraft_tools.tables_for_testing import (
     build_test_tables,
     facts_digest,
     facts_hash,
+    generate_test_tables,
     orphans_csv,
     read_annotations,
-    table_csv,
+    row_kind_of,
 )
 from symlink_support import symlink_or_skip
+from test_tables_support import build, by_id, bytes_of, hand_back, model, put, review, row, write
+from view_reads import count_view_reads
 
-# ---------------------------------------------------------------------------
-# The model: two occurrences of one type, a nested occurrence, an unplaced type
-# mapped by a `swc:` entry, an unplaced unmapped type, an external stub with no
-# runnables, an unmapped runnable, a runnable with timing + data events and
-# disabled modes, a declared level and a derived one.
-# ---------------------------------------------------------------------------
+EXAMPLE = Path(__file__).resolve().parents[3] / "examples" / "basic"
+SWC = "swc/g/{}.yaml".format
 
-DISABLED = {"port": "rMode", "mode_group_ref": "/Modes/Ecu", "mode_ref": "/Modes/Ecu/Off"}
-
-
-def _model() -> dict[str, Any]:
-    """Every element of the model, by a key the tests mutate before writing."""
-    return {
-        "swc": {
-            "Sensor": {
-                "name": "Sensor",
-                "type": "application",
-                "description": "Reads the wheel.",
-                "memory": {"RAM0": 128},
-                "satisfies": ["REQ_A@1"],
-                "runnables": [
-                    {
-                        "name": "Read",
-                        "symbol": "Sensor_Read",
-                        "min_start_interval": 0.005,
-                        "wcet": "400us",
-                        "wcet_type": "gross",
-                        "description": "One sample.",
-                        "events": [
-                            {"type": "timing", "period": 0.01, "disabled_modes": [DISABLED]},
-                            {"type": "data", "port": "rIn", "element": "value", "name": "OnValue"},
-                        ],
-                    },
-                    {"name": "Init", "events": [{"type": "init"}]},
-                ],
-            },
-            "Actuator": {
-                "name": "Actuator",
-                "type": "ecu_abstraction",
-                "asil": "B",
-                "runnables": [{"name": "Step", "concurrent": True, "events": [{"type": "timing", "period": 0.02}]}],
-            },
-            "Logger": {"name": "Logger", "type": "service", "runnables": [{"name": "Log"}]},
-            "Spare": {"name": "Spare", "runnables": [{"name": "Idle"}]},
-            "Stub": {"name": "Stub", "external": True},
-        },
-        "compositions": {
-            "Root": {
-                "name": "Root",
-                "title": "Root",
-                "root": True,
-                "members": [
-                    {"name": "s1", "type": "Sensor"},
-                    {"name": "s2", "type": "Sensor"},
-                    {"name": "sub", "composition": "Sub"},
-                ],
-            },
-            "Sub": {"name": "Sub", "title": "Sub", "members": [{"name": "act", "type": "Actuator"}]},
-        },
-        "tasks": {
-            "T10": {
-                "name": "T10",
-                "period": 0.01,
-                "priority": 5,
-                "partition": "P0",
-                "runnables": [
-                    {"instance": "s1", "runnable": "Read"},
-                    {"instance": "s1", "runnable": "Init"},
-                    {"swc": "Logger", "runnable": "Log"},
-                ],
-            },
-            "T20": {
-                "name": "T20",
-                "period": 0.02,
-                "priority": 3,
-                "partition": "P1",
-                "runnables": [
-                    {"instance": "sub/act", "runnable": "Step"},
-                    {"instance": "s2", "runnable": "Read"},
-                ],
-            },
-        },
-        "hardware": {
-            "CORE0": {"name": "CORE0", "kind": "core", "threshold": 0.7},
-            "CORE1": {"name": "CORE1", "kind": "core", "threshold": 0.7},
-            "P0": {"name": "P0", "kind": "partition", "core": "CORE0"},
-            "P1": {"name": "P1", "kind": "partition", "core": "CORE1"},
-        },
-        "requirements": {
-            "REQ_A": {
-                "id": "REQ_A",
-                "title": "A",
-                "description": "A.",
-                "version": 1,
-                "source": "architecture",
-                "asil": "C",
-            },
-        },
-    }
-
-
-def _dump(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8", newline="\n")
-
-
-def _write(base: Path, model: dict[str, Any], *, groups: dict[str, str] | None = None) -> str:
-    root = make_empty_model_root(base)
-    for name, payload in model["swc"].items():
-        _dump(element_path(root, "swc", name, group=(groups or {}).get(name, "g")), payload)
-    for layer in ("compositions", "tasks", "hardware", "requirements"):
-        for name, payload in model[layer].items():
-            _dump(model_element_path(root, name, layer=layer), payload)
-    return str(root)
-
-
-def _build(
-    base: Path, model: dict[str, Any] | None = None, *, annotations: Annotations | None = None, **kwargs: Any
-) -> TestTables:
-    return build_test_tables(_write(base, model or _model(), **kwargs), "p", annotations)
+IDLE = "runnable:Spare:Idle"
+STEP = "entry:T20:sub/act:Step"
 
 
 def _facts(table: Table) -> dict[str, dict[str, str]]:
-    """Each row by id, without the hash and the five columns the build leaves to the review."""
-    left_out = {"facts_hash", *TEST_COLUMNS, "review_state"}
-    return {row["row_id"]: {k: v for k, v in row.items() if k not in left_out} for row in table.rows}
+    """Each row by id, its empty cells, the hash, the UUID and the five review columns left out."""
+    left_out = {"facts_hash", "row_uuid", *TEST_COLUMNS, "review_state"}
+    return {each["row_id"]: {k: v for k, v in each.items() if k not in left_out and v} for each in table.rows}
 
 
-def _hashes(tables: TestTables, name: str) -> dict[str, str]:
-    return {row["row_id"]: row["facts_hash"] for row in tables.table(name).rows}
+def _uuid(held: dict[str, Any], *path: str) -> str:
+    """The UUID *held* gives the element or member *path* names: a layer, a name, then a list and a name or index."""
+    value: Any = held[path[0]][path[1]]
+    for collection, member in zip(path[2::2], path[3::2], strict=True):
+        items = value[collection]
+        value = items[int(member)] if member.isdigit() else next(item for item in items if item["name"] == member)
+    return str(value["uuid"])
 
 
-SWC = "swc/g/{}.yaml".format
+def _refused(directory: Path) -> str:
+    with pytest.raises(AnnotationsError) as caught:
+        read_annotations(directory)
+    return str(caught.value)
+
 
 # ---------------------------------------------------------------------------
 # The rows, by hand
 # ---------------------------------------------------------------------------
 
+READ_EVENTS = (
+    '[{"disabled_modes":[{"mode_group_ref":"/Modes/Ecu","mode_ref":"/Modes/Ecu/Off","port":"rMode"}],'
+    '"period_s":0.01,"type":"timing"},{"disabled_modes":[],"element":"value","name":"OnValue","port":"rIn","type":"data"}]'
+)
+
 
 def test_the_components_rows(tmp_path: Path) -> None:
-    table = _build(tmp_path).table(COMPONENTS)
-    assert [row["row_id"] for row in table.rows] == [
-        "component:Actuator",
-        "component:Logger",
-        "component:Sensor",
-        "component:Spare",
-        "component:Stub",
-    ]
-    common = {"external": "false", "asil_declared": "", "memory": "{}", "satisfies": "[]", "description": ""}
+    table = build(tmp_path).table(COMPONENTS)
+    group = {"external": "false", "memory": "{}", "satisfies": "[]"}
+    child = {"min_start_interval_s": "0.0", "concurrent": "false", "events": "[]"}
     assert _facts(table) == {
         "component:Actuator": {
-            **common,
+            **group,
             "row_id": "component:Actuator",
-            "component": "Actuator",
             "kind": "ecu_abstraction",
             "asil_declared": "B",
             "asil_effective": "B",
-            "occurrences": "1",
-            "runnables": "1",
+            "occurrences": "sub/act\nsub2/act",
             "source_ref": SWC("Actuator"),
         },
+        "runnable:Actuator:Step": {
+            **child,
+            "row_id": "runnable:Actuator:Step",
+            "events": '[{"disabled_modes":[],"period_s":0.02,"type":"timing"}]',
+            "concurrent": "true",
+            "mapped": "sub/act → T20\nsub2/act → not mapped",
+        },
         "component:Logger": {
-            **common,
+            **group,
             "row_id": "component:Logger",
-            "component": "Logger",
             "kind": "service",
             "asil_effective": "QM",
-            "occurrences": "0",
-            "runnables": "1",
             "source_ref": SWC("Logger"),
         },
+        "runnable:Logger:Log": {
+            **child,
+            "row_id": "runnable:Logger:Log",
+            "mapped": "not-in-composition → T10",
+        },
         "component:Sensor": {
-            **common,
+            **group,
             "row_id": "component:Sensor",
-            "component": "Sensor",
             "kind": "application",
             "asil_effective": "C",
             "memory": '{"RAM0":128}',
             "satisfies": '["REQ_A@1"]',
-            "occurrences": "2",
-            "runnables": "2",
+            "occurrences": "s1\ns2",
             "description": "Reads the wheel.",
             "source_ref": SWC("Sensor"),
         },
+        "runnable:Sensor:Init": {
+            **child,
+            "row_id": "runnable:Sensor:Init",
+            "events": '[{"type":"init"}]',
+            "mapped": "s1 → T10\ns2 → not mapped",
+        },
+        "runnable:Sensor:Read": {
+            **child,
+            "row_id": "runnable:Sensor:Read",
+            "symbol": "Sensor_Read",
+            "events": READ_EVENTS,
+            "min_start_interval_s": "0.005",
+            "wcet": "400us",
+            "wcet_type": "gross",
+            "mapped": "s1 → T10\ns2 → T20",
+            "description": "One sample.",
+        },
         "component:Spare": {
-            **common,
+            **group,
             "row_id": "component:Spare",
-            "component": "Spare",
             "kind": "application",
             "asil_effective": "QM",
-            "occurrences": "0",
-            "runnables": "1",
             "source_ref": SWC("Spare"),
         },
+        IDLE: {
+            **child,
+            "row_id": IDLE,
+            "mapped": "not-in-composition",
+        },
         "component:Stub": {
-            **common,
+            **group,
             "row_id": "component:Stub",
-            "component": "Stub",
             "kind": "application",
             "external": "true",
             "asil_effective": "QM",
-            "occurrences": "0",
-            "runnables": "0",
             "source_ref": SWC("Stub"),
         },
     }
-
-
-def test_the_placement_rows(tmp_path: Path) -> None:
-    table = _build(tmp_path).table(PLACEMENT)
-    placed = {"placement": "in-composition"}
-    unplaced = {"occurrence": "", "placement": "not-in-composition"}
-    nothing = {"tasks": "[]", "partitions": "[]", "cores": "[]"}
-    assert [row["row_id"] for row in table.rows] == [
-        "occurrence:s1",
-        "occurrence:s2",
-        "occurrence:sub/act",
-        "unplaced:Logger",
-        "unplaced:Spare",
-        "unplaced:Stub",
-    ]
-    assert _facts(table) == {
-        "occurrence:s1": {
-            **placed,
-            "row_id": "occurrence:s1",
-            "occurrence": "s1",
-            "component": "Sensor",
-            "tasks": '["T10"]',
-            "partitions": '["P0"]',
-            "cores": '["CORE0"]',
-            "mapping": "all-mapped",
-            "source_ref": SWC("Sensor"),
-        },
-        "occurrence:s2": {
-            **placed,
-            "row_id": "occurrence:s2",
-            "occurrence": "s2",
-            "component": "Sensor",
-            "tasks": '["T20"]',
-            "partitions": '["P1"]',
-            "cores": '["CORE1"]',
-            "mapping": "partly-mapped",
-            "source_ref": SWC("Sensor"),
-        },
-        "occurrence:sub/act": {
-            **placed,
-            "row_id": "occurrence:sub/act",
-            "occurrence": "sub/act",
-            "component": "Actuator",
-            "tasks": '["T20"]',
-            "partitions": '["P1"]',
-            "cores": '["CORE1"]',
-            "mapping": "all-mapped",
-            "source_ref": SWC("Actuator"),
-        },
-        "unplaced:Logger": {
-            **unplaced,
-            "row_id": "unplaced:Logger",
-            "component": "Logger",
-            "tasks": '["T10"]',
-            "partitions": '["P0"]',
-            "cores": '["CORE0"]',
-            "mapping": "all-mapped",
-            "source_ref": SWC("Logger"),
-        },
-        "unplaced:Spare": {
-            **unplaced,
-            **nothing,
-            "row_id": "unplaced:Spare",
-            "component": "Spare",
-            "mapping": "not-mapped",
-            "source_ref": SWC("Spare"),
-        },
-        "unplaced:Stub": {
-            **unplaced,
-            **nothing,
-            "row_id": "unplaced:Stub",
-            "component": "Stub",
-            "mapping": "no-runnables",
-            "source_ref": SWC("Stub"),
-        },
-    }
+    assert [each["row_id"] for each in table.rows] == list(_facts(table))
 
 
 def test_the_scheduling_rows(tmp_path: Path) -> None:
-    table = _build(tmp_path).table(SCHEDULING)
-    unmapped = {
-        "mapping": "not-mapped",
-        "task": "",
-        "task_position": "",
-        "task_period_s": "",
-        "task_priority": "",
-        "partition": "",
-        "core": "",
-    }
-    plain = {"symbol": "", "min_start_interval_s": "0.0", "concurrent": "false", "wcet": "", "wcet_type": ""}
-    sensor_read = {
-        "symbol": "Sensor_Read",
-        "events": (
-            '[{"disabled_modes":[{"mode_group_ref":"/Modes/Ecu","mode_ref":"/Modes/Ecu/Off","port":"rMode"}],'
-            '"period_s":0.01,"type":"timing"},{"disabled_modes":[],"element":"value","name":"OnValue","port":"rIn","type":"data"}]'
-        ),
-        "min_start_interval_s": "0.005",
-        "concurrent": "false",
-        "wcet": "400us",
-        "wcet_type": "gross",
-        "description": "One sample.",
-        "source_ref": SWC("Sensor"),
-    }
-    sensor_init = {**plain, "events": '[{"type":"init"}]', "description": "", "source_ref": SWC("Sensor")}
-    assert [row["row_id"] for row in table.rows] == [
-        "occurrence:s1:Init",
-        "occurrence:s1:Read",
-        "occurrence:s2:Init",
-        "occurrence:s2:Read",
-        "occurrence:sub/act:Step",
-        "unplaced:Logger:Log",
-        "unplaced:Spare:Idle",
-    ]
+    table = build(tmp_path).table(SCHEDULING)
     assert _facts(table) == {
-        "occurrence:s1:Init": {
-            **sensor_init,
-            "row_id": "occurrence:s1:Init",
-            "occurrence": "s1",
-            "component": "Sensor",
-            "runnable": "Init",
-            "mapping": "mapped",
-            "task": "T10",
-            "task_position": "2",
-            "task_period_s": "0.01",
-            "task_priority": "5",
+        "task:T10": {
+            "row_id": "task:T10",
+            "source_ref": "tasks/T10.yaml",
+            "period_s": "0.01",
+            "priority": "5",
             "partition": "P0",
             "core": "CORE0",
+            "wcet": "1200us",
+            "description": "The fast task.",
         },
-        "occurrence:s1:Read": {
-            **sensor_read,
-            "row_id": "occurrence:s1:Read",
-            "occurrence": "s1",
+        "entry:T10:s1:Read": {
+            "row_id": "entry:T10:s1:Read",
+            "position": "1",
             "component": "Sensor",
-            "runnable": "Read",
-            "mapping": "mapped",
-            "task": "T10",
-            "task_position": "1",
-            "task_period_s": "0.01",
-            "task_priority": "5",
-            "partition": "P0",
-            "core": "CORE0",
         },
-        "occurrence:s2:Init": {
-            **sensor_init,
-            **unmapped,
-            "row_id": "occurrence:s2:Init",
-            "occurrence": "s2",
+        "entry:T10:s1:Init": {
+            "row_id": "entry:T10:s1:Init",
+            "position": "2",
             "component": "Sensor",
-            "runnable": "Init",
         },
-        "occurrence:s2:Read": {
-            **sensor_read,
-            "row_id": "occurrence:s2:Read",
-            "occurrence": "s2",
-            "component": "Sensor",
-            "runnable": "Read",
-            "mapping": "mapped",
-            "task": "T20",
-            "task_position": "2",
-            "task_period_s": "0.02",
-            "task_priority": "3",
-            "partition": "P1",
-            "core": "CORE1",
-        },
-        "occurrence:sub/act:Step": {
-            **plain,
-            "row_id": "occurrence:sub/act:Step",
-            "occurrence": "sub/act",
-            "component": "Actuator",
-            "runnable": "Step",
-            "mapping": "mapped",
-            "task": "T20",
-            "task_position": "1",
-            "task_period_s": "0.02",
-            "task_priority": "3",
-            "partition": "P1",
-            "core": "CORE1",
-            "events": '[{"disabled_modes":[],"period_s":0.02,"type":"timing"}]',
-            "concurrent": "true",
-            "description": "",
-            "source_ref": SWC("Actuator"),
-        },
-        "unplaced:Logger:Log": {
-            **plain,
-            "row_id": "unplaced:Logger:Log",
-            "occurrence": "",
+        "entry:T10:Logger (not in composition):Log": {
+            "row_id": "entry:T10:Logger (not in composition):Log",
+            "position": "3",
             "component": "Logger",
-            "runnable": "Log",
-            "mapping": "mapped",
-            "task": "T10",
-            "task_position": "3",
-            "task_period_s": "0.01",
-            "task_priority": "5",
-            "partition": "P0",
-            "core": "CORE0",
-            "events": "[]",
-            "description": "",
-            "source_ref": SWC("Logger"),
         },
-        "unplaced:Spare:Idle": {
-            **plain,
-            **unmapped,
-            "row_id": "unplaced:Spare:Idle",
-            "occurrence": "",
-            "component": "Spare",
-            "runnable": "Idle",
-            "events": "[]",
-            "description": "",
-            "source_ref": SWC("Spare"),
+        "task:T20": {
+            "row_id": "task:T20",
+            "source_ref": "tasks/T20.yaml",
+            "period_s": "0.02",
+            "priority": "3",
+            "partition": "P1",
+            "core": "CORE1",
+        },
+        STEP: {
+            "row_id": STEP,
+            "position": "1",
+            "component": "Actuator",
+        },
+        "entry:T20:s2:Read": {
+            "row_id": "entry:T20:s2:Read",
+            "position": "2",
+            "component": "Sensor",
         },
     }
+    assert [each["row_id"] for each in table.rows] == list(_facts(table))
+
+
+def test_every_row_uuid_is_its_elements_own(tmp_path: Path) -> None:
+    held = model()
+    tables = build(tmp_path, held)
+    components, scheduling = by_id(tables, COMPONENTS), by_id(tables, SCHEDULING)
+    assert components["component:Sensor"]["row_uuid"] == _uuid(held, "swc", "Sensor")
+    assert components["runnable:Sensor:Init"]["row_uuid"] == _uuid(held, "swc", "Sensor", "runnables", "Init")
+    assert scheduling["task:T20"]["row_uuid"] == _uuid(held, "tasks", "T20")
+    assert scheduling["entry:T10:Logger (not in composition):Log"]["row_uuid"] == _uuid(
+        held, "tasks", "T10", "runnables", "2"
+    )
+    for table in tables.tables:
+        uuids = [each["row_uuid"] for each in table.rows]
+        assert all(uuids)
+        assert len(set(uuids)) == len(uuids)
 
 
 def test_every_table_carries_its_columns_in_order_with_the_review_left_open(tmp_path: Path) -> None:
-    tables = _build(tmp_path)
-    assert [table.name for table in tables.tables] == [COMPONENTS, PLACEMENT, SCHEDULING]
-    assert [table.file for table in tables.tables] == [
-        "components.csv",
-        "component-placement.csv",
-        "runnable-scheduling.csv",
-    ]
-    review = ("verification_method", "comment", "accepted", "accepted_facts_hash", "review_state")
-    assert tables.table(PLACEMENT).columns == (
+    tables = build(tmp_path)
+    assert [table.file for table in tables.tables] == ["components.csv", "scheduling.csv"]
+    review_columns = ("verification_method", "comment", "accepted", "accepted_facts_hash", "review_state")
+    assert tables.table(SCHEDULING).columns == (
         "row_id",
-        "occurrence",
+        "row_uuid",
+        "period_s",
+        "priority",
+        "partition",
+        "core",
+        "wcet",
+        "position",
         "component",
-        "placement",
-        "tasks",
-        "partitions",
-        "cores",
-        "mapping",
+        "description",
         "source_ref",
         "facts_hash",
-        *review,
+        *review_columns,
     )
-    assert tables.table(PLACEMENT).fact_columns == (
-        "occurrence",
-        "component",
-        "placement",
-        "tasks",
-        "partitions",
-        "cores",
-        "mapping",
-    )
+    assert tables.table(SCHEDULING).fact_columns == {
+        "task": ("period_s", "priority", "partition", "core", "wcet", "description"),
+        "entry": ("position",),
+    }
+    assert tables.table(COMPONENTS).fact_columns == {
+        "component": ("kind", "external", "asil_declared", "asil_effective", "memory", "satisfies", "description"),
+        "runnable": (
+            "symbol",
+            "events",
+            "min_start_interval_s",
+            "concurrent",
+            "wcet",
+            "wcet_type",
+            "description",
+        ),
+    }
     for table in tables.tables:
         assert table.revision == 1
-        for row in table.rows:
-            assert tuple(row) == table.columns
-            assert [row[column] for column in TEST_COLUMNS] == ["", "", "", ""]
-            assert row["review_state"] == "not-reviewed"
+        for each in table.rows:
+            assert tuple(each) == table.columns
+            assert [each[column] for column in TEST_COLUMNS] == ["", "", "", ""]
+            assert each["review_state"] == "not-reviewed"
 
 
-def test_the_order_of_a_yaml_list_moves_no_row(tmp_path: Path) -> None:
-    base = _build(tmp_path / "a")
-    model = _model()
-    model["swc"]["Sensor"]["runnables"].reverse()
-    reordered = _build(tmp_path / "b", model)
-    for name in (COMPONENTS, PLACEMENT, SCHEDULING):
-        assert base.table(name).rows == reordered.table(name).rows
-    assert facts_digest(base.tables) == facts_digest(reordered.tables)
+#: Each row kind's identity facts and the columns it fills, written by hand from the manifest's rule.
+IDENTITY_FACTS = {
+    "component": {"occurrences"},
+    "runnable": {"type", "effective_symbol", "mapped"},
+    "task": set(),
+    "entry": {"task", "target"},
+}
+BOTH_KINDS = {"row_id", "row_uuid", "facts_hash", *TEST_COLUMNS, "review_state"}
+OWN_COLUMNS = {
+    "component": {
+        "kind",
+        "external",
+        "asil_declared",
+        "asil_effective",
+        "memory",
+        "satisfies",
+        "occurrences",
+        "description",
+        "source_ref",
+    },
+    "runnable": {
+        "symbol",
+        "events",
+        "min_start_interval_s",
+        "concurrent",
+        "wcet",
+        "wcet_type",
+        "mapped",
+        "description",
+    },
+    "task": {"period_s", "priority", "partition", "core", "wcet", "description", "source_ref"},
+    "entry": {"position", "component"},
+}
 
 
-# ---------------------------------------------------------------------------
-# What moves the hash, and what moves the id
-# ---------------------------------------------------------------------------
+def test_every_row_hashes_its_kinds_identity_facts_and_fills_no_column_of_the_other_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hashed: dict[str, set[str]] = {}
+    real = tables_for_testing.facts_hash
+
+    def recording(table: str, revision: int, identity: str, facts: Any, identity_facts: Any) -> str:
+        hashed[identity] = set(identity_facts)
+        return real(table, revision, identity, facts, identity_facts)
+
+    monkeypatch.setattr(tables_for_testing, "facts_hash", recording)
+    tables = build(tmp_path)
+    for table in tables.tables:
+        for each in table.rows:
+            kind = row_kind_of(each["row_id"])
+            assert hashed[each["row_uuid"]] == IDENTITY_FACTS[kind], each["row_id"]
+            filled = {column for column, value in each.items() if value} - BOTH_KINDS
+            assert filled <= OWN_COLUMNS[kind], (each["row_id"], filled - OWN_COLUMNS[kind])
 
 
 def test_the_hash_ignores_the_declaring_file(tmp_path: Path) -> None:
-    base = _build(tmp_path / "a")
-    moved = _build(tmp_path / "b", groups={"Sensor": "sensors"})
-    assert moved.table(COMPONENTS).rows[2]["source_ref"] == "swc/sensors/Sensor.yaml"
-    for name in (COMPONENTS, PLACEMENT, SCHEDULING):
-        assert _hashes(base, name) == _hashes(moved, name)
-
-
-def test_the_hash_moves_with_a_description(tmp_path: Path) -> None:
-    base = _build(tmp_path / "a")
-    model = _model()
-    model["swc"]["Sensor"]["runnables"][1]["description"] = "Starts."
-    changed = _build(tmp_path / "b", model)
-    before, after = _hashes(base, SCHEDULING), _hashes(changed, SCHEDULING)
-    assert before.keys() == after.keys()
-    assert {row for row in before if before[row] != after[row]} == {"occurrence:s1:Init", "occurrence:s2:Init"}
-
-
-def test_a_changed_period_keeps_the_ids_and_moves_the_hashes(tmp_path: Path) -> None:
-    base = _build(tmp_path / "a")
-    model = _model()
-    model["tasks"]["T20"]["period"] = 0.025
-    changed = _build(tmp_path / "b", model)
-    before, after = _hashes(base, SCHEDULING), _hashes(changed, SCHEDULING)
-    assert before.keys() == after.keys()
-    assert {row for row in before if before[row] != after[row]} == {"occurrence:s2:Read", "occurrence:sub/act:Step"}
-    assert changed.table(SCHEDULING).rows[4]["task_period_s"] == "0.025"
-    # The placement states no period: its rows do not move.
-    assert _hashes(base, PLACEMENT) == _hashes(changed, PLACEMENT)
-
-
-def test_a_runnable_moved_to_another_task_keeps_its_id_and_moves_its_hash(tmp_path: Path) -> None:
-    base = _build(tmp_path / "a")
-    model = _model()
-    log = model["tasks"]["T10"]["runnables"].pop()
-    model["tasks"]["T20"]["runnables"].append(log)
-    changed = _build(tmp_path / "b", model)
-    before, after = _hashes(base, SCHEDULING), _hashes(changed, SCHEDULING)
-    assert before.keys() == after.keys()
-    assert {row for row in before if before[row] != after[row]} == {"unplaced:Logger:Log"}
-    row = next(row for row in changed.table(SCHEDULING).rows if row["row_id"] == "unplaced:Logger:Log")
-    assert (row["task"], row["task_position"], row["partition"], row["core"]) == ("T20", "3", "P1", "CORE1")
-    placement_before, placement_after = _hashes(base, PLACEMENT), _hashes(changed, PLACEMENT)
-    assert placement_before.keys() == placement_after.keys()
-    assert {row for row in placement_before if placement_before[row] != placement_after[row]} == {"unplaced:Logger"}
-
-
-def test_placing_an_unplaced_type_changes_its_ids(tmp_path: Path) -> None:
-    model = _model()
-    model["compositions"]["Root"]["members"].append({"name": "sp", "type": "Spare"})
-    tables = _build(tmp_path, model)
-    placement = _hashes(tables, PLACEMENT)
-    scheduling = _hashes(tables, SCHEDULING)
-    assert "unplaced:Spare" not in placement
-    assert "occurrence:sp" in placement
-    assert "unplaced:Spare:Idle" not in scheduling
-    assert "occurrence:sp:Idle" in scheduling
-
-
-def test_a_type_renamed_under_an_unchanged_member_keeps_its_placed_ids_and_moves_their_hashes(tmp_path: Path) -> None:
-    base = _build(tmp_path / "a")
-    model = _model()
-    motor = model["swc"].pop("Actuator")
-    model["swc"]["Motor"] = {**motor, "name": "Motor"}
-    model["compositions"]["Sub"]["members"][0]["type"] = "Motor"
-    renamed = _build(tmp_path / "b", model)
-    for name, row_id in ((PLACEMENT, "occurrence:sub/act"), (SCHEDULING, "occurrence:sub/act:Step")):
-        before, after = _hashes(base, name), _hashes(renamed, name)
-        assert before.keys() == after.keys()
-        assert {row for row in before if before[row] != after[row]} == {row_id}
-    components = _hashes(renamed, COMPONENTS)
-    assert "component:Actuator" not in components
-    assert "component:Motor" in components
-
-
-def test_an_undefined_walk_places_nothing(tmp_path: Path) -> None:
-    model = _model()
-    model["compositions"]["Sub"]["root"] = True
-    tables = _build(tmp_path, model)
-    assert [row["row_id"] for row in tables.table(PLACEMENT).rows] == [
-        f"unplaced:{name}" for name in ("Actuator", "Logger", "Sensor", "Spare", "Stub")
+    held = model()
+    before = build(tmp_path / "a", held)
+    after = build(tmp_path / "b", held, groups={"Sensor": "sensors"})
+    assert row(after, COMPONENTS, "component:Sensor")["source_ref"] == "swc/sensors/Sensor.yaml"
+    assert row(before, COMPONENTS, "component:Sensor")["source_ref"] != "swc/sensors/Sensor.yaml"
+    assert [each["facts_hash"] for each in after.table(COMPONENTS).rows] == [
+        each["facts_hash"] for each in before.table(COMPONENTS).rows
     ]
 
 
-def test_more_occurrences_than_the_walk_keeps_paths_for_are_all_rows(tmp_path: Path) -> None:
-    model = _model()
-    model["compositions"]["Root"]["members"] += [{"name": f"x{index:02d}", "type": "Stub"} for index in range(70)]
-    rows = [row for row in _build(tmp_path, model).table(PLACEMENT).rows if row["component"] == "Stub"]
-    assert [row["row_id"] for row in rows] == [f"occurrence:x{index:02d}" for index in range(70)]
+def test_the_order_of_a_yaml_list_moves_no_component_row(tmp_path: Path) -> None:
+    held = model()
+    base = build(tmp_path / "a", held)
+    held["swc"]["Sensor"]["runnables"].reverse()
+    held["compositions"]["Root"]["members"].reverse()
+    reordered = build(tmp_path / "b", held)
+    assert base.table(COMPONENTS).rows == reordered.table(COMPONENTS).rows
+
+
+def test_an_undefined_walk_places_nothing_and_refuses_every_entry(tmp_path: Path) -> None:
+    held = model()
+    held["compositions"]["Sub"]["root"] = True
+    tables = build(tmp_path, held)
+    assert {
+        each["occurrences"] for each in tables.table(COMPONENTS).rows if row_kind_of(each["row_id"]) == "component"
+    } == {""}
+    entries = [each["row_id"] for each in tables.table(SCHEDULING).rows if row_kind_of(each["row_id"]) == "entry"]
+    # Every entry is refused, so each row is named by its selector as written, never by a resolved occurrence.
+    assert entries == [
+        f"entry:{name}:{entry.get('instance') or entry['swc']}:{entry['runnable']}"
+        for name, task in sorted(held["tasks"].items())
+        for entry in task["runnables"]
+    ]
+
+
+def test_more_occurrences_than_the_walk_keeps_paths_for_are_all_listed(tmp_path: Path) -> None:
+    held = model()
+    held["compositions"]["Root"]["members"] += [
+        minted({"name": f"x{index:02d}", "type": "Stub"}) for index in range(70)
+    ]
+    stub = row(build(tmp_path, held), COMPONENTS, "component:Stub")
+    assert stub["occurrences"] == "\n".join(f"x{index:02d}" for index in range(70))
 
 
 def test_a_swc_entry_naming_a_type_with_one_occurrence_maps_that_occurrence(tmp_path: Path) -> None:
-    model = _model()
-    model["tasks"]["T20"]["runnables"][0] = {"swc": "Actuator", "runnable": "Step"}
-    tables = _build(tmp_path, model)
-    step = _row(tables, SCHEDULING, STEP)
-    assert (step["mapping"], step["task"], step["task_position"], step["partition"], step["core"]) == (
-        "mapped",
-        "T20",
-        "1",
-        "P1",
-        "CORE1",
-    )
-    assert _row(tables, PLACEMENT, "occurrence:sub/act")["mapping"] == "all-mapped"
-    ids = [row["row_id"] for table in tables.tables for row in table.rows]
-    assert not [row_id for row_id in ids if row_id.startswith("unplaced:Actuator")]
+    held = model()
+    held["compositions"]["Root"]["members"].pop()  # sub2: Actuator now has one occurrence
+    entry = held["tasks"]["T20"]["runnables"][0]
+    held["tasks"]["T20"]["runnables"][0] = {"swc": "Actuator", "runnable": "Step", "uuid": entry["uuid"]}
+    tables = build(tmp_path, held)
+    assert row(tables, COMPONENTS, "runnable:Actuator:Step")["mapped"] == "sub/act → T20"
+    assert row(tables, SCHEDULING, STEP)["component"] == "Actuator"
 
 
 def test_an_operation_event_and_a_task_on_a_partition_with_no_core(tmp_path: Path) -> None:
-    model = _model()
-    model["swc"]["Spare"]["runnables"][0]["events"] = [{"type": "operation", "port": "pSrv", "operation": "Get"}]
-    model["tasks"]["T30"] = {
-        "name": "T30",
-        "period": 0.1,
-        "priority": 1,
-        "partition": "P9",
-        "runnables": [{"swc": "Spare", "runnable": "Idle"}],
-    }
-    tables = _build(tmp_path, model)
-    idle = _row(tables, SCHEDULING, IDLE)
-    assert (idle["events"], idle["task"], idle["partition"], idle["core"], idle["task_period_s"]) == (
+    held = model()
+    held["swc"]["Spare"]["runnables"][0]["events"] = [{"type": "operation", "port": "pSrv", "operation": "Get"}]
+    held["tasks"]["T30"] = {"name": "T30", "period": 0.1, "priority": 1, "partition": "P9", "uuid": "t30"}
+    held["tasks"]["T30"]["runnables"] = [{"swc": "Spare", "runnable": "Idle", "uuid": "t30-1"}]
+    tables = build(tmp_path, held)
+    idle = row(tables, COMPONENTS, IDLE)
+    assert (idle["events"], idle["mapped"]) == (
         '[{"operation":"Get","port":"pSrv","type":"operation"}]',
-        "T30",
-        "P9",
-        "",
-        "0.1",
+        "not-in-composition → T30",
     )
-    spare = _row(tables, PLACEMENT, "unplaced:Spare")
-    assert (spare["tasks"], spare["partitions"], spare["cores"], spare["mapping"]) == (
-        '["T30"]',
-        '["P9"]',
-        "[]",
-        "all-mapped",
-    )
+    t30 = row(tables, SCHEDULING, "task:T30")
+    assert (t30["partition"], t30["core"], t30["period_s"], t30["wcet"]) == ("P9", "", "0.1", "")
 
 
 def test_a_call_returned_event_holds_its_pair_and_a_stated_result(tmp_path: Path) -> None:
     """A `call_returned` event holds its port, operation and result's stated name; an unstated one is left out."""
-    model = _model()
-    model["swc"]["Spare"]["runnables"][0]["events"] = [
+    held = model()
+    held["swc"]["Spare"]["runnables"][0]["events"] = [
         {"type": "call_returned", "port": "rSrv", "operation": "Get"},
         {"type": "call_returned", "port": "rSrv", "operation": "Put", "result": "R_Put", "name": "OnPut"},
     ]
-    idle = _row(_build(tmp_path, model), SCHEDULING, IDLE)
-    assert idle["events"] == (
+    assert row(build(tmp_path, held), COMPONENTS, IDLE)["events"] == (
         '[{"operation":"Get","port":"rSrv","type":"call_returned"},'
         '{"name":"OnPut","operation":"Put","port":"rSrv","result":"R_Put","type":"call_returned"}]'
     )
 
 
-def test_a_task_entry_the_resolver_refuses_maps_nothing(tmp_path: Path) -> None:
-    model = _model()
-    model["tasks"]["T20"]["runnables"].append({"instance": "nowhere", "runnable": "Init"})
-    model["tasks"]["T20"]["runnables"].append({"swc": "Sensor", "runnable": "Init"})  # two occurrences: ambiguous
-    tables = _build(tmp_path, model)
-    assert _row(tables, SCHEDULING, "occurrence:s2:Init")["mapping"] == "not-mapped"
-    assert _row(tables, SCHEDULING, "occurrence:s1:Init")["task"] == "T10"
-    assert [row["row_id"] for row in tables.table(SCHEDULING).rows] == [
-        row["row_id"] for row in _build(tmp_path / "base").table(SCHEDULING).rows
-    ]
+def test_a_task_entry_the_resolver_refuses_is_a_row_with_no_occurrence(tmp_path: Path) -> None:
+    held = model()
+    held["tasks"]["T20"]["runnables"].append({"instance": "nowhere", "runnable": "Init", "uuid": "e-nowhere"})
+    held["tasks"]["T20"]["runnables"].append({"swc": "Sensor", "runnable": "Init", "uuid": "e-ambiguous"})
+    tables = build(tmp_path, held)
+    # Named by the selector as written: no occurrence path stands in either row id.
+    assert row(tables, SCHEDULING, "entry:T20:nowhere:Init")["row_uuid"] == "e-nowhere"
+    assert row(tables, SCHEDULING, "entry:T20:Sensor:Init")["row_uuid"] == "e-ambiguous"
+    assert row(tables, COMPONENTS, "runnable:Sensor:Init")["mapped"] == "s1 → T10\ns2 → not mapped"
 
 
 def test_a_runnable_named_by_two_tasks_keeps_the_first_in_task_listing_order(tmp_path: Path) -> None:
-    model = _model()
-    model["tasks"]["T05"] = {
-        "name": "T05",
-        "period": 0.005,
-        "priority": 9,
-        "partition": "P1",
-        "runnables": [{"instance": "s1", "runnable": "Init"}, {"instance": "s1", "runnable": "Read"}],
-    }
-    tables = _build(tmp_path, model)
-    read = _row(tables, SCHEDULING, "occurrence:s1:Read")
-    assert (read["task"], read["task_position"], read["core"]) == ("T05", "2", "CORE1")
-    assert _row(tables, PLACEMENT, "occurrence:s1")["tasks"] == '["T05"]'
+    held = model()
+    held["tasks"]["T05"] = {"name": "T05", "period": 0.005, "priority": 9, "partition": "P1", "uuid": "t05"}
+    held["tasks"]["T05"]["runnables"] = [{"instance": "s1", "runnable": "Read", "uuid": "t05-1"}]
+    assert row(build(tmp_path, held), COMPONENTS, "runnable:Sensor:Read")["mapped"] == "s1 → T05\ns2 → T20"
+
+
+# ---------------------------------------------------------------------------
+# Multi-line cells, and the bytes
+# ---------------------------------------------------------------------------
+
+
+def test_multi_line_cells_are_quoted_line_breaks_read_back_by_csv_and_the_reader(tmp_path: Path) -> None:
+    tables = build(tmp_path / "m")
+    sensor = row(tables, COMPONENTS, "component:Sensor")
+    hand_back(tmp_path / "ann", tables, {(COMPONENTS, "component:Sensor"): {"comment": "line one\nline two"}})
+    text = (tmp_path / "ann" / "components.csv").read_bytes().decode("utf-8")
+    assert f'"{sensor["row_uuid"]}","application","false"' in text
+    assert '"s1\ns2"' in text
+    records = list(csv.DictReader(io.StringIO(text, newline="")))
+    assert len(records) == len(tables.table(COMPONENTS).rows)
+    read_back = {record["row_id"]: record for record in records}
+    assert read_back["component:Sensor"]["occurrences"] == "s1\ns2"
+    assert read_back["runnable:Sensor:Read"]["mapped"] == "s1 → T10\ns2 → T20"
+    scheduling = (tmp_path / "ann" / "scheduling.csv").read_bytes().decode("utf-8")
+    assert "task:T10" in {record["row_id"] for record in csv.DictReader(io.StringIO(scheduling, newline=""))}
+    annotations = read_annotations(tmp_path / "ann")
+    assert annotations.by_uuid[(COMPONENTS, sensor["row_uuid"])].comment == "line one\nline two"
+
+
+def test_line_ends_inside_a_description_and_a_comment_round_trip(tmp_path: Path) -> None:
+    endings = {"Init": "a\rb", "Read": "a\nb", "Step": "a\r\nb"}
+    held = model()
+    for runnable in held["swc"]["Sensor"]["runnables"]:
+        runnable["description"] = endings[runnable["name"]]
+    held["swc"]["Actuator"]["runnables"][0]["description"] = endings["Step"]
+    tables = build(tmp_path / "m", held)
+    ids = {"Init": "runnable:Sensor:Init", "Read": "runnable:Sensor:Read", "Step": "runnable:Actuator:Step"}
+    comments = {ids["Init"]: "c\rd", ids["Read"]: "c\nd", ids["Step"]: "c\r\nd"}
+    hand_back(tmp_path / "ann", tables, {(COMPONENTS, row_id): {"comment": text} for row_id, text in comments.items()})
+    data = (tmp_path / "ann" / "components.csv").read_bytes()
+    records = list(csv.reader(io.StringIO(data.decode("utf-8"), newline="")))
+    assert len(records) == 1 + len(tables.table(COMPONENTS).rows)
+    read_back = {record[0]: dict(zip(records[0], record, strict=True)) for record in records[1:]}
+    for runnable, row_id in ids.items():
+        assert read_back[row_id]["description"] == endings[runnable]
+    annotations = read_annotations(tmp_path / "ann")
+    for row_id, text in comments.items():
+        assert annotations.by_uuid[(COMPONENTS, row(tables, COMPONENTS, row_id)["row_uuid"])].comment == text
+
+
+def test_the_same_model_and_annotations_give_the_same_bytes(tmp_path: Path) -> None:
+    held = model()
+    root = write(tmp_path / "m", copy.deepcopy(held))
+    tables = build_test_tables(root, "p")
+    hand_back(tmp_path / "ann", tables, {(COMPONENTS, IDLE): {"comment": "c", "accepted": "yes"}})
+    first = tables_for_testing.bundle_files(build_test_tables(root, "p", read_annotations(tmp_path / "ann")))
+    again = build_test_tables(write(tmp_path / "m2", held), "p", read_annotations(tmp_path / "ann"))
+    assert tables_for_testing.bundle_files(again)[1:] == first[1:]
+    assert first == tables_for_testing.bundle_files(build_test_tables(root, "p", read_annotations(tmp_path / "ann")))
 
 
 # ---------------------------------------------------------------------------
 # The hash and the digest against hand-computed literals
 # ---------------------------------------------------------------------------
 
-#: sha256 of '{"facts":{"component":"Stub","tasks":"[]"},"revision":1,"row_id":"unplaced:Stub",
-#: "table":"component-placement"}', first 16 digits
-LITERAL_FACTS = {"component": "Stub", "tasks": "[]"}
-LITERAL_HASH = "40588b8d61239c69"
+#: sha256 of '{"facts":{"kind":"application","runnables":"0"},"identity":"u-1",
+#: "identity_facts":{"occurrences":[]},"revision":1,"table":"components"}', first 16 digits
+LITERAL_FACTS = {"kind": "application", "runnables": "0"}
+LITERAL_HASH = "cc60c9b1d3ec0f73"
 
 
 def test_the_facts_hash_against_a_literal() -> None:
-    assert facts_hash(PLACEMENT, 1, "unplaced:Stub", LITERAL_FACTS) == LITERAL_HASH
+    assert facts_hash(COMPONENTS, 1, "u-1", LITERAL_FACTS, {"occurrences": []}) == LITERAL_HASH
 
 
-def test_a_renamed_column_or_a_raised_revision_moves_the_hash() -> None:
-    renamed = {"component": "Stub", "task_list": "[]"}
-    assert facts_hash(PLACEMENT, 1, "unplaced:Stub", renamed) != LITERAL_HASH
-    assert facts_hash(PLACEMENT, 2, "unplaced:Stub", LITERAL_FACTS) != LITERAL_HASH
+def test_a_renamed_column_a_raised_revision_or_an_identity_fact_moves_the_hash() -> None:
+    renamed = {"kind": "application", "runnable_count": "0"}
+    assert facts_hash(COMPONENTS, 1, "u-1", renamed, {"occurrences": []}) != LITERAL_HASH
+    assert facts_hash(COMPONENTS, 2, "u-1", LITERAL_FACTS, {"occurrences": []}) != LITERAL_HASH
+    assert facts_hash(COMPONENTS, 1, "u-1", LITERAL_FACTS, {"occurrences": [["m"]]}) != LITERAL_HASH
+    assert facts_hash(COMPONENTS, 1, "u-2", LITERAL_FACTS, {"occurrences": []}) != LITERAL_HASH
 
 
-def test_a_real_rows_hash_against_a_literal(tmp_path: Path) -> None:
-    # sha256 of '{"facts":{"component":"Stub","cores":"[]","mapping":"no-runnables","occurrence":"",
-    # "partitions":"[]","placement":"not-in-composition","tasks":"[]"},"revision":1,
-    # "row_id":"unplaced:Stub","table":"component-placement"}', first 16 digits
-    stub = _build(tmp_path).table(PLACEMENT).rows[-1]
-    assert stub["row_id"] == "unplaced:Stub"
-    assert stub["facts_hash"] == "91d5ecabafa75590"
+def test_a_real_rows_hash_against_a_literal(tmp_path: Path, fixed_uuids: list[str]) -> None:
+    # sha256 of '{"facts":{"asil_declared":"","asil_effective":"QM","description":"","external":"true",
+    # "kind":"application","memory":"{}","satisfies":"[]"},
+    # "identity":"00000000-0000-4000-8000-000000000010","identity_facts":{"occurrences":[]},
+    # "revision":1,
+    # "table":"components"}', first 16 digits; Stub's is the tenth UUID the model mints
+    stub = row(build(tmp_path), COMPONENTS, "component:Stub")
+    assert stub["row_uuid"] == "00000000-0000-4000-8000-000000000010"
+    assert stub["facts_hash"] == "88567e9aa87d8bbe"
 
 
 def test_the_facts_digest_against_a_literal() -> None:
-    def row(row_id: str, digest: str) -> dict[str, str]:
-        return {"row_id": row_id, "facts_hash": digest}
+    def digest_row(row_uuid: str, digest: str) -> dict[str, str]:
+        return {"row_id": "ignored", "row_uuid": row_uuid, "facts_hash": digest}
 
     tables = [
-        Table(name=COMPONENTS, revision=1, rows=(row("component:A", "0123456789abcdef"),)),
-        Table(name=PLACEMENT, revision=1, rows=()),
+        Table(name=COMPONENTS, revision=1, rows=(digest_row("u-a", "0123456789abcdef"),)),
         Table(
             name=SCHEDULING,
             revision=2,
-            rows=(row("unplaced:A:r", "fedcba9876543210"), row("unplaced:A:s", "00000000ffffffff")),
+            rows=(digest_row("u-t", "fedcba9876543210"), digest_row("u-e", "00000000ffffffff")),
         ),
     ]
-    # sha256 of '[["components",1,[["component:A","0123456789abcdef"]]],["component-placement",1,[]],
-    # ["runnable-scheduling",2,[["unplaced:A:r","fedcba9876543210"],["unplaced:A:s","00000000ffffffff"]]]]'
-    assert facts_digest(tables) == "648c1f7839ad7b630d4cf86f22ff0ab4fb996cdb43c3a09988a2d30ad353b67c"
+    # sha256 of '[["components",1,[["u-a","0123456789abcdef"]]],
+    # ["scheduling",2,[["u-t","fedcba9876543210"],["u-e","00000000ffffffff"]]]]'
+    assert facts_digest(tables) == "4176f84bb7f9ec3cb4d34b67e3d8dbf2ba6b671e51b433b57acc0efcbdf6b513"
 
 
 def test_two_builds_of_one_model_agree(tmp_path: Path) -> None:
-    model = _model()
-    first = _build(tmp_path / "a", copy.deepcopy(model))
-    second = _build(tmp_path / "b", model)
+    held = model()
+    first = build(tmp_path / "a", held)
+    second = build(tmp_path / "b", held)
     assert first == second
     assert facts_digest(first.tables) == facts_digest(second.tables)
 
 
-@pytest.mark.parametrize("name", [COMPONENTS, PLACEMENT, SCHEDULING])
+def test_on_a_view_the_tables_are_the_roots_and_a_second_build_reads_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write(tmp_path, model())
+    expected = build_test_tables(root, "p")
+    view = ModelView(root)
+    calls = count_view_reads(monkeypatch)
+    assert build_test_tables(view, "p") == expected
+    assert calls["read_swc_model"] == 1, "the patch is the one the view reaches"
+    calls.clear()
+    assert build_test_tables(view, "p") == expected
+    assert calls == {}
+
+
+def test_a_missing_model_root_is_refused_by_the_build_and_by_the_command(tmp_path: Path) -> None:
+    """``build_test_tables`` refuses a missing root as every reader does; the command's gate refused it already."""
+    with pytest.raises(ModelRootNotFoundError) as built:
+        build_test_tables(str(tmp_path / "absent"), "p")
+    assert str(tmp_path) not in str(built.value), "the refusal names where the project is stored"
+
+    project = tmp_path / "project"
+    shutil.copytree(EXAMPLE, project, ignore=shutil.ignore_patterns("dist", "views"))
+    shutil.rmtree(project / "model")
+    with pytest.raises(ModelRootNotFoundError) as generated:
+        generate_test_tables(require_project(str(project / "swcraft.yaml")))
+    assert str(generated.value) == str(built.value)
+    assert not (project / "dist" / "test-tables").exists()
+
+
+@pytest.mark.parametrize("name", [COMPONENTS, SCHEDULING])
 def test_every_row_id_is_unique(tmp_path: Path, name: str) -> None:
-    ids = [row["row_id"] for row in _build(tmp_path).table(name).rows]
+    ids = [each["row_id"] for each in build(tmp_path).table(name).rows]
     assert len(ids) == len(set(ids))
 
 
@@ -758,13 +585,13 @@ _FILE_READS = frozenset({"open", "fdopen", "read", "readlines", "read_text", "re
 
 
 def test_the_module_reads_no_file_by_itself() -> None:
-    """The model is read through the readers and the kernel only; the one file read is the annotations reader's.
+    """The model is read through the model view only; the one file read is the annotations reader's.
 
     An AST scan of the module: every call whose callee's name or attribute is a
     file read (:data:`_FILE_READS`), and every import of ``io``, ``os`` or
     ``builtins`` that names one of them under any alias. What it does not reach:
     a read through ``getattr``, a name bound by assignment, or a helper of
-    another module that reads on the module's behalf (the readers, the kernel and
+    another module that reads on the module's behalf (the model view and
     ``write_report_files`` are such helpers, by design).
     """
     tree = ast.parse(Path(tables_for_testing.__file__).read_text(encoding="utf-8"))
@@ -784,52 +611,7 @@ def test_the_module_reads_no_file_by_itself() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The test side's directory: helpers
-# ---------------------------------------------------------------------------
-
-Edits = dict[tuple[str, str], dict[str, str]]
-
-
-def _put(directory: Path, name: str, text: str) -> None:
-    """*text* written as UTF-8 bytes, no newline translation — the bytes a test means."""
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / name).write_bytes(text.encode("utf-8"))
-
-
-def _hand_back(directory: Path, tables: TestTables, edits: Edits | None = None) -> None:
-    """The generated tables and orphan file, as the test side hands them back, with *edits* applied."""
-    edits = edits or {}
-    for table in tables.tables:
-        rows = [{**row, **edits.get((table.name, row["row_id"]), {})} for row in table.rows]
-        _put(directory, table.file, table_csv(Table(name=table.name, revision=table.revision, rows=tuple(rows))))
-    _put(directory, f"{ORPHANS}.csv", orphans_csv(tables.orphans))
-
-
-def _bytes_of(directory: Path) -> dict[str, bytes]:
-    return {path.name: path.read_bytes() for path in sorted(directory.iterdir(), key=lambda path: path.as_posix())}
-
-
-def _row(tables: TestTables, name: str, row_id: str) -> Mapping[str, str]:
-    return next(row for row in tables.table(name).rows if row["row_id"] == row_id)
-
-
-def _review(tables: TestTables, name: str, row_id: str) -> tuple[str, ...]:
-    """A row's four test-owned cells and its review state."""
-    row = _row(tables, name, row_id)
-    return (*(row[column] for column in TEST_COLUMNS), row["review_state"])
-
-
-def _refused(directory: Path) -> str:
-    with pytest.raises(AnnotationsError) as caught:
-        read_annotations(directory)
-    return str(caught.value)
-
-
-IDLE = "unplaced:Spare:Idle"
-STEP = "occurrence:sub/act:Step"
-
-# ---------------------------------------------------------------------------
-# The reader: refusals
+# The reader: refusals and leniencies
 # ---------------------------------------------------------------------------
 
 
@@ -837,42 +619,22 @@ def test_a_missing_directory_is_refused(tmp_path: Path) -> None:
     assert "does not exist" in _refused(tmp_path / "absent")
 
 
-def test_a_table_file_without_a_row_id_column_is_refused(tmp_path: Path) -> None:
-    _put(tmp_path, "components.csv", "id,comment\ncomponent:A,x\n")
-    message = _refused(tmp_path)
-    assert message == f"{tmp_path / 'components.csv'}: line 1: the header has no 'row_id' column"
-
-
 def test_the_orphan_file_needs_a_table_column(tmp_path: Path) -> None:
-    _put(tmp_path, "orphaned-annotations.csv", "row_id,comment\nx,y\n")
+    put(tmp_path, "orphaned-annotations.csv", "row_id,comment\nx,y\n")
     assert "the header has no 'table' column" in _refused(tmp_path)
 
 
 def test_a_header_naming_a_column_twice_is_refused(tmp_path: Path) -> None:
-    _put(tmp_path, "components.csv", "row_id,comment,comment\ncomponent:A,x,y\n")
-    message = _refused(tmp_path)
-    assert message == (
+    put(tmp_path, "components.csv", "row_uuid,comment,comment\nu1,x,y\n")
+    assert _refused(tmp_path) == (
         f"{tmp_path / 'components.csv'}: line 1, column 3: the header names the column 'comment' twice"
         " (first in column 2)"
     )
 
 
-def test_a_row_without_a_row_id_and_another_cell_filled_is_refused(tmp_path: Path) -> None:
-    _put(tmp_path, "components.csv", "comment,row_id\nx,component:A\nlost,\n")
-    assert _refused(tmp_path) == f"{tmp_path / 'components.csv'}: line 3, column 2: the row has no row_id"
-
-
-def test_a_repeated_row_id_is_refused(tmp_path: Path) -> None:
-    _put(tmp_path, "components.csv", 'row_id,comment\ncomponent:A,x\n"component:B","multi\nline"\ncomponent:A,z\n')
-    # The third record starts on line 5: the second spans two lines.
-    assert _refused(tmp_path) == (
-        f"{tmp_path / 'components.csv'}: line 5, column 1: the row_id 'component:A' is repeated (first on line 2)"
-    )
-
-
 @pytest.mark.parametrize("value", ["TRUE", "x", "accepted", "y"])
 def test_an_accepted_value_outside_yes_no_empty_is_refused(tmp_path: Path, value: str) -> None:
-    _put(tmp_path, "components.csv", f"row_id,accepted\ncomponent:A,{value}\n")
+    put(tmp_path, "components.csv", f"row_uuid,accepted\nu1,{value}\n")
     assert _refused(tmp_path) == (
         f"{tmp_path / 'components.csv'}: line 2, column 2: accepted is '{value}'; write yes, no or leave it empty"
     )
@@ -880,226 +642,213 @@ def test_an_accepted_value_outside_yes_no_empty_is_refused(tmp_path: Path, value
 
 def test_a_file_that_is_not_utf8_is_refused_at_its_line_and_column(tmp_path: Path) -> None:
     tmp_path.mkdir(exist_ok=True)
-    (tmp_path / "runnable-scheduling.csv").write_bytes(b"row_id,comment\nunplaced:A:r,caf\xe9\n")
-    assert (
-        _refused(tmp_path) == f"{tmp_path / 'runnable-scheduling.csv'}: line 2, column 17: the file is not UTF-8 text"
-    )
+    (tmp_path / "scheduling.csv").write_bytes(b"row_uuid,comment\nu-123456789,caf\xe9\n")
+    assert _refused(tmp_path) == f"{tmp_path / 'scheduling.csv'}: line 2, column 16: the file is not UTF-8 text"
 
 
 def test_a_byte_order_mark_does_not_shift_the_line_and_column_of_a_non_utf8_byte(tmp_path: Path) -> None:
     tmp_path.mkdir(exist_ok=True)
-    (tmp_path / "runnable-scheduling.csv").write_bytes(b"\xef\xbb\xbfrow_id,comment\nunplaced:A:r,caf\xe9\n")
-    assert (
-        _refused(tmp_path) == f"{tmp_path / 'runnable-scheduling.csv'}: line 2, column 17: the file is not UTF-8 text"
-    )
+    (tmp_path / "scheduling.csv").write_bytes(b"\xef\xbb\xbfrow_uuid,comment\nu-123456789,caf\xe9\n")
+    assert _refused(tmp_path) == f"{tmp_path / 'scheduling.csv'}: line 2, column 16: the file is not UTF-8 text"
 
 
 def test_an_orphan_naming_no_table_is_refused(tmp_path: Path) -> None:
-    _put(tmp_path, "orphaned-annotations.csv", "table,row_id,comment\nsr-elements,x,y\n")
-    assert "line 2, column 1: 'sr-elements' names no table" in _refused(tmp_path)
+    put(tmp_path, "orphaned-annotations.csv", "table,row_id,comment\nsr-elements,x,y\n")
+    assert _refused(tmp_path) == (
+        f"{tmp_path / 'orphaned-annotations.csv'}: line 2, column 1: 'sr-elements' names no table (one of "
+        "components, scheduling, component-placement, runnable-scheduling)"
+    )
 
 
-def test_one_row_in_a_table_file_and_in_the_orphan_file_is_refused_naming_both(tmp_path: Path) -> None:
-    _put(tmp_path, "components.csv", "row_id,comment\ncomponent:A,x\n")
-    _put(tmp_path, "orphaned-annotations.csv", "table,row_id,comment\ncomponents,component:A,y\n")
+def test_one_row_uuid_in_a_table_file_and_in_the_orphan_file_is_refused_naming_both(tmp_path: Path) -> None:
+    put(tmp_path, "components.csv", "row_uuid,comment\nu1,x\n")
+    put(tmp_path, "orphaned-annotations.csv", "table,row_id,row_uuid,comment\ncomponents,component:B,u1,y\n")
     message = _refused(tmp_path)
+    assert "the row_uuid 'u1' of components is annotated twice" in message
     assert str(tmp_path / "components.csv") in message
     assert str(tmp_path / "orphaned-annotations.csv") in message
-    assert "is annotated twice" in message
-
-
-# ---------------------------------------------------------------------------
-# The reader: leniencies
-# ---------------------------------------------------------------------------
 
 
 def test_a_bom_crlf_records_spaces_and_trailing_empty_rows_are_read(tmp_path: Path) -> None:
-    text = "﻿row_id , accepted,comment\r\n component:A ,  Yes ,ok\r\ncomponent:B,NO,\r\n,,\r\n , ,\r\n"
-    _put(tmp_path, "components.csv", text)
+    text = "﻿row_uuid , accepted,comment\r\nu1,  Yes ,ok\r\nu2,NO,\r\n,,\r\n , ,\r\n"
+    put(tmp_path, "components.csv", text)
     annotations = read_annotations(tmp_path)
-    assert sorted(annotations.entries) == [(COMPONENTS, "component:A"), (COMPONENTS, "component:B")]
-    first = annotations.entries[(COMPONENTS, "component:A")]
-    assert (first.accepted, first.comment, first.pin, first.line) == ("yes", "ok", None, 2)
-    assert annotations.entries[(COMPONENTS, "component:B")].accepted == "no"
-
-
-def test_the_row_id_is_compared_exactly_otherwise(tmp_path: Path) -> None:
-    _put(tmp_path, "runnable-scheduling.csv", f"row_id,comment\n{IDLE.upper()},x\n")
-    tables = _build(tmp_path / "m", annotations=read_annotations(tmp_path))
-    assert [orphan["row_id"] for orphan in tables.orphans] == [IDLE.upper()]
+    assert sorted(annotations.by_uuid) == [(COMPONENTS, "u1"), (COMPONENTS, "u2")]
+    first = annotations.by_uuid[(COMPONENTS, "u1")]
+    assert (first.accepted, first.comment, first.pin, first.line, first.row_id) == ("yes", "ok", None, 2, "")
+    assert annotations.by_uuid[(COMPONENTS, "u2")].accepted == "no"
 
 
 def test_unknown_files_are_listed_and_not_read(tmp_path: Path) -> None:
-    _put(tmp_path, "notes.txt", "\xff not even csv")
-    _put(tmp_path, "readme.json", "{}")
-    _put(tmp_path, "components.csv", "row_id\n")
+    put(tmp_path, "notes.txt", "\xff not even csv")
+    put(tmp_path, "readme.json", "{}")
+    put(tmp_path, "components.csv", "row_uuid\n")
     annotations = read_annotations(tmp_path)
     assert annotations.unknown_files == ("notes.txt", "readme.json")
-    assert annotations.entries == {}
+    assert (annotations.by_uuid, annotations.retained) == ({}, ())
 
 
 def test_a_handed_back_manifest_is_expected_and_not_read(tmp_path: Path) -> None:
-    _put(tmp_path, "manifest.json", "\xff not even json")
-    _put(tmp_path, "components.csv", "row_id\n")
+    put(tmp_path, "manifest.json", "\xff not even json")
+    put(tmp_path, "components.csv", "row_uuid\n")
     annotations = read_annotations(tmp_path)
     assert annotations.unknown_files == ()
-    assert annotations.entries == {}
+    assert annotations.by_uuid == {}
 
 
 def test_a_row_whose_four_test_cells_are_empty_is_no_annotation(tmp_path: Path) -> None:
-    _put(
+    put(
         tmp_path,
         "components.csv",
-        "row_id,component,verification_method,comment,accepted,accepted_facts_hash,facts_hash\n"
-        "component:A,A,, , ,,0123456789abcdef\n"
-        "component:B,B,,seen,,,0123456789abcdef\n",
+        "row_uuid,component,verification_method,comment,accepted,accepted_facts_hash,facts_hash\n"
+        "u1,A,, , ,,0123456789abcdef\n"
+        ",B,,,,,0123456789abcdef\n"
+        "u3,C,,seen,,,0123456789abcdef\n",
     )
-    _put(tmp_path, "orphaned-annotations.csv", "table,row_id,comment\ncomponents,component:C,\n")
-    assert sorted(read_annotations(tmp_path).entries) == [(COMPONENTS, "component:B")]
-
-
-def test_an_empty_row_repeating_a_row_id_conflicts_with_nothing(tmp_path: Path) -> None:
-    _put(tmp_path, "components.csv", "row_id,comment\ncomponent:A,x\ncomponent:A,\n")
-    _put(tmp_path, "orphaned-annotations.csv", "table,row_id,comment\ncomponents,component:A,\n")
+    put(tmp_path, "orphaned-annotations.csv", "table,row_id,comment\ncomponents,component:C,\n")
     annotations = read_annotations(tmp_path)
-    assert annotations.entries[(COMPONENTS, "component:A")].comment == "x"
+    assert (sorted(annotations.by_uuid), annotations.retained) == ([(COMPONENTS, "u3")], ())
 
 
 def test_a_field_past_the_default_csv_limit_reads(tmp_path: Path) -> None:
     long = "w" * 200_000
-    model = _model()
-    model["swc"]["Spare"]["runnables"][0]["description"] = long
-    tables = _build(tmp_path / "m", model)
-    _hand_back(tmp_path / "ann", tables, {(SCHEDULING, IDLE): {"comment": long}})
+    held = model()
+    held["swc"]["Spare"]["runnables"][0]["description"] = long
+    tables = build(tmp_path / "m", held)
+    hand_back(tmp_path / "ann", tables, {(COMPONENTS, IDLE): {"comment": long}})
     before = csv.field_size_limit()
     annotations = read_annotations(tmp_path / "ann")
-    assert annotations.entries[(SCHEDULING, IDLE)].comment == long
+    assert annotations.by_uuid[(COMPONENTS, row(tables, COMPONENTS, IDLE)["row_uuid"])].comment == long
     assert csv.field_size_limit() == before, "the process-wide limit is put back"
 
 
 def test_the_csv_limit_is_put_back_after_a_refused_file(tmp_path: Path) -> None:
-    _put(tmp_path, "components.csv", 'row_id,comment\ncomponent:A,"open\n')
+    put(tmp_path, "components.csv", 'row_uuid,comment\nu1,"open\n')
     before = csv.field_size_limit()
     assert "not a readable CSV record" in _refused(tmp_path)
     assert csv.field_size_limit() == before
 
 
-def test_line_ends_inside_a_description_and_a_comment_round_trip(tmp_path: Path) -> None:
-    endings = {"Init": "a\rb", "Read": "a\nb", "Step": "a\r\nb"}
-    model = _model()
-    for runnable in model["swc"]["Sensor"]["runnables"]:
-        runnable["description"] = endings[runnable["name"]]
-    model["swc"]["Actuator"]["runnables"][0]["description"] = endings["Step"]
-    tables = _build(tmp_path / "m", model)
-    comments = {
-        "occurrence:s1:Init": "c\rd",
-        "occurrence:s1:Read": "c\nd",
-        STEP: "c\r\nd",
-    }
-    _hand_back(tmp_path / "ann", tables, {(SCHEDULING, row_id): {"comment": text} for row_id, text in comments.items()})
-    data = (tmp_path / "ann" / "runnable-scheduling.csv").read_bytes()
-    # Every record ends in "\n"; a line end inside a field sits inside its quotes.
-    records = list(csv.reader(io.StringIO(data.decode("utf-8"), newline="")))
-    assert len(records) == 1 + len(tables.table(SCHEDULING).rows)
-    read_back = {record[0]: dict(zip(records[0], record, strict=True)) for record in records[1:]}
-    for row_id, runnable in (("occurrence:s1:Init", "Init"), ("occurrence:s1:Read", "Read"), (STEP, "Step")):
-        assert read_back[row_id]["description"] == endings[runnable]
-    annotations = read_annotations(tmp_path / "ann")
-    for row_id, text in comments.items():
-        assert annotations.entries[(SCHEDULING, row_id)].comment == text
-
-
-def test_a_slim_file_of_the_test_sides_own_columns_reads(tmp_path: Path) -> None:
-    _put(tmp_path / "ann", "runnable-scheduling.csv", f"row_id,verification_method,their_own\n{IDLE},HIL,kept out\n")
-    tables = _build(tmp_path / "m", annotations=read_annotations(tmp_path / "ann"))
-    assert _review(tables, SCHEDULING, IDLE) == ("HIL", "", "", "", "not-reviewed")
-
-
 # ---------------------------------------------------------------------------
-# The join, the pin and the review state
+# The join, the pin and the review state: one model root, built again with the annotations
 # ---------------------------------------------------------------------------
+
+
+def _round(tmp_path: Path, edits: dict[tuple[str, str], dict[str, str]]) -> tuple[TestTables, TestTables]:
+    """The tables, and the tables rebuilt over the same root with *edits* handed back on them."""
+    root = write(tmp_path / "m", model())
+    tables = build_test_tables(root, "p")
+    hand_back(tmp_path / "ann", tables, edits)
+    return tables, build_test_tables(root, "p", read_annotations(tmp_path / "ann"))
 
 
 def test_a_comment_alone_stays_not_reviewed(tmp_path: Path) -> None:
-    tables = _build(tmp_path / "m")
-    _hand_back(tmp_path / "ann", tables, {(SCHEDULING, IDLE): {"comment": "looked at it"}})
-    joined = _build(tmp_path / "m2", annotations=read_annotations(tmp_path / "ann"))
-    assert _review(joined, SCHEDULING, IDLE) == ("", "looked at it", "", "", "not-reviewed")
+    _, joined = _round(tmp_path, {(COMPONENTS, IDLE): {"comment": "looked at it"}})
+    assert review(joined, COMPONENTS, IDLE) == ("", "looked at it", "", "", "not-reviewed")
 
 
 def test_an_acceptance_of_the_facts_in_view_is_accepted_and_pinned(tmp_path: Path) -> None:
-    tables = _build(tmp_path / "m")
-    current = _row(tables, SCHEDULING, IDLE)["facts_hash"]
-    _hand_back(
-        tmp_path / "ann", tables, {(SCHEDULING, IDLE): {"accepted": "Yes"}, (SCHEDULING, STEP): {"accepted": "no"}}
-    )
-    joined = _build(tmp_path / "m2", annotations=read_annotations(tmp_path / "ann"))
-    assert _review(joined, SCHEDULING, IDLE) == ("", "", "yes", current, "accepted")
-    step = _row(tables, SCHEDULING, STEP)["facts_hash"]
-    assert _review(joined, SCHEDULING, STEP) == ("", "", "no", step, "rejected")
+    tables, joined = _round(tmp_path, {(COMPONENTS, IDLE): {"accepted": "Yes"}, (SCHEDULING, STEP): {"accepted": "no"}})
+    assert review(joined, COMPONENTS, IDLE) == ("", "", "yes", row(tables, COMPONENTS, IDLE)["facts_hash"], "accepted")
+    assert review(joined, SCHEDULING, STEP) == ("", "", "no", row(tables, SCHEDULING, STEP)["facts_hash"], "rejected")
+
+
+def _slim(tmp_path: Path, text: str) -> tuple[str, TestTables]:
+    """The root of the model, and its tables joined to a slim ``components.csv`` of *text* (``{idle}``: its UUID)."""
+    root = write(tmp_path / "m", model())
+    idle = row(build_test_tables(root, "p"), COMPONENTS, IDLE)["row_uuid"]
+    put(tmp_path / "ann", "components.csv", text.format(idle=idle))
+    return root, build_test_tables(root, "p", read_annotations(tmp_path / "ann"))
+
+
+def test_a_slim_file_of_the_test_sides_own_columns_reads(tmp_path: Path) -> None:
+    _, joined = _slim(tmp_path, "row_uuid,verification_method,their_own\n{idle},HIL,kept out\n")
+    assert review(joined, COMPONENTS, IDLE) == ("HIL", "", "", "", "not-reviewed")
 
 
 def test_an_acceptance_with_no_pin_is_stale_and_written_none(tmp_path: Path) -> None:
-    _put(tmp_path / "ann", "runnable-scheduling.csv", f"row_id,accepted\n{IDLE},yes\n")
-    joined = _build(tmp_path / "m", annotations=read_annotations(tmp_path / "ann"))
-    assert _review(joined, SCHEDULING, IDLE) == ("", "", "yes", NO_PIN, "stale")
+    _, joined = _slim(tmp_path, "row_uuid,accepted\n{idle},yes\n")
+    assert review(joined, COMPONENTS, IDLE) == ("", "", "yes", NO_PIN, "stale")
 
 
-def test_that_stale_file_handed_back_unedited_stays_stale(tmp_path: Path) -> None:
+def test_that_stale_file_handed_back_unedited_stays_stale_and_clearing_the_pin_re_accepts(tmp_path: Path) -> None:
     """A stale row's own current facts_hash never becomes its pin when the file is handed back."""
-    _put(tmp_path / "ann", "runnable-scheduling.csv", f"row_id,accepted\n{IDLE},yes\n")
-    first = _build(tmp_path / "m", annotations=read_annotations(tmp_path / "ann"))
-    _hand_back(tmp_path / "back", first)
-    second = _build(tmp_path / "m2", annotations=read_annotations(tmp_path / "back"))
-    assert _review(second, SCHEDULING, IDLE) == ("", "", "yes", NO_PIN, "stale")
-
-
-def test_clearing_the_pin_re_accepts_at_the_current_facts(tmp_path: Path) -> None:
-    _put(tmp_path / "ann", "runnable-scheduling.csv", f"row_id,accepted\n{IDLE},yes\n")
-    first = _build(tmp_path / "m", annotations=read_annotations(tmp_path / "ann"))
-    _hand_back(tmp_path / "back", first, {(SCHEDULING, IDLE): {"accepted_facts_hash": ""}})
-    second = _build(tmp_path / "m2", annotations=read_annotations(tmp_path / "back"))
-    current = _row(second, SCHEDULING, IDLE)["facts_hash"]
-    assert _review(second, SCHEDULING, IDLE) == ("", "", "yes", current, "accepted")
+    root, first = _slim(tmp_path, "row_uuid,accepted\n{idle},yes\n")
+    hand_back(tmp_path / "back", first)
+    second = build_test_tables(root, "p", read_annotations(tmp_path / "back"))
+    assert review(second, COMPONENTS, IDLE) == ("", "", "yes", NO_PIN, "stale")
+    hand_back(tmp_path / "cleared", second, {(COMPONENTS, IDLE): {"accepted_facts_hash": ""}})
+    third = build_test_tables(root, "p", read_annotations(tmp_path / "cleared"))
+    assert review(third, COMPONENTS, IDLE) == ("", "", "yes", row(third, COMPONENTS, IDLE)["facts_hash"], "accepted")
 
 
 def test_a_stale_row_keeps_accepted_as_written(tmp_path: Path) -> None:
-    tables = _build(tmp_path / "m")
-    _hand_back(tmp_path / "ann", tables, {(SCHEDULING, STEP): {"accepted": "no", "accepted_facts_hash": "0" * 16}})
-    joined = _build(tmp_path / "m2", annotations=read_annotations(tmp_path / "ann"))
-    assert _review(joined, SCHEDULING, STEP) == ("", "", "no", "0" * 16, "stale")
+    _, joined = _round(tmp_path, {(SCHEDULING, STEP): {"accepted": "no", "accepted_facts_hash": "0" * 16}})
+    assert review(joined, SCHEDULING, STEP) == ("", "", "no", "0" * 16, "stale")
 
 
 def test_spaces_around_a_pin_are_stripped_and_a_cell_of_spaces_is_empty(tmp_path: Path) -> None:
-    tables = _build(tmp_path / "m")
-    current = _row(tables, SCHEDULING, IDLE)["facts_hash"]
-    step = _row(tables, SCHEDULING, STEP)["facts_hash"]
-    _hand_back(
+    root = write(tmp_path / "m", model())
+    tables = build_test_tables(root, "p")
+    current, step = row(tables, COMPONENTS, IDLE)["facts_hash"], row(tables, SCHEDULING, STEP)["facts_hash"]
+    hand_back(
         tmp_path / "ann",
         tables,
         {
-            (SCHEDULING, IDLE): {"accepted": "yes", "accepted_facts_hash": f"  {current} "},
+            (COMPONENTS, IDLE): {"accepted": "yes", "accepted_facts_hash": f"  {current} "},
             (SCHEDULING, STEP): {"accepted": "yes", "accepted_facts_hash": " ", "facts_hash": f" {step}"},
         },
     )
-    joined = _build(tmp_path / "m2", annotations=read_annotations(tmp_path / "ann"))
-    assert _review(joined, SCHEDULING, IDLE) == ("", "", "yes", current, "accepted")
-    assert _review(joined, SCHEDULING, STEP) == ("", "", "yes", step, "accepted")
+    joined = build_test_tables(root, "p", read_annotations(tmp_path / "ann"))
+    assert review(joined, COMPONENTS, IDLE) == ("", "", "yes", current, "accepted")
+    assert review(joined, SCHEDULING, STEP) == ("", "", "yes", step, "accepted")
 
 
 def test_a_pin_without_an_acceptance_is_ignored_and_written_empty(tmp_path: Path) -> None:
-    tables = _build(tmp_path / "m")
-    _hand_back(tmp_path / "ann", tables, {(SCHEDULING, STEP): {"accepted_facts_hash": "0" * 16, "comment": "c"}})
-    joined = _build(tmp_path / "m2", annotations=read_annotations(tmp_path / "ann"))
-    assert _review(joined, SCHEDULING, STEP) == ("", "c", "", "", "not-reviewed")
+    _, joined = _round(tmp_path, {(SCHEDULING, STEP): {"accepted_facts_hash": "0" * 16, "comment": "c"}})
+    assert review(joined, SCHEDULING, STEP) == ("", "c", "", "", "not-reviewed")
 
 
 def test_an_annotation_changes_no_fact_and_no_hash(tmp_path: Path) -> None:
-    tables = _build(tmp_path / "m")
-    _hand_back(tmp_path / "ann", tables, {(COMPONENTS, "component:Spare"): {"accepted": "yes", "comment": "c"}})
-    joined = _build(tmp_path / "m2", annotations=read_annotations(tmp_path / "ann"))
+    tables, joined = _round(tmp_path, {(COMPONENTS, "component:Spare"): {"accepted": "yes", "comment": "c"}})
     assert facts_digest(joined.tables) == facts_digest(tables.tables)
-    assert _review(joined, COMPONENTS, "component:Spare")[-1] == "accepted"
+    assert review(joined, COMPONENTS, "component:Spare")[-1] == "accepted"
+
+
+def test_a_row_uuid_is_read_verbatim_so_a_padded_one_and_one_of_another_element_are_orphans(tmp_path: Path) -> None:
+    _, joined = _slim(tmp_path, "row_id,row_uuid,comment\nrunnable:Spare:Idle,  {idle}\t,spaced\nx,elsewhere,o\n")
+    idle = row(joined, COMPONENTS, IDLE)
+    assert idle["comment"] == ""
+    assert [(orphan["row_id"], orphan["row_uuid"], orphan["comment"]) for orphan in joined.orphans] == [
+        (IDLE, f"  {idle['row_uuid']}\t", "spaced"),
+        ("x", "elsewhere", "o"),
+    ]
+
+
+def test_a_model_uuid_holding_spaces_round_trips_and_differs_from_its_trimmed_form(tmp_path: Path) -> None:
+    """The model admits a UUID with spaces: its annotation rejoins its row, and the trimmed UUID is another row's."""
+    held = model()
+    held["swc"]["Spare"]["runnables"][0]["uuid"] = " x "
+    held["swc"]["Logger"]["runnables"][0]["uuid"] = "x"
+    tables = build(tmp_path / "m", held)
+    padded = next(each for each in tables.table(COMPONENTS).rows if each["row_uuid"] == " x ")
+    trimmed = next(each for each in tables.table(COMPONENTS).rows if each["row_uuid"] == "x")
+    hand_back(
+        tmp_path / "ann",
+        tables,
+        {(COMPONENTS, padded["row_id"]): {"accepted": "yes"}, (COMPONENTS, trimmed["row_id"]): {"comment": "t"}},
+    )
+    joined = build(tmp_path / "m2", held, annotations=read_annotations(tmp_path / "ann"))
+    assert review(joined, COMPONENTS, padded["row_id"]) == ("", "", "yes", padded["facts_hash"], "accepted")
+    assert review(joined, COMPONENTS, trimmed["row_id"]) == ("", "t", "", "", "not-reviewed")
+    assert joined.orphans == ()
+
+
+def test_the_row_id_a_team_file_states_joins_nothing(tmp_path: Path) -> None:
+    """A row_id naming a row whose UUID the file does not state joins nothing: the join is by row_uuid alone."""
+    _, joined = _slim(tmp_path, "row_id,row_uuid,comment\nrunnable:Spare:Idle,other,by name\n")
+    assert row(joined, COMPONENTS, IDLE)["comment"] == ""
+    assert [orphan["comment"] for orphan in joined.orphans] == ["by name"]
 
 
 # ---------------------------------------------------------------------------
@@ -1108,122 +857,101 @@ def test_an_annotation_changes_no_fact_and_no_hash(tmp_path: Path) -> None:
 
 
 def test_an_orphan_survives_every_hand_back_and_rejoins_its_restored_row(tmp_path: Path) -> None:
-    model = _model()
-    tables = _build(tmp_path / "m0", copy.deepcopy(model))
-    accepted_at = _row(tables, SCHEDULING, IDLE)["facts_hash"]
-    _hand_back(tmp_path / "h0", tables, {(SCHEDULING, IDLE): {"accepted": "yes", "comment": "seen"}})
+    held = model()
+    tables = build(tmp_path / "m0", held)
+    idle = row(tables, COMPONENTS, IDLE)
+    hand_back(tmp_path / "h0", tables, {(COMPONENTS, IDLE): {"accepted": "yes", "comment": "seen"}})
 
-    # Remove the row: its annotation is an orphan, pinned to the facts it accepted.
-    removed = copy.deepcopy(model)
+    removed = copy.deepcopy(held)
     removed["swc"]["Spare"]["runnables"] = []
-    first = _build(tmp_path / "m1", copy.deepcopy(removed), annotations=read_annotations(tmp_path / "h0"))
-    assert IDLE not in _hashes(first, SCHEDULING)
-    orphan = {"table": SCHEDULING, "row_id": IDLE, "verification_method": "", "comment": "seen", "accepted": "yes"}
-    assert first.orphans == ({**orphan, "accepted_facts_hash": accepted_at},)
+    first = build(tmp_path / "m1", removed, annotations=read_annotations(tmp_path / "h0"))
+    assert IDLE not in by_id(first, COMPONENTS)
+    assert first.orphans == (
+        {
+            "table": COMPONENTS,
+            "row_id": IDLE,
+            "row_uuid": idle["row_uuid"],
+            "verification_method": "",
+            "comment": "seen",
+            "accepted": "yes",
+            "accepted_facts_hash": idle["facts_hash"],
+        },
+    )
 
-    # Hand back the generated bundle, orphan file included: still carried.
-    _hand_back(tmp_path / "h1", first)
-    second = _build(tmp_path / "m2", copy.deepcopy(removed), annotations=read_annotations(tmp_path / "h1"))
+    hand_back(tmp_path / "h1", first)
+    second = build(tmp_path / "m2", removed, annotations=read_annotations(tmp_path / "h1"))
     assert second.orphans == first.orphans
 
-    # Restore the row: its annotation joins it again, at the facts it accepted.
-    _hand_back(tmp_path / "h2", second)
-    restored = _build(tmp_path / "m3", copy.deepcopy(model), annotations=read_annotations(tmp_path / "h2"))
+    hand_back(tmp_path / "h2", second)
+    restored = build(tmp_path / "m3", held, annotations=read_annotations(tmp_path / "h2"))
     assert restored.orphans == ()
-    assert _review(restored, SCHEDULING, IDLE) == ("", "seen", "yes", accepted_at, "accepted")
+    assert review(restored, COMPONENTS, IDLE) == ("", "seen", "yes", idle["facts_hash"], "accepted")
 
 
 def test_a_whole_bundle_handed_back_orphans_only_the_annotated_rows(tmp_path: Path) -> None:
-    """Every generated row comes back; only a removed row someone wrote on is an orphan."""
-    model = _model()
-    tables = _build(tmp_path / "m0", copy.deepcopy(model))
-    _hand_back(tmp_path / "h0", tables)
-    removed = copy.deepcopy(model)
-    removed["swc"]["Spare"]["runnables"] = []  # IDLE gone, nobody annotated it
-    assert _build(tmp_path / "m1", copy.deepcopy(removed), annotations=read_annotations(tmp_path / "h0")).orphans == ()
+    held = model()
+    tables = build(tmp_path / "m0", held)
+    hand_back(tmp_path / "h0", tables)
+    removed = copy.deepcopy(held)
+    removed["swc"]["Spare"]["runnables"] = []
+    assert build(tmp_path / "m1", removed, annotations=read_annotations(tmp_path / "h0")).orphans == ()
 
-    _hand_back(tmp_path / "h1", tables, {(SCHEDULING, "unplaced:Logger:Log"): {"comment": "check"}})
+    hand_back(tmp_path / "h1", tables, {(COMPONENTS, "runnable:Logger:Log"): {"comment": "check"}})
     removed["swc"]["Logger"]["runnables"] = []
-    removed["tasks"]["T10"]["runnables"].pop()  # Log gone too, and it was annotated
-    orphans = _build(tmp_path / "m2", removed, annotations=read_annotations(tmp_path / "h1")).orphans
-    assert [(orphan["row_id"], orphan["comment"]) for orphan in orphans] == [("unplaced:Logger:Log", "check")]
+    removed["tasks"]["T10"]["runnables"].pop()
+    orphans = build(tmp_path / "m2", removed, annotations=read_annotations(tmp_path / "h1")).orphans
+    assert [(orphan["row_id"], orphan["comment"]) for orphan in orphans] == [("runnable:Logger:Log", "check")]
 
 
 def test_an_orphan_with_no_pin_is_carried_with_the_sentinel(tmp_path: Path) -> None:
-    _put(tmp_path / "ann", "components.csv", "row_id,accepted\ncomponent:Gone,yes\n")
-    tables = _build(tmp_path / "m", annotations=read_annotations(tmp_path / "ann"))
-    assert tables.orphans == (
-        {
-            "table": COMPONENTS,
-            "row_id": "component:Gone",
-            "verification_method": "",
-            "comment": "",
-            "accepted": "yes",
-            "accepted_facts_hash": NO_PIN,
-        },
-    )
+    put(tmp_path / "ann", "components.csv", "row_id,row_uuid,accepted\ncomponent:Gone,u-gone,yes\n")
+    tables = build(tmp_path / "m", annotations=read_annotations(tmp_path / "ann"))
     assert orphans_csv(tables.orphans) == (
-        '"table","row_id","verification_method","comment","accepted","accepted_facts_hash"\n'
-        '"components","component:Gone","","","yes","none"\n'
+        '"table","row_id","row_uuid","verification_method","comment","accepted","accepted_facts_hash"\n'
+        '"components","component:Gone","u-gone","","","yes","none"\n'
     )
-
-
-def test_the_orphans_are_ordered_by_table_then_row_id(tmp_path: Path) -> None:
-    _put(tmp_path / "ann", "runnable-scheduling.csv", "row_id,comment\nunplaced:Z:r,a\nunplaced:A:r,b\n")
-    _put(tmp_path / "ann", "components.csv", "row_id,comment\ncomponent:Z,c\n")
-    tables = _build(tmp_path / "m", annotations=read_annotations(tmp_path / "ann"))
-    assert [(orphan["table"], orphan["row_id"]) for orphan in tables.orphans] == [
-        (COMPONENTS, "component:Z"),
-        (SCHEDULING, "unplaced:A:r"),
-        (SCHEDULING, "unplaced:Z:r"),
-    ]
 
 
 def test_the_regeneration_story(tmp_path: Path) -> None:
     """The test side's review survives a regeneration, and a stale row is flagged."""
-    model = _model()
-    tables = _build(tmp_path / "m0", copy.deepcopy(model))
-    read_s1 = "occurrence:s1:Read"
+    held = model()
+    tables = build(tmp_path / "m0", held)
     annotations_dir = tmp_path / "test-side"
-    _hand_back(
+    log = "entry:T10:Logger (not in composition):Log"
+    hand_back(
         annotations_dir,
         tables,
         {
-            (SCHEDULING, "unplaced:Logger:Log"): {"accepted": "yes", "verification_method": "HIL"},  # will move task
-            (SCHEDULING, read_s1): {"accepted": "yes"},  # untouched
-            (SCHEDULING, "occurrence:s2:Read"): {"accepted": "no", "comment": "budget too tight"},  # period changes
-            (PLACEMENT, "occurrence:s1"): {"comment": "check on target"},  # commented only
-            (SCHEDULING, IDLE): {"accepted": "yes", "comment": "idle loop"},  # will be removed
+            (SCHEDULING, log): {"accepted": "yes", "verification_method": "HIL"},  # will move task
+            (SCHEDULING, "entry:T10:s1:Read"): {"accepted": "yes"},  # untouched
+            (SCHEDULING, "task:T20"): {"accepted": "no", "comment": "budget too tight"},  # period changes
+            (COMPONENTS, "component:Sensor"): {"comment": "check on target"},  # commented only
+            (COMPONENTS, IDLE): {"accepted": "yes", "comment": "idle loop"},  # will be removed
         },
     )
-    before = _bytes_of(annotations_dir)
+    before = bytes_of(annotations_dir)
 
-    changed = copy.deepcopy(model)
-    changed["tasks"]["T20"]["runnables"].append(changed["tasks"]["T10"]["runnables"].pop())  # Log -> T20
+    changed = copy.deepcopy(held)
+    changed["tasks"]["T20"]["runnables"].append(changed["tasks"]["T10"]["runnables"].pop())
     changed["tasks"]["T20"]["period"] = 0.025
     changed["swc"]["Spare"]["runnables"] = []
-    regenerated = _build(tmp_path / "m1", changed, annotations=read_annotations(annotations_dir))
+    regenerated = build(tmp_path / "m1", changed, annotations=read_annotations(annotations_dir))
 
-    log_pin = _row(tables, SCHEDULING, "unplaced:Logger:Log")["facts_hash"]
-    assert _review(regenerated, SCHEDULING, "unplaced:Logger:Log") == ("HIL", "", "yes", log_pin, "stale")
-    s2_pin = _row(tables, SCHEDULING, "occurrence:s2:Read")["facts_hash"]
-    assert _review(regenerated, SCHEDULING, "occurrence:s2:Read") == ("", "budget too tight", "no", s2_pin, "stale")
-    s1_pin = _row(tables, SCHEDULING, read_s1)["facts_hash"]
-    assert _row(regenerated, SCHEDULING, read_s1)["facts_hash"] == s1_pin
-    assert _review(regenerated, SCHEDULING, read_s1) == ("", "", "yes", s1_pin, "accepted")
-    assert _review(regenerated, PLACEMENT, "occurrence:s1") == ("", "check on target", "", "", "not-reviewed")
-    idle_pin = _row(tables, SCHEDULING, IDLE)["facts_hash"]
-    assert regenerated.orphans == (
-        {
-            "table": SCHEDULING,
-            "row_id": IDLE,
-            "verification_method": "",
-            "comment": "idle loop",
-            "accepted": "yes",
-            "accepted_facts_hash": idle_pin,
-        },
+    moved_log = "entry:T20:Logger (not in composition):Log"
+    assert review(regenerated, SCHEDULING, moved_log) == (
+        "HIL",
+        "",
+        "yes",
+        row(tables, SCHEDULING, log)["facts_hash"],
+        "stale",
     )
-    assert _bytes_of(annotations_dir) == before
+    t20_pin = row(tables, SCHEDULING, "task:T20")["facts_hash"]
+    assert review(regenerated, SCHEDULING, "task:T20") == ("", "budget too tight", "no", t20_pin, "stale")
+    read_pin = row(tables, SCHEDULING, "entry:T10:s1:Read")["facts_hash"]
+    assert review(regenerated, SCHEDULING, "entry:T10:s1:Read") == ("", "", "yes", read_pin, "accepted")
+    assert review(regenerated, COMPONENTS, "component:Sensor") == ("", "check on target", "", "", "not-reviewed")
+    assert [(orphan["row_id"], orphan["comment"]) for orphan in regenerated.orphans] == [(IDLE, "idle loop")]
+    assert bytes_of(annotations_dir) == before
 
 
 # ---------------------------------------------------------------------------

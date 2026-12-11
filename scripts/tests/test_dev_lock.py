@@ -19,7 +19,8 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, dev_context, dev_module, make_venv_marker
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_context, dev_module, make_venv_marker
 
 _DEV = dev_module()
 
@@ -362,12 +363,17 @@ class TestTheCommittedLock:
     def test_the_locked_pip_reads_the_build_constraint(self):
         assert _release(_pins()["pip"]) >= (25, 3)
 
-    def test_the_declared_pytest_range_admits_the_locked_pytest(self):
-        project = tomllib.loads((REPO_ROOT / "packages" / "tools" / "pyproject.toml").read_text(encoding="utf-8"))
-        (declared,) = [
-            requirement
-            for requirement in project["dependency-groups"]["dev"]
-            if re.match(r"pytest[<>=!~]", requirement)
-        ]
-        assert "<9.2" in declared, "the cap this case names moved: read packages/tools/pyproject.toml's comment"
-        assert _release(_pins()["pytest"]) < (9, 2)
+    @pytest.mark.parametrize("name", ["pytest", "pytest-benchmark"])
+    def test_every_declared_range_admits_the_locked_version(self, name):
+        locked = _release(_pins()[name])
+        clauses = []
+        for project_name in _DEV.PYTHON_PROJECTS:
+            pyproject = REPO_ROOT / _DEV.PACKAGES_DIR / project_name / "pyproject.toml"
+            project = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+            for requirement in project["dependency-groups"]["dev"]:
+                match = re.fullmatch(rf"{re.escape(name)}((?:[<>]=?[\d.]+,?)+)", requirement)
+                if match:
+                    clauses += re.findall(r"([<>]=?)([\d.]+)", match.group(1))
+        assert clauses, f"no project declares {name} with a range"
+        admits = {">=": locked.__ge__, ">": locked.__gt__, "<": locked.__lt__, "<=": locked.__le__}
+        assert all(admits[operator](_release(bound)) for operator, bound in clauses), (name, locked, clauses)

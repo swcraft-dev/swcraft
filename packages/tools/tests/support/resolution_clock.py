@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import package_patch
 import pytest
 from swcraft_tools import copilot_guard
 
@@ -13,7 +14,7 @@ TICKS_TO_THE_DEADLINE = 5
 
 
 class ResolutionClock:
-    """A :class:`copilot_guard._Deadline` stand-in whose time is the paths resolved.
+    """A :class:`copilot_guard.shell._Deadline` stand-in whose time is the paths resolved.
 
     The paths are counted as ``resolved_path``, as ``copilot_guard`` names it, one tick each: from
     :data:`TICKS_TO_THE_DEADLINE` ticks on :meth:`check` stops the judgement. Its ``end`` is never reached, so no step
@@ -24,13 +25,13 @@ class ResolutionClock:
 
     def check(self) -> None:
         if self.ticks >= TICKS_TO_THE_DEADLINE:
-            raise copilot_guard._OverBudget
+            raise copilot_guard.shell._OverBudget
 
 
 def resolution_clocks(monkeypatch: pytest.MonkeyPatch) -> list[ResolutionClock]:
     """Install :class:`ResolutionClock` for every judgement made from now on; the clocks made, in order."""
     clocks: list[ResolutionClock] = []
-    resolve = copilot_guard.resolved_path
+    resolve = copilot_guard.shared.resolved_path
 
     def ticking(path: Path) -> str:
         if clocks:
@@ -41,6 +42,6 @@ def resolution_clocks(monkeypatch: pytest.MonkeyPatch) -> list[ResolutionClock]:
         clocks.append(ResolutionClock())
         return clocks[-1]
 
-    monkeypatch.setattr(copilot_guard, "_Deadline", deadline)
-    monkeypatch.setattr(copilot_guard, "resolved_path", ticking)
+    package_patch.patch_everywhere(monkeypatch, copilot_guard, "_Deadline", deadline)
+    package_patch.patch_everywhere(monkeypatch, copilot_guard, "resolved_path", ticking)
     return clocks

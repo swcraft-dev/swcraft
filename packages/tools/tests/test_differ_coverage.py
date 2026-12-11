@@ -27,7 +27,7 @@ from types import UnionType
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 import pytest
-from conftest import _layer_element_classes, _list_or_mapping_backed
+from model_files import layer_element_classes, list_or_mapping_backed
 from pydantic import BaseModel, ValidationError
 from swcraft_tools.differ import _diff_element, _model_members, collection_identity, collection_rule
 from swcraft_tools.model_registry import production_registry
@@ -121,7 +121,7 @@ def _reachable_models() -> tuple[type[BaseModel], ...]:
     Reusing the production unwrapping is the point: an independent walk could
     disagree with the one the differ recurses through.
     """
-    pending = list(_layer_element_classes())
+    pending = list(layer_element_classes())
     seen: list[type[BaseModel]] = []
     while pending:
         model_class = pending.pop()
@@ -173,14 +173,14 @@ def _nested_record_fields() -> set[tuple[type[BaseModel], str]]:
     """The container fields that are a nested **model**, not list- or mapping-backed.
 
     Only these may be parked in :data:`_OUT_OF_SCOPE`: a fixed record has no
-    items to identify. ``conftest._list_or_mapping_backed`` is shared with
+    items to identify. ``model_files.list_or_mapping_backed`` is shared with
     ``test_differ.py``'s nesting walk, so the two cannot disagree.
     """
     return {
         (model_class, field_info.alias or field_name)
         for model_class in _reachable_models()
         for field_name, field_info in model_class.model_fields.items()
-        if _container_kind(field_info.annotation) and not _list_or_mapping_backed(field_info.annotation)
+        if _container_kind(field_info.annotation) and not list_or_mapping_backed(field_info.annotation)
     }
 
 
@@ -281,7 +281,7 @@ class TestEveryContainerFieldIsClassified:
         not classified as a scalar.
         """
         assert _container_kind(annotation) == kind
-        assert _list_or_mapping_backed(annotation) is backed
+        assert list_or_mapping_backed(annotation) is backed
         assert not backed or bool(kind), "a list- or mapping-backed field is always a container"
 
     def test_the_walk_reaches_the_classes_it_is_supposed_to(self) -> None:

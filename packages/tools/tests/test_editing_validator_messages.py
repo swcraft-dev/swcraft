@@ -19,14 +19,15 @@ import test_validator_data_types as data_types_suite
 import test_validator_rule_coverage as rule_coverage_suite
 import validator_package
 import yaml
-from conftest import BASE_VECTOR, model_element_storage_name, write_model_element
 from fixture_scope_support import classes_consuming
+from model_builders import BASE_VECTOR
+from model_files import model_element_storage_name, write_model_element
 from swcraft_tools import validator
 from swcraft_tools.diagnostics import MEMBER
 from swcraft_tools.editing.address import AddressError
 from swcraft_tools.editing.diagnosis import subject_address
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.validator import CONSISTENCY_RULES, ConsistencyResult, check_cross_layer_consistency
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import consistency_result
 
 #: The directory every message-gate trigger builds its model under: no model string holds it, so any
@@ -929,6 +930,15 @@ MESSAGE_GATE_BREAKS: dict[str, Callable[[Path], None]] = {
         model_element_storage_name("ProbeText", kind="value_type"),
         {"name": "ProbeText", "kind": "value_type", "base": "float32_base", "description": "bell\x07"},
     ),
+    # The element identity: one UUID on two elements of two layers.
+    "identity.duplicate-uuid": lambda root: (
+        _put(
+            root,
+            model_element_storage_name("ProbeUuid", kind="value_type"),
+            {"name": "ProbeUuid", "kind": "value_type", "base": "float32_base", "uuid": "probe-uuid"},
+        ),
+        _change(root, _PROVIDER, lambda d: d.update(uuid="probe-uuid")),
+    ),
     # The instance identity: the resolver's three refusals and two resolved duplicates. A second
     # root member of the consumer's type makes the `swc` entry and step ambiguous at once.
     "task.instance-ambiguous": lambda root: _change(
@@ -1490,7 +1500,7 @@ class TestNoValidatorMessageCarriesAStoragePath:
     * a path an author typed into a free-text field, which is echoed, not storage;
     * engine exception messages (``test_editing_validation.py``'s
       ``test_the_raise_names_the_layer_and_element_and_never_where_the_model_is_staged``);
-    * what an MCP tool replies (``packages/mcp/tests/test_no_tool_reply_carries_a_path.py``).
+    * what an MCP tool replies (``packages/mcp/mcp_tests/test_no_tool_reply_carries_a_path.py``).
     """
 
     def test_no_message_names_where_the_model_is_stored(self, measured_messages: MessageMeasurement) -> None:
@@ -1506,7 +1516,7 @@ class TestNoValidatorMessageCarriesAStoragePath:
         count is held at zero.
 
         Does not reach a subject no trigger emits: no ``ports/*/satisfies`` or
-        ``runnables/*/satisfies`` subject (``test_cli.py``'s
+        ``runnables/*/satisfies`` subject (``test_cli_validate.py``'s
         ``TestCheckModelJsonForm.test_the_nested_link_subjects_are_the_protocol_address_s_json``).
         """
         measured = measured_messages

@@ -6,11 +6,17 @@ wcet: 2ms
 runnables:
 - swc: BrakeActuator
   runnable: ApplyTorque
+  uuid: 92de35ee-6905-4b81-819f-35c4e1206e66
 - swc: BrakeController
   runnable: OnBlockWritten
+  uuid: cdd60ab6-477f-4fe0-8c2f-19d3071bf5c3
 - swc: NvStorage
   runnable: WriteBlockServer
+  uuid: b78d6712-5ae0-423c-82df-9bd2c4a87654
 - swc: NvStorage
   runnable: ReadBlockServer
+  uuid: 67423133-f37a-4be8-a339-3f635aee15c7
 - swc: NvStorage
   runnable: GetVersionServer
+  uuid: 4dd97dc6-862f-4b21-91f0-6c674cb0e4cc
+uuid: 269c7027-8807-4fda-98de-63a1f060a76f

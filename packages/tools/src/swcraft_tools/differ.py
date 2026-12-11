@@ -44,6 +44,7 @@ from typing import Any, Literal, Self, TypeVar, get_args
 
 from pydantic import BaseModel
 
+from swcraft_tools.element_identity import UUID_FIELD, uuid_stripped
 from swcraft_tools.model_registry import (
     CollectionFacts,
     MemberIdentity,
@@ -89,7 +90,7 @@ class _FieldKey:
 class _CompositeKey:
     """A key over a declared tuple of fields — ``Task.runnables``, ``Sequence.steps``.
 
-    Both members are a ``{swc, instance, runnable}`` triple (one selector set, the other ``None``)
+    Both members are keyed by a ``{swc, instance, runnable}`` triple (one selector set, the other ``None``)
     that their owners validate as unique. The key is **syntactic**: an entry rewritten from
     ``swc: A`` to ``instance: A`` is a remove and an add, because generic matching never resolves
     an occurrence. The fields are read from ``fieldDecl.collection.identityFields``.
@@ -111,8 +112,9 @@ class _ValueKey:
     declaration order, form the key. Items are compared by the *count* of each key
     (:func:`_diff_collection`).
 
-    A field still at its contract default is left out of the key, the rule
-    :func:`~swcraft_tools.editing.address.reduce_whole_value` states; ``defaults`` holds, per member
+    A field still at its contract default is left out of the key, and so is the ``uuid`` at every
+    depth, the rule :func:`~swcraft_tools.editing.address.reduce_whole_value` states: a member whose
+    UUID alone changed pairs with itself and is reported as changed. ``defaults`` holds, per member
     kind, the discriminator literal and the declared defaults. A non-default value (a non-empty
     ``disabled_modes``) is part of the key, frozen into a tuple so the key stays countable.
     """
@@ -121,6 +123,7 @@ class _ValueKey:
     defaults: tuple[tuple[Any, tuple[tuple[str, Any], ...]], ...] = ()
 
     def __call__(self, item: Any) -> Any:
+        item = uuid_stripped(item)
         defaults = self._defaults_for(item)
         kept = [
             (name, _hashable(value))
@@ -175,7 +178,8 @@ class CollectionRule:
     ``changed_fields``: a list compares order-sensitively under ``model_dump``, a mapping by
     content. ``strategy`` and ``identity_fields`` say what ``key`` reads, for
     :meth:`member_identity`; they are declared because no probe of the key function could tell
-    ``TaskRunnableRef``'s ``composite`` (the triple is the whole member) from a ``whole_value``.
+    ``TaskRunnableRef``'s ``composite`` (the triple is all of the member but its ``uuid``) from a
+    ``whole_value``.
     """
 
     kind: Literal["list", "mapping"]
@@ -189,14 +193,14 @@ class CollectionRule:
         - ``field`` — the identity field's value, a string (``"pSpeed"``);
         - ``composite`` — an object carrying exactly the declared tuple
           (``{"swc": ..., "instance": ..., "runnable": ...}``, the absent selector ``None``);
-        - ``whole_value`` — the member itself: the value is the identity and has no addressable
-          interior.
+        - ``whole_value`` — the member itself without its ``uuid``: the value is the identity and has
+          no addressable interior.
 
         The result is the dumped value, exactly as ``key`` reads it. A mapping's entries are
         addressed by their key, the entry name its iteration yields.
         """
         if self.strategy == "whole_value":
-            return item
+            return uuid_stripped(item)
         if self.strategy == "field":
             return item[self.identity_fields[0]]
         return {name: item[name] for name in self.identity_fields}
@@ -658,7 +662,8 @@ def _identity_residue(
 
     The identity's fields are discovered: each field in turn is replaced by a sentinel and the
     item re-keyed, and it belongs to the identity when the key changes. A field still at its
-    declared default is dropped too, being nothing two items could be paired on.
+    declared default is dropped too, being nothing two items could be paired on, and so is a
+    ``uuid`` at any depth, as the editing guard's rename pairing drops it.
 
     ``None`` means nothing is left to pair on: an ``events`` value (its identity is its whole
     value), a scalar item, a ``Task.runnables`` reference, and a content-free item such as a
@@ -674,9 +679,9 @@ def _identity_residue(
     identity = key_fn(item)
     defaults = _declared_defaults(owners)
     residue = {
-        name: value
+        name: uuid_stripped(value)
         for name, value in item.items()
-        if key_fn({**item, name: _PROBE}) == identity and value != defaults.get(name, _MISSING)
+        if name != UUID_FIELD and key_fn({**item, name: _PROBE}) == identity and value != defaults.get(name, _MISSING)
     }
     return residue or None
 

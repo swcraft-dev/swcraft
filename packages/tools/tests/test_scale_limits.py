@@ -34,10 +34,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from lxml import etree
 from project_support import init_project
 from pydantic import ValidationError
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.schema import Conversion, ConversionLimitBound, ConversionLimits, Linear
 from swcraft_tools.validator.compatibility import _conversions_compatible
@@ -209,15 +209,24 @@ class TestTheInterfaceRulesCompareTheLimits:
         bounded = Conversion(limits=ConversionLimits(upper=ConversionLimitBound(value=10)))
         assert _conversions_compatible(bounded, conversion) == ("application type conversion limits (-inf, 10] vs none")
 
-    def test_a_component_file_writes_no_empty_limits(self) -> None:
-        """The component exchange's dump leaves an empty ``limits`` out, as the writer writes none for it."""
+    def test_an_empty_limits_is_written_as_stated_and_reads_back_as_no_limits(self) -> None:
+        """The serializer keeps a stated ``limits: {}``; read back, it still states no limit.
+
+        The importer never carries one (``merge.linear_scale_limits`` answers ``None`` when no bound is carried), so
+        only a model that states it is written with it, and the component export's temporary tree is the one place
+        an exchange writes it.
+        """
         from swcraft_tools.schema import ApplicationDataType
-        from swcraft_tools.writer.yaml_documents import data_type_to_dict
+        from swcraft_tools.writer.elements import element_to_dict
 
         application = ApplicationDataType(
             name="T", kind="application_type", conversion=Conversion(factor=2, limits=ConversionLimits())
         )
-        assert data_type_to_dict(application)["conversion"] == {"factor": 2, "offset": 0.0}
+        written = element_to_dict(application)
+        assert written["conversion"] == {"factor": 2, "offset": 0.0, "limits": {}}
+        reread = ApplicationDataType.model_validate(written).conversion
+        assert reread is not None
+        assert _conversions_compatible(reread, Conversion(factor=2)) is None
 
     def test_two_conversions_differing_only_in_their_limits_are_not_compatible(self) -> None:
         closed = Conversion(limits=ConversionLimits(upper=ConversionLimitBound(value=10)))

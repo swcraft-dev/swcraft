@@ -31,10 +31,11 @@ import agent_recipe_support
 import pytest
 import sentinel_support
 import yaml
-from conftest import AGENT_TASK_BENCH, copy_specimen, specimen_passport
 from jsonschema import Draft202012Validator
 from passport_support import leaves_differing
+from repo_scripts import AGENT_TASK_BENCH
 from sentinel_support import NAME_SENTINEL, TEXT_SENTINEL, SentinelIncomplete, rewrite_with_sentinels
+from specimen_cache import copy_specimen, specimen_passport
 from swcraft_tools.model_registry import current_registry
 from swcraft_tools.model_state import load_model_state
 from swcraft_tools.passport import LARGEST, PASSPORT_VERSION, TOP, Locator, compute_passport, schema_text

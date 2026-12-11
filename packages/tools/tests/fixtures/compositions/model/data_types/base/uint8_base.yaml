@@ -3,3 +3,4 @@ kind: base_type
 size: 8
 encoding: unsigned
 native_declaration: uint8
+uuid: 3cd6b777-0d5b-402f-86f9-01a237527449

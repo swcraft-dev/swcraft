@@ -32,11 +32,16 @@ import uuid
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from swcraft_tools.exclusive_create import open_new
 from swcraft_tools.writer.diagrams import deployment, graph, layout, nesting, page, report, sequence, svg
 from swcraft_tools.writer.diagrams.layout import DiagramLayoutError
+
+if TYPE_CHECKING:
+    # An annotation only: this module hands the input to `graph.build_graphs` and reads no model itself, so
+    # it imports nothing that reads the model at run time.
+    from swcraft_tools.model_view import ModelInput
 
 __all__ = [
     "GENERATED_FILE_RE",
@@ -282,9 +287,9 @@ def _write_by_replacing(target: Path, content: str, case_variants: list[Path]) -
 
 
 def generate_diagrams(
-    model_root: str, views_root: str, project_name: str, *, node: str | None = None
+    model_root: ModelInput, views_root: str, project_name: str, *, node: str | None = None
 ) -> DiagramsResult:
-    """The model under *model_root* drawn into *views_root*, titled by *project_name*.
+    """The model under *model_root* (a root or a view) drawn into *views_root*, titled by *project_name*.
 
     *node* overrides the layout bridge's Node resolution. Raises ``ElementParseError`` for an
     unreadable model, :class:`DiagramGenerationError` for a refused view, and

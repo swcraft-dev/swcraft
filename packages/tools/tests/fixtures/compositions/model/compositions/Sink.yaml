@@ -6,13 +6,17 @@ ports:
   - name: rSignalIn
     direction: require
     interface: ISignal
+    uuid: 53d307ff-e52a-4e00-b135-9731df9325e8
 
 members:
   - name: Consumer
     type: Consumer
+    uuid: 1ebde2f4-76c7-4e29-8f8b-faeb2233fcb7
 
 delegations:
   - name: Sink_rSignalIn_Consumer
     port: rSignalIn
     member: Consumer
     member_port: rIn
+    uuid: 201584b9-406b-4429-8289-d9b1887f3162
+uuid: 99a97a11-b6b6-437d-8155-042ec3fca17e

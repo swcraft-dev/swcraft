@@ -366,6 +366,16 @@ class _Edges:
 
 
 @dataclass(frozen=True)
+class _EdgeDraw:
+    """What every edge of one build draws through: the lists it appends to, the sizes, the components, the PRNG."""
+
+    edges: _Edges
+    payload_sizes: tuple[int, ...]
+    component_by_name: dict[str, ArchitectureComponent]
+    rng: SplitMix64
+
+
+@dataclass(frozen=True)
 class _EdgeInterface:
     """One edge's interface and the connector figures it implies."""
 
@@ -644,9 +654,10 @@ def _build_edges(
         {c.name: [] for c in components},
         {(c.name, r.name): r for c in components for r in c.runnables},
     )
+    draw = _EdgeDraw(edges, payload_sizes, component_by_name, rng)
     cs_target = _round_fraction(Fraction(preset.client_server_share) * len(selected))
     for edge_index, edge in enumerate(selected, 1):
-        _build_edge(edges, edge_index, edge, edge_index <= cs_target, payload_sizes, component_by_name, rng)
+        _build_edge(draw, edge_index, edge, edge_index <= cs_target)
     return edges
 
 
@@ -666,35 +677,32 @@ def _edge_signal(
 
 
 def _build_edge(
-    edges: _Edges,
+    draw: _EdgeDraw,
     edge_index: int,
     edge: tuple[str, str, str],
     is_cs: bool,
-    payload_sizes: tuple[int, ...],
-    component_by_name: dict[str, ArchitectureComponent],
-    rng: SplitMix64,
 ) -> None:
-    """Append one edge's interface, ports and connector to ``edges`` and record its runnables' accesses.
+    """Append one edge's interface, ports and connector to ``draw.edges`` and record its runnables' accesses.
 
     Draws the interface's arguments or data elements, then the provider and the consumer runnable.
     """
     provider, consumer, motif = edge
-    interfaces, connectors = edges.interfaces, edges.connectors
-    provider_component = component_by_name[provider]
-    consumer_component = component_by_name[consumer]
+    interfaces, connectors = draw.edges.interfaces, draw.edges.connectors
+    provider_component = draw.component_by_name[provider]
+    consumer_component = draw.component_by_name[consumer]
     signal = _edge_signal(edge_index, motif, provider_component, consumer_component)
     suffix = 1
     interface_name = f"If_{signal}"
     while interface_name in {item.name for item in interfaces}:
         suffix += 1
         interface_name = f"If_{signal}_{suffix:02d}"
-    drawn = _edge_interface(is_cs, signal, interface_name, edge_index, payload_sizes, rng)
+    drawn = _edge_interface(draw, is_cs, signal, interface_name, edge_index)
     interfaces.append(drawn.interface)
     kind = drawn.interface.kind
     endpoints = (provider, consumer)
-    ports = _edge_ports(edges.port_lists, endpoints, (f"Provide{signal}", f"Require{signal}"), interface_name)
+    ports = _edge_ports(draw.edges.port_lists, endpoints, (f"Provide{signal}", f"Require{signal}"), interface_name)
     provider_port, consumer_port = ports
-    p_run, c_run = _edge_runnables(edges.mutable_runs, component_by_name, endpoints, is_cs, ports, drawn.interface, rng)
+    p_run, c_run = _edge_runnables(draw, endpoints, is_cs, ports, drawn.interface)
     connector_base = f"Conn_{signal}_To_{consumer_component.name}"
     connector_name = connector_base
     connector_suffix = 1
@@ -723,12 +731,11 @@ def _build_edge(
 
 
 def _edge_interface(
+    draw: _EdgeDraw,
     is_cs: bool,
     signal: str,
     interface_name: str,
     edge_index: int,
-    payload_sizes: tuple[int, ...],
-    rng: SplitMix64,
 ) -> _EdgeInterface:
     """Draw one edge's interface: three arguments for a client-server edge, else its data elements.
 
@@ -736,7 +743,7 @@ def _edge_interface(
     element count, then per element a type size and a size, and keeps the size.
     """
     if is_cs:
-        argument_sizes = [payload_sizes[rng.bounded(len(payload_sizes))] for _ in range(3)]
+        argument_sizes = [draw.payload_sizes[draw.rng.bounded(len(draw.payload_sizes))] for _ in range(3)]
         directions = ("in", "out", "inout")
         arguments = tuple(
             ArchitectureArgument(ARGUMENT_NAMES[n - 1], direction, _type_for_size(size), size)
@@ -754,12 +761,12 @@ def _edge_interface(
         response = sum(a.size_bytes for a in arguments if a.direction in ("out", "inout"))
         payload = 0
     else:
-        element_count = rng.bounded(8) + 1
+        element_count = draw.rng.bounded(8) + 1
         elements = tuple(
             ArchitectureElement(
                 signal if n == 1 else f"{signal}_{n:02d}",
-                _type_for_size(payload_sizes[rng.bounded(len(payload_sizes))]),
-                payload_sizes[rng.bounded(len(payload_sizes))],
+                _type_for_size(draw.payload_sizes[draw.rng.bounded(len(draw.payload_sizes))]),
+                draw.payload_sizes[draw.rng.bounded(len(draw.payload_sizes))],
             )
             for n in range(1, element_count + 1)
         )
@@ -803,13 +810,11 @@ def _edge_ports(
 
 
 def _edge_runnables(
-    mutable_runs: dict[tuple[str, str], ArchitectureRunnable],
-    component_by_name: dict[str, ArchitectureComponent],
+    draw: _EdgeDraw,
     endpoints: tuple[str, str],
     is_cs: bool,
     ports: tuple[str, str],
     interface: ArchitectureInterface,
-    rng: SplitMix64,
 ) -> tuple[ArchitectureRunnable, ArchitectureRunnable]:
     """Draw the provider's runnable, then the consumer's, and record the edge's call or data accesses.
 
@@ -818,11 +823,15 @@ def _edge_runnables(
     """
     provider, consumer = endpoints
     provider_port, consumer_port = ports
-    p_run = component_by_name[provider].runnables[rng.bounded(len(component_by_name[provider].runnables))]
-    c_run = component_by_name[consumer].runnables[rng.bounded(len(component_by_name[consumer].runnables))]
+    p_run = draw.component_by_name[provider].runnables[
+        draw.rng.bounded(len(draw.component_by_name[provider].runnables))
+    ]
+    c_run = draw.component_by_name[consumer].runnables[
+        draw.rng.bounded(len(draw.component_by_name[consumer].runnables))
+    ]
     if is_cs:
-        updated = mutable_runs[(consumer, c_run.name)]
-        mutable_runs[(consumer, c_run.name)] = updated.__class__(
+        updated = draw.edges.mutable_runs[(consumer, c_run.name)]
+        draw.edges.mutable_runs[(consumer, c_run.name)] = updated.__class__(
             updated.name,
             updated.period_us,
             updated.raw_execution_us,
@@ -833,9 +842,9 @@ def _edge_runnables(
             updated.calls + ((consumer_port, interface.operation),),
         )
     else:
-        pi = mutable_runs[(provider, p_run.name)]
-        ci = mutable_runs[(consumer, c_run.name)]
-        mutable_runs[(provider, p_run.name)] = pi.__class__(
+        pi = draw.edges.mutable_runs[(provider, p_run.name)]
+        ci = draw.edges.mutable_runs[(consumer, c_run.name)]
+        draw.edges.mutable_runs[(provider, p_run.name)] = pi.__class__(
             pi.name,
             pi.period_us,
             pi.raw_execution_us,
@@ -845,7 +854,7 @@ def _edge_runnables(
             pi.reads,
             pi.calls,
         )
-        mutable_runs[(consumer, c_run.name)] = ci.__class__(
+        draw.edges.mutable_runs[(consumer, c_run.name)] = ci.__class__(
             ci.name,
             ci.period_us,
             ci.raw_execution_us,

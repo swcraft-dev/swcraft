@@ -18,7 +18,7 @@ Everything runs through ``swcraft``'s ``main()`` on the compositions fixture wir
 ``external_stubs_support.add_component_stub_ports`` (``ExternalStub.pExt`` provides with the hint
 ``ITrigger``, ``ExternalStub.rExt`` and ``OtherStub.rOther`` require with none), so the exit code
 is the command's own. The MCP ``read``/``impact_of`` answers and the pre-flight are
-``packages/mcp/tests/test_stub_ports_mcp.py``'s.
+``packages/mcp/mcp_tests/test_stub_ports_mcp.py``'s.
 
 What this module does not reach: a model whose stub ports carry hints that disagree with every
 neighbour (the hint is a literal to both commands, so nothing here could tell), and the diagram,

@@ -9,7 +9,7 @@ verdict (``safety_decision: not-applicable``; the classifier's half is
 refused as ``unauthorized-delta`` beside its positive control; and an over-budget read
 answering its hint chain, nothing truncated.
 
-**What this module does not reach.** It never crosses a wire (``packages/mcp/tests``). It
+**What this module does not reach.** It never crosses a wire (``packages/mcp/mcp_tests``). It
 asserts nothing about the sizes of the forms on a real model. And it says nothing about
 whether a composition is valid: the layer's rules are ``test_validator_compositions.py``'s,
 and pass D reaches them only where a scenario stages a sound result.
@@ -25,6 +25,9 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 import pytest
 import yaml
+from engine_model import commit, commit_on_scaffold, create
+from engine_refusal import refused as refuse
+from fixed_uuids import without_uuids
 from swcraft_tools.editing.address import Address
 from swcraft_tools.editing.audit import AUDIT_FILENAME, CHANGE_SET_APPROVED, SAFETY_NOT_ASKED
 from swcraft_tools.editing.authorization import ApprovalDecision
@@ -183,12 +186,14 @@ class TestDiscoveryPublishesTheLayer:
             "direction",
             "interface",
             "description",
+            "uuid",
         ]
         assert [field["name"] for field in by_kind["composition_member"]["fields"]] == [
             "name",
             "type",
             "composition",
             "description",
+            "uuid",
         ]
         assert [field["name"] for field in by_kind["delegation"]["fields"]] == [
             "name",
@@ -196,6 +201,7 @@ class TestDiscoveryPublishesTheLayer:
             "member",
             "member_port",
             "description",
+            "uuid",
         ]
         for kind in ("composition_port", "composition_member", "delegation"):
             assert by_kind[kind]["member_only"] is True
@@ -266,8 +272,10 @@ class TestTheCompositionChangeSetsThatCommit:
 
         assert [entry["summary"] for entry in response["delta"]] == ["compositions: + Sensing"]
         written = yaml.safe_load((_model_root(project) / "compositions" / "Sensing.yaml").read_text(encoding="utf-8"))
-        # Each member carries the fields its kind declares; the delegation's
-        # wiring is what pass D checked.
+        # Each member carries the fields its kind declares and a minted UUID; the
+        # delegation's wiring is what pass D checked.
+        assert all(member["uuid"] for field in ("ports", "members", "delegations") for member in written[field])
+        written = without_uuids(written)
         assert written["ports"] == [{"name": "pOut", "direction": "provide", "interface": "IExample"}]
         assert written["members"] == [{"name": "ExampleSWC", "type": "ExampleSWC"}]
         assert written["delegations"] == [
@@ -484,3 +492,57 @@ class TestTheOverBudgetReadOfALargeComposition:
         )
         assert refused["response"] == "error"
         assert "value" not in refused and "members" not in refused and "page" not in refused
+
+
+# Creating a composition
+
+
+@pytest.fixture
+def scaffold(tmp_path: Path) -> Path:
+    """A project holding the scaffold alone: the processor and the root composition ``Root``."""
+    commit_on_scaffold(tmp_path / "model")
+    return tmp_path
+
+
+def _composition(name: str, **fields: Any) -> dict[str, Any]:
+    return create("compositions", name, {"name": name, "title": "A title", **fields})
+
+
+class TestCreatingAComposition:
+    def test_the_minimum_is_written_with_its_three_collections_empty(
+        self, scaffold: Path, fixed_uuids: list[str]
+    ) -> None:
+        """``root`` is written only when true and ``description`` only when set; the collections always."""
+        commit(scaffold, _composition("Sub"))
+
+        assert yaml.safe_load((scaffold / "model" / "compositions" / "Sub.yaml").read_text(encoding="utf-8")) == {
+            "name": "Sub",
+            "title": "A title",
+            "ports": [],
+            "members": [],
+            "delegations": [],
+            "uuid": fixed_uuids[-1],
+        }
+
+    def test_the_root_is_written_as_true(self, scaffold: Path) -> None:
+        document = yaml.safe_load((scaffold / "model" / "compositions" / "Root.yaml").read_text(encoding="utf-8"))
+
+        assert document["root"] is True
+
+    @pytest.mark.parametrize(
+        ("name", "error"),
+        [
+            pytest.param("", "schema-violation", id="empty"),
+            pytest.param("   ", "schema-violation", id="blank"),
+            pytest.param("../escape", "schema-violation", id="escaping"),
+            pytest.param("sub/Root", "schema-violation", id="nested"),
+            pytest.param("1Root", "invalid-identifier", id="leading-digit"),
+            pytest.param("Root-Two", "invalid-identifier", id="hyphen"),
+            pytest.param("R" * 129, "invalid-identifier", id="over-long"),
+        ],
+    )
+    def test_a_name_a_single_operation_can_judge_is_refused(self, scaffold: Path, name: str, error: str) -> None:
+        assert refuse(scaffold, _composition(name))["error"] == error
+
+    def test_a_name_the_layer_holds_is_refused(self, scaffold: Path) -> None:
+        assert refuse(scaffold, _composition("Root"))["error"] == "identity-conflict"

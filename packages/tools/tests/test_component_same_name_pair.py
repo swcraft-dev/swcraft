@@ -21,8 +21,9 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path, write_model_element
+from fixed_uuids import without_uuids
 from mode_bit_support import read_denied
+from model_files import model_element_path, write_model_element
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import import map_data_types
 from swcraft_tools.arxml_reader import read_arxml
@@ -152,7 +153,7 @@ class TestARoundTripIntoAFreshProjectKeepsThePair:
         written = yaml.safe_load(
             model_element_path(model_root, "ProbeMaps", layer="mapping_sets").read_text(encoding="utf-8")
         )
-        assert written == _MAPS
+        assert without_uuids(written) == _MAPS
 
     def test_each_data_element_keeps_its_side_and_nothing_is_renamed_or_reported(self, tmp_path: Path) -> None:
         arxml = _export(tmp_path)
@@ -164,7 +165,7 @@ class TestARoundTripIntoAFreshProjectKeepsThePair:
         interface = yaml.safe_load(
             model_element_path(model_root, "IProbe", layer="interfaces").read_text(encoding="utf-8")
         )
-        assert interface["data_elements"] == [
+        assert without_uuids(interface["data_elements"]) == [
             {"name": "phys", "application_type": SHARED},
             {"name": "impl", "implementation_type": SHARED},
         ]
@@ -417,7 +418,7 @@ class TestABarePairIntoAnEmptyProjectCollapsesAndIsCreated:
         written = yaml.safe_load(
             model_element_path(model_root, "ProbeBareMaps", layer="mapping_sets").read_text(encoding="utf-8")
         )
-        assert written == {"name": "ProbeBareMaps", "maps": []}
+        assert without_uuids(written) == {"name": "ProbeBareMaps", "maps": []}
         assert _FOLDED_BARE_ROW in report.not_carried_lines
         assert [line for line in report.not_carried_lines if BARE in line] == [
             f"APPLICATION-PRIMITIVE-DATA-TYPE /DataTypes/Application/{BARE}: collapsed into its implementation twin, "

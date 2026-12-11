@@ -9,9 +9,10 @@
 // what `findAnnouncedUrl()` expects is pinned on the Python side by
 // `packages/tools/tests/test_cli_docs.py::TestCliDocsStreaming`; the announcement fixture below is
 // a verbatim copy of that command's output, kept in step by review alone. Nor does it reach
-// the open (the Simple Browser, `vscode.env.openExternal` as its fallback), the notifications,
-// or which output channel the adapter hands `serveGuideTo()` — those are commands.ts's,
-// pinned by source scans in `commandCore.test.ts`.
+// the open (the Simple Browser, `vscode.env.openExternal` as its fallback) and the
+// notifications, which are extensionLinks.ts's (extensionLinks.test.ts), or which output channel
+// is handed to `serveGuideTo()`: Open Guide's entry hands on the guide's (commandTable.test.ts),
+// which commands.ts creates (adapterBoundary.test.ts's channel sweeps).
 //
 // No `vscode` import.
 import assert from "node:assert/strict";
@@ -468,7 +469,8 @@ test("the announcement timeout is generous and is a named constant", () => {
 // shared `SWCraft` channel every later command's answer would arrive buried in it. These
 // cases see this module's half: everything one run produces goes to the channel it was
 // handed, and only a failure reveals it. The other half — that the channel handed in is the
-// guide's — lives in `commands.ts` and is pinned by `commandCore.test.ts`'s source scan.
+// guide's — is the command table's Open Guide entry (`commandTable.test.ts`) and the channels
+// `commands.ts` creates (`adapterBoundary.test.ts`'s sweeps).
 
 test("the guide channel is named, and is not the shared SWCraft channel", () => {
   assert.equal(GUIDE_OUTPUT_CHANNEL_NAME, "SWCraft Guide");

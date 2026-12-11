@@ -9,7 +9,7 @@ home.
 
 **What this does not reach:** a ``~name`` form (another user's home) and an unknown home, which have no reading
 (the caller denies them); a home holding a :data:`~swcraft_tools.kiro_paths.GLOB_MAGIC` character, likewise; the
-combination of the readings of a call's arguments, which is the guard's (``_tilde_readings``); the file system --
+combination of the readings of a call's arguments, which is the guard's (``tilde_readings``); the file system --
 nothing here resolves a path, so a reading is a string the caller resolves and judges.
 
 Call :func:`tilde_forms` with the path as the tool call wrote it. A leaf beneath the guard: imports the standard
@@ -34,7 +34,7 @@ def tilde_forms(value: str) -> tuple[str, ...] | None:
     where on POSIX a backslash after ``~`` is a name; the home keeps all but a trailing separator of this host.
     ``None`` (unjudgeable, denied) for a ``~name`` form, an unknown home, or one holding a
     :data:`kiro_paths.GLOB_MAGIC` character but a backslash, which a glob reading takes as a pattern. Refused too: a
-    UNC home (the guard's ``_judgeable_here``), a ``~`` glob whose rest holds a backslash, a drive-root home.
+    UNC home (the guard's ``judgeable_here``), a ``~`` glob whose rest holds a backslash, a drive-root home.
     """
     if not value.startswith("~"):
         return (value,)

@@ -524,7 +524,7 @@ def _application_leaf(value: etree._Element) -> tuple[etree._Element | None, etr
 def restore_numerical_values(root: etree._Element) -> int:
     """Map every value in the application form back to the ``NUMERICAL-VALUE-SPECIFICATION`` the old writer wrote.
 
-    The old writer (``_emit_value_specification``) wrote every scalar leaf of an init value as a
+    The old writer (``emit_value_specification``) wrote every scalar leaf of an init value as a
     ``NUMERICAL-VALUE-SPECIFICATION``: an optional ``SHORT-LABEL``, then a ``VALUE`` holding
     ``format_init_number``'s text. So an ``APPLICATION-VALUE-SPECIFICATION`` of
     :func:`_application_leaf`'s shape becomes that element in place: ``SHORT-LABEL`` kept,

@@ -1,38 +1,49 @@
 name: ISignals
 kind: sender_receiver
 description: Every init value shape the writer has to emit, in one interface.
+uuid: 85cb2e43-e2d6-4e59-a527-8ef77434befa
 data_elements:
 - name: speed
   implementation_type: uint8
   init: 7
+  uuid: 270ec498-fe9b-4911-ad98-cd887ce1aa84
 - name: plain
   implementation_type: uint8
+  uuid: 2d6e709b-a8c4-4ead-88b3-00c3e8c3d324
 - name: ratio
   implementation_type: Ratio_T
   init: 12.5
+  uuid: a6f9b1b2-be8e-482b-a024-814b963d5f29
 - name: flag
   implementation_type: boolean
   init: true
+  uuid: 61784743-d7b9-422f-b4c8-6b8b4f1870b8
 - name: mode
   application_type: Mode_T
   init: 'ON'
+  uuid: fe5deae5-f3da-488d-9049-55dda31ee7f2
 - name: huge
   implementation_type: float32
   init: 1.0e+20
+  uuid: b559c6bf-5387-43a3-b550-88a24bd1182c
 - name: negative
   implementation_type: float32
   init: -1.0e+20
+  uuid: 03c47376-ae7b-4f03-a114-589b0c235b3d
 - name: tiny
   implementation_type: float32
   init: 1.0e-7
+  uuid: 06497b76-48a0-46b7-b605-294cab6a7549
 - name: whole
   implementation_type: float32
   init: 100.0
+  uuid: 397140c1-3014-462a-81d1-f6560541ecf8
 - name: bytes
   application_type: Bytes_T
   init:
   - 1
   - 2
+  uuid: a8b9f7de-e5f5-4bea-bc0e-530008cc6bf3
 - name: floats
   application_type: Floats_T
   init:
@@ -40,6 +51,7 @@ data_elements:
   - -1.0e+20
   - 1.0e-7
   - 100.0
+  uuid: 8c9b0a0c-6867-4afe-8221-ab879aad9226
 - name: limits
   application_type: Limits_T
   init:
@@ -47,6 +59,7 @@ data_elements:
     high: 1.0e+20
     tiny: 1.0e-7
     whole: 100.0
+  uuid: ec761692-a407-4925-8682-2c50824c9344
 - name: deep
   application_type: Grid_T
   init:
@@ -56,3 +69,4 @@ data_elements:
   - row:
       index: 2
       mode: 'ON'
+  uuid: 46533cbd-b18a-4ebd-8bd5-4703422f8865

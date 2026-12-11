@@ -12,8 +12,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from build_artifacts_support import ARTIFACTS, BUILT_AT, VERSION, FakeRunner, make_source_repo
-from conftest import REPO_ROOT, make_guide_site
+from build_artifacts_support import ARTIFACTS, BASE, BUILT_AT, VERSION, FakeRunner, make_source_repo
+from guide_site_support import make_guide_site
+from repo_paths import REPO_ROOT
 from swcraft_tools import guide_site
 from tracked_files_support import listed_files
 
@@ -83,7 +84,7 @@ def test_build_docs_site_runs_mkdocs_strict_into_dist_docs_site(tmp_path: Path) 
         python_executable="/fake/python",
     )
 
-    assert site_dir == repo_root / ARTIFACTS.DIST_DIRNAME / ARTIFACTS.DOCS_DIRNAME / ARTIFACTS.DOCS_SITE_DIRNAME
+    assert site_dir == repo_root / BASE.DIST_DIRNAME / ARTIFACTS.DOCS_DIRNAME / ARTIFACTS.DOCS_SITE_DIRNAME
     assert len(calls) == 2, "mkdocs, then the guide's corpus"
     argv = calls[0]
     assert argv[:5] == ["/fake/python", "-m", "mkdocs", "build", "--strict"]
@@ -244,7 +245,7 @@ def test_a_note_that_left_the_selection_does_not_survive_the_next_build(tmp_path
 
 def test_a_section_with_no_note_is_refused_rather_than_rendered_empty(tmp_path: Path) -> None:
     repo_root = _notes_repo(tmp_path, ["0.5.0"])
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="no release note"):
+    with pytest.raises(BASE.BuildArtifactsError, match="no release note"):
         ARTIFACTS.write_guide_release_notes(repo_root)
     assert not (repo_root / ARTIFACTS.GUIDE_RELEASE_NOTES_DIR).exists(), "refused before anything was written"
 
@@ -252,7 +253,7 @@ def test_a_section_with_no_note_is_refused_rather_than_rendered_empty(tmp_path: 
 def test_a_tree_without_release_notes_is_refused(tmp_path: Path) -> None:
     repo_root = make_source_repo(tmp_path)
     shutil.rmtree(repo_root / ARTIFACTS.RELEASE_NOTES_DIR)
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="release notes"):
+    with pytest.raises(BASE.BuildArtifactsError, match="release notes"):
         ARTIFACTS.build_docs_site(repo_root, run=lambda argv, cwd: None, python_executable="/fake/python")
 
 
@@ -314,7 +315,7 @@ def test_build_docs_site_reports_a_missing_configuration_rather_than_running_mkd
     repo_root = make_source_repo(tmp_path, guide=False)
     calls: list[list[str]] = []
 
-    with pytest.raises(ARTIFACTS.BuildArtifactsError) as excinfo:
+    with pytest.raises(BASE.BuildArtifactsError) as excinfo:
         ARTIFACTS.build_docs_site(repo_root, run=lambda argv, cwd: calls.append(list(argv)))
 
     assert ARTIFACTS.MKDOCS_CONFIG_FILENAME in str(excinfo.value)
@@ -323,7 +324,7 @@ def test_build_docs_site_reports_a_missing_configuration_rather_than_running_mkd
 
 def test_write_guide_version_page_reports_a_missing_guide_tree(tmp_path: Path) -> None:
     repo_root = make_source_repo(tmp_path, guide=False)
-    with pytest.raises(ARTIFACTS.BuildArtifactsError) as excinfo:
+    with pytest.raises(BASE.BuildArtifactsError) as excinfo:
         ARTIFACTS.write_guide_version_page(repo_root)
     assert ARTIFACTS.GUIDE_DIR.as_posix() in str(excinfo.value).replace("\\", "/")
 
@@ -378,7 +379,7 @@ def test_build_all_archives_the_rendered_guide_and_keeps_the_tree(tmp_path: Path
 
     manifest_path = ARTIFACTS.build_all(repo_root, run=FakeRunner(repo_root), npm="npm")
 
-    dist_root = repo_root / ARTIFACTS.DIST_DIRNAME
+    dist_root = repo_root / BASE.DIST_DIRNAME
     archive = dist_root / ARTIFACTS.DOCS_DIRNAME / f"swcraft-guide-{VERSION}.zip"
     assert archive.is_file()
     # The tree stays beside it: it is what `dev.py docs` produces to be opened.
@@ -388,7 +389,7 @@ def test_build_all_archives_the_rendered_guide_and_keeps_the_tree(tmp_path: Path
     (entry,) = [item for item in manifest["artifacts"] if item["kind"] == "docs"]
     assert entry["name"] == "swcraft-guide"
     assert entry["filename"] == archive.name
-    assert entry["sha256"] == ARTIFACTS.sha256_file(archive)
+    assert entry["sha256"] == BASE.sha256_file(archive)
     assert ARTIFACTS.artifact_relative_path(entry) == f"docs/{archive.name}"
 
 
@@ -397,7 +398,7 @@ def test_the_archive_is_rooted_at_its_own_stem_and_holds_every_rendered_file(tmp
     repo_root = make_source_repo(tmp_path)
     ARTIFACTS.build_all(repo_root, run=FakeRunner(repo_root), npm="npm")
 
-    archive = repo_root / ARTIFACTS.DIST_DIRNAME / ARTIFACTS.DOCS_DIRNAME / f"swcraft-guide-{VERSION}.zip"
+    archive = repo_root / BASE.DIST_DIRNAME / ARTIFACTS.DOCS_DIRNAME / f"swcraft-guide-{VERSION}.zip"
     names = _archive_names(archive)
 
     root = f"swcraft-guide-{VERSION}"
@@ -484,12 +485,12 @@ def test_zip_timestamp_clamps_an_epoch_zip_cannot_express() -> None:
 def test_archiving_a_missing_or_empty_site_is_reported_rather_than_shipped(tmp_path: Path) -> None:
     """An empty archive would pass every digest check and deliver nothing."""
     destination = tmp_path / "swcraft-guide-9.9.9.zip"
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="missing"):
+    with pytest.raises(BASE.BuildArtifactsError, match="missing"):
         ARTIFACTS.archive_docs_site(tmp_path / "absent", destination, "1000000000")
 
     empty = tmp_path / "site"
     empty.mkdir()
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="empty"):
+    with pytest.raises(BASE.BuildArtifactsError, match="empty"):
         ARTIFACTS.archive_docs_site(empty, destination, "1000000000")
 
 
@@ -657,7 +658,7 @@ def test_clean_output_dirs_leaves_the_wheelhouse_and_the_workstation_archive_alo
 
 def test_a_stale_docs_archive_never_reaches_the_manifest(tmp_path: Path) -> None:
     repo_root = make_source_repo(tmp_path)
-    stale = repo_root / ARTIFACTS.DIST_DIRNAME / ARTIFACTS.DOCS_DIRNAME / "swcraft-guide-0.0.9.zip"
+    stale = repo_root / BASE.DIST_DIRNAME / ARTIFACTS.DOCS_DIRNAME / "swcraft-guide-0.0.9.zip"
     stale.parent.mkdir(parents=True)
     stale.write_text("stale archive", encoding="utf-8")
 
@@ -701,7 +702,7 @@ def test_a_green_build_does_not_report_dist_stale(tmp_path: Path) -> None:
     manifest_path = ARTIFACTS.build_all(repo_root, run=FakeRunner(repo_root), npm="npm")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    reason = ARTIFACTS.stale_artifact_source(repo_root / ARTIFACTS.DIST_DIRNAME, manifest, repo_root)
+    reason = ARTIFACTS.stale_artifact_source(repo_root / BASE.DIST_DIRNAME, manifest, repo_root)
 
     assert reason is None, reason
 
@@ -716,7 +717,7 @@ def test_an_edited_guide_page_does_report_dist_stale(tmp_path: Path) -> None:
     page.write_text("# Guide\n\nedited after the build\n", encoding="utf-8")
     os.utime(page, (BUILT_AT + 10_000, BUILT_AT + 10_000))
 
-    assert ARTIFACTS.stale_artifact_source(repo_root / ARTIFACTS.DIST_DIRNAME, manifest, repo_root) == (
+    assert ARTIFACTS.stale_artifact_source(repo_root / BASE.DIST_DIRNAME, manifest, repo_root) == (
         "docs/guide/index.md"
     )
 
@@ -809,7 +810,7 @@ def test_install_guide_site_payload_refuses_a_directory_that_is_not_a_site(tmp_p
     empty = tmp_path / "site"
     empty.mkdir()
 
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="rendered guide") as raised:
+    with pytest.raises(BASE.BuildArtifactsError, match="rendered guide") as raised:
         ARTIFACTS.install_guide_site_payload(repo_root, empty)
 
     assert str(empty) in str(raised.value), "the refusal has to name the directory it refused"
@@ -838,7 +839,7 @@ def test_install_guide_site_payload_reports_a_removal_it_could_not_make(tmp_path
 
     monkeypatch.setattr(ARTIFACTS.shutil, "rmtree", _refuse)
 
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="could not remove the leftover guide payload staging"):
+    with pytest.raises(BASE.BuildArtifactsError, match="could not remove the leftover guide payload staging"):
         ARTIFACTS.install_guide_site_payload(repo_root, site_dir)
 
 
@@ -879,7 +880,7 @@ def test_install_guide_site_payload_keeps_the_previous_payload_when_the_copy_fai
     site_dir = _rendered_site(tmp_path)
     _fail_partway_through_the_copy(monkeypatch)
 
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="could not stage the guide payload"):
+    with pytest.raises(BASE.BuildArtifactsError, match="could not stage the guide payload"):
         ARTIFACTS.install_guide_site_payload(repo_root, site_dir)
 
     after = {path.relative_to(payload).as_posix(): path.read_bytes() for path in payload.rglob("*") if path.is_file()}
@@ -900,7 +901,7 @@ def test_install_guide_site_payload_leaves_nothing_servable_when_a_first_copy_fa
     site_dir = _rendered_site(tmp_path)
     _fail_partway_through_the_copy(monkeypatch)
 
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="could not stage the guide payload"):
+    with pytest.raises(BASE.BuildArtifactsError, match="could not stage the guide payload"):
         ARTIFACTS.install_guide_site_payload(repo_root, site_dir)
 
     destination = repo_root / ARTIFACTS.PACKAGE_GUIDE_SITE_DIR
@@ -956,7 +957,7 @@ def _deny_the_rename_into_place(monkeypatch, *, failures: int, deny_the_restore:
         return real_replace(self, target)
 
     monkeypatch.setattr(Path, "replace", _replace)
-    monkeypatch.setattr(ARTIFACTS, "GUIDE_TREE_RETRY_WAITS", (0.0, 0.0, 0.0, 0.0))
+    monkeypatch.setattr(BASE, "GUIDE_TREE_RETRY_WAITS", (0.0, 0.0, 0.0, 0.0))
     return attempts
 
 
@@ -997,10 +998,10 @@ def test_install_guide_site_payload_stops_retrying_and_reports_the_real_error(tm
     site_dir = _rendered_site(tmp_path)
     attempts = _deny_the_rename_into_place(monkeypatch, failures=99)
 
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="could not move the staged guide payload") as excinfo:
+    with pytest.raises(BASE.BuildArtifactsError, match="could not move the staged guide payload") as excinfo:
         ARTIFACTS.install_guide_site_payload(repo_root, site_dir)
 
-    assert len(attempts) == len(ARTIFACTS.GUIDE_TREE_RETRY_WAITS) + 1
+    assert len(attempts) == len(BASE.GUIDE_TREE_RETRY_WAITS) + 1
     assert "Access is denied" in str(excinfo.value), "the reader needs the cause, not that a retry ran out"
 
 
@@ -1018,7 +1019,7 @@ def test_install_guide_site_payload_puts_the_previous_payload_back_when_the_rena
     site_dir = _rendered_site(tmp_path)
     _deny_the_rename_into_place(monkeypatch, failures=99)
 
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="the previous payload is unchanged") as excinfo:
+    with pytest.raises(BASE.BuildArtifactsError, match="the previous payload is unchanged") as excinfo:
         ARTIFACTS.install_guide_site_payload(repo_root, site_dir)
 
     assert _tree_contents(payload) == before, "the previous payload must be back, byte for byte"
@@ -1042,7 +1043,7 @@ def test_install_guide_site_payload_says_so_when_it_cannot_put_the_payload_back(
     site_dir = _rendered_site(tmp_path)
     _deny_the_rename_into_place(monkeypatch, failures=99, deny_the_restore=True)
 
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="could not be put back") as excinfo:
+    with pytest.raises(BASE.BuildArtifactsError, match="could not be put back") as excinfo:
         ARTIFACTS.install_guide_site_payload(repo_root, site_dir)
 
     superseded = payload.parent / ARTIFACTS.PACKAGE_GUIDE_SITE_SUPERSEDED_DIRNAME
@@ -1063,7 +1064,7 @@ def test_install_guide_site_payload_leaves_nothing_servable_when_a_first_rename_
     site_dir = _rendered_site(tmp_path)
     _deny_the_rename_into_place(monkeypatch, failures=99)
 
-    with pytest.raises(ARTIFACTS.BuildArtifactsError, match="could not move the staged guide payload"):
+    with pytest.raises(BASE.BuildArtifactsError, match="could not move the staged guide payload"):
         ARTIFACTS.install_guide_site_payload(repo_root, site_dir)
 
     destination = repo_root / ARTIFACTS.PACKAGE_GUIDE_SITE_DIR
@@ -1263,7 +1264,7 @@ def test_build_all_writes_two_trees_and_the_named_files_outside_dist(tmp_path: P
         return {
             path.relative_to(repo_root).as_posix()
             for path in repo_root.rglob("*")
-            if path.is_file() and not path.relative_to(repo_root).as_posix().startswith(ARTIFACTS.DIST_DIRNAME + "/")
+            if path.is_file() and not path.relative_to(repo_root).as_posix().startswith(BASE.DIST_DIRNAME + "/")
         }
 
     before = snapshot()
@@ -1275,7 +1276,7 @@ def test_build_all_writes_two_trees_and_the_named_files_outside_dist(tmp_path: P
     assert {name for name in written if not name.startswith((payload_prefix, notes_prefix))} == {
         ARTIFACTS.GUIDE_VERSION_PAGE.as_posix(),
         *(
-            f"{ARTIFACTS.PACKAGES_DIR.as_posix()}/{project}/{name}"
+            f"{BASE.PACKAGES_DIR.as_posix()}/{project}/{name}"
             for project in ARTIFACTS.PYTHON_PROJECTS
             for name in ARTIFACTS.LICENCE_FILENAMES
         ),
@@ -1332,7 +1333,7 @@ def test_a_developer_preview_does_not_write_the_package_tree(tmp_path: Path) -> 
 
     ARTIFACTS.build_docs_site(repo_root, run=FakeRunner(repo_root))
 
-    assert ARTIFACTS.docs_site_dir(repo_root / ARTIFACTS.DIST_DIRNAME).is_dir()
+    assert ARTIFACTS.docs_site_dir(repo_root / BASE.DIST_DIRNAME).is_dir()
     assert not (repo_root / ARTIFACTS.PACKAGE_GUIDE_SITE_DIR).exists()
 
 
@@ -1380,7 +1381,7 @@ def test_the_packaging_exclusion_names_both_payload_sidecars() -> None:
     config = tomllib.loads((REPO_ROOT / "packages" / "tools" / "pyproject.toml").read_text(encoding="utf-8"))
     excluded = config["tool"]["hatch"]["build"]["exclude"]
 
-    package_parent = ARTIFACTS.PACKAGE_GUIDE_SITE_DIR.parent.relative_to(ARTIFACTS.PACKAGES_DIR / "tools").as_posix()
+    package_parent = ARTIFACTS.PACKAGE_GUIDE_SITE_DIR.parent.relative_to(BASE.PACKAGES_DIR / "tools").as_posix()
     for dirname in (ARTIFACTS.PACKAGE_GUIDE_SITE_STAGING_DIRNAME, ARTIFACTS.PACKAGE_GUIDE_SITE_SUPERSEDED_DIRNAME):
         assert f"/{package_parent}/{dirname}" in excluded, (
             f"{dirname} is not excluded from the built archives, so a cleanup that fails ships it"
@@ -1407,4 +1408,4 @@ def test_a_build_that_aborts_after_the_payload_keeps_it_and_writes_no_manifest(t
 
     payload = repo_root / ARTIFACTS.PACKAGE_GUIDE_SITE_DIR
     assert (payload / "index.html").read_text(encoding="utf-8") == "<html>guide</html>"
-    assert not (repo_root / ARTIFACTS.DIST_DIRNAME / ARTIFACTS.MANIFEST_FILENAME).exists()
+    assert not (repo_root / BASE.DIST_DIRNAME / ARTIFACTS.MANIFEST_FILENAME).exists()

@@ -29,7 +29,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from conftest import REPO_ROOT, quality_ratchet_module
+from repo_paths import REPO_ROOT
+from repo_scripts import quality_ratchet_module
 
 #: The clock functions of ``time`` whose difference is an elapsed time.
 CLOCKS = frozenset({"perf_counter", "monotonic", "time", "perf_counter_ns", "monotonic_ns", "time_ns"})

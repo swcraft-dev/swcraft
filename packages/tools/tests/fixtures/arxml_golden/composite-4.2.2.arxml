@@ -7,21 +7,21 @@
         <AR-PACKAGE>
           <SHORT-NAME>Base</SHORT-NAME>
           <ELEMENTS>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="3abbc130-f5cc-4126-a749-838caef8cd2a">
               <SHORT-NAME>float32_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>32</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>IEEE754</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>float32</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="944cc7f8-6215-43ed-a49a-9c9cb53a141f">
               <SHORT-NAME>uint16_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>16</BASE-TYPE-SIZE>
               <BASE-TYPE-ENCODING>NONE</BASE-TYPE-ENCODING>
               <NATIVE-DECLARATION>uint16</NATIVE-DECLARATION>
             </SW-BASE-TYPE>
-            <SW-BASE-TYPE>
+            <SW-BASE-TYPE UUID="a82f0119-5c08-450b-8ec3-189310c8c5ba">
               <SHORT-NAME>uint8_base</SHORT-NAME>
               <CATEGORY>FIXED_LENGTH</CATEGORY>
               <BASE-TYPE-SIZE>8</BASE-TYPE-SIZE>
@@ -33,7 +33,7 @@
         <AR-PACKAGE>
           <SHORT-NAME>Implementation</SHORT-NAME>
           <ELEMENTS>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="bece4c43-078f-4880-af18-c02d04aee5b0">
               <SHORT-NAME>Speed_T</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -45,7 +45,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="31a3fe28-c41f-4723-8df6-f701a3a8617d">
               <SHORT-NAME>Status_T</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -57,7 +57,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="89b95318-608a-485d-9ab0-c8c3ce512705">
               <SHORT-NAME>float32</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -69,7 +69,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="09594bba-a846-4e0d-8e48-409208ea9e57">
               <SHORT-NAME>uint16</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -81,7 +81,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </IMPLEMENTATION-DATA-TYPE>
-            <IMPLEMENTATION-DATA-TYPE>
+            <IMPLEMENTATION-DATA-TYPE UUID="c2491cce-276a-450d-ac36-b368cb9ff49c">
               <SHORT-NAME>uint8</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -98,7 +98,7 @@
         <AR-PACKAGE>
           <SHORT-NAME>Application</SHORT-NAME>
           <ELEMENTS>
-            <APPLICATION-PRIMITIVE-DATA-TYPE>
+            <APPLICATION-PRIMITIVE-DATA-TYPE UUID="a66bbe31-6be2-417e-9d06-f4776e5b98fa">
               <SHORT-NAME>Distance_T</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
             </APPLICATION-PRIMITIVE-DATA-TYPE>
@@ -137,7 +137,7 @@
                 </DATA-CONSTR-RULE>
               </DATA-CONSTR-RULES>
             </DATA-CONSTR>
-            <APPLICATION-PRIMITIVE-DATA-TYPE>
+            <APPLICATION-PRIMITIVE-DATA-TYPE UUID="325b6e50-5128-4c70-adac-21d85dbbf97b">
               <SHORT-NAME>Velocity_T</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -174,7 +174,7 @@
                 </COMPU-SCALES>
               </COMPU-INTERNAL-TO-PHYS>
             </COMPU-METHOD>
-            <APPLICATION-PRIMITIVE-DATA-TYPE>
+            <APPLICATION-PRIMITIVE-DATA-TYPE UUID="f737d1b7-da1f-4f04-b4d7-abbae35e2d81">
               <SHORT-NAME>Gear_T</SHORT-NAME>
               <CATEGORY>VALUE</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -185,7 +185,7 @@
                 </SW-DATA-DEF-PROPS-VARIANTS>
               </SW-DATA-DEF-PROPS>
             </APPLICATION-PRIMITIVE-DATA-TYPE>
-            <APPLICATION-ARRAY-DATA-TYPE>
+            <APPLICATION-ARRAY-DATA-TYPE UUID="6d9d4606-6f90-4595-a3fd-d2ee751c5765">
               <SHORT-NAME>Samples_T</SHORT-NAME>
               <CATEGORY>ARRAY</CATEGORY>
               <SW-DATA-DEF-PROPS>
@@ -200,16 +200,16 @@
                 <MAX-NUMBER-OF-ELEMENTS>4</MAX-NUMBER-OF-ELEMENTS>
               </ELEMENT>
             </APPLICATION-ARRAY-DATA-TYPE>
-            <APPLICATION-RECORD-DATA-TYPE>
+            <APPLICATION-RECORD-DATA-TYPE UUID="bb18efe7-638e-4049-8bc5-a14adbc88aff">
               <SHORT-NAME>Pose_T</SHORT-NAME>
               <CATEGORY>STRUCTURE</CATEGORY>
               <ELEMENTS>
-                <APPLICATION-RECORD-ELEMENT>
+                <APPLICATION-RECORD-ELEMENT UUID="1ca4d4ac-75c9-4a01-bf6e-481ed0d39049">
                   <SHORT-NAME>x</SHORT-NAME>
                   <CATEGORY>VALUE</CATEGORY>
                   <TYPE-TREF DEST="APPLICATION-PRIMITIVE-DATA-TYPE">/DataTypes/Application/Distance_T</TYPE-TREF>
                 </APPLICATION-RECORD-ELEMENT>
-                <APPLICATION-RECORD-ELEMENT>
+                <APPLICATION-RECORD-ELEMENT UUID="480bdec8-e8dd-4ee8-aecd-f2fd5bfdd1dd">
                   <SHORT-NAME>gear</SHORT-NAME>
                   <CATEGORY>VALUE</CATEGORY>
                   <TYPE-TREF DEST="APPLICATION-PRIMITIVE-DATA-TYPE">/DataTypes/Application/Gear_T</TYPE-TREF>
@@ -221,7 +221,7 @@
         <AR-PACKAGE>
           <SHORT-NAME>MappingSets</SHORT-NAME>
           <ELEMENTS>
-            <DATA-TYPE-MAPPING-SET>
+            <DATA-TYPE-MAPPING-SET UUID="e2b24d3a-32c7-4a42-b926-22b5f0e29fd8">
               <SHORT-NAME>PhysicalTypes</SHORT-NAME>
               <DATA-TYPE-MAPS>
                 <DATA-TYPE-MAP>
@@ -241,24 +241,24 @@
     <AR-PACKAGE>
       <SHORT-NAME>PortInterfaces</SHORT-NAME>
       <ELEMENTS>
-        <SENDER-RECEIVER-INTERFACE>
+        <SENDER-RECEIVER-INTERFACE UUID="c8e0a1bd-0375-4bbe-b36c-736d97b14404">
           <SHORT-NAME>IActuatorStatus</SHORT-NAME>
           <IS-SERVICE>false</IS-SERVICE>
           <DATA-ELEMENTS>
-            <VARIABLE-DATA-PROTOTYPE>
+            <VARIABLE-DATA-PROTOTYPE UUID="ad78056e-0a05-4169-a967-ed644d5d00c1">
               <SHORT-NAME>status</SHORT-NAME>
               <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/DataTypes/Implementation/Status_T</TYPE-TREF>
             </VARIABLE-DATA-PROTOTYPE>
           </DATA-ELEMENTS>
         </SENDER-RECEIVER-INTERFACE>
-        <CLIENT-SERVER-INTERFACE>
+        <CLIENT-SERVER-INTERFACE UUID="b10e4c7c-3421-465b-974a-8452fc46b52e">
           <SHORT-NAME>ICalibration</SHORT-NAME>
           <IS-SERVICE>false</IS-SERVICE>
           <OPERATIONS>
-            <CLIENT-SERVER-OPERATION>
+            <CLIENT-SERVER-OPERATION UUID="cbb3c717-90e4-4616-b44c-0698e0ebe116">
               <SHORT-NAME>SetOffset</SHORT-NAME>
               <ARGUMENTS>
-                <ARGUMENT-DATA-PROTOTYPE>
+                <ARGUMENT-DATA-PROTOTYPE UUID="937799a1-2d1f-47af-9e40-e6e9190281ae">
                   <SHORT-NAME>samples</SHORT-NAME>
                   <SW-DATA-DEF-PROPS>
                     <SW-DATA-DEF-PROPS-VARIANTS>
@@ -270,7 +270,7 @@
                   <TYPE-TREF DEST="APPLICATION-ARRAY-DATA-TYPE">/DataTypes/Application/Samples_T</TYPE-TREF>
                   <DIRECTION>IN</DIRECTION>
                 </ARGUMENT-DATA-PROTOTYPE>
-                <ARGUMENT-DATA-PROTOTYPE>
+                <ARGUMENT-DATA-PROTOTYPE UUID="0e5f6b1a-74de-48d1-acb7-af74572acb0a">
                   <SHORT-NAME>raw</SHORT-NAME>
                   <SW-DATA-DEF-PROPS>
                     <SW-DATA-DEF-PROPS-VARIANTS>
@@ -287,21 +287,21 @@
             </CLIENT-SERVER-OPERATION>
           </OPERATIONS>
         </CLIENT-SERVER-INTERFACE>
-        <SENDER-RECEIVER-INTERFACE>
+        <SENDER-RECEIVER-INTERFACE UUID="e4272122-2486-48c6-bd90-c1e80cac0705">
           <SHORT-NAME>IPose</SHORT-NAME>
           <IS-SERVICE>false</IS-SERVICE>
           <DATA-ELEMENTS>
-            <VARIABLE-DATA-PROTOTYPE>
+            <VARIABLE-DATA-PROTOTYPE UUID="540560bc-a5a2-42ed-8fef-78b605db8a63">
               <SHORT-NAME>pose</SHORT-NAME>
               <TYPE-TREF DEST="APPLICATION-RECORD-DATA-TYPE">/DataTypes/Application/Pose_T</TYPE-TREF>
             </VARIABLE-DATA-PROTOTYPE>
           </DATA-ELEMENTS>
         </SENDER-RECEIVER-INTERFACE>
-        <SENDER-RECEIVER-INTERFACE>
+        <SENDER-RECEIVER-INTERFACE UUID="e8468bda-1929-4229-8a4a-eb6798b88d66">
           <SHORT-NAME>IVehicleSpeed</SHORT-NAME>
           <IS-SERVICE>false</IS-SERVICE>
           <DATA-ELEMENTS>
-            <VARIABLE-DATA-PROTOTYPE>
+            <VARIABLE-DATA-PROTOTYPE UUID="8649fa74-8224-4627-8223-f53ed4a8b505">
               <SHORT-NAME>speed</SHORT-NAME>
               <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/DataTypes/Implementation/Speed_T</TYPE-TREF>
             </VARIABLE-DATA-PROTOTYPE>
@@ -312,10 +312,10 @@
     <AR-PACKAGE>
       <SHORT-NAME>ComponentTypes</SHORT-NAME>
       <ELEMENTS>
-        <APPLICATION-SW-COMPONENT-TYPE>
+        <APPLICATION-SW-COMPONENT-TYPE UUID="ff04ab32-6a94-4a03-9ba8-d9e9c57460d8">
           <SHORT-NAME>ActuatorSwc</SHORT-NAME>
           <PORTS>
-            <P-PORT-PROTOTYPE>
+            <P-PORT-PROTOTYPE UUID="980f689f-3a63-4c54-94c2-744ddb518182">
               <SHORT-NAME>pStatus</SHORT-NAME>
               <PROVIDED-COM-SPECS>
                 <NONQUEUED-SENDER-COM-SPEC>
@@ -326,7 +326,7 @@
               </PROVIDED-COM-SPECS>
               <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/PortInterfaces/IActuatorStatus</PROVIDED-INTERFACE-TREF>
             </P-PORT-PROTOTYPE>
-            <R-PORT-PROTOTYPE>
+            <R-PORT-PROTOTYPE UUID="672eb738-eb2f-445b-ba89-d726a6824aa8">
               <SHORT-NAME>rSpeed</SHORT-NAME>
               <REQUIRED-COM-SPECS>
                 <NONQUEUED-RECEIVER-COM-SPEC>
@@ -346,7 +346,7 @@
             <SWC-INTERNAL-BEHAVIOR>
               <SHORT-NAME>ActuatorSwc_InternalBehavior</SHORT-NAME>
               <EVENTS>
-                <TIMING-EVENT>
+                <TIMING-EVENT UUID="b10024c6-f3f1-4845-9c63-ae84258b19b0">
                   <SHORT-NAME>TMT_ActuatorMain</SHORT-NAME>
                   <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/ComponentTypes/ActuatorSwc/ActuatorSwc_InternalBehavior/ActuatorMain</START-ON-EVENT-REF>
                   <PERIOD>0.02</PERIOD>
@@ -354,7 +354,7 @@
               </EVENTS>
               <HANDLE-TERMINATION-AND-RESTART>NO-SUPPORT</HANDLE-TERMINATION-AND-RESTART>
               <RUNNABLES>
-                <RUNNABLE-ENTITY>
+                <RUNNABLE-ENTITY UUID="b4b764b8-814e-4892-9f44-8de43a6382ee">
                   <SHORT-NAME>ActuatorMain</SHORT-NAME>
                   <MINIMUM-START-INTERVAL>0</MINIMUM-START-INTERVAL>
                   <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>
@@ -369,10 +369,10 @@
           <SHORT-NAME>ActuatorSwc_Implementation</SHORT-NAME>
           <BEHAVIOR-REF DEST="SWC-INTERNAL-BEHAVIOR">/ComponentTypes/ActuatorSwc/ActuatorSwc_InternalBehavior</BEHAVIOR-REF>
         </SWC-IMPLEMENTATION>
-        <APPLICATION-SW-COMPONENT-TYPE>
+        <APPLICATION-SW-COMPONENT-TYPE UUID="38ccf1d0-160f-4195-93fd-a113a5262cfe">
           <SHORT-NAME>SensorSwc</SHORT-NAME>
           <PORTS>
-            <P-PORT-PROTOTYPE>
+            <P-PORT-PROTOTYPE UUID="a7a98d91-236a-4098-af1b-71c588897920">
               <SHORT-NAME>pSpeed</SHORT-NAME>
               <PROVIDED-COM-SPECS>
                 <NONQUEUED-SENDER-COM-SPEC>
@@ -383,7 +383,7 @@
               </PROVIDED-COM-SPECS>
               <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/PortInterfaces/IVehicleSpeed</PROVIDED-INTERFACE-TREF>
             </P-PORT-PROTOTYPE>
-            <P-PORT-PROTOTYPE>
+            <P-PORT-PROTOTYPE UUID="06e7f7db-62c1-433b-92e8-c6a08886a94b">
               <SHORT-NAME>pPose</SHORT-NAME>
               <PROVIDED-COM-SPECS>
                 <NONQUEUED-SENDER-COM-SPEC>
@@ -394,7 +394,7 @@
               </PROVIDED-COM-SPECS>
               <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/PortInterfaces/IPose</PROVIDED-INTERFACE-TREF>
             </P-PORT-PROTOTYPE>
-            <R-PORT-PROTOTYPE>
+            <R-PORT-PROTOTYPE UUID="d8d70a3b-3286-45ed-bab6-8b4caf64c149">
               <SHORT-NAME>rCalib</SHORT-NAME>
               <REQUIRED-COM-SPECS>
                 <CLIENT-COM-SPEC>
@@ -408,19 +408,19 @@
             <SWC-INTERNAL-BEHAVIOR>
               <SHORT-NAME>SensorSwc_InternalBehavior</SHORT-NAME>
               <EVENTS>
-                <TIMING-EVENT>
+                <TIMING-EVENT UUID="ba1641ed-74e0-43b4-ab47-d9f744a52679">
                   <SHORT-NAME>TMT_SensorMain</SHORT-NAME>
                   <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/ComponentTypes/SensorSwc/SensorSwc_InternalBehavior/SensorMain</START-ON-EVENT-REF>
                   <PERIOD>0.01</PERIOD>
                 </TIMING-EVENT>
-                <INIT-EVENT>
+                <INIT-EVENT UUID="4ab7a814-c6bb-4028-a970-084256d68988">
                   <SHORT-NAME>IT_SensorMain</SHORT-NAME>
                   <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/ComponentTypes/SensorSwc/SensorSwc_InternalBehavior/SensorMain</START-ON-EVENT-REF>
                 </INIT-EVENT>
               </EVENTS>
               <HANDLE-TERMINATION-AND-RESTART>NO-SUPPORT</HANDLE-TERMINATION-AND-RESTART>
               <RUNNABLES>
-                <RUNNABLE-ENTITY>
+                <RUNNABLE-ENTITY UUID="0e91c132-627f-4d7b-bb99-57fcb6b53c2b">
                   <SHORT-NAME>SensorMain</SHORT-NAME>
                   <MINIMUM-START-INTERVAL>0.005</MINIMUM-START-INTERVAL>
                   <CAN-BE-INVOKED-CONCURRENTLY>false</CAN-BE-INVOKED-CONCURRENTLY>
@@ -435,7 +435,7 @@
           <SHORT-NAME>SensorSwc_Implementation</SHORT-NAME>
           <BEHAVIOR-REF DEST="SWC-INTERNAL-BEHAVIOR">/ComponentTypes/SensorSwc/SensorSwc_InternalBehavior</BEHAVIOR-REF>
         </SWC-IMPLEMENTATION>
-        <COMPOSITION-SW-COMPONENT-TYPE>
+        <COMPOSITION-SW-COMPONENT-TYPE UUID="9eb2bfe0-d436-4cd0-8109-34299a29e157">
           <SHORT-NAME>Root</SHORT-NAME>
           <LONG-NAME>
             <L-4 L="FOR-ALL">Root composition</L-4>
@@ -446,17 +446,17 @@
           <PORTS>
           </PORTS>
           <COMPONENTS>
-            <SW-COMPONENT-PROTOTYPE>
+            <SW-COMPONENT-PROTOTYPE UUID="1d5b09eb-c2c5-4035-a2f6-38c2050a4a3f">
               <SHORT-NAME>SensorSwc</SHORT-NAME>
               <TYPE-TREF DEST="APPLICATION-SW-COMPONENT-TYPE">/ComponentTypes/SensorSwc</TYPE-TREF>
             </SW-COMPONENT-PROTOTYPE>
-            <SW-COMPONENT-PROTOTYPE>
+            <SW-COMPONENT-PROTOTYPE UUID="495907b2-d878-4eee-a354-41f9f8cad6ad">
               <SHORT-NAME>ActuatorSwc</SHORT-NAME>
               <TYPE-TREF DEST="APPLICATION-SW-COMPONENT-TYPE">/ComponentTypes/ActuatorSwc</TYPE-TREF>
             </SW-COMPONENT-PROTOTYPE>
           </COMPONENTS>
           <CONNECTORS>
-            <ASSEMBLY-SW-CONNECTOR>
+            <ASSEMBLY-SW-CONNECTOR UUID="c94d9b30-f83c-4275-b0a9-eebe7840aa68">
               <SHORT-NAME>speedLink</SHORT-NAME>
               <PROVIDER-IREF>
                 <CONTEXT-COMPONENT-REF DEST="SW-COMPONENT-PROTOTYPE">/ComponentTypes/Root/SensorSwc</CONTEXT-COMPONENT-REF>

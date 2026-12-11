@@ -15,7 +15,7 @@
    kind-scoped, read from ``arxml_generation.RESERVED_DATA_TYPE_RULES``;
    ``TestKindScopeMatchesCheckModel`` asserts both directions over one 117-character name.
 7. **The rule's layer scope is the contract's**: a projection of ``layerDecl.arxmlBound``, equal to
-   the one ``validator._identifier_layer_tokens`` projects for ``check-model``. Section 3b holds it
+   the one ``validator/identifiers._identifier_layer_tokens`` projects for ``check-model``. Section 3b holds it
    four ways (the pinned pre-migration set, that equality, a measurement of the layers the walk
    reaches, an AST scan).
 """
@@ -36,7 +36,6 @@ import swcraft_tools.editing.registry as reg
 import swcraft_tools.validator as validator_mod
 import validator_package
 import yaml
-from conftest import model_element_path, model_element_storage_name, write_model_element
 from filesystem_support import case_sensitive_under
 from model_contract_fixtures import (
     ARXML_BOUND_LAYER_NAMES,
@@ -45,6 +44,7 @@ from model_contract_fixtures import (
     merged_binding,
     merged_contract,
 )
+from model_files import model_element_path, model_element_storage_name, write_model_element
 from swcraft_tools.diagnostics import Subject
 from swcraft_tools.editing.address import Address
 from swcraft_tools.editing.apply import StagedModel
@@ -55,7 +55,7 @@ from swcraft_tools.editing.diagnosis import (
     emitted_identifier_violations,
 )
 from swcraft_tools.editing.engine import handle_request
-from swcraft_tools.editing.passes import pass_d
+from swcraft_tools.editing.passes import pass_d, pass_d_findings
 from swcraft_tools.editing.protocol import Violation
 from swcraft_tools.editing.staging import baseline_token
 from swcraft_tools.identifier import REASON_PATTERN
@@ -65,15 +65,18 @@ from swcraft_tools.model_registry import (
     production_registry,
     use_registry,
 )
-from swcraft_tools.reader import find_swc_file
+from swcraft_tools.model_view import ModelView
+from swcraft_tools.reader import find_element_file
 from swcraft_tools.snapshot import load_snapshot
 from swcraft_tools.validator import (
     ConsistencyIssue,
     ConsistencyResult,
     check_cross_layer_consistency,
     check_identifier_conformance,
+    suggest_identifier,
 )
 from swcraft_tools.validator.identifiers import _identifier_layer_tokens
+from view_reads import count_view_reads_by_root
 
 # Fixtures and helpers
 
@@ -133,7 +136,7 @@ def _diagnose(project_root: Path) -> tuple[Violation, ...]:
 
 def _set_satisfies(project_root: Path, component: str, members: list[str]) -> None:
     """Write *members* as *component*'s own ``satisfies``, dropping it when empty."""
-    path = Path(find_swc_file(str(project_root / "model"), component))
+    path = Path(find_element_file(str(project_root / "model"), "swc", component))
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
     document.pop("satisfies", None)
     if members:
@@ -142,7 +145,7 @@ def _set_satisfies(project_root: Path, component: str, members: list[str]) -> No
 
 
 def _add_satisfies(project_root: Path, component: str, member: str) -> None:
-    path = Path(find_swc_file(str(project_root / "model"), component))
+    path = Path(find_element_file(str(project_root / "model"), "swc", component))
     current = yaml.safe_load(path.read_text(encoding="utf-8")).get("satisfies", [])
     _set_satisfies(project_root, component, [*current, member])
 
@@ -810,7 +813,8 @@ class TestTheIdentifierScopeIsTheContractsArxmlBoundLayers:
         registry = production_registry()
         violations = emitted_identifier_violations(_bad_name_in_every_layer(registry), registry=registry)
         assert [violation.message for violation in violations if violation.addresses[0].layer == "connectors"] == [
-            f"the connector name '{BAD_IDENTIFIER}' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}"
+            f"the connector name '{BAD_IDENTIFIER}' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}. "
+            f"Rename '{BAD_IDENTIFIER}' — for example to 'bad_name'."
         ]
 
     def test_the_registry_argument_is_resolved_in_the_body(self) -> None:
@@ -823,9 +827,11 @@ class TestTheIdentifierScopeIsTheContractsArxmlBoundLayers:
     def test_the_reported_violations_are_unchanged_for_the_four_pre_migration_layers(self, project: Path) -> None:
         """One illegal name in each pre-migration ARXML-bound layer, against a captured golden.
 
-        The messages and addresses were captured before the migration and are never regenerated from
-        the code they grade; three come from the ``swc`` branch, so the golden also pins that the
-        ``TMT_`` form of an illegal runnable name is reported once.
+        The addresses and each message up to its closing advice were captured before the migration and
+        are never regenerated from the code they grade; three come from the ``swc`` branch, so the
+        golden also pins that the ``TMT_`` form of an illegal runnable name is reported once. The
+        closing advice is not such a capture: it is checked against ``suggest_identifier``, the
+        validator's suggestion, for each refused name.
 
         Does not reach ``compositions`` (ARXML-bound, but not in the pre-migration golden), whose four name sites
         are pinned in ``test_validator_compositions.py::TestTheWritePathHalfOfTheIdentifierScope``.
@@ -855,14 +861,22 @@ class TestTheIdentifierScopeIsTheContractsArxmlBoundLayers:
         violations = emitted_identifier_violations(_staged(project))
         assert [violation.error for violation in violations] == ["invalid-identifier"] * 6
         assert [violation.message for violation in violations] == [
-            f"the SWC name 'My SWC' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}",
-            f"the SWC 'My SWC' port name 'my port' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}",
-            f"the SWC 'My SWC' runnable name 'my runnable' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}",
+            f"the SWC name 'My SWC' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}. "
+            "Rename 'My SWC' — for example to 'My_SWC'.",
+            f"the SWC 'My SWC' port name 'my port' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}. "
+            "Rename 'my port' — for example to 'my_port'.",
+            f"the SWC 'My SWC' runnable name 'my runnable' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}. "
+            "Rename 'my runnable' — for example to 'my_runnable'.",
             "the interface 'IExample' data element name 'my value' is emitted as an "
-            f"AUTOSAR SHORT-NAME and {REASON_PATTERN}",
-            f"the connector name 'Example to Consumer' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}",
-            f"the data type name 'float 32' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}",
+            f"AUTOSAR SHORT-NAME and {REASON_PATTERN}. Rename 'my value' — for example to 'my_value'.",
+            f"the connector name 'Example to Consumer' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}. "
+            "Rename 'Example to Consumer' — for example to 'Example_to_Consumer'.",
+            f"the data type name 'float 32' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}. "
+            "Rename 'float 32' — for example to 'float_32'.",
         ]
+        refused_names = ("My SWC", "my port", "my runnable", "my value", "Example to Consumer", "float 32")
+        for violation, name in zip(violations, refused_names, strict=True):
+            assert violation.message.endswith(f"Rename '{name}' — for example to '{suggest_identifier(name)}'.")
         assert [_addresses(violation) for violation in violations] == [
             [{"layer": "swc", "element": "My SWC"}],
             [
@@ -910,7 +924,10 @@ class TestTheSyntheticLayerIsDiagnosedIffItIsArxmlBound:
             )
             violations = emitted_identifier_violations(staged)
         expected = (
-            [f"the synthetic name '{BAD_IDENTIFIER}' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}"]
+            [
+                f"the synthetic name '{BAD_IDENTIFIER}' is emitted as an AUTOSAR SHORT-NAME and {REASON_PATTERN}. "
+                f"Rename '{BAD_IDENTIFIER}' — for example to 'bad_name'."
+            ]
             if arxml_bound
             else []
         )
@@ -1627,6 +1644,30 @@ class TestReporting:
         for location in (str(model_root), str(model_root.resolve()), model_root.as_posix(), str(project)):
             assert location not in message
         assert not re.search(r"(?:^|[\s'\"(\[=])(?:/[^\s/'\"]+){2,}|[A-Za-z]:[\\/]", message), message
+
+
+class TestAViewIn:
+    """Pass D takes a view of the staged model and answers as it does for the root."""
+
+    def test_on_a_view_the_findings_are_the_roots_and_a_second_pass_reads_nothing(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A dangling requirement, so the findings are not empty and the nearest names are asked for.
+        (project / "model" / "requirements" / "REQ_EXAMPLE_001.yaml").unlink()
+        model_root = str(project / "model")
+        view = ModelView(model_root)
+
+        first = pass_d_findings(view)
+        reads = count_view_reads_by_root(monkeypatch)
+        second = pass_d_findings(view)
+
+        assert reads == {}
+        assert first == second == pass_d_findings(model_root)
+        assert [violation.error for violation in first[0]] == ["broken-reference"]
+        assert pass_d(view) == pass_d(model_root) == first[0]
+
+    def test_on_a_valid_view_nothing_is_found(self, project: Path) -> None:
+        assert pass_d_findings(ModelView(str(project / "model"))) == ((), ())
 
 
 class TestAnAddressRendersAModelValueThroughTheOnePolicy:

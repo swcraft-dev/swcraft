@@ -34,13 +34,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from swcraft_tools.reader import (
-    ModelRootNotFoundError,
-    read_connectors,
-    read_interfaces,
-    read_swc_model,
-    read_tasks,
-)
+from swcraft_tools.model_state import ModelRootNotFoundError
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.scheduling_identity import PATH_CAP, PATH_SEPARATOR, SchedulingIdentities, identities_for
 from swcraft_tools.schema import (
     STUB_MEMBER_DEST,
@@ -186,36 +181,37 @@ def _drawn_in(connector: Connector, composition: Composition, root: str) -> bool
     return (connector.composition or root) == composition.name
 
 
-def _sources_into(
-    model: _Model,
-    frames: list[tuple[Composition, CompositionMember]],
-    depth: int,
-    port: str,
-    element: str,
-    upward: dict[tuple[int, str], _Sources],
-) -> _Sources:
-    """Steps 2 and 4: the sources that reach ``(frames[depth]'s member, port)``, memoised in *upward*."""
-    if (depth, port) not in upward:
-        upward[(depth, port)] = _sources_reaching(model, frames, depth, port, element, upward)
-    return upward[(depth, port)]
+@dataclass(frozen=True)
+class _UpwardWalk:
+    """What one upward walk from a receiving occurrence carries to every level.
+
+    ``model``, ``frames`` and ``element`` hold at every level; ``upward`` is the memo the walk fills, and frozen holds
+    the identity of that dict, not its contents.
+    """
+
+    model: _Model
+    frames: list[tuple[Composition, CompositionMember]]
+    element: str
+    #: The walk's memo: the sources by ``(depth, port)``.
+    upward: dict[tuple[int, str], _Sources]
 
 
-def _sources_reaching(
-    model: _Model,
-    frames: list[tuple[Composition, CompositionMember]],
-    depth: int,
-    port: str,
-    element: str,
-    upward: dict[tuple[int, str], _Sources],
-) -> _Sources:
+def _sources_into(walk: _UpwardWalk, depth: int, port: str) -> _Sources:
+    """Steps 2 and 4: the sources that reach ``(walk.frames[depth]'s member, port)``, memoised in ``walk.upward``."""
+    if (depth, port) not in walk.upward:
+        walk.upward[(depth, port)] = _sources_reaching(walk, depth, port)
+    return walk.upward[(depth, port)]
+
+
+def _sources_reaching(walk: _UpwardWalk, depth: int, port: str) -> _Sources:
     """:func:`_sources_into`'s computation: the connectors drawn to the port, else its delegations upward."""
-    composition, member = frames[depth]
-    root = model.identities.root
+    composition, member = walk.frames[depth]
+    root = walk.model.identities.root
     assert root is not None
-    prefix = [m.name for _, m in frames[:depth]]
+    prefix = [m.name for _, m in walk.frames[:depth]]
     sources = _Sources()
     reached = False
-    for connector in model.connectors:
+    for connector in walk.model.connectors:
         if not _drawn_in(connector, composition, root):
             continue
         if connector.to.port != port or not _names(connector.to, member):
@@ -224,7 +220,7 @@ def _sources_reaching(
         if source is None:
             continue  # a type this composition does not place: the composition rules' finding
         reached = True
-        sources = sources.then(_sender(model, [*prefix, source.name], source, connector.from_.port, element))
+        sources = sources.then(_sender(walk.model, [*prefix, source.name], source, connector.from_.port, walk.element))
     if reached:
         return sources
     delegations = [d for d in composition.delegations if d.member == member.name and d.member_port == port]
@@ -233,7 +229,7 @@ def _sources_reaching(
     if depth == 0:  # each root boundary port is fed from outside on its own: one source per delegation
         return _Sources(outside=DELEGATED_OUT_OF_ROOT, outside_count=len(delegations))
     for delegation in delegations:
-        sources = sources.then(_sources_into(model, frames, depth - 1, delegation.port, element, upward))
+        sources = sources.then(_sources_into(walk, depth - 1, delegation.port))
     return sources
 
 
@@ -332,18 +328,22 @@ def _mapped_below(tasks: Mapping[tuple[str, str], Task]) -> frozenset[str]:
     return frozenset(PATH_SEPARATOR.join(parts[:end]) for parts in segments for end in range(1, len(parts)))
 
 
-def arrivals(model_root: str) -> tuple[Arrival, ...]:
+def arrivals(model_root: ModelInput) -> tuple[Arrival, ...]:
     """Every data-received event's arrival, per root-reachable occurrence of its component, in reader order.
 
     With no model root the answer is ``()`` and nothing is read; with no
     data-received event it is ``()`` and only the component layer is read;
-    otherwise each other layer is read once.
+    otherwise each other layer is read once, through the model view.
+
+    Args:
+        model_root: A model view, or the root directory a new view is built over.
 
     Raises:
         ValueError: if a file of a layer it reads is malformed (the reader's).
     """
+    view = as_view(model_root)
     try:
-        components = read_swc_model(model_root)
+        components = view.swcs
     except ModelRootNotFoundError:
         # No model, so no data-received event; the caller reports the missing root itself.
         return ()
@@ -358,14 +358,14 @@ def arrivals(model_root: str) -> tuple[Arrival, ...]:
     if not receiving:
         return ()
     interfaces: dict[str, Interface] = {}
-    for interface in read_interfaces(model_root):
+    for interface in view.interfaces:
         interfaces.setdefault(interface.name, interface)
     by_name: dict[str, SWComponent] = {}
     for component in components:
         by_name.setdefault(component.name, component)
-    identities = identities_for(model_root)
-    tasks = _task_map(identities, read_tasks(model_root))
-    model = _Model(identities, by_name, read_connectors(model_root), tasks, _mapped_below(tasks))
+    identities = identities_for(view)
+    tasks = _task_map(identities, view.tasks)
+    model = _Model(identities, by_name, view.connectors, tasks, _mapped_below(tasks))
 
     answer: list[Arrival] = []
     for component, runnable, event in receiving:
@@ -381,7 +381,8 @@ def arrivals(model_root: str) -> tuple[Arrival, ...]:
             continue
         for path in placement.paths:
             frames = _frames(identities, path)
-            sources = _sources_into(model, frames, len(frames) - 1, event.port, event.element, {})
+            walk = _UpwardWalk(model=model, frames=frames, element=event.element, upward={})
+            sources = _sources_into(walk, len(frames) - 1, event.port)
             answer.append(_verdict(path, runnable, event, sources))
         if placement.count > len(placement.paths):
             unwalked = placement.count - len(placement.paths)

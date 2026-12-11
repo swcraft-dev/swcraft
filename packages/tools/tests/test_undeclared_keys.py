@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools import editor_schema
 from swcraft_tools.model_registry import KindFacts, ModelRegistry, current_registry
 from swcraft_tools.project import manifest_keys

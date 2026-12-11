@@ -16,6 +16,10 @@ needs_fields = {
         "description": "The file in the SWCraft model that declares the need.", "nullable": True,
         "parse_dynamic_functions": False,
     },
+    "uuid": {
+        "description": "The UUID of the SWCraft element the need stands for, as the model holds it.", "nullable": True,
+        "parse_dynamic_functions": False,
+    },
 }
 needs_links = {
     "satisfies": {
@@ -45,10 +49,12 @@ needs_external_needs = [
 ]
 # --- end of SWCraft's declarations ---
 
-# The team's own vocabulary, beside SWCraft's: its type, its parent link and its level field.
+# The team's own vocabulary, beside SWCraft's: its types, its parent link and its level field.
 needs_types.insert(
     0, {"directive": "sysreq", "title": "System Requirement", "prefix": "SYS_", "color": "#BFD8D2", "style": "node"}
 )
+# Its test cases, which link SWCraft's elements by their UUID-form ids through the built-in `links`.
+needs_types.append({"directive": "test", "title": "Test case", "prefix": "TC_", "color": "#F6E5D7", "style": "node"})
 needs_fields["safety"] = {"description": "The ASIL allocated to the requirement.", "nullable": True}
 # The team's ids may hold `[` or `[[` (its requirements tool writes `SYS_REQ[12]`), so its link reads an id whole.
 needs_links["parent"] = {

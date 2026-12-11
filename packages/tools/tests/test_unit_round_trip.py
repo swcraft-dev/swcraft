@@ -16,7 +16,7 @@ A ``DISPLAY-NAME`` of blanks alone is still no unit: that is the one
 ``strip()`` decision, the writer's own (``merge_verdict.carried_unit_text``).
 
 What this does **not** reach: the compatibility rule compares two types' units
-stripped (``validator._application_types_compatible``), a recorded limit; and a
+stripped (``validator/compatibility._application_types_compatible``), a recorded limit; and a
 foreign export that pretty-prints a ``DISPLAY-NAME`` onto its own line now
 imports with that whitespace, because ``SINGLE-LANGUAGE-UNIT-NAMES`` is mixed
 content the schema does not collapse -- the text is the source's.
@@ -31,8 +31,8 @@ from typing import Any
 import pytest
 import yaml
 from behaviour_losses_support import snippet
-from conftest import model_element_path
 from lxml import etree
+from model_files import model_element_path
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.merge import CONFLICTING, MERGED

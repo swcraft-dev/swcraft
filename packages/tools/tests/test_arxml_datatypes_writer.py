@@ -10,7 +10,7 @@ The rules held here:
 * the ``CATEGORY`` values ``TEXTTABLE`` (an enum's compu method; its type is ``VALUE``)/``STRUCTURE``/
   ``ARRAY``, the array's ``Element`` wrapper and the empty ``SW-DATA-DEF-PROPS-VARIANTS``.
 
-The golden tests read their inputs from ``conftest.GOLDEN_MODEL_ROOTS``, the roots the goldens were
+The golden tests read their inputs from ``golden_models.GOLDEN_MODEL_ROOTS``, the roots the goldens were
 generated from. Shapes no golden reaches (a composite typed by another composite, a negative or
 non-contiguous enum value) run through ``generate_arxml()`` in the ``nested_composites`` fixture.
 
@@ -21,17 +21,13 @@ and ``TestSemanticRoundTrip`` are the independent oracles.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 import yaml
-from conftest import (
-    GOLDEN_MODEL_ROOTS,
-    golden_slice,
-    make_empty_model_root,
-    model_element_path,
-    read_golden,
-    write_model_element,
-)
+from golden_models import GOLDEN_MODEL_ROOTS, golden_slice, read_golden
 from lxml import etree
+from model_files import make_empty_model_root, model_element_path, write_model_element
 from swcraft_tools.data_description import DataDescription, read_data_description
 from swcraft_tools.reader import read_data_types, read_layer
 from swcraft_tools.schema import (
@@ -45,21 +41,19 @@ from swcraft_tools.schema import (
     RecordField,
     ValueDataType,
 )
-from swcraft_tools.writer.arxml_generation import (
-    _check_base_type_native_declarations,
-    _check_data_type_names,
+from swcraft_tools.writer.arxml_generation import build_workspace, generate_arxml
+from swcraft_tools.writer.arxml_generation.data_types import (
     _emit_array_type,
-    _emit_composite_types,
     _emit_enum_type,
     _emit_implementation_data_type,
     _emit_record_type,
-    _emit_sw_base_type,
-    _emit_value_type,
-    build_workspace,
-    generate_arxml,
-    generated_application_forms,
+    check_base_type_native_declarations,
+    emit_composite_types,
+    emit_sw_base_type,
+    emit_value_type,
 )
-from swcraft_tools.writer.arxml_xml import AR_NAMESPACE, ArxmlDocument, serialize_fragment
+from swcraft_tools.writer.arxml_generation.naming import check_data_type_names, generated_application_forms
+from swcraft_tools.writer.arxml_xml import AR_NAMESPACE, ArxmlDocument, serialize_fragment, set_uuid
 
 
 def _model_types(golden: str) -> dict[str, object]:
@@ -159,7 +153,7 @@ def _application_owned_short_names(types) -> frozenset[str]:
     """Every ``SHORT-NAME`` the application-type pass owns, for the types in *types*.
 
     The type's own name and the forms its declared fields generate, asked of
-    :func:`~swcraft_tools.writer.arxml_generation.generated_application_forms` so the presence rule is read,
+    :func:`~swcraft_tools.writer.arxml_generation.naming.generated_application_forms` so the presence rule is read,
     not restated; ``_Compu`` shares the enum's ``COMPU-METHOD`` tag.
     """
     owned: set[str] = set()
@@ -215,7 +209,7 @@ class TestPrimitiveEmitter:
     @pytest.mark.parametrize(("golden", "name"), PRIMITIVES)
     def test_sw_base_type_matches_the_golden_slice(self, golden, name):
         document = ArxmlDocument()
-        base = _emit_sw_base_type(document.data_types, _model_types(golden)[name])
+        base = emit_sw_base_type(document.data_types, _model_types(golden)[name])
         assert serialize_fragment(base) == golden_slice(read_golden(golden), name, tag="SW-BASE-TYPE")
 
     @pytest.mark.parametrize("golden", sorted(GOLDEN_MODEL_ROOTS))
@@ -228,24 +222,25 @@ class TestPrimitiveEmitter:
         assert base_types
         for name in base_types:
             assert f"<SHORT-NAME>{name}_impl</SHORT-NAME>" not in text, name
-        assert text.count("<IMPLEMENTATION-DATA-TYPE>") == len(_names_of_kind(golden, ValueDataType))
+        # An opening tag, bare or carrying the type's `UUID` attribute.
+        assert len(re.findall(r"<IMPLEMENTATION-DATA-TYPE[ >]", text)) == len(_names_of_kind(golden, ValueDataType))
 
     def test_no_element_is_named_base_plus_impl(self):
         """No element is named after a base type plus ``_impl``."""
         document = ArxmlDocument()
-        _emit_sw_base_type(document.data_types, _model_types("composite-4.2.2")["float32_base"])
+        emit_sw_base_type(document.data_types, _model_types("composite-4.2.2")["float32_base"])
         assert "float32_base_impl" not in _package_short_names(document.data_types)
 
     def test_only_the_sw_base_type_lands_in_the_data_types_package(self):
         """The data types package holds the ``SW-BASE-TYPE`` alone."""
         document = ArxmlDocument()
-        _emit_sw_base_type(document.data_types, _model_types("composite-4.2.2")["float32_base"])
+        emit_sw_base_type(document.data_types, _model_types("composite-4.2.2")["float32_base"])
         assert [child.tag.split("}")[1] for child in document.data_types.elements] == ["SW-BASE-TYPE"]
 
     def test_a_value_type_references_its_base_type_with_a_dest(self):
-        """The implementation type references its base type with a DEST, which arxml_reader.py needs to resolve it."""
+        """The implementation type references its base type with a DEST, which arxml_reader needs to resolve it."""
         registry = _model_types("composite-4.2.2")
-        node = _emit_value_type(
+        node = emit_value_type(
             ArxmlDocument().data_types, registry["uint8"], DataDescription.last_declared(registry.values())
         )
         assert '<BASE-TYPE-REF DEST="SW-BASE-TYPE">/DataTypes/Base/uint8_base</BASE-TYPE-REF>' in serialize_fragment(
@@ -254,7 +249,7 @@ class TestPrimitiveEmitter:
 
     def test_size_and_encoding_come_from_the_model(self):
         document = ArxmlDocument()
-        base = _emit_sw_base_type(
+        base = emit_sw_base_type(
             document.data_types,
             BaseDataType(name="int16", kind="base_type", size=16, encoding="2C", native_declaration="int16_t"),
         )
@@ -265,7 +260,7 @@ class TestPrimitiveEmitter:
     def test_a_description_is_written_as_its_desc(self):
         # Written exactly, between SHORT-NAME and CATEGORY.
         document = ArxmlDocument()
-        base = _emit_sw_base_type(
+        base = emit_sw_base_type(
             document.data_types,
             BaseDataType(
                 name="uint8",
@@ -292,17 +287,17 @@ class TestNativeDeclarationDefault:
     def test_an_unset_native_declaration_defaults_to_the_type_name(self):
         assert _model_types("composite-4.2.2")["float32_base"].native_declaration == "float32"
         document = ArxmlDocument()
-        base = _emit_sw_base_type(document.data_types, _model_types("composite-4.2.2")["float32_base"])
+        base = emit_sw_base_type(document.data_types, _model_types("composite-4.2.2")["float32_base"])
         assert "<NATIVE-DECLARATION>float32</NATIVE-DECLARATION>" in serialize_fragment(base)
         with pytest.raises(ValueError, match=r"Base type\(s\) \['float32_base'\] in .* declare no native_declaration"):
-            _check_base_type_native_declarations(
+            check_base_type_native_declarations(
                 [BaseDataType(name="float32_base", kind="base_type", size=32, encoding="IEEE754")]
             )
 
     def test_a_declared_native_declaration_is_used_verbatim(self):
         assert _model_types("basic-4.2.2")["uint32_base"].native_declaration == "uint32_t"
         document = ArxmlDocument()
-        base = _emit_sw_base_type(document.data_types, _model_types("basic-4.2.2")["uint32_base"])
+        base = emit_sw_base_type(document.data_types, _model_types("basic-4.2.2")["uint32_base"])
         assert "<NATIVE-DECLARATION>uint32_t</NATIVE-DECLARATION>" in serialize_fragment(base)
 
     def test_the_default_is_the_name_even_for_a_type_no_golden_declares(self):
@@ -310,7 +305,7 @@ class TestNativeDeclarationDefault:
         # before anything is emitted -- nothing falls back to the name `uint64`.
         for declared in ("", "   "):
             with pytest.raises(ValueError, match=r"Base type\(s\) \['uint64'\]"):
-                _check_base_type_native_declarations(
+                check_base_type_native_declarations(
                     [
                         BaseDataType(
                             name="uint64", kind="base_type", size=64, encoding="NONE", native_declaration=declared
@@ -325,7 +320,7 @@ class TestNativeDeclarationDefault:
         # must still refuse: a reordering of the refusal can never revive a
         # derivation (the name `raw_base`, or the blank, as C type name).
         monkeypatch.setattr(
-            "swcraft_tools.writer.arxml_generation._check_base_type_native_declarations", lambda *_args: None
+            "swcraft_tools.writer.arxml_generation.document.check_base_type_native_declarations", lambda *_args: None
         )
         model_root = make_empty_model_root(tmp_path)
         document = {"name": "raw_base", "kind": "base_type", "size": 8, "encoding": "NONE"}
@@ -349,13 +344,13 @@ class TestAliasEmitter:
     def test_alias_matches_the_golden_slice(self, golden, name):
         document = ArxmlDocument()
         registry = _model_types(golden)
-        node = _emit_value_type(document.data_types, registry[name], DataDescription.last_declared(registry.values()))
+        node = emit_value_type(document.data_types, registry[name], DataDescription.last_declared(registry.values()))
         assert serialize_fragment(node) == golden_slice(read_golden(golden), name)
 
     def test_alias_references_its_base_primitives_sw_base_type(self):
         registry = _model_types("composite-4.2.2")
         document = ArxmlDocument()
-        node = _emit_value_type(
+        node = emit_value_type(
             document.data_types, registry["Speed_T"], DataDescription.last_declared(registry.values())
         )
         assert '<BASE-TYPE-REF DEST="SW-BASE-TYPE">/DataTypes/Base/float32_base</BASE-TYPE-REF>' in serialize_fragment(
@@ -366,14 +361,13 @@ class TestAliasEmitter:
         """The value type is held to the one ``VALUE`` implementation shape itself."""
         registry = _model_types("composite-4.2.2")
         value = serialize_fragment(
-            _emit_value_type(
+            emit_value_type(
                 ArxmlDocument().data_types, registry["Speed_T"], DataDescription.last_declared(registry.values())
             )
         )
-        shape = serialize_fragment(
-            _emit_implementation_data_type(ArxmlDocument().data_types, "Speed_T", "float32_base")
-        )
-        assert value == shape
+        shape_node = _emit_implementation_data_type(ArxmlDocument().data_types, "Speed_T", "float32_base")
+        set_uuid(shape_node, registry["Speed_T"].uuid)
+        assert value == serialize_fragment(shape_node)
 
     def test_alias_unit_and_limits_are_not_emitted(self):
         # component_exchange/divergence.py's conflict projection ignores a value type's
@@ -385,7 +379,7 @@ class TestAliasEmitter:
             ),
         }
         fragment = serialize_fragment(
-            _emit_value_type(
+            emit_value_type(
                 ArxmlDocument().data_types, registry["Speed_T"], DataDescription.last_declared(registry.values())
             )
         )
@@ -405,7 +399,7 @@ class TestAliasEmitter:
             ValueError,
             match="rule:text.xml-unrepresentable-character: Data type 'Speed_T' `description` holds U\\+0007",
         ):
-            _emit_value_type(document.data_types, registry["Speed_T"], DataDescription.last_declared(registry.values()))
+            emit_value_type(document.data_types, registry["Speed_T"], DataDescription.last_declared(registry.values()))
         assert document.data_types._elements is None
 
     def test_a_non_primitive_base_raises(self):
@@ -414,20 +408,20 @@ class TestAliasEmitter:
         # A value type's base resolves in the base type layer alone, so a value type named there
         # is simply not declared in it.
         with pytest.raises(ValueError, match=r"base type 'Speed_T' is not declared in data_types/base/"):
-            _emit_value_type(ArxmlDocument().data_types, over_value, DataDescription.last_declared(registry.values()))
+            emit_value_type(ArxmlDocument().data_types, over_value, DataDescription.last_declared(registry.values()))
 
     def test_an_undeclared_base_raises(self):
         registry = _model_types("composite-4.2.2")
         dangling = ValueDataType(name="Ghost_T", kind="value_type", base="nosuchtype")
         with pytest.raises(ValueError, match="is not declared"):
-            _emit_value_type(ArxmlDocument().data_types, dangling, DataDescription.last_declared(registry.values()))
+            emit_value_type(ArxmlDocument().data_types, dangling, DataDescription.last_declared(registry.values()))
 
     def test_a_rejected_alias_leaves_nothing_behind_in_the_package(self):
         # A partially emitted element would survive into the document and be
         # serialized by a caller that catches the ValueError.
         document = ArxmlDocument()
         with pytest.raises(ValueError):
-            _emit_value_type(
+            emit_value_type(
                 document.data_types,
                 ValueDataType(name="Ghost_T", kind="value_type", base="nope"),
                 DataDescription.last_declared([]),
@@ -439,7 +433,7 @@ class TestDataTypeNameGuards:
     """The collision guards keep the messages ``build_workspace()`` raises today."""
 
     def _model_root(self, tmp_path, types: list[dict]):
-        from conftest import make_empty_model_root
+        from model_files import make_empty_model_root
 
         model_root = make_empty_model_root(tmp_path)
         for data in types:
@@ -449,7 +443,7 @@ class TestDataTypeNameGuards:
     def _both_messages(self, model_root) -> tuple[str, str]:
         """Raise through the guard and through ``build_workspace()``, returning both messages."""
         with pytest.raises(ValueError) as via_guard:
-            _check_data_type_names(_both_layers(model_root))
+            check_data_type_names(_both_layers(model_root))
         with pytest.raises(ValueError) as via_workspace:
             build_workspace(str(model_root))
         return str(via_guard.value), str(via_workspace.value)
@@ -481,7 +475,7 @@ class TestDataTypeNameGuards:
                 {"name": "uint8_impl", "kind": "value_type", "base": "uint8"},
             ],
         )
-        _check_data_type_names(_both_layers(model_root))
+        check_data_type_names(_both_layers(model_root))
         build_workspace(str(model_root))
 
     def test_a_compu_method_suffixed_type_colliding_with_an_enum_raises(self, tmp_path):
@@ -510,7 +504,7 @@ class TestDataTypeNameGuards:
                 {"name": "Other_CompuMethod", "kind": "value_type", "base": "uint8"},
             ],
         )
-        _check_data_type_names(_both_layers(model_root))
+        check_data_type_names(_both_layers(model_root))
 
     def test_an_impl_suffixed_type_without_a_matching_primitive_is_allowed(self, tmp_path):
         # Only a collision with an auto-generated name is a problem; "_impl" is
@@ -522,7 +516,7 @@ class TestDataTypeNameGuards:
                 {"name": "other_impl", "kind": "value_type", "base": "uint8"},
             ],
         )
-        _check_data_type_names(_both_layers(model_root))
+        check_data_type_names(_both_layers(model_root))
 
     def test_a_clean_model_passes_the_guard(self, tmp_path):
         model_root = self._model_root(
@@ -532,7 +526,7 @@ class TestDataTypeNameGuards:
                 {"name": "Count_T", "kind": "value_type", "base": "uint8"},
             ],
         )
-        _check_data_type_names(_both_layers(model_root))
+        check_data_type_names(_both_layers(model_root))
 
     def test_a_name_the_writer_no_longer_generates_is_accepted(self, tmp_path):
         """``{x}_AppView`` and ``DataTypeMappingSet`` are ordinary names: the writer mints neither."""
@@ -545,7 +539,7 @@ class TestDataTypeNameGuards:
                 {"name": "DataTypeMappingSet", "kind": "value_type", "base": "uint8"},
             ],
         )
-        _check_data_type_names(_both_layers(model_root))
+        check_data_type_names(_both_layers(model_root))
         build_workspace(str(model_root))
 
     @pytest.mark.parametrize(
@@ -592,7 +586,7 @@ class TestDataTypeNameGuards:
                 {"name": occupant, "kind": "value_type", "base": "uint8"},
             ],
         )
-        _check_data_type_names(_both_layers(model_root))
+        check_data_type_names(_both_layers(model_root))
         build_workspace(str(model_root))
 
     @pytest.mark.parametrize("suffix", ["_Unit", "_Compu", "_Range"])
@@ -606,7 +600,7 @@ class TestDataTypeNameGuards:
                 {"name": f"Speed{suffix}", "kind": "value_type", "base": "uint8"},
             ],
         )
-        _check_data_type_names(_both_layers(model_root))
+        check_data_type_names(_both_layers(model_root))
         build_workspace(str(model_root))
 
 
@@ -620,7 +614,7 @@ class TestNoApplicationViewIsGenerated:
 
     @staticmethod
     def _generate(tmp_path, types: list[dict]) -> str:
-        from conftest import make_empty_model_root
+        from model_files import make_empty_model_root
 
         model_root = make_empty_model_root(tmp_path)
         for data in [TestNoApplicationViewIsGenerated._BASE, *types]:
@@ -674,7 +668,7 @@ class TestNoApplicationViewIsGenerated:
 
     def test_the_application_type_precedes_the_composite_and_the_set_follows_it(self, tmp_path):
         """References point backwards, as everywhere else in this document."""
-        from conftest import make_empty_model_root
+        from model_files import make_empty_model_root
 
         model_root = make_empty_model_root(tmp_path)
         for data in [
@@ -699,7 +693,7 @@ class TestNoApplicationViewIsGenerated:
 
     def test_a_declared_map_names_the_implementation_type_the_model_declares(self, tmp_path):
         """The pair is the model's, not one the writer derived from a name."""
-        from conftest import make_empty_model_root
+        from model_files import make_empty_model_root
 
         model_root = make_empty_model_root(tmp_path)
         for data in [
@@ -724,7 +718,7 @@ class TestNoApplicationViewIsGenerated:
 
     def test_an_interface_still_references_the_implementation_type(self, tmp_path):
         """The restriction is on composite members only — nothing else may move."""
-        from conftest import make_empty_model_root
+        from model_files import make_empty_model_root
 
         model_root = make_empty_model_root(tmp_path)
         _write_data_type(model_root, self._BASE)
@@ -910,7 +904,7 @@ class TestRecordEmitter:
             ArxmlDocument().data_types, registry["Pose_T"], DataDescription.last_declared(registry.values())
         )
         fragment = serialize_fragment(node)
-        assert fragment.count("<APPLICATION-RECORD-ELEMENT>") == 2
+        assert fragment.count('<APPLICATION-RECORD-ELEMENT UUID="') == 2
         assert fragment.index("<SHORT-NAME>x</SHORT-NAME>") < fragment.index("<SHORT-NAME>gear</SHORT-NAME>")
 
     def test_a_field_type_ref_carries_an_application_dest(self):
@@ -1061,7 +1055,7 @@ class TestArrayEmitter:
 
 
 class TestCompositeEmissionOrder:
-    """``_emit_composite_types()`` reuses Pass 3's topological order unchanged."""
+    """``emit_composite_types()`` reuses Pass 3's topological order unchanged."""
 
     @staticmethod
     def _composites(types) -> list:
@@ -1071,7 +1065,7 @@ class TestCompositeEmissionOrder:
         """The golden's composites come in its order, minus the application types an earlier pass emits."""
         registry = _model_types(COMPOSITE_GOLDEN)
         document = ArxmlDocument()
-        _emit_composite_types(
+        emit_composite_types(
             document.data_types, self._composites(registry.values()), DataDescription.last_declared(registry.values())
         )
         assert _package_short_names(document.data_types) == _composite_order(
@@ -1084,7 +1078,7 @@ class TestCompositeEmissionOrder:
         # an emitter that simply iterated its input would fail here.
         registry = _model_types(COMPOSITE_GOLDEN)
         document = ArxmlDocument()
-        _emit_composite_types(
+        emit_composite_types(
             document.data_types,
             [registry["Pose_T"], registry["Gear_T"]],
             DataDescription.last_declared(registry.values()),
@@ -1110,7 +1104,7 @@ class TestCompositeEmissionOrder:
     def test_a_transitive_chain_matches_the_generator_paths_order(self, nested_composites):
         document = ArxmlDocument()
         composites = self._composites(NESTED_COMPOSITES)
-        _emit_composite_types(document.data_types, composites, DataDescription.last_declared(NESTED_REGISTRY.values()))
+        emit_composite_types(document.data_types, composites, DataDescription.last_declared(NESTED_REGISTRY.values()))
         assert _package_short_names(document.data_types) == _composite_order(
             nested_composites,
             declared_application_types=_application_owned_short_names(NESTED_COMPOSITES),
@@ -1121,13 +1115,13 @@ class TestCompositeEmissionOrder:
         right = RecordDataType(name="Right_T", kind="record", fields=[RecordField(name="l", type="Left_T")])
         registry: dict[str, DataType] = {"Left_T": left, "Right_T": right}
         with pytest.raises(ValueError, match="dependency cycle"):
-            _emit_composite_types(
+            emit_composite_types(
                 ArxmlDocument().data_types, [left, right], DataDescription.last_declared(registry.values())
             )
 
     def test_a_model_with_no_composites_emits_nothing(self):
         document = ArxmlDocument()
-        assert _emit_composite_types(document.data_types, [], DataDescription.last_declared([])) == []
+        assert emit_composite_types(document.data_types, [], DataDescription.last_declared([])) == []
         assert not document.data_types.has_elements
 
 

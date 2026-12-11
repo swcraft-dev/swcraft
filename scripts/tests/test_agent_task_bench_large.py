@@ -24,12 +24,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import REPO_ROOT, agent_task_bind_module, agent_task_check_module
+from repo_paths import REPO_ROOT
+from repo_scripts import agent_task_bind_module, agent_task_check_module
 from test_agent_task_bind import CLI_ORACLES, memory_blocks
 
 pytestmark = pytest.mark.slow
 
 CHECK = agent_task_check_module()
+RunEvidence = CHECK.RunEvidence
 BIND = agent_task_bind_module()
 LARGE = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "agent-bench" / "large"
 TASKS_DIR = LARGE / "tasks"
@@ -67,7 +69,7 @@ QUESTIONS = sorted((stem for stem, task in TASKS.items() if task["kind"] == "que
 
 @pytest.fixture(scope="module")
 def large(large_bench: Path) -> Path:
-    """``conftest.py``'s session bench, shared with ``test_benchmark_questions_large.py``."""
+    """``tools_plugin.py``'s session bench, shared with ``test_benchmark_questions_large.py``."""
     return large_bench
 
 
@@ -197,8 +199,10 @@ def _replies(task_id: str) -> tuple[str, str]:
 def test_a_large_question_passes_the_right_reply_and_fails_the_wrong_one(task_id: str, large: Path) -> None:
     right, wrong = _replies(task_id)
     task = CHECK.load_task(task_id, TASKS_DIR)
-    assert CHECK.check_task(large, task, answer=right, baseline=large, expected_dir=EXPECTED) == []
-    assert CHECK.check_task(large, task, answer=wrong, baseline=large, expected_dir=EXPECTED)
+    assert (
+        CHECK.check_task(large, task, evidence=RunEvidence(answer=right), baseline=large, expected_dir=EXPECTED) == []
+    )
+    assert CHECK.check_task(large, task, evidence=RunEvidence(answer=wrong), baseline=large, expected_dir=EXPECTED)
 
 
 def test_the_command_line_checks_the_large_set(large: Path, tmp_path: Path) -> None:
@@ -289,10 +293,14 @@ def test_13_a_reply_that_swaps_two_components_ports_fails(large: Path) -> None:
     task = CHECK.load_task("13-unconnected-ports", TASKS_DIR)
     pairs = {pair["owner"]: pair["name"] for pair in _answer("13-unconnected-ports")["with_owner"]}
     right = "\n".join(f"- {owner}.{name}" for owner, name in pairs.items())
-    assert CHECK.check_task(large, task, answer=right, baseline=large, expected_dir=EXPECTED) == []
+    assert (
+        CHECK.check_task(large, task, evidence=RunEvidence(answer=right), baseline=large, expected_dir=EXPECTED) == []
+    )
     pairs["Swc005abcdefghij"], pairs["Swc010abcdefghij"] = pairs["Swc010abcdefghij"], pairs["Swc005abcdefghij"]
     swapped = "\n".join(f"- {owner}.{name}" for owner, name in pairs.items())
-    failures = CHECK.check_task(large, task, answer=swapped, baseline=large, expected_dir=EXPECTED)
+    failures = CHECK.check_task(
+        large, task, evidence=RunEvidence(answer=swapped), baseline=large, expected_dir=EXPECTED
+    )
     assert failures == [
         "the answer names P1 but not as Swc005abcdefghij's",
         "the answer names P15 but not as Swc010abcdefghij's",
@@ -305,9 +313,11 @@ def test_13_a_reply_naming_another_component_under_the_right_headings_fails(larg
     pairs = _answer("13-unconnected-ports")["with_owner"]
     assert "Swc001abcdefghij" in CHECK.read_model(large)["swc"]
     headed = "\n\n".join(f"### {pair['owner']}\n- {pair['owner']}.{pair['name']}" for pair in pairs)
-    assert CHECK.check_task(large, task, answer=headed, baseline=large, expected_dir=EXPECTED) == []
+    assert (
+        CHECK.check_task(large, task, evidence=RunEvidence(answer=headed), baseline=large, expected_dir=EXPECTED) == []
+    )
     moved = "\n\n".join(f"### {pair['owner']}\n- Swc001abcdefghij.{pair['name']}" for pair in pairs)
-    failures = CHECK.check_task(large, task, answer=moved, baseline=large, expected_dir=EXPECTED)
+    failures = CHECK.check_task(large, task, evidence=RunEvidence(answer=moved), baseline=large, expected_dir=EXPECTED)
     assert [failure for failure in failures if "but not as" in failure] == [
         f"the answer names {pair['name']} but not as {pair['owner']}'s" for pair in pairs
     ]

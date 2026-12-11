@@ -242,8 +242,8 @@ class ApprovalDecision:
     ``approved`` fails closed (the host yields ``False`` for an empty line or EOF).
     ``safety_approved`` approves a weakened check inside the delta; it defaults to
     ``False`` so a host that never renders the safety verdict cannot let a
-    weakening through. ``channel`` (``elicit``, ``panel`` or ``None``) is recorded,
-    never interpreted.
+    weakening through. ``channel`` (``elicit``, ``panel``, ``cli-uuid`` or ``None``) is
+    recorded, never interpreted.
     """
 
     change_set_id: str

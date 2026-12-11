@@ -18,7 +18,7 @@ with their integer ``limit`` and closed ``form``; a plain-text refusal is its co
 placeholder the model cannot fill is recorded as ``not asked: the model has no <kind>``. The
 reference calls' labels are stable, so records of two releases compare by label.
 
-It needs the dev venv (``fastmcp``, ``swcraft_mcp`` and the tools tree's recipe parser). The server
+It needs the dev venv (``fastmcp`` and ``swcraft_mcp``). The server
 runs under ``SWCRAFT_REVIEW=stage-only``, and nothing it is asked writes.
 
 **The pairing.** :func:`pair_agrees` is the agreement rule between a real model and its specimen:
@@ -62,10 +62,12 @@ from swcraft_tools.trace import is_element_form, link_sites_of_state, parse_link
 
 SCRIPTS = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS.parent
-TOOLS_TESTS = REPO_ROOT / "packages" / "tools" / "tests"
 
 #: The module name ``measure_mcp_scale.py`` is loaded under, the tests' too, so all share one module object.
 SCALE_MODULE = "swcraft_measure_mcp_scale"
+
+#: The module name ``agent_recipes.py`` is loaded under, the tests' too, so all share one module object.
+RECIPES_MODULE = "swcraft_agent_recipes"
 
 #: The answer size the record counts against, report-only; not the response budget.
 REPORT_THRESHOLD = 8192
@@ -118,39 +120,41 @@ ERROR = "error"
 NOT_ASKED = "not asked"
 
 
-def _scale() -> ModuleType:
-    """``measure_mcp_scale.py``, imported by path once per interpreter.
+def _script(name: str, file_name: str) -> ModuleType:
+    """Import the script *file_name* of ``scripts/`` by path under *name*, once per interpreter.
 
-    Registered under :data:`SCALE_MODULE`, the name the tests load it by, so both share one module object.
+    The tests load it under the same name, so both share one module object.
     """
-    cached = sys.modules.get(SCALE_MODULE)
+    # A copy of the tests' `repo_scripts.load_repo_script`, which a script cannot import; held to it by
+    # `test_script_loaders.py`.
+    cached = sys.modules.get(name)
     if cached is not None:
         return cached
-    spec = importlib.util.spec_from_file_location(SCALE_MODULE, SCRIPTS / "measure_mcp_scale.py")
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / file_name)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules[SCALE_MODULE] = module
-    spec.loader.exec_module(module)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)  # a half-built module would answer every later call
+        raise
     return module
 
 
-def _recipes_module() -> ModuleType:
-    """The tools tree's recipe parser, with ``packages/tools/tests`` and its ``support/`` on the path.
+def _scale() -> ModuleType:
+    """``measure_mcp_scale.py``, under :data:`SCALE_MODULE`."""
+    return _script(SCALE_MODULE, "measure_mcp_scale.py")
 
-    The module imports ``conftest`` and ``agent_recipe_support`` by top-level name, which pytest finds
-    through its ``pythonpath``; a standalone interpreter needs both entries inserted.
-    """
-    for entry in (TOOLS_TESTS / "support", TOOLS_TESTS):
-        if str(entry) not in sys.path:
-            sys.path.insert(0, str(entry))
-    import test_agent_recipes  # noqa: PLC0415 - on the path only once the lines above have run
 
-    return test_agent_recipes
+def _recipes() -> ModuleType:
+    """``agent_recipes.py``, the recipe parser, under :data:`RECIPES_MODULE`."""
+    return _script(RECIPES_MODULE, "agent_recipes.py")
 
 
 def all_recipes() -> list[Any]:
-    """Every recipe, by the tools tree's one loader: the profile's in its order, then the How-to pages'."""
-    return _recipes_module().all_recipes()
+    """Every recipe, by ``agent_recipes.py``'s one loader: the profile's in its order, then the How-to pages'."""
+    return _recipes().all_recipes()
 
 
 @dataclass(frozen=True)
@@ -255,7 +259,7 @@ def _filled(value: Any, fills: Mapping[str, str | None], missing: list[str]) -> 
         return {key: _filled(item, fills, missing) for key, item in value.items()}
     if isinstance(value, list):
         return [_filled(item, fills, missing) for item in value]
-    if isinstance(value, str) and _recipes_module().PLACEHOLDER.fullmatch(value):
+    if isinstance(value, str) and _recipes().PLACEHOLDER.fullmatch(value):
         if value not in PLACEHOLDER_KINDS:
             raise ValueError(f"the recipe placeholder {value} has no row in PLACEHOLDER_KINDS")
         if fills[value] is None:

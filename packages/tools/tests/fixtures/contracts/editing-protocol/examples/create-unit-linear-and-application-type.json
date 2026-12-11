@@ -124,7 +124,8 @@
             "compu_method_ref": "ProbeTorqueScale",
             "data_constr_ref": "ProbeTorqueLimits",
             "description": "Probe torque, every property by reference",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "application_types: + ProbeTorque"
         },
@@ -138,7 +139,8 @@
             "name": "ProbeNewtonMetre",
             "display_name": "Nm",
             "description": "Probe torque unit",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "units: + ProbeNewtonMetre"
         },
@@ -156,7 +158,8 @@
             "offset": -100.0,
             "limits": null,
             "description": "Probe torque scale: physical = internal x 0.5 - 100",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000003"
           },
           "summary": "compu_methods: + ProbeTorqueScale"
         },
@@ -172,7 +175,8 @@
             "max": 500.0,
             "level": 0,
             "description": "Probe torque limits",
-            "package": null
+            "package": null,
+            "uuid": "00000000-0000-4000-8000-000000000004"
           },
           "summary": "data_constraints: + ProbeTorqueLimits"
         }

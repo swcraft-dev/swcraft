@@ -631,14 +631,23 @@ class Forms:
     compu_by_name: dict[str, CompuMethodInfo] = field(default_factory=dict)
 
 
-def map_forms(
-    model: ImportModel,
-    registry: PathRegistry,
-    verdict: Callable[[str, str, str], str],
-    unresolved: UnresolvedReferences | None,
-    inline: frozenset[str],
-    skip_log: SkipLog,
-) -> Forms:
+@dataclass(frozen=True)
+class FormMapping:
+    """What :func:`map_forms` maps with, besides the model.
+
+    *registry* names each created element; *verdict* is the merge verdict of a path, its name and its layer;
+    *unresolved* collects the references to no element (``None``: not collected); *inline* holds SWCraft's own
+    private forms, which are no elements; *skip_log* takes the lines of what is not carried.
+    """
+
+    registry: PathRegistry
+    verdict: Callable[[str, str, str], str]
+    unresolved: UnresolvedReferences | None
+    inline: frozenset[str]
+    skip_log: SkipLog
+
+
+def map_forms(model: ImportModel, mapping: FormMapping) -> Forms:
     """Every ``UNIT``, ``COMPU-METHOD`` and ``DATA-CONSTR`` an element can hold, each an element of its layer.
 
     A ``UNIT`` is a ``unit`` with its ``DISPLAY-NAME``; a ``TEXTTABLE`` that can be an
@@ -647,7 +656,7 @@ def map_forms(
     ``DATA-CONSTR`` of one rule of physical limits is a ``data_constr`` with its
     ``CONSTR-LEVEL``. Each keeps its source name and its ``DESC``. A merged group is
     created as its primary, a conflicting group creates nothing, and SWCraft's own private
-    form (*inline*) is no element.
+    form (:attr:`FormMapping.inline`) is no element.
 
     Not created, with a line: a unit stating an SI relation, a method stating
     ``COMPU-PHYS-TO-INTERNAL``. Not created, and read inline by a type naming it: a table
@@ -656,138 +665,174 @@ def map_forms(
     """
     forms = Forms()
 
-    def blank(name: str | None) -> bool:
-        return not name or not name.strip()
-
     for unit_info in model.units:
-        if unit_info.path in inline or blank(unit_info.name):
-            continue
-        if verdict(unit_info.path, unit_info.name, LAYER_UNITS) != MAP:
-            continue
-        if unit_info.si_relation:
-            report_form_not_carried(
-                unit_info.path,
-                "UNIT",
-                f"UNIT not imported as an element: it states {', '.join(tag for tag, _ in unit_info.si_relation)}, "
-                "which a unit element does not hold -- "
-                "a data type naming it carries its text inline, "
-                "and whether that unit is compatible with the unit of a compu method is not judged",
-                skip_log,
-            )
-            continue
-        name = registry.register(unit_info.path, unit_info.name, LAYER_UNITS)
-        forms.elements.append(
-            Unit(
-                name=name,
-                display_name=unit_info.display_name if unit_info.display_name is not None else "",
-                description=unit_info.description,
-            )
-        )
-        forms.created.add(unit_info.path)
+        _map_unit(unit_info, mapping, forms)
 
     for compu in model.compu_methods:
-        if compu.path in inline or blank(compu.name):
-            continue
-        if verdict(compu.path, compu.name, LAYER_COMPU_METHODS) != MAP:
-            continue
-        if compu.phys_to_internal:
-            report_form_not_carried(
-                compu.path,
-                "COMPU-METHOD",
-                "COMPU-METHOD not imported as an element: it states COMPU-PHYS-TO-INTERNAL, and a compu method "
-                "element holds the internal-to-physical direction alone -- a data type naming it carries what it "
-                "can of it inline",
-                skip_log,
-            )
-            continue
-        element: TextTable | Linear
-        if compu.category == "TEXTTABLE":
-            if texttable_defect(compu) is not None:
-                continue
-            element = TextTable(
-                name=registry.register(compu.path, compu.name, LAYER_COMPU_METHODS),
-                kind="texttable",
-                entries=[
-                    TableEntry(name=scale.literal, value=scale.value, description=scale.description)
-                    for scale in compu.scales
-                ],
-                description=compu.description,
-            )
-            for tag in texttable_limit_losses(compu):
-                report_scale_limit(compu.path, tag, skip_log)
-            if compu.unit_ref is not None:
-                report_form_not_carried(
-                    compu.path,
-                    "UNIT-REF",
-                    "UNIT-REF of a TEXTTABLE compu-method not carried: a texttable element holds no unit, so the "
-                    "table is written without it",
-                    skip_log,
-                )
-        elif compu.category == "LINEAR":
-            coefficients, _reason = linear_coefficients(compu)
-            if coefficients is None:
-                continue
-            factor, offset = coefficients
-            unit_name = form_reference(
-                compu.unit_ref,
-                LAYER_UNITS,
-                registry,
-                unresolved,
-                inline,
-                UnresolvedReferrer(
-                    path=compu.path, tag="COMPU-METHOD", attribute="UNIT-REF", field="compu_methods.linear.unit"
-                ),
-            )
-            if unit_name.named is None:
-                continue
-            limits, lines = linear_scale_limits(compu)
-            element = Linear(
-                name=registry.register(compu.path, compu.name, LAYER_COMPU_METHODS),
-                kind="linear",
-                unit=unit_name.named,
-                factor=factor,
-                offset=offset,
-                limits=_linear_limits(limits),
-                description=compu.description,
-            )
-            report_linear_limits(compu.path, lines, skip_log)
-        else:
-            continue
-        forms.elements.append(element)
-        forms.created.add(compu.path)
-        forms.compu_by_name[element.name] = compu
-        if unresolved is not None:
-            unresolved.commit(compu.path)
+        _map_compu_method(compu, mapping, forms)
 
     #: A merged group's non-primary member with a level: the merge compared the level, so
     #: the primary's element carries it too.
     leveled_aliases: list[DataConstrInfo] = []
     for constr in model.data_constrs:
-        if constr.path in inline or blank(constr.name):
-            continue
-        outcome = verdict(constr.path, constr.name, LAYER_DATA_CONSTRAINTS)
-        if outcome == ALIAS and constr.level is not None:
+        if _map_data_constr(constr, mapping, forms):
             leveled_aliases.append(constr)
-        if outcome != MAP or not _constr_holds_whole(constr):
-            continue
-        forms.elements.append(
-            DataConstr(
-                name=registry.register(constr.path, constr.name, LAYER_DATA_CONSTRAINTS),
-                min=constr.phys_lower,
-                max=constr.phys_upper,
-                level=constr.level,
-                description=constr.description,
-            )
-        )
-        forms.created.add(constr.path)
-        registry.record_represented(constr.path, infinite_limit_lines(constr, inline=False))
-        if constr.level is not None:
-            # The reader's line about the level is withdrawn once the level is carried.
-            registry.carried_reader_lines.add((f"{constr.path}/DATA-CONSTR-RULES", "CONSTR-LEVEL"))
     for constr in leveled_aliases:
-        if registry.merge_aliases.get(constr.path) in forms.created:
-            registry.carried_reader_lines.add((f"{constr.path}/DATA-CONSTR-RULES", "CONSTR-LEVEL"))
+        if mapping.registry.merge_aliases.get(constr.path) in forms.created:
+            mapping.registry.carried_reader_lines.add((f"{constr.path}/DATA-CONSTR-RULES", "CONSTR-LEVEL"))
     return forms
+
+
+def _blank(name: str | None) -> bool:
+    """Whether *name* is missing or blank."""
+    return not name or not name.strip()
+
+
+def _map_unit(unit_info: UnitInfo, mapping: FormMapping, forms: Forms) -> None:
+    """One ``UNIT`` as a ``unit`` element, unless it is inline, blank, not mapped or states an SI relation."""
+    if unit_info.path in mapping.inline or _blank(unit_info.name):
+        return
+    if mapping.verdict(unit_info.path, unit_info.name, LAYER_UNITS) != MAP:
+        return
+    if unit_info.si_relation:
+        report_form_not_carried(
+            unit_info.path,
+            "UNIT",
+            f"UNIT not imported as an element: it states {', '.join(tag for tag, _ in unit_info.si_relation)}, "
+            "which a unit element does not hold -- "
+            "a data type naming it carries its text inline, "
+            "and whether that unit is compatible with the unit of a compu method is not judged",
+            mapping.skip_log,
+        )
+        return
+    name = mapping.registry.register(unit_info.path, unit_info.name, LAYER_UNITS)
+    forms.elements.append(
+        Unit(
+            name=name,
+            display_name=unit_info.display_name if unit_info.display_name is not None else "",
+            description=unit_info.description,
+            uuid=unit_info.uuid,
+        )
+    )
+    forms.created.add(unit_info.path)
+
+
+def _map_compu_method(compu: CompuMethodInfo, mapping: FormMapping, forms: Forms) -> None:
+    """One ``COMPU-METHOD`` as a ``texttable`` or ``linear`` element, when it can be one."""
+    if compu.path in mapping.inline or _blank(compu.name):
+        return
+    if mapping.verdict(compu.path, compu.name, LAYER_COMPU_METHODS) != MAP:
+        return
+    if compu.phys_to_internal:
+        report_form_not_carried(
+            compu.path,
+            "COMPU-METHOD",
+            "COMPU-METHOD not imported as an element: it states COMPU-PHYS-TO-INTERNAL, and a compu method "
+            "element holds the internal-to-physical direction alone -- a data type naming it carries what it "
+            "can of it inline",
+            mapping.skip_log,
+        )
+        return
+    element: TextTable | Linear | None
+    if compu.category == "TEXTTABLE":
+        element = _texttable_element(compu, mapping)
+    elif compu.category == "LINEAR":
+        element = _linear_element(compu, mapping)
+    else:
+        return
+    if element is None:
+        return
+    forms.elements.append(element)
+    forms.created.add(compu.path)
+    forms.compu_by_name[element.name] = compu
+    if mapping.unresolved is not None:
+        mapping.unresolved.commit(compu.path)
+
+
+def _texttable_element(compu: CompuMethodInfo, mapping: FormMapping) -> TextTable | None:
+    """A ``TEXTTABLE`` as a ``texttable`` element, with its lines; ``None`` for one that cannot be an enumeration."""
+    if texttable_defect(compu) is not None:
+        return None
+    element = TextTable(
+        name=mapping.registry.register(compu.path, compu.name, LAYER_COMPU_METHODS),
+        kind="texttable",
+        entries=[
+            TableEntry(name=scale.literal, value=scale.value, description=scale.description) for scale in compu.scales
+        ],
+        description=compu.description,
+        uuid=compu.uuid,
+    )
+    for tag in texttable_limit_losses(compu):
+        report_scale_limit(compu.path, tag, mapping.skip_log)
+    if compu.unit_ref is not None:
+        report_form_not_carried(
+            compu.path,
+            "UNIT-REF",
+            "UNIT-REF of a TEXTTABLE compu-method not carried: a texttable element holds no unit, so the "
+            "table is written without it",
+            mapping.skip_log,
+        )
+    return element
+
+
+def _linear_element(compu: CompuMethodInfo, mapping: FormMapping) -> Linear | None:
+    """A ``LINEAR`` as a ``linear`` element, with its lines; ``None`` for one of another shape or a unit not mapped."""
+    coefficients, _reason = linear_coefficients(compu)
+    if coefficients is None:
+        return None
+    factor, offset = coefficients
+    unit_name = form_reference(
+        compu.unit_ref,
+        LAYER_UNITS,
+        mapping.registry,
+        mapping.unresolved,
+        mapping.inline,
+        UnresolvedReferrer(
+            path=compu.path, tag="COMPU-METHOD", attribute="UNIT-REF", field="compu_methods.linear.unit"
+        ),
+    )
+    if unit_name.named is None:
+        return None
+    limits, lines = linear_scale_limits(compu)
+    element = Linear(
+        name=mapping.registry.register(compu.path, compu.name, LAYER_COMPU_METHODS),
+        kind="linear",
+        unit=unit_name.named,
+        factor=factor,
+        offset=offset,
+        limits=_linear_limits(limits),
+        description=compu.description,
+        uuid=compu.uuid,
+    )
+    report_linear_limits(compu.path, lines, mapping.skip_log)
+    return element
+
+
+def _map_data_constr(constr: DataConstrInfo, mapping: FormMapping, forms: Forms) -> bool:
+    """One ``DATA-CONSTR`` as a ``data_constr`` element when it holds it whole; ``True`` for a leveled alias."""
+    if constr.path in mapping.inline or _blank(constr.name):
+        return False
+    outcome = mapping.verdict(constr.path, constr.name, LAYER_DATA_CONSTRAINTS)
+    if outcome == ALIAS and constr.level is not None:
+        return True
+    if outcome != MAP or not _constr_holds_whole(constr):
+        return False
+    forms.elements.append(
+        DataConstr(
+            name=mapping.registry.register(constr.path, constr.name, LAYER_DATA_CONSTRAINTS),
+            min=constr.phys_lower,
+            max=constr.phys_upper,
+            level=constr.level,
+            description=constr.description,
+            uuid=constr.uuid,
+        )
+    )
+    forms.created.add(constr.path)
+    mapping.registry.record_represented(constr.path, infinite_limit_lines(constr, inline=False))
+    if constr.level is not None:
+        # The reader's line about the level is withdrawn once the level is carried.
+        mapping.registry.carried_reader_lines.add((f"{constr.path}/DATA-CONSTR-RULES", "CONSTR-LEVEL"))
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -936,7 +981,9 @@ def map_mapping_sets(
             )
             continue
         entries = _map_set_rows(declaration, ctx)
-        sets.append(MappingSet(name=declaration.name, maps=entries, description=declaration.description))
+        sets.append(
+            MappingSet(name=declaration.name, maps=entries, description=declaration.description, uuid=declaration.uuid)
+        )
         used_names.add(declaration.name)
         source_paths[declaration.name] = declaration.path
         name_by_path[declaration.path] = declaration.name
@@ -1237,42 +1284,53 @@ _UNREAD_INIT_NO_SUCH_ELEMENT = "its interface '{interface}' was imported and dec
 _UNREAD_INIT_SKIPPED = "its interface '{interface}' was skipped"
 
 
-def _unread_init_cause(
-    interface_path: str,
-    *,
-    skip_log: SkipLog,
-    declared: Collection[str],
-    mapped_interface_paths: Collection[str],
-    merges: MergeDecisions | None,
-    unresolved: UnresolvedReferences | None,
-) -> tuple[str, SkipCategory]:
+@dataclass(frozen=True)
+class UnreadInitScope:
+    """What an unread port COM-SPEC init's cause is decided against, the same for every COM-SPEC of one mapping.
+
+    Attributes:
+        skip_log: the interface mapper's log, asked whether an interface was skipped and recorded into.
+        declared: every path the file declares.
+        mapped_interface_paths: the interfaces the mapper committed.
+        merges: the verdict on same-name declarations across packages; ``None`` decides nothing.
+        unresolved: the unresolved-reference policy; ``None`` decides nothing.
+    """
+
+    skip_log: SkipLog
+    declared: Collection[str]
+    mapped_interface_paths: Collection[str]
+    merges: MergeDecisions | None
+    unresolved: UnresolvedReferences | None
+
+
+def _unread_init_cause(interface_path: str, scope: UnreadInitScope) -> tuple[str, SkipCategory]:
     """Which one cause an unread port COM-SPEC init has, and its category.
 
     Asked in order: the unresolved-reference policy's cause (a target the file declares
     nowhere is :attr:`SkipCategory.OUTSIDE_FILE`, a conflicting group or a ``--packages``
     selection SWCraft's), a merged group's other member, an imported interface with no
-    element of that name, an interface this mapper skipped; without a policy, *declared*
+    element of that name, an interface this mapper skipped; without a policy, the scope's *declared*
     tells whether the file declares the interface at all. Everything but outside the file
     is :attr:`SkipCategory.NOT_SUPPORTED`.
 
     What this does not reach: a hand-built model without a path index declares nothing,
     so its interfaces are answered *outside the file*.
     """
-    if unresolved is not None:
-        cause = unresolved.cause(interface_path)
+    if scope.unresolved is not None:
+        cause = scope.unresolved.cause(interface_path)
         if cause == CAUSE_ABSENT:
             return _UNREAD_INIT_ABSENT, SkipCategory.OUTSIDE_FILE
         if cause == CAUSE_CONFLICT:
             return _UNREAD_INIT_CONFLICT, SkipCategory.NOT_SUPPORTED
         if cause == CAUSE_SELECTION:
             return _UNREAD_INIT_SELECTION, SkipCategory.NOT_SUPPORTED
-    if merges is not None and merges.outcome(interface_path) == ALIAS:
+    if scope.merges is not None and scope.merges.outcome(interface_path) == ALIAS:
         return _UNREAD_INIT_MERGED, SkipCategory.NOT_SUPPORTED
-    if interface_path in mapped_interface_paths:
+    if interface_path in scope.mapped_interface_paths:
         return _UNREAD_INIT_NO_SUCH_ELEMENT, SkipCategory.NOT_SUPPORTED
-    if skip_log.first_at(interface_path) is not None:
+    if scope.skip_log.first_at(interface_path) is not None:
         return _UNREAD_INIT_SKIPPED, SkipCategory.NOT_SUPPORTED
-    if unresolved is None and interface_path not in declared:
+    if scope.unresolved is None and interface_path not in scope.declared:
         return _UNREAD_INIT_ABSENT, SkipCategory.OUTSIDE_FILE
     return _UNREAD_INIT_SKIPPED, SkipCategory.NOT_SUPPORTED
 
@@ -1344,24 +1402,16 @@ def late_port_init_outcome(
     return port_init_outcome(
         com_spec,
         element.init,
-        type_name or "",
-        constants_by_path,
-        data_description,
-        application=application,
-        source_type_ref="",
-        source_types=source_types,
+        InitTarget(type_name=type_name or "", source_type_ref="", application=application),
+        InitTables(data_types_by_name=data_description, source_types=source_types, constants_by_path=constants_by_path),
     )
 
 
 def report_unread_port_com_spec_inits(
     port_inits_by_element: dict[str, list[PortComSpecInitInfo]],
     read_element_paths: set[str],
-    skip_log: SkipLog,
-    unresolved: UnresolvedReferences | None = None,
+    scope: UnreadInitScope,
     *,
-    declared: Collection[str],
-    mapped_interface_paths: Collection[str],
-    merges: MergeDecisions | None = None,
     held: list[HeldUnreadInit] | None = None,
 ) -> None:
     """Every keyed port COM-SPEC init that no data element read, reported.
@@ -1376,7 +1426,7 @@ def report_unread_port_com_spec_inits(
     merged group's non-primary member, which is reported rather than resolved through the
     merge, because constants merge by value and overrides are decided by constant path.
 
-    *held* (``import component``, with *unresolved* ``None``) collects each line whose
+    *held* (``import component``, with the scope's *unresolved* ``None``) collects each line whose
     interface the file declares nowhere as a :class:`HeldUnreadInit`, for the late pass;
     otherwise every line is recorded here.
     """
@@ -1384,14 +1434,7 @@ def report_unread_port_com_spec_inits(
         if element_path in read_element_paths:
             continue
         interface_path = element_path.rpartition("/")[0]
-        cause, category = _unread_init_cause(
-            interface_path,
-            skip_log=skip_log,
-            declared=declared,
-            mapped_interface_paths=mapped_interface_paths,
-            merges=merges,
-            unresolved=unresolved,
-        )
+        cause, category = _unread_init_cause(interface_path, scope)
         for com_spec in com_specs:
             source = _com_spec_init_source(com_spec)
             reason = (
@@ -1400,7 +1443,7 @@ def report_unread_port_com_spec_inits(
                 f"data element under that path ({cause.format(interface=interface_path)}), so there is "
                 "no data element whose type the value could be carried against"
             )
-            if held is not None and unresolved is None and cause == _UNREAD_INIT_ABSENT:
+            if held is not None and scope.unresolved is None and cause == _UNREAD_INIT_ABSENT:
                 # `import component` answers the path after the target project is read.
                 held.append(
                     HeldUnreadInit(
@@ -1413,14 +1456,16 @@ def report_unread_port_com_spec_inits(
                     )
                 )
                 continue
-            if unresolved is None or category is not SkipCategory.OUTSIDE_FILE:
+            if scope.unresolved is None or category is not SkipCategory.OUTSIDE_FILE:
                 # Only a target the file declares nowhere can become a stub and be re-worded.
-                skip_log.record(_com_spec_init_key(com_spec), "INIT-VALUE", reason, category=category, effect="report")
+                scope.skip_log.record(
+                    _com_spec_init_key(com_spec), "INIT-VALUE", reason, category=category, effect="report"
+                )
                 continue
             # The interface may become an external interface stub; the value is never carried,
             # because a stub holds its members' names and never their types.
-            unresolved.chain_skip(
-                skip_log,
+            scope.unresolved.chain_skip(
+                scope.skip_log,
                 _com_spec_init_key(com_spec),
                 "INIT-VALUE",
                 reason,
@@ -1721,6 +1766,23 @@ class _Tally(dict[InitCause, int]):
         self.literals: dict[int, str] = {}
 
 
+@dataclass(frozen=True)
+class _JudgeWalk:
+    """The state of one init-value judgement, passed down its recursion.
+
+    Attributes:
+        source: the file's own type records the value is judged against.
+        counts: the tally every leaf is counted into; one object for the whole walk.
+        own: whether the value judged is a prototype's own value rather than a member's.
+        chain: the type paths already entered on the way down, so a reference cycle pairs nothing.
+    """
+
+    source: SourceTypes
+    counts: _Tally
+    own: bool
+    chain: tuple[str, ...]
+
+
 def judge_init_value(value: ConstantValue, type_ref: str, source: SourceTypes) -> tuple[tuple[InitCause, int], ...]:
     """Why *value*, declared under the file's type *type_ref*, is not carried -- or nothing.
 
@@ -1752,7 +1814,7 @@ def read_init_value(value: ConstantValue, type_ref: str, source: SourceTypes) ->
     no cause, and the mapper's line stands.
     """
     counts = _Tally()
-    if not _judge_value(value, type_ref, source, counts, own=True, chain=()):
+    if not _judge_value(value, type_ref, _JudgeWalk(source, counts, own=True, chain=())):
         return InitJudgement((), (), value)
     return InitJudgement(
         tuple((cause, counts[cause]) for cause in INIT_CAUSES if counts.get(cause)),
@@ -1794,7 +1856,7 @@ def init_value_unit_differs(value: ConstantValue, type_ref: str, source: SourceT
     cannot pair with its source type.
     """
     counts = _Tally()
-    if not _judge_value(value, type_ref, source, counts, own=True, chain=()):
+    if not _judge_value(value, type_ref, _JudgeWalk(source, counts, own=True, chain=())):
         return False
     return counts.unit_differs
 
@@ -1835,57 +1897,40 @@ def _reading_line(reading: InitReading) -> CarriedValueLine:
     return CarriedValueLine(sentence, SkipCategory.NOT_SUPPORTED)
 
 
-def _judge_value(
-    value: ConstantValue,
-    type_ref: str | None,
-    source: SourceTypes,
-    counts: _Tally,
-    *,
-    own: bool,
-    chain: tuple[str, ...],
-) -> bool:
-    """One value against one source type, its causes counted into *counts*; ``False`` where it cannot pair."""
-    if type_ref is None or type_ref in chain:
+def _judge_value(value: ConstantValue, type_ref: str | None, walk: _JudgeWalk) -> bool:
+    """One value against one source type, its causes counted into the walk's counts; ``False`` where it cannot pair."""
+    if type_ref is None or type_ref in walk.chain:
         return False
-    chain = (*chain, type_ref)
-    application = source.application.get(type_ref)
+    walk = replace(walk, chain=(*walk.chain, type_ref))
+    application = walk.source.application.get(type_ref)
     if application is not None:
-        compu = source.compu_methods.get(application.compu_method_ref) if application.compu_method_ref else None
+        compu = walk.source.compu_methods.get(application.compu_method_ref) if application.compu_method_ref else None
         if application.compu_method_ref and compu is None:
             return False
-        return _judge_leaf(value, compu, counts, own=own, implementation=False, unit_ref=application.unit_ref)
-    record = source.records.get(type_ref)
+        return _judge_leaf(value, compu, walk, implementation=False, unit_ref=application.unit_ref)
+    record = walk.source.records.get(type_ref)
     if record is not None:
         if not isinstance(value, ConstantRecord) or len(value.fields) != len(record.elements):
             return False
+        member_walk = replace(walk, own=False)
         return all(
-            _judge_value(member.value, element.type_ref, source, counts, own=False, chain=chain)
+            _judge_value(member.value, element.type_ref, member_walk)
             for element, member in zip(record.elements, value.fields, strict=True)
         )
-    array = source.arrays.get(type_ref)
+    array = walk.source.arrays.get(type_ref)
     if array is not None:
         if not isinstance(value, ConstantArray) or (
             array.max_number_of_elements is not None and len(value.members) != array.max_number_of_elements
         ):
             return False
-        return all(
-            _judge_value(member, array.element_type_ref, source, counts, own=False, chain=chain)
-            for member in value.members
-        )
-    return _judge_implementation(value, type_ref, source, counts, own=own, chain=chain)
+        member_walk = replace(walk, own=False)
+        return all(_judge_value(member, array.element_type_ref, member_walk) for member in value.members)
+    return _judge_implementation(value, type_ref, walk)
 
 
-def _judge_implementation(
-    value: ConstantValue,
-    type_ref: str,
-    source: SourceTypes,
-    counts: _Tally,
-    *,
-    own: bool,
-    chain: tuple[str, ...],
-) -> bool:
+def _judge_implementation(value: ConstantValue, type_ref: str, walk: _JudgeWalk) -> bool:
     """An implementation type, down its ``TYPE_REFERENCE`` chain: the first ``COMPU-METHOD-REF`` on the way decides."""
-    implementation = source.implementation.get(type_ref)
+    implementation = walk.source.implementation.get(type_ref)
     compu_ref: str | None = None
     seen: list[str] = []
     while implementation is not None and implementation.category == "TYPE_REFERENCE":
@@ -1893,20 +1938,21 @@ def _judge_implementation(
             return False
         seen.append(implementation.path)
         compu_ref = compu_ref or implementation.compu_method_ref
-        implementation = source.implementation.get(implementation.impl_type_ref or "")
+        implementation = walk.source.implementation.get(implementation.impl_type_ref or "")
     if implementation is None:
         return False
     compu_ref = compu_ref or implementation.compu_method_ref
     if implementation.category == "VALUE":
-        compu = source.compu_methods.get(compu_ref) if compu_ref else None
+        compu = walk.source.compu_methods.get(compu_ref) if compu_ref else None
         if compu_ref and compu is None:
             return False
-        return _judge_leaf(value, compu, counts, own=own, implementation=True)
+        return _judge_leaf(value, compu, walk, implementation=True)
     if implementation.category == "STRUCTURE":
         if not isinstance(value, ConstantRecord) or len(value.fields) != len(implementation.sub_elements):
             return False
+        member_walk = replace(walk, own=False)
         return all(
-            _judge_sub_element(member.value, sub, source, counts, chain=chain)
+            _judge_sub_element(member.value, sub, member_walk)
             for sub, member in zip(implementation.sub_elements, value.fields, strict=True)
         )
     if implementation.category == "ARRAY" and len(implementation.sub_elements) == 1:
@@ -1915,31 +1961,26 @@ def _judge_implementation(
             sub.array_size is not None and len(value.members) != sub.array_size
         ):
             return False
-        return all(_judge_sub_element(member, sub, source, counts, chain=chain) for member in value.members)
+        member_walk = replace(walk, own=False)
+        return all(_judge_sub_element(member, sub, member_walk) for member in value.members)
     return False
 
 
-def _judge_sub_element(
-    value: ConstantValue,
-    sub: ImplSubElementInfo,
-    source: SourceTypes,
-    counts: _Tally,
-    *,
-    chain: tuple[str, ...],
-) -> bool:
+def _judge_sub_element(value: ConstantValue, sub: ImplSubElementInfo, walk: _JudgeWalk) -> bool:
     """A member typed by an implementation sub-element: its referenced type, or an inline ``VALUE``.
 
     The reader keeps no inline sub-element's own ``COMPU-METHOD-REF``, so a text there
-    pairs nothing; a number is judged as under a type with no table.
+    pairs nothing; a number is judged as under a type with no table. A member is never a
+    prototype's own value: the caller supplies the member walk, its *own* false.
     """
     if sub.nested_sub_elements:
         return False
     if sub.impl_type_ref is not None:
-        return _judge_value(value, sub.impl_type_ref, source, counts, own=False, chain=chain)
+        return _judge_value(value, sub.impl_type_ref, walk)
     if sub.category == "VALUE":
         if isinstance(value, ConstantScalar) and isinstance(value.value, str):
             return False
-        return _judge_leaf(value, None, counts, own=False, implementation=True)
+        return _judge_leaf(value, None, walk, implementation=True)
     return False
 
 
@@ -1954,13 +1995,12 @@ _LeafCause = InitCause | Literal["unpaired"] | None
 def _judge_leaf(
     value: ConstantValue,
     compu: CompuMethodInfo | None,
-    counts: _Tally,
+    walk: _JudgeWalk,
     *,
-    own: bool,
     implementation: bool,
     unit_ref: str | None = None,
 ) -> bool:
-    """One leaf, its cause counted into *counts*; ``False`` where the value is a composite.
+    """One leaf, its cause counted into the walk's *counts*; ``False`` where the value is a composite.
 
     A prototype's own value is held to the form ``[constr_1221]`` / ``[constr_1385]``
     asks; a member's number is carried in either form.
@@ -1973,21 +2013,21 @@ def _judge_leaf(
     enumeration = not implementation and category == "TEXTTABLE"
     cause: _LeafCause | _Read = None
     if implementation and compu is not None and category in _TABLE_CATEGORIES:
-        cause = _table_leaf_cause(value, compu, own=own)
+        cause = _table_leaf_cause(value, compu, own=walk.own)
     elif text_value:
         if implementation and category in _MIXED_TABLE_CATEGORIES:
             cause = TEXT_VALUE_UNDER_A_MIXED_TABLE
-        elif own and not implementation:
+        elif walk.own and not implementation:
             cause = TEXT_VALUE_UNDER_AN_APPLICATION_TYPE
         else:
             cause = TEXT_VALUE_WITHOUT_A_TABLE
-    elif own and implementation and application_form:
+    elif walk.own and implementation and application_form:
         cause = APPLICATION_VALUE_UNDER_AN_IMPLEMENTATION_TYPE
     elif enumeration and compu is not None:
-        cause = _enumeration_leaf_cause(value, compu, own=own)
+        cause = _enumeration_leaf_cause(value, compu, own=walk.own)
     elif application_form and isinstance(value.value, str):
         cause = APPLICATION_TEXT_WHERE_A_NUMBER_IS_TAKEN
-    elif own and not implementation and not application_form:
+    elif walk.own and not implementation and not application_form:
         cause = NUMBER_WHERE_AN_APPLICATION_VALUE_IS_TAKEN
     if cause == _UNPAIRED:
         return False
@@ -1997,15 +2037,15 @@ def _judge_leaf(
             if implementation
             else StandardRule.APPLICATION_VALUE_FOR_AN_APPLICATION_PRIMITIVE
         )
-        counts.readings.append(InitReading(_number_text(value), cause.literal, own, rule))
-        counts.literals[id(value)] = cause.literal
+        walk.counts.readings.append(InitReading(_number_text(value), cause.literal, walk.own, rule))
+        walk.counts.literals[id(value)] = cause.literal
         cause = None
     # An enumeration leaf is written with no UNIT-REF at any level.
     written_unit = None if enumeration else unit_ref
     if cause is not None:
-        counts[cause] = counts.get(cause, 0) + 1
+        walk.counts[cause] = walk.counts.get(cause, 0) + 1
     elif application_form and not implementation and value.unit_ref != written_unit:
-        counts.unit_differs = True
+        walk.counts.unit_differs = True
     return True
 
 
@@ -2135,6 +2175,23 @@ def _enumeration_leaf_cause(value: ConstantScalar, compu: CompuMethodInfo, *, ow
 _ONE_OF_TWO = "_map_init_value gives a value or a reason, exactly one"
 
 
+@dataclass(frozen=True)
+class _InitStep:
+    """One step of :func:`_map_init_value`: what it passes to the shape function its declared type selects.
+
+    Attributes:
+        value: the value shaped at this step.
+        type_name: the declared SWCraft type's name.
+        data_types_by_name: the model's data description the members are asked against.
+        where: the step's place in the value, opening every reason.
+    """
+
+    value: ConstantValue
+    type_name: str
+    data_types_by_name: DataDescription
+    where: str
+
+
 def _map_init_value(
     value: ConstantValue,
     type_name: str,
@@ -2162,23 +2219,22 @@ def _map_init_value(
     declared = declared_type(data_types_by_name, type_name, application=application)
     if declared is None:
         return None, not_supported(f"{where}: {undeclared_type_reason(type_name)}")
+    step = _InitStep(value, type_name, data_types_by_name, where)
 
     if isinstance(declared, EnumDataType):
-        return _map_enum_init(value, type_name, declared, data_types_by_name, where)
+        return _map_enum_init(step, declared)
 
     if isinstance(declared, RecordDataType):
-        return _map_record_init(value, type_name, declared, data_types_by_name, where)
+        return _map_record_init(step, declared)
 
     if isinstance(declared, ArrayDataType):
-        return _map_array_init(value, type_name, declared, data_types_by_name, where, application=application)
+        return _map_array_init(step, declared, application=application)
 
     if isinstance(declared, ImplementationRecordDataType):
-        return _map_implementation_record_init(value, type_name, declared, data_types_by_name, where)
+        return _map_implementation_record_init(step, declared)
 
     if isinstance(declared, ImplementationArrayDataType):
-        return _map_implementation_array_init(
-            value, type_name, declared, data_types_by_name, where, application=application
-        )
+        return _map_implementation_array_init(step, declared, application=application)
 
     if isinstance(declared, PointerDataType):
         return None, not_supported(
@@ -2227,61 +2283,51 @@ def _map_init_value(
     return value.value, None
 
 
-def _map_enum_init(
-    value: ConstantValue,
-    type_name: str,
-    declared: EnumDataType,
-    data_types_by_name: DataDescription,
-    where: str,
-) -> tuple[InitValue | None, SkipReason | None]:
+def _map_enum_init(step: _InitStep, declared: EnumDataType) -> tuple[InitValue | None, SkipReason | None]:
     """An enumeration's value: the name of one of its literals."""
-    if not isinstance(value, ConstantScalar):
-        return None, not_supported(f"{where}: enum type '{type_name}' takes a single value, not a composite one")
-    stated = stated_literals(declared, data_types_by_name)
+    if not isinstance(step.value, ConstantScalar):
+        return None, not_supported(
+            f"{step.where}: enum type '{step.type_name}' takes a single value, not a composite one"
+        )
+    stated = stated_literals(declared, step.data_types_by_name)
     if isinstance(stated, NotResolved):
         return None, not_supported(
-            f"{where}: enum type '{type_name}' names a compu method this import does not hold, so the "
+            f"{step.where}: enum type '{step.type_name}' names a compu method this import does not hold, so the "
             "value cannot be matched with a literal"
         )
-    if not isinstance(value.value, str):
+    if not isinstance(step.value.value, str):
         # `read_init_value` already replaced every number the file's table reads and named every
         # other one (`[constr_1221]` for a prototype's own value), so a number reaches here only
         # where the walk paired nothing (no source type, or the model's type is not the source's).
         # Judged by the model's type it cites no rule, so this line is SWCraft's.
         return None, not_supported(
-            f"{where}: enum type '{type_name}' takes the name of one of its literals, and SWCraft reads the "
-            f"number {value.value} as a literal only through the file's own table"
+            f"{step.where}: enum type '{step.type_name}' takes the name of one of its literals, and SWCraft reads the "
+            f"number {step.value.value} as a literal only through the file's own table"
         )
     # A text that spells a number is a text, never that number's literal.
-    if any(name == value.value for name, _number in stated):
-        return value.value, None
+    if any(name == step.value.value for name, _number in stated):
+        return step.value.value, None
     spelled = ", ".join(f"{name}={number}" for name, number in stated)
     # SWCraft's own line, never `[constr_1221]`: judged by the model's literals, it cites no rule.
     return None, not_supported(
-        f"{where}: text '{value.value}' names no literal of enum type '{type_name}' "
+        f"{step.where}: text '{step.value.value}' names no literal of enum type '{step.type_name}' "
         f"(declared literals: {spelled or 'none'})"
     )
 
 
-def _map_record_init(
-    value: ConstantValue,
-    type_name: str,
-    declared: RecordDataType,
-    data_types_by_name: DataDescription,
-    where: str,
-) -> tuple[InitValue | None, SkipReason | None]:
+def _map_record_init(step: _InitStep, declared: RecordDataType) -> tuple[InitValue | None, SkipReason | None]:
     """A record's value, its members matched positionally against the declared fields."""
-    if not isinstance(value, ConstantRecord):
-        return None, not_supported(f"{where}: record type '{type_name}' needs a RECORD-VALUE-SPECIFICATION")
-    if len(value.fields) != len(declared.fields):
+    if not isinstance(step.value, ConstantRecord):
+        return None, not_supported(f"{step.where}: record type '{step.type_name}' needs a RECORD-VALUE-SPECIFICATION")
+    if len(step.value.fields) != len(declared.fields):
         return None, not_supported(
-            f"{where}: record type '{type_name}' declares {len(declared.fields)} fields "
-            f"but the constant carries {len(value.fields)} members"
+            f"{step.where}: record type '{step.type_name}' declares {len(declared.fields)} fields "
+            f"but the constant carries {len(step.value.fields)} members"
         )
     mapped_record: dict[str, InitValue] = {}
-    for field_decl, member in zip(declared.fields, value.fields):
+    for field_decl, member in zip(declared.fields, step.value.fields):
         mapped, reason = _map_init_value(
-            member.value, field_decl.type, data_types_by_name, f"{where}.{field_decl.name}", application=True
+            member.value, field_decl.type, step.data_types_by_name, f"{step.where}.{field_decl.name}", application=True
         )
         if reason is not None:
             return None, reason
@@ -2290,26 +2336,24 @@ def _map_record_init(
 
 
 def _map_array_init(
-    value: ConstantValue,
-    type_name: str,
-    declared: ArrayDataType,
-    data_types_by_name: DataDescription,
-    where: str,
-    *,
-    application: bool,
+    step: _InitStep, declared: ArrayDataType, *, application: bool
 ) -> tuple[InitValue | None, SkipReason | None]:
     """An array's value, one mapped member per element of the declared length."""
-    if not isinstance(value, ConstantArray):
-        return None, not_supported(f"{where}: array type '{type_name}' needs an ARRAY-VALUE-SPECIFICATION")
-    if len(value.members) != declared.length:
+    if not isinstance(step.value, ConstantArray):
+        return None, not_supported(f"{step.where}: array type '{step.type_name}' needs an ARRAY-VALUE-SPECIFICATION")
+    if len(step.value.members) != declared.length:
         return None, not_supported(
-            f"{where}: array type '{type_name}' declares length {declared.length} "
-            f"but the constant carries {len(value.members)} members"
+            f"{step.where}: array type '{step.type_name}' declares length {declared.length} "
+            f"but the constant carries {len(step.value.members)} members"
         )
     mapped_array: list[InitValue] = []
-    for index, array_member in enumerate(value.members):
+    for index, array_member in enumerate(step.value.members):
         mapped, reason = _map_init_value(
-            array_member, declared.element_type, data_types_by_name, f"{where}[{index}]", application=application
+            array_member,
+            declared.element_type,
+            step.data_types_by_name,
+            f"{step.where}[{index}]",
+            application=application,
         )
         if reason is not None:
             return None, reason
@@ -2318,29 +2362,25 @@ def _map_array_init(
 
 
 def _map_implementation_record_init(
-    value: ConstantValue,
-    type_name: str,
-    declared: ImplementationRecordDataType,
-    data_types_by_name: DataDescription,
-    where: str,
+    step: _InitStep, declared: ImplementationRecordDataType
 ) -> tuple[InitValue | None, SkipReason | None]:
     """An implementation record's value, matched positionally against its declared elements."""
-    if not isinstance(value, ConstantRecord):
+    if not isinstance(step.value, ConstantRecord):
         return None, not_supported(
-            f"{where}: implementation record type '{type_name}' needs a RECORD-VALUE-SPECIFICATION"
+            f"{step.where}: implementation record type '{step.type_name}' needs a RECORD-VALUE-SPECIFICATION"
         )
-    if len(value.fields) != len(declared.elements):
+    if len(step.value.fields) != len(declared.elements):
         return None, not_supported(
-            f"{where}: implementation record type '{type_name}' declares {len(declared.elements)} elements "
-            f"but the constant carries {len(value.fields)} members"
+            f"{step.where}: implementation record type '{step.type_name}' declares {len(declared.elements)} elements "
+            f"but the constant carries {len(step.value.fields)} members"
         )
     mapped_elements: dict[str, InitValue] = {}
-    for implementation_element, member in zip(declared.elements, value.fields, strict=True):
+    for implementation_element, member in zip(declared.elements, step.value.fields, strict=True):
         mapped, reason = _map_init_value(
             member.value,
             implementation_element.type,
-            data_types_by_name,
-            f"{where}.{implementation_element.name}",
+            step.data_types_by_name,
+            f"{step.where}.{implementation_element.name}",
             application=False,
         )
         if reason is not None:
@@ -2350,28 +2390,26 @@ def _map_implementation_record_init(
 
 
 def _map_implementation_array_init(
-    value: ConstantValue,
-    type_name: str,
-    declared: ImplementationArrayDataType,
-    data_types_by_name: DataDescription,
-    where: str,
-    *,
-    application: bool,
+    step: _InitStep, declared: ImplementationArrayDataType, *, application: bool
 ) -> tuple[InitValue | None, SkipReason | None]:
     """An implementation array's value, one mapped member per element of the declared length."""
-    if not isinstance(value, ConstantArray):
+    if not isinstance(step.value, ConstantArray):
         return None, not_supported(
-            f"{where}: implementation array type '{type_name}' needs an ARRAY-VALUE-SPECIFICATION"
+            f"{step.where}: implementation array type '{step.type_name}' needs an ARRAY-VALUE-SPECIFICATION"
         )
-    if len(value.members) != declared.length:
+    if len(step.value.members) != declared.length:
         return None, not_supported(
-            f"{where}: implementation array type '{type_name}' declares length {declared.length} "
-            f"but the constant carries {len(value.members)} members"
+            f"{step.where}: implementation array type '{step.type_name}' declares length {declared.length} "
+            f"but the constant carries {len(step.value.members)} members"
         )
     mapped_members: list[InitValue] = []
-    for index, array_member in enumerate(value.members):
+    for index, array_member in enumerate(step.value.members):
         mapped, reason = _map_init_value(
-            array_member, declared.element_type, data_types_by_name, f"{where}[{index}]", application=application
+            array_member,
+            declared.element_type,
+            step.data_types_by_name,
+            f"{step.where}[{index}]",
+            application=application,
         )
         if reason is not None:
             return None, reason
@@ -2405,36 +2443,55 @@ def _init_constant_value(
     return constant.value, None
 
 
+@dataclass(frozen=True)
+class InitTarget:
+    """What an init value is judged against: the model's type and the file's type of the prototype.
+
+    Attributes:
+        type_name: the model's type the value is shaped against.
+        source_type_ref: the file's type reference of the prototype the value is judged against.
+        application: whether *type_name* is an application data type.
+    """
+
+    type_name: str
+    source_type_ref: str
+    application: bool
+
+
+@dataclass(frozen=True)
+class InitTables:
+    """The tables an init value is read through.
+
+    Attributes:
+        data_types_by_name: the model's data description the value is shaped through.
+        source_types: the file's own type records the value is judged against.
+        constants_by_path: the file's constants, by path, a ``CONSTANT-REF`` is followed through.
+    """
+
+    data_types_by_name: DataDescription
+    source_types: SourceTypes
+    constants_by_path: dict[str, ConstantSpecInfo]
+
+
 def _judged_init_value(
-    value: ConstantValue,
-    type_name: str,
-    data_types_by_name: DataDescription,
-    *,
-    application: bool,
-    source_type_ref: str,
-    source_types: SourceTypes,
+    value: ConstantValue, target: InitTarget, tables: InitTables
 ) -> tuple[InitValue | None, SkipReason | None]:
     """*value* judged and shaped; exactly one of the two is ``None``.
 
-    Judged against the file's type of the prototype (*source_type_ref*) before the model's
-    type shapes it.
+    Judged against the file's type of the prototype (*target*'s ``source_type_ref``) before
+    the model's type shapes it. Of *tables* it reads the data description and the source types,
+    never the constants: those are its callers'.
     """
-    judgement = read_init_value(value, source_type_ref, source_types)
+    judgement = read_init_value(value, target.source_type_ref, tables.source_types)
     if judgement.causes:
         return None, init_line_reason(judgement.causes)
-    return _map_init_value(judgement.value, type_name, data_types_by_name, "init", application=application)
+    return _map_init_value(
+        judgement.value, target.type_name, tables.data_types_by_name, "init", application=target.application
+    )
 
 
 def port_init_outcome(
-    com_spec: PortComSpecInitInfo,
-    element_init: object | None,
-    type_name: str,
-    constants_by_path: dict[str, ConstantSpecInfo],
-    data_types_by_name: DataDescription,
-    *,
-    application: bool,
-    source_type_ref: str,
-    source_types: SourceTypes,
+    com_spec: PortComSpecInitInfo, element_init: object | None, target: InitTarget, tables: InitTables
 ) -> PortInitOutcome:
     """One port's own init value for one data element, decided.
 
@@ -2450,22 +2507,17 @@ def port_init_outcome(
     elif com_spec.constant_ref is None:
         return PortInitOutcome(reason=not_supported(f"this reader could not follow it ({com_spec.unreadable_reason})"))
     else:
-        value, reason = _init_constant_value(com_spec.constant_ref, constants_by_path, "it references")
+        value, reason = _init_constant_value(com_spec.constant_ref, tables.constants_by_path, "it references")
         if value is None:
             return PortInitOutcome(reason=reason)
-    mapped, reason = _judged_init_value(
-        value,
-        type_name,
-        data_types_by_name,
-        application=application,
-        source_type_ref=source_type_ref,
-        source_types=source_types,
-    )
+    mapped, reason = _judged_init_value(value, target, tables)
     if reason is not None:
         return PortInitOutcome(reason=reason, in_place=in_place)
-    lost = value_label_losses(value, type_name, data_types_by_name, application=application)
+    lost = value_label_losses(value, target.type_name, tables.data_types_by_name, application=target.application)
     # `-0.0 == 0.0` is carried by equivalence: the writer prints `-0.0` as `0.0` anyway.
-    value_lines = carried_value_lines(value, source_type_ref, source_types, application=application)
+    value_lines = carried_value_lines(
+        value, target.source_type_ref, tables.source_types, application=target.application
+    )
     if mapped == element_init:
         return PortInitOutcome(lost_labels=lost, in_place=in_place, value_lines=value_lines)
     return PortInitOutcome(
@@ -2478,14 +2530,7 @@ def port_init_outcome(
 
 
 def init_value_for_element(
-    init_ref: str | None,
-    type_name: str,
-    constants_by_path: dict[str, ConstantSpecInfo],
-    data_types_by_name: DataDescription,
-    *,
-    application: bool,
-    source_type_ref: str,
-    source_types: SourceTypes,
+    init_ref: str | None, target: InitTarget, tables: InitTables
 ) -> tuple[object | None, SkipReason | None]:
     """One data element's init value, or the reason it has none.
 
@@ -2497,7 +2542,7 @@ def init_value_for_element(
     if init_ref is None:
         return None, None
 
-    constant = constants_by_path.get(init_ref)
+    constant = tables.constants_by_path.get(init_ref)
     if constant is None:
         return None, not_supported(
             f"INIT-VALUE references '{init_ref}', which is not a CONSTANT-SPECIFICATION in this file"
@@ -2507,14 +2552,7 @@ def init_value_for_element(
     if constant.value is None:
         # Unreachable today; a branch, not an `assert`, which `python -O` strips.
         return None, not_supported(f"INIT-VALUE references '{init_ref}', which carries neither a value nor a reason")
-    return _judged_init_value(
-        constant.value,
-        type_name,
-        data_types_by_name,
-        application=application,
-        source_type_ref=source_type_ref,
-        source_types=source_types,
-    )
+    return _judged_init_value(constant.value, target, tables)
 
 
 def radix_spellings(value: ConstantValue, mapped: object) -> list[str]:
@@ -2616,17 +2654,13 @@ def map_variable_types(
     constants_by_path: dict[str, ConstantSpecInfo] = {c.path: c for c in model.constant_specs}
     source_types = SourceTypes(model)
     declared = declared_paths(model)
+    tables = InitTables(
+        data_types_by_name=data_types_by_name, source_types=source_types, constants_by_path=constants_by_path
+    )
     outcomes: dict[str, VariableTypeOutcome] = {}
     for swc in model.swcs:
         for variable in swc.variables:
-            outcomes[variable.path] = _variable_type_outcome(
-                variable,
-                registry,
-                data_types_by_name,
-                declared,
-                constants_by_path,
-                source_types,
-            )
+            outcomes[variable.path] = _variable_type_outcome(variable, registry, declared, tables)
     return outcomes
 
 
@@ -2669,18 +2703,13 @@ def resolve_prototype_type(
 
 
 def _variable_type_outcome(
-    variable: SwcVariableInfo,
-    registry: PathRegistry,
-    data_types_by_name: DataDescription,
-    declared: Collection[str],
-    constants_by_path: dict[str, ConstantSpecInfo],
-    source_types: SourceTypes,
+    variable: SwcVariableInfo, registry: PathRegistry, declared: Collection[str], tables: InitTables
 ) -> VariableTypeOutcome:
     """One variable's :class:`VariableTypeOutcome` (:func:`map_variable_types` states the rules)."""
     # Carried as stated: a variable holds no policy ([constr_2038] / [constr_2039] admit
     # STANDARD alone), so [constr_1017]'s queued-policy combinations never bind it.
     access = _SW_CALIBRATION_ACCESS_VALUES.get(variable.sw_calibration_access or "")
-    emitted, reason = resolve_prototype_type(variable.type_ref, registry, data_types_by_name, declared)
+    emitted, reason = resolve_prototype_type(variable.type_ref, registry, tables.data_types_by_name, declared)
     if emitted is None:
         reason = required(reason, "resolve_prototype_type gives a name or a reason")
         application_dest = (variable.type_dest or "").startswith("APPLICATION-")
@@ -2705,24 +2734,21 @@ def _variable_type_outcome(
     value: ConstantValue | None = variable.init_value
     constant_ref = variable.init_constant_ref
     if value is None and constant_ref is not None:
-        value, constant_reason = _init_constant_value(constant_ref, constants_by_path, "INIT-VALUE references")
+        value, constant_reason = _init_constant_value(constant_ref, tables.constants_by_path, "INIT-VALUE references")
         if value is None:
             return replace(outcome, init_reason=constant_reason)
     if value is None:
         return outcome
     mapped, map_reason = _judged_init_value(
         value,
-        emitted,
-        data_types_by_name,
-        application=application,
-        source_type_ref=variable.type_ref,
-        source_types=source_types,
+        InitTarget(type_name=emitted, source_type_ref=variable.type_ref, application=application),
+        tables,
     )
     if map_reason is not None:
         return replace(outcome, init_reason=map_reason)
     # The value is written in place, so its lines are keyed at the variable's own INIT-VALUE,
     # never at the constant: one label line per value.
-    lost = value_label_losses(value, emitted, data_types_by_name, application=application)
+    lost = value_label_losses(value, emitted, tables.data_types_by_name, application=application)
     lines: list[tuple[str, str, CarriedValueLine]] = []
     if lost:
         lines.append(
@@ -2738,7 +2764,7 @@ def _variable_type_outcome(
         )
     lines.extend(
         (variable.path, "INIT-VALUE", line)
-        for line in carried_value_lines(value, variable.type_ref, source_types, application=application)
+        for line in carried_value_lines(value, variable.type_ref, tables.source_types, application=application)
     )
     return replace(
         outcome,

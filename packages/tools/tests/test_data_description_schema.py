@@ -37,7 +37,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import model_element_path, write_model_element
+from engine_model import commit, commit_on_scaffold, create
+from engine_refusal import refused
+from fixed_uuids import without_uuids
+from model_files import model_element_path, write_model_element
 from pydantic import ValidationError
 
 TESTS = Path(__file__).resolve().parent
@@ -50,13 +53,16 @@ NEW_LAYERS = {
     "data_constraints": ("data_types/constraints", 9, None),
 }
 
-#: Kind -> (layer, field names in order).
+#: Kind -> (layer, field names in order); `uuid` last since contract 12.10.0.
 NEW_KINDS = {
-    "unit": ("units", ("name", "display_name", "description", "package")),
-    "texttable": ("compu_methods", ("name", "kind", "entries", "description", "package")),
+    "unit": ("units", ("name", "display_name", "description", "package", "uuid")),
+    "texttable": ("compu_methods", ("name", "kind", "entries", "description", "package", "uuid")),
     "table_entry": ("compu_methods", ("name", "value", "description")),
-    "linear": ("compu_methods", ("name", "kind", "unit", "factor", "offset", "limits", "description", "package")),
-    "data_constr": ("data_constraints", ("name", "min", "max", "level", "description", "package")),
+    "linear": (
+        "compu_methods",
+        ("name", "kind", "unit", "factor", "offset", "limits", "description", "package", "uuid"),
+    ),
+    "data_constr": ("data_constraints", ("name", "min", "max", "level", "description", "package", "uuid")),
 }
 
 #: (layer, kind, field) -> the layer the field names an element of.
@@ -95,6 +101,45 @@ def _model(tmp_path: Path) -> Path:
     model_root = tmp_path / "model"
     shutil.copytree(EXCHANGE_MODEL_ROOT, model_root)
     return model_root
+
+
+#: The layer each data-type kind of this module is stored in.
+_TYPE_LAYERS = {
+    "base_type": "base_types",
+    "value_type": "implementation_types",
+    "reference_type": "implementation_types",
+    "enum": "application_types",
+    "application_type": "application_types",
+}
+
+
+def _create_type(payload: dict[str, Any]) -> dict[str, Any]:
+    return create(_TYPE_LAYERS[payload["kind"]], payload["name"], payload)
+
+
+def _engine_project(tmp_path: Path, *payloads: dict[str, Any]) -> Path:
+    """A project built through the editing engine with one element a reference field of this module may name.
+
+    The unit ``Kmh``, the linear compu method ``Speed_Compu`` over it, the text table ``Gear_Table``, the constraint
+    ``Limits``, the base type ``uint8_base`` and the value type ``uint8`` over it; then the data types *payloads*.
+    """
+    commit_on_scaffold(
+        tmp_path / "model",
+        create("units", "Kmh", {"name": "Kmh"}),
+        create("compu_methods", "Speed_Compu", {"name": "Speed_Compu", "kind": "linear", "unit": "Kmh", "factor": 0.1}),
+        create(
+            "compu_methods",
+            "Gear_Table",
+            {"name": "Gear_Table", "kind": "texttable", "entries": [{"name": "PARK", "value": 0}]},
+        ),
+        create("data_constraints", "Limits", {"name": "Limits", "min": 0, "max": 10}),
+        _create_type(
+            {"name": "uint8_base", "kind": "base_type", "size": 8, "encoding": "NONE", "native_declaration": "uint8"}
+        ),
+        _create_type({"name": "uint8", "kind": "value_type", "base": "uint8_base"}),
+        *(_create_type(payload) for payload in payloads),
+    )
+    return tmp_path
 
 
 def _data_type(payload: dict[str, Any]) -> Any:
@@ -595,23 +640,35 @@ class TestTheEnumerationsCompuMethodIsReservedWhereItStatesLiterals:
         assert ("data-type.compu-method-name-collision" in rules) is collides
 
     @pytest.mark.parametrize(("form", "collides"), [("literals", True), ("table", False)])
-    def test_create_data_type_judges_the_name_by_the_form(self, tmp_path: Path, form: str, collides: bool) -> None:
-        from swcraft_tools.writer.mutations import ReservedNameError, create_data_type
+    def test_the_engine_judges_the_name_by_the_form(self, tmp_path: Path, form: str, collides: bool) -> None:
+        project = _engine_project(tmp_path, _enum(form))
+        claimant = _create_type({"name": "Gear_CompuMethod", "kind": "application_type"})
 
-        write_model_element(tmp_path, _enum(form))
         if collides:
-            with pytest.raises(ReservedNameError, match="Gear_CompuMethod"):
-                create_data_type(str(tmp_path), "Gear_CompuMethod", "application_type")
+            response = refused(project, claimant)
+            assert response["error"] == "consistency-violation"
+            assert response["addresses"] == [{"layer": "application_types", "element": "Gear_CompuMethod"}]
         else:
-            create_data_type(str(tmp_path), "Gear_CompuMethod", "application_type")
+            commit(project, claimant)
+            assert model_element_path(project / "model", "Gear_CompuMethod", kind="application_type").is_file()
 
     @pytest.mark.parametrize(("form", "claims"), [("literals", ("Gear_CompuMethod",)), ("table", ())])
     def test_the_package_claims_carry_the_generated_form_of_an_enumeration_with_literals_alone(
         self, form: str, claims: tuple[str, ...]
     ) -> None:
-        from swcraft_tools.validator import root_package_members
+        from swcraft_tools.validator import NameSpaceMembers, root_package_members
 
-        members = root_package_members([], [], [_data_type(_enum(form))], [], [], [])
+        members = root_package_members(
+            NameSpaceMembers(
+                swcs=[],
+                interfaces=[],
+                data_types=[_data_type(_enum(form))],
+                compositions=[],
+                connectors=[],
+                mapping_sets=[],
+                elements=[],
+            )
+        )
 
         (gear,) = [member for member in members["DataTypes/Application"] if member.name == "Gear"]
         assert gear.generated == claims
@@ -642,44 +699,34 @@ class TestTheEnumerationsCompuMethodIsReservedWhereItStatesLiterals:
         )
 
 
-# The dumps (a hand-written dump never erases a field)
+# The serializer writes the reference fields
 
 
 class TestTheDumpsWriteTheReferenceFields:
     @pytest.mark.parametrize("case", sorted(case for case in REFERENCING_PAYLOADS if case != "linear.unit"))
-    def test_the_hand_written_dump_writes_a_stated_reference_before_the_description(self, case: str) -> None:
-        from swcraft_tools.writer.yaml_documents import data_type_to_dict
+    def test_the_serializer_writes_a_stated_reference_before_the_description(self, case: str) -> None:
+        from swcraft_tools.writer.elements import element_to_dict
 
         field, payload = REFERENCING_PAYLOADS[case]
-        dumped = data_type_to_dict(_data_type({**payload, field: "Named", "description": "text"}))
+        dumped = element_to_dict(_data_type({**payload, field: "Named", "description": "text"}))
 
         assert dumped[field] == "Named"
         assert list(dumped).index(field) < list(dumped).index("description")
 
     @pytest.mark.parametrize("case", sorted(case for case in REFERENCING_PAYLOADS if case != "linear.unit"))
-    def test_the_hand_written_dump_equals_the_derived_serializer(self, case: str) -> None:
-        from swcraft_tools.writer.elements import element_to_dict
-        from swcraft_tools.writer.yaml_documents import data_type_to_dict
-
-        field, payload = REFERENCING_PAYLOADS[case]
-        dt = _data_type({**payload, field: "Named", "description": "text", "package": "Pkg"})
-
-        assert data_type_to_dict(dt) == element_to_dict(dt)
-
-    @pytest.mark.parametrize("case", sorted(case for case in REFERENCING_PAYLOADS if case != "linear.unit"))
     def test_an_unset_reference_is_left_out(self, case: str) -> None:
-        from swcraft_tools.writer.yaml_documents import data_type_to_dict
+        from swcraft_tools.writer.elements import element_to_dict
 
         field, payload = REFERENCING_PAYLOADS[case]
         if payload["kind"] == "enum":
             payload = {**payload, "literals": [{"name": "PARK", "value": 0}]}
 
-        assert field not in data_type_to_dict(_data_type(payload))
+        assert field not in element_to_dict(_data_type(payload))
 
     def test_an_enumeration_that_names_a_table_writes_no_literals(self) -> None:
-        from swcraft_tools.writer.yaml_documents import data_type_to_dict
+        from swcraft_tools.writer.elements import element_to_dict
 
-        assert data_type_to_dict(_data_type(_enum("table"))) == {
+        assert element_to_dict(_data_type(_enum("table"))) == {
             "name": "Gear",
             "kind": "enum",
             "compu_method_ref": "Gear_Table",
@@ -690,23 +737,22 @@ class TestTheDumpsWriteTheReferenceFields:
         [
             ("application_type", {"unit_ref": "Kmh", "compu_method_ref": "Speed_Compu", "data_constr_ref": "Limits"}),
             ("enum", {"compu_method_ref": "Gear_Table"}),
-            ("value_type", {"base": "uint8", "compu_method_ref": "Gear_Table"}),
+            ("value_type", {"base": "uint8_base", "compu_method_ref": "Gear_Table"}),
             ("reference_type", {"base": "uint8", "compu_method_ref": "Gear_Table"}),
         ],
     )
-    def test_create_data_type_preserves_each_reference_field(
+    def test_an_engine_create_preserves_each_reference_field(
         self, tmp_path: Path, kind: str, arguments: dict[str, Any]
     ) -> None:
-        from swcraft_tools.writer.mutations import create_data_type
+        project = _engine_project(tmp_path)
+        payload = {"name": "Probe", "kind": kind, "description": "text", **arguments}
 
-        path = create_data_type(str(tmp_path), "Probe", kind, description="text", **arguments)
-        written = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        commit(project, _create_type(payload))
 
+        path = model_element_path(project / "model", "Probe", kind=kind)
+        written = without_uuids(yaml.safe_load(path.read_text(encoding="utf-8")))
         assert {field: written[field] for field in arguments} == arguments
-        assert (
-            _data_type(written).model_dump()
-            == _data_type({"name": "Probe", "kind": kind, "description": "text", **arguments}).model_dump()
-        )
+        assert _data_type(written).model_dump() == _data_type(payload).model_dump()
 
     def test_the_component_closures_materialization_preserves_each_reference_field(self, tmp_path: Path) -> None:
         from swcraft_tools.component_exchange.closure import ComponentClosure

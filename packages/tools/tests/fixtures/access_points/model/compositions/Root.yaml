@@ -6,5 +6,8 @@ description: The root every project owes; both components stand in it once.
 members:
   - name: AccessSwc
     type: AccessSwc
+    uuid: 05cd5474-002a-4f7a-a2b7-9010b82a3a17
   - name: ServerSwc
     type: ServerSwc
+    uuid: 6729e5b9-4613-49bc-902b-58944fc9fa87
+uuid: e4f76fde-d3a1-4e25-92f3-f101dfe11dfd

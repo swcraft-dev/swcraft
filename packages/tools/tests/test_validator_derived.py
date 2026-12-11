@@ -25,8 +25,9 @@ import pytest
 import validator_package
 import yaml
 from benchmark_question_support import trace_agreement
-from conftest import AGENT_TASK_BENCH, REPO_ROOT
 from pydantic import TypeAdapter
+from repo_paths import REPO_ROOT
+from repo_scripts import AGENT_TASK_BENCH
 from swcraft_tools import validator
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.model_registry import current_registry
@@ -1135,7 +1136,7 @@ class TestTheVocabulary:
 
 
 # ---------------------------------------------------------------------------
-# unconnected and core (`validator._port_and_task_arms`)
+# unconnected and core (`validator/derived._port_and_task_arms`)
 # ---------------------------------------------------------------------------
 
 
@@ -1225,7 +1226,7 @@ class TestCore:
 
 # ---------------------------------------------------------------------------
 # realised_by, allocation and stale_links: the requirements layer's values
-# (`validator._requirement_arms`), on the trace rules' classification
+# (`validator/derived._requirement_arms`), on the trace rules' classification
 # ---------------------------------------------------------------------------
 
 

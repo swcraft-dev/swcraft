@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import copy_specimen
+from specimen_cache import copy_specimen
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.cli import main as _swcraft_main
 from swcraft_tools.differ import diff_snapshots
@@ -563,7 +563,7 @@ def test_benchmark_materialize_fifty_data_types(
 
 
 def _synthetic_needs(count: int) -> Any:
-    from conftest import need, needs_document
+    from model_builders import need, needs_document
     from swcraft_tools.requirements_interchange import parse_needs_text
 
     ids = [f"SYN-{index:05d}" if index % 10 else f"syn-{index - 1:05d}" for index in range(1, count + 1)]
@@ -575,7 +575,7 @@ def _synthetic_needs(count: int) -> Any:
 def test_benchmark_plan_requirements_import(
     benchmark: Any, tmp_path_factory: pytest.TempPathFactory, requirements: int
 ) -> None:
-    from conftest import make_empty_model_root
+    from model_files import make_empty_model_root
     from swcraft_tools.requirements_import import plan_requirements_import
 
     model_root = make_empty_model_root(tmp_path_factory.mktemp("requirements_import"))

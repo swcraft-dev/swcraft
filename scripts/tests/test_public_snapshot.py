@@ -16,7 +16,8 @@ import tarfile
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, build_artifacts_module, public_snapshot_module
+from repo_paths import REPO_ROOT
+from repo_scripts import build_artifacts_module, public_snapshot_module
 from scratch_git import quiet_maintenance
 from symlink_support import skip_without_symlink_support
 

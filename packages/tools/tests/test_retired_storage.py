@@ -10,7 +10,7 @@ Covered: the registry's reading of the table and its refusals; the refusal per r
 both at once; what is NOT refused (an empty retired directory, the new layout, a file one level
 deeper, another suffix); the sentence and its path-freedom; the gate and the read-only commands
 exiting non-zero; a git revision on the retired layout; the editing protocol per request shape.
-The MCP surface is ``packages/mcp/tests/test_no_tool_reply_carries_a_path.py``'s
+The MCP surface is ``packages/mcp/mcp_tests/test_no_tool_reply_carries_a_path.py``'s
 ``model-on-a-retired-layout`` mode.
 
 What this does not reach: a retired directory is recognised by the element files directly in it
@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import run_captured
+from process_support import run_captured
 from scratch_git import git as _git
 from swcraft_tools.contract import load_binding, load_contract
 from swcraft_tools.editing.engine import handle_request

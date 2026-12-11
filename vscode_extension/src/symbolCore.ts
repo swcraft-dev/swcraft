@@ -1,6 +1,7 @@
 // Pure logic of the outline and of Go to Symbol in Workspace: the collections of one open model
 // file and their members, and every element of the project by its file name, from a directory
-// scan. No `vscode` import: it runs under plain `node --test`; the providers live in commands.ts.
+// scan. No `vscode` import: it runs under plain `node --test`; the providers live in
+// navigationAdapter.ts (`registerNavigationProviders()`), over navigationFlow.ts.
 //
 // Nothing here parses YAML: every line is read through navigationCore's read-only helpers, so
 // whatever Go to Definition refuses is refused here too (a duplicated collection key yields no

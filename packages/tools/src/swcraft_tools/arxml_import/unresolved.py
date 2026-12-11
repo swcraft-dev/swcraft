@@ -886,6 +886,20 @@ class UnresolvedReferences:
         return ""
 
 
+@dataclass(frozen=True)
+class ExportDecisions:
+    """The export and the two policies decided over it before any mapping, which the mappers take.
+
+    The interface, component and composition mappers each take it. ``merges`` is the verdict on same-name
+    declarations across packages and ``unresolved`` the unresolved-reference policy; ``None`` decides nothing
+    and keeps no reference.
+    """
+
+    model: ImportModel
+    merges: MergeDecisions | None = None
+    unresolved: UnresolvedReferences | None = None
+
+
 def _own_descendants(node: ET.Element) -> Iterator[ET.Element]:
     """Every element below *node*, in document order, without entering a named child.
 

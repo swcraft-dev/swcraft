@@ -5,9 +5,12 @@ ports:
   - name: rInner
     direction: require
     interface: ITrigger
+    uuid: 79235e17-3fcd-4910-83a5-8d2b8d9aa125
   - name: rTrig
     direction: require
     interface: ITrigger
+    uuid: 34dfa4d6-be49-42f0-8330-1697a60de2c4
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_COMPOSITIONS_001@1
+uuid: 4fa9e1f6-ca8a-4ee3-bcf6-ac68dd667fdf

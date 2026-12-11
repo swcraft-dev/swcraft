@@ -33,8 +33,9 @@ from behaviour_losses_support import (
     option_xml,
     unread_reason,
 )
-from conftest import HANDLE_TERMINATION_AND_RESTART_MODEL_ROOT, declare_no_support
+from golden_models import HANDLE_TERMINATION_AND_RESTART_MODEL_ROOT
 from lxml import etree
+from model_builders import declare_no_support
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import.report import SKIPPED_HEADING, SKIPPED_VERBOSE_HEADING
 from swcraft_tools.arxml_version import NAMESPACE

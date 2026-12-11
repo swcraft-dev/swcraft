@@ -46,9 +46,13 @@ select = ["E", "F", "I", "UP", "W", "PLC0415", "BLE", "D205", "D400"]
 # Long lines here are ARXML fixture content in string constants; wrapping them would change
 # the fixture bytes.
 "packages/tools/tests/test_arxml_import_cli.py" = ["E501"]
-# The same for the input-vs-output oracle's comparator suite: each case is a pair of
-# hand-built ARXML fragments.
-"internal/tests/test_io_oracle_comparator.py" = ["E501"]
+"packages/tools/tests/test_arxml_import_names.py" = ["E501"]
+"packages/tools/tests/test_arxml_import_report.py" = ["E501"]
+"packages/tools/tests/test_arxml_import_selection.py" = ["E501"]
+"packages/tools/tests/support/model_import_support.py" = ["E501"]
+# The same for the input-vs-output oracle's comparator suite: its parts' cases and their
+# support module's builders are hand-built ARXML fragments.
+"internal/tests/*io_oracle_comparator*.py" = ["E501"]
 # PLC0415 is enabled for packages/tools/src alone (see `select`).
 "packages/mcp/**" = ["PLC0415"]
 "packages/agent/**" = ["PLC0415"]
@@ -57,6 +61,9 @@ select = ["E", "F", "I", "UP", "W", "PLC0415", "BLE", "D205", "D400"]
 # The agent benchmark's method scripts keep the rules of scripts/; the other scripts beside
 # them keep the full selection.
 "internal/scripts/agent_client_check.py" = ["PLC0415", "BLE001"]
+"internal/scripts/agent_task_base.py" = ["PLC0415", "BLE001"]
+"internal/scripts/agent_task_hosts.py" = ["PLC0415", "BLE001"]
+"internal/scripts/agent_task_logs.py" = ["PLC0415", "BLE001"]
 "internal/scripts/agent_task_review_hook.py" = ["PLC0415", "BLE001"]
 "internal/scripts/agent_task_run.py" = ["PLC0415", "BLE001"]
 "internal/scripts/compare_baseline.py" = ["PLC0415", "BLE001"]
@@ -64,6 +71,8 @@ select = ["E", "F", "I", "UP", "W", "PLC0415", "BLE", "D205", "D400"]
 "internal/scripts/measure_model_load.py" = ["PLC0415", "BLE001"]
 "internal/scripts/probe_moon_stderr.py" = ["PLC0415", "BLE001"]
 "**/tests/**" = ["PLC0415", "BLE001"]
+"**/mcp_tests/**" = ["PLC0415", "BLE001"]
+"**/agent_tests/**" = ["PLC0415", "BLE001"]
 # The closed tree keeps its docstrings as they are.
 "internal/**" = ["D205", "D400"]
 

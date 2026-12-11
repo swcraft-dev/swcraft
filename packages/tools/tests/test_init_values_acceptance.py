@@ -31,8 +31,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, golden_slice, model_element_path, read_golden
+from golden_models import golden_slice, read_golden
 from lxml import etree
+from model_files import model_element_path
+from repo_paths import REPO_ROOT
 from swcraft_tools.cli import main
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.schema import SRInterface

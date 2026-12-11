@@ -10,14 +10,19 @@ from __future__ import annotations
 
 import inspect
 import json
+import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import yaml
-from conftest import _root_composition, model_element_path, write_model_element
 from lxml import etree
+from model_builders import write_root_composition
+from model_files import model_element_path, write_model_element
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_version import DEFAULT_ARXML_VERSION, ArxmlVersion
 from swcraft_tools.data_description import DataDescription
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.schema import (
     ArrayDataType,
     BaseDataType,
@@ -33,7 +38,8 @@ from swcraft_tools.writer import (
     generate_arxml_cli,
     generate_needs,
 )
-from swcraft_tools.writer.arxml_generation import _build_document, resolve_type_ref
+from swcraft_tools.writer.arxml_generation import resolve_type_ref
+from swcraft_tools.writer.arxml_generation.document import _build_document, generate_component_arxml
 from swcraft_tools.writer.arxml_xml import (
     ArxmlDocument,
     ShortNameScope,
@@ -41,6 +47,7 @@ from swcraft_tools.writer.arxml_xml import (
     find_element,
     short_name_of,
 )
+from view_reads import count_view_reads_by_root
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -180,7 +187,7 @@ def _write_connector_model(tmp_path: Path) -> None:
     # The connector names no composition, so it belongs to the root, which must
     # declare both endpoint types as members: the writer resolves an endpoint's
     # TYPE to the MEMBER of that type inside the connector's composition.
-    _root_composition(tmp_path, ["SpeedSensorSWC", "SpeedCtrlSWC"])
+    write_root_composition(tmp_path, ["SpeedSensorSWC", "SpeedCtrlSWC"])
 
 
 # ---------------------------------------------------------------------------
@@ -378,6 +385,95 @@ class TestBuildWorkspaceSeam:
     def test_internal_build_document_carries_the_version(self, model_with_swc_and_iface: Path) -> None:
         document = _build_document(str(model_with_swc_and_iface), ArxmlVersion.V4_3_0)
         assert document.version is ArxmlVersion.V4_3_0
+
+
+#: The layers the writer reads, by the reader the view calls for each. ``read_layer`` is the tasks layer's: no task
+#: is emitted, but the writer's twin of ``rule:identity.duplicate-uuid`` judges every layer declaring ``uuid``.
+_WRITER_READERS = (
+    "read_swc_model",
+    "read_interfaces",
+    "read_connectors",
+    "read_data_description",
+    "read_compositions",
+    "read_mapping_sets",
+    "read_layer",
+)
+
+
+@pytest.fixture
+def model_with_connectors_and_an_operation_event(tmp_path: Path) -> Path:
+    """The basic example's model (it has a connector), with ``ExampleSWC`` serving one operation by an event.
+
+    Both validator checks the writer calls run on it: ``check_connector_consistency`` and ``check_operation_events``.
+    """
+    root = tmp_path / "model"
+    shutil.copytree(REPO_ROOT / "examples" / "basic" / "model", root)
+    path = root / "swc" / "example" / "ExampleSWC.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["ports"].append({"name": "pDiag", "direction": "provide", "interface": "IDiagnosticService"})
+    document["runnables"].append(
+        {"name": "ServeReadDtc", "events": [{"type": "operation", "port": "pDiag", "operation": "ReadDtc"}]}
+    )
+    _write_yaml(path, document)
+    return root
+
+
+class TestOneViewPerGeneration:
+    """One generation builds one view and hands it to the validator checks its guards call."""
+
+    @pytest.mark.parametrize("generate", [generate_arxml, generate_component_arxml])
+    def test_each_layer_of_the_root_is_read_once(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        model_with_connectors_and_an_operation_event: Path,
+        generate: Callable[..., str],
+    ) -> None:
+        root = str(model_with_connectors_and_an_operation_event)
+        reads = count_view_reads_by_root(monkeypatch)
+
+        generate(root, str(tmp_path / "out.arxml"))
+
+        assert reads == {root: dict.fromkeys(_WRITER_READERS, 1)}
+
+
+class TestAViewIn:
+    """Each public entry point takes a view and answers as it does for the root."""
+
+    def test_build_workspace_on_a_warm_view_reads_nothing_and_builds_the_same_document(
+        self, monkeypatch: pytest.MonkeyPatch, model_with_connectors_and_an_operation_event: Path
+    ) -> None:
+        view = ModelView(str(model_with_connectors_and_an_operation_event))
+        first = build_workspace(view)
+        reads = count_view_reads_by_root(monkeypatch)
+
+        second = build_workspace(view)
+
+        assert reads == {}
+        assert etree.tostring(second.root) == etree.tostring(first.root)
+
+    def test_build_workspace_on_the_root_reads_each_layer_once_and_builds_the_views_document(
+        self, monkeypatch: pytest.MonkeyPatch, model_with_connectors_and_an_operation_event: Path
+    ) -> None:
+        root = str(model_with_connectors_and_an_operation_event)
+        from_view = build_workspace(ModelView(root))
+        reads = count_view_reads_by_root(monkeypatch)
+
+        from_root = build_workspace(root)
+
+        assert reads == {root: dict.fromkeys(_WRITER_READERS, 1)}
+        assert etree.tostring(from_root.root) == etree.tostring(from_view.root)
+
+    @pytest.mark.parametrize("generate", [generate_arxml, generate_component_arxml])
+    def test_a_generator_on_a_view_writes_the_roots_bytes(
+        self, tmp_path: Path, model_with_connectors_and_an_operation_event: Path, generate: Callable[..., str]
+    ) -> None:
+        root = str(model_with_connectors_and_an_operation_event)
+
+        from_root = Path(generate(root, str(tmp_path / "root.arxml"))).read_bytes()
+        from_view = Path(generate(ModelView(root), str(tmp_path / "view.arxml"))).read_bytes()
+
+        assert from_view == from_root
 
 
 class TestGeneratedDocument:
@@ -812,7 +908,7 @@ class TestShortNameUniqueness:
         ``test_a_component_and_a_composition_of_one_name_collide`` below.
         """
         _write_yaml(tmp_path / "swc" / "a" / "P.yaml", _minimal_swc("SwCraftComposition"))
-        _root_composition(tmp_path, ["SwCraftComposition"])
+        write_root_composition(tmp_path, ["SwCraftComposition"])
 
         assert find_element(build_workspace(str(tmp_path)).root, "/ComponentTypes/SwCraftComposition") is not None
 
@@ -823,7 +919,7 @@ class TestShortNameUniqueness:
         would pass the component-side case above.
         """
         _write_yaml(tmp_path / "swc" / "a" / "P.yaml", _minimal_swc("P"))
-        _root_composition(tmp_path, ["P"], name="SwCraftComposition")
+        write_root_composition(tmp_path, ["P"], name="SwCraftComposition")
 
         root = build_workspace(str(tmp_path)).root
 
@@ -833,13 +929,13 @@ class TestShortNameUniqueness:
     def test_a_component_and_a_composition_of_one_name_collide(self, tmp_path: Path) -> None:
         """Both are elements of ``/ComponentTypes``, so one name is one element.
 
-        ``_check_component_type_names`` reports it before emission, in the model's
+        ``check_component_type_names`` reports it before emission, in the model's
         own terms: ``ArxmlPackage``'s ``SHORT-NAME`` scope sees only emitted
         elements, and an ``external: true`` component emits none. The
         ``check-model`` twin is ``rule:name.duplicate-component-type``.
         """
         _write_yaml(tmp_path / "swc" / "a" / "Root.yaml", _minimal_swc("Root"))
-        _root_composition(tmp_path, ["Root"])
+        write_root_composition(tmp_path, ["Root"])
 
         with pytest.raises(ValueError, match="Colliding /ComponentTypes SHORT-NAME"):
             build_workspace(str(tmp_path))
@@ -881,7 +977,7 @@ class TestNestedShortNameUniqueness:
     with no ``check-model`` gate in front of it. A duplicate breaks a reference
     that names it (``PORT-REF``, ``TARGET-P-PORT-REF``, ``START-ON-EVENT-REF``,
     ``DATA-ELEMENT-REF``, ``OPERATION-REF``): ``find_element()`` returns the first
-    match and ``arxml_reader.py``'s path index keeps one of the pair with no
+    match and ``arxml_reader``'s path index keeps one of the pair with no
     skip-log entry.
     """
 

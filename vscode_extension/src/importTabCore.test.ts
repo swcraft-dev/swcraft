@@ -1,6 +1,6 @@
 // The imports' tab (importTabCore.ts): the review tab's page and styles holding an import's report
 // and its buttons. The host's shape (one tab per title, Cancel closing it as Reject does, the
-// boundary to the review channel) is pinned in commandCore.test.ts.
+// boundary to the review channel) is pinned in commandCore.build.test.ts.
 
 import assert from "node:assert/strict";
 import * as os from "node:os";
@@ -1197,7 +1197,7 @@ test("the import flows: a new start replaces a flow waiting for a choice; the ol
 // remembered in the workspace folder's setting at the pick) and the delivery's
 // version (the box prefilled with the file's own `current_version`). What the
 // fakes do not reach is VS Code's settings API and its quick pick and input box
-// themselves: commandCore.test.ts pins the adapter's calls into them by shape.
+// themselves: adapterBoundary.test.ts's sweeps pin the setting's one reader and one writer.
 
 /** A requirements flow whose two runs are recorded with their options; each run a dry-run report. */
 function requirementsRuns() {

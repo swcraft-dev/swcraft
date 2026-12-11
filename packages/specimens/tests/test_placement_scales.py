@@ -16,6 +16,7 @@ from swcraft_specimens.errors import GenerationError
 from swcraft_specimens.model import Task
 from swcraft_specimens.packaged import preset_path
 from swcraft_specimens.placement import (
+    ExchangeCost,
     PlacementResult,
     build_placement,
     component_demand,
@@ -390,6 +391,101 @@ def test_the_corruption_constraints_refuse() -> None:
         lambda: validate_placement(replace(result, emitted_core_loads=tuple(loads)), preset),
         "CPU load mismatch",
     )
+
+
+def _first_load_plus_one(loads: tuple[tuple[str, Fraction], ...]) -> tuple[tuple[str, Fraction], ...]:
+    (core, load), *rest = loads
+    return ((core, load + 1), *rest)
+
+
+def _cost_plus_one(cost: ExchangeCost) -> ExchangeCost:
+    return replace(cost, sender_receiver=cost.sender_receiver + 1)
+
+
+def _cost_minus_one(cost: ExchangeCost) -> ExchangeCost:
+    return replace(cost, sender_receiver=cost.sender_receiver - 1)
+
+
+def _budget_changed(result: PlacementResult, memory: Callable[[str], bool], amount: int) -> PlacementResult:
+    budgets = list(result.memory_budgets)
+    index = next(i for i, budget in enumerate(budgets) if memory(budget.memory) and budget.bytes > 0)
+    budgets[index] = replace(budgets[index], bytes=amount)
+    return replace(result, memory_budgets=tuple(budgets))
+
+
+def _first_task_renamed(result: PlacementResult) -> PlacementResult:
+    tasks = result.planted_tasks.tasks
+    renamed = (replace(tasks[0], name="Task_X"), *tasks[1:])
+    return replace(result, planted_tasks=replace(result.planted_tasks, tasks=renamed))
+
+
+def _runnables_swapped_across_cores(result: PlacementResult) -> PlacementResult:
+    tasks = list(result.planted_tasks.tasks)
+    first = next(i for i, task in enumerate(tasks) if task.runnables)
+    other = next(i for i, task in enumerate(tasks) if task.runnables and task.core != tasks[first].core)
+    tasks[first], tasks[other] = (
+        replace(tasks[first], runnables=tasks[other].runnables),
+        replace(tasks[other], runnables=tasks[first].runnables),
+    )
+    return replace(result, planted_tasks=replace(result.planted_tasks, tasks=tuple(tasks)))
+
+
+@pytest.mark.parametrize(
+    ("corrupt", "message"),
+    [
+        pytest.param(
+            lambda result, preset: replace(result, emitted_cost=result.planted_cost),
+            r"^emitted exchange cost .*\bconstraint\b",
+            id="emitted-cost-not-above-planted",
+        ),
+        pytest.param(
+            lambda result, preset: replace(result, planted_cost=_cost_minus_one(result.planted_cost)),
+            r"^planted exchange cost .*\bmismatch\b",
+            id="planted-cost",
+        ),
+        pytest.param(
+            lambda result, preset: replace(result, emitted_cost=_cost_plus_one(result.emitted_cost)),
+            r"^emitted exchange cost .*\bmismatch\b",
+            id="emitted-cost",
+        ),
+        pytest.param(
+            lambda result, preset: _budget_changed(result, lambda memory: memory == "RAM_SHARED", 10**12),
+            r"^shared memory threshold\b",
+            id="shared-threshold",
+        ),
+        pytest.param(
+            lambda result, preset: _budget_changed(result, lambda memory: memory != "RAM_SHARED", 10**12),
+            r"^private memory threshold\b",
+            id="private-threshold",
+        ),
+        pytest.param(
+            lambda result, preset: replace(result, pinned=result.pinned[1:]),
+            r"^pinned set\b",
+            id="pinned-set",
+        ),
+        pytest.param(
+            lambda result, preset: _first_task_renamed(result),
+            r"^planted task Task_X .*\bidentity\b",
+            id="task-identity",
+        ),
+        pytest.param(
+            lambda result, preset: _runnables_swapped_across_cores(result),
+            r"^planted task .*\brunnable\b.*\bwrong core\b",
+            id="runnable-core",
+        ),
+        pytest.param(
+            lambda result, preset: replace(result, planted_core_loads=_first_load_plus_one(result.planted_core_loads)),
+            r"^planted CPU load\b",
+            id="planted-loads",
+        ),
+    ],
+)
+def test_the_cost_memory_and_task_constraints_refuse_each_with_its_own_message(
+    corrupt: Callable[[PlacementResult, Preset], PlacementResult], message: str
+) -> None:
+    preset, _, result = make((15, 3, 3, 3))
+    validate_placement(result, preset)
+    assert_generation_error(lambda: validate_placement(corrupt(result, preset), preset), message)
 
 
 @pytest.mark.parametrize("label", ["planted", "emitted"])

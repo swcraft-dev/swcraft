@@ -5,9 +5,11 @@ ports:
 - name: pSignals
   direction: provide
   interface: ISignals
+  uuid: b0826a28-f9ac-4b90-9390-e2865fbd636d
 - name: rSignals
   direction: require
   interface: ISignals
+  uuid: 8634ed89-9ec6-487a-99ba-b6543cce264d
 data_type_mappings:
 - PhysicalTypes
 runnables:
@@ -15,6 +17,9 @@ runnables:
   events:
   - type: timing
     period: 0.01
+    uuid: 0c13e7d8-b083-4648-a12c-458b2669f4ec
+  uuid: e6c517ae-4391-4311-a99e-9d45838567c0
 handle_termination_and_restart: no_support
 satisfies:
 - REQ-INIT-001@1
+uuid: 3b27dc8f-c529-4abc-b76f-b907be8c7e89

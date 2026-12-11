@@ -1,16 +1,17 @@
 // `SWCraft: Diagrams`' pure half (diagrams.ts): where a press opens, what one press reports, and
 // the watch over the model that marks the artifacts out of date (the two watched patterns, one
-// watch per window armed at activation, and the newest change on disk read at activation).
+// watch per window that a re-arming replaces, and the newest change on disk read at arming).
 //
 // There is no viewer: `swcraft generate diagrams` writes one HTML page per view and `index.html`
 // under `views_root`, and a press opens that file. A save regenerates nothing, so nothing here
 // spawns anything or runs on a timer.
 //
 // What this file does NOT reach: the generation itself (the CLI's, pinned on the Python side), the
-// diagrams' tab (its pure half is diagramsTab.test.ts's), the notifications, and whether the real
-// `createFileSystemWatcher` delivers an event for every save under the pattern; those are
-// commands.ts's, pinned by source scans here and in commandCore.test.ts, and the mark after a save
-// is checked by hand in the panel.
+// diagrams' tab (diagramsTab.test.ts and diagramsTabPanel.test.ts), the press's notifications
+// (diagramsPress.test.ts), the watch's arming at activation and on a folder change
+// (`ModelChanges.startWindow`, driven in modelChanges.test.ts; its hand-over to the window is
+// adapterBoundary.test.ts's sweep), and whether the real `createFileSystemWatcher` delivers an event
+// for every save under the pattern: the mark after a save is checked by hand in the panel.
 //
 // No `vscode` import.
 import assert from "node:assert/strict";
@@ -33,7 +34,7 @@ import {
   type WatchFactory,
   type WatchPattern,
 } from "./diagrams";
-import { functionBody, productionModules, readSource, withoutCommentLines } from "./testSupport";
+import { productionModules, readSource, withoutCommentLines } from "./testSupport";
 
 // --- the page a press opens ---------------------------------------------------
 
@@ -470,43 +471,6 @@ test("watch session: dispose disposes the watch once and forgets the folder, so 
   session.armFor("/w");
   assert.deepEqual(record.armed, ["/w", "/w"], "after a folder change the folder is armed again");
   assert.deepEqual(record.disposed, [1, 0]);
-});
-
-// --- the adapter's half, read as text (commands.ts imports "vscode") -------------
-//
-// What these scans do NOT reach: whether VS Code delivers an event for a save under the pattern,
-// and whether the panel shows the mark; both are checked by hand in a real window.
-
-test("the watch is armed at activation, for the open folder, with no press needed", () => {
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  const registration = functionBody(source, "export function registerCommands(");
-  assert.match(
-    registration,
-    /const modelWatch = new ModelWatchSession\(\(folder\) =>\s*watchModelFolder\(folder\),?\s*\)/,
-  );
-  assert.match(registration, /armModelWatch\(\);/, "armed at activation");
-  assert.match(
-    registration,
-    /onDidChangeWorkspaceFolders\(\(\) => \{\s*modelWatch\.dispose\(\);\s*armModelWatch\(\);/,
-    "a folder change disposes the old folder's watch and arms the open one",
-  );
-  assert.match(registration, /context\.subscriptions\.push\(\s*modelWatch,/);
-  const press = functionBody(source, "async function diagramsCommand(");
-  assert.equal(/armFor|modelWatch/.test(press), false, "a Diagrams press arms nothing");
-});
-
-test("a change under model_root or of the manifest marks and starts no process", () => {
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  const folder = functionBody(source, "function watchModelFolder(");
-  assert.match(folder, /resolveManifest\(folder\)/);
-  assert.match(folder, /new ModelWatch\(/);
-  // The one resolver that answers undefined for a manifest the loader refuses.
-  assert.match(folder, /resolveModelRoot,/);
-  assert.match(folder, /createPatternWatcher/);
-  assert.match(folder, /noteModelChange\(changedPath\)/, "the handler only notes the change");
-  for (const spawn of ["spawnCli(", "runGenerateDiagrams(", "viewsRootWrites", "executeCommand("]) {
-    assert.equal(folder.includes(spawn), false, `the watch's handler must not reach ${spawn}`);
-  }
 });
 
 // --- the newest change on disk, read once at activation ----------------------------

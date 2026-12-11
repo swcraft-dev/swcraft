@@ -7,17 +7,22 @@ operations:
     direction: in
     implementation_type: uint8
     description: The wheel the snapshot is asked for.
+    uuid: efabdb5f-0641-4b8e-8f38-91a5f038919d
   - name: snapshot
     direction: out
     implementation_type: DiagSnapshot_T
     description: The diagnostic snapshot returned to the caller.
+    uuid: 77d176b6-4e06-4c6a-a781-856f31d05bb5
   - name: peakTemperature
     direction: out
     application_type: BrakeTemperature_C
     description: The highest brake temperature the snapshot holds.
+    uuid: 4f0a3474-ef04-46b1-8905-a0e34a9713b8
   description: Returns the latest diagnostic snapshot of the brake temperatures.
+  uuid: 95a0c347-14e5-4479-b4ba-c373c37ae0ed
 description: The diagnostic service that hands out brake temperature snapshots.
 package: Diagnostics
 is_service: true
 satisfies:
 - REQ_BTP_TEMPERATURE_RANGE@1
+uuid: 06f3978b-49ac-4ab4-8185-5f04f542c275

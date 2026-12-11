@@ -25,8 +25,8 @@ from typing import Any, get_type_hints
 
 import pytest
 import yaml
-from conftest import REPO_ROOT
 from model_contract_fixtures import merged_contract
+from repo_paths import REPO_ROOT
 from swcraft_tools import reader, snapshot
 from swcraft_tools.contract import load_binding
 from swcraft_tools.differ import LayerDiff, ModelDiff
@@ -255,7 +255,7 @@ def test_a_snapshot_survives_a_pickle_round_trip() -> None:
 def test_both_adapters_pickle_and_resolve_their_hints(adapter: str, module: str) -> None:
     """Each adapter survives a pickle round trip and its type hints resolve.
 
-    ``conftest._layer_element_classes`` and ``test_differ_coverage.py`` seed their
+    ``model_files.layer_element_classes`` and ``test_differ_coverage.py`` seed their
     schema walks from those hints.
     """
     import importlib

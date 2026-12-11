@@ -17,13 +17,13 @@ marker ``.swcraft-open-copy``.
 ``check DIR`` compares ``DIR`` path by path with the allow-list's expansion at REV (``--rev``, or the
 ``Source-Commit`` trailer of ``DIR``'s ``HEAD``): on disk and committed, mode, blob and kind, object format and a
 single commit; each finding names its path. With ``--deny-list FILE`` (``#`` comments) it also fails on any
-whole-word, case-insensitive match of an entry (``re:PATTERN`` for a regular expression; one that does not compile
-is refused) in a path name or a file's content, a phrase wrapped over two comment lines included; a finding names
-the file, the line and the deny-list's line, never the entry, and a matching path segment is reported as
-``<sha256:...>``. A missing deny-list file is refused, so a mistyped path cannot switch the scan off. Not reached:
-``.gitattributes`` ``export-ignore``/``export-subst`` (``check`` catches the effect, nothing prevents it), the
-executable bit on disk, a binary encoding other than UTF-8 or ASCII, a word split by a line break or a separator
-inside it, and what an open file may hold beyond the deny-list.
+whole-word, case-insensitive match of an entry (``re:PATTERN`` for a regular expression; one that does not compile is
+refused) in a path name or a file's content, a phrase wrapped over two comment lines included; a finding names the
+file, the line and the deny-list's line, never the entry, and a matching path segment is reported as ``<sha256:...>``.
+A PNG is read by its text chunks; a missing deny-list is refused, so a mistyped path cannot switch the scan off. Not
+reached: ``.gitattributes`` ``export-ignore``/``export-subst`` (``check`` catches the effect, nothing prevents it),
+the executable bit on disk, a binary encoding other than UTF-8 or ASCII, a word split by a line break or a separator
+inside it, what an open file may hold beyond the deny-list; pixel data, and text drawn into an image: checked by eye.
 
 Stdlib only, no shell, Python 3.11.4 or later (``tarfile``'s ``data`` filter; an older interpreter is refused
 before anything is written). Exit 0 on success, 1 on a refusal or a finding, 2 on a usage error.
@@ -36,10 +36,12 @@ import bisect
 import hashlib
 import os
 import re
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -183,13 +185,13 @@ def commit_date(repo: Path, sha: str) -> str:
     return git(repo, "log", "-1", "--format=%cd", "--date=raw", sha).decode("ascii").strip()
 
 
-def source_trailer(repo: Path, rev: str = "HEAD") -> str | None:
-    """The ``Source-Commit`` trailer's value on REV's message, or ``None``.
+def source_trailer(repo: Path, rev: str = "HEAD", key: str = SOURCE_TRAILER) -> str | None:
+    """The trailer *key*'s value on REV's message (``Source-Commit`` by default), or ``None``.
 
     The rule ``build_artifacts.read_git_commit`` applies too: of several such trailers the last wins,
     and one that is not a full lowercase SHA-1 or SHA-256 is ignored.
     """
-    out = git(repo, "log", "-1", f"--format=%(trailers:key={SOURCE_TRAILER},valueonly)", rev)
+    out = git(repo, "log", "-1", f"--format=%(trailers:key={key},valueonly)", rev)
     lines = (line.strip() for line in out.decode("utf-8", errors="replace").splitlines())
     values = [line for line in lines if _COMMIT_SHA.fullmatch(line)]
     return values[-1] if values else None
@@ -294,11 +296,12 @@ def marker_item(sha: str, items: Iterable[TreeItem]) -> TreeItem:
     """The open-copy marker as the tree item a snapshot of *sha* commits.
 
     Raises:
-        SnapshotError: the expansion *items* already holds a file of the marker's name.
+        SnapshotError: the expansion *items* already holds a file of the marker's name, which no
+            snapshot publishes as a file of its source, with the marker or without it.
     """
     if any(item.path == OPEN_COPY_MARKER for item in items):
         raise SnapshotError(
-            f"{ALLOW_LIST} at {sha[:12]} opens {OPEN_COPY_MARKER}, the name of the marker assemble writes; "
+            f"{ALLOW_LIST} at {sha[:12]} opens {OPEN_COPY_MARKER}, the name of the open-copy marker; "
             "rename the file or close it"
         )
     return TreeItem("100644", "blob", _blob_id(OPEN_COPY_MARKER_TEXT.encode("utf-8"), len(sha)), OPEN_COPY_MARKER)
@@ -338,14 +341,19 @@ def _extract_archive(repo: Path, sha: str, entries: Sequence[Entry], out: Path) 
             raise SnapshotError(f"cannot extract the archive of {sha[:12]} into {out}: {error}") from error
 
 
-def assemble(out: Path, repo: Path = REPO_ROOT, rev: str = "HEAD") -> str:
-    """Assemble REV's public part into *out* as a one-commit repository; returns REV's SHA."""
+def assemble(out: Path, repo: Path = REPO_ROOT, rev: str = "HEAD", *, marker: bool = True) -> str:
+    """Assemble REV's public part into *out* as a one-commit repository; returns REV's SHA.
+
+    With ``marker=False`` the open-copy marker is not written: the snapshot is the expansion alone.
+    Either way an expansion holding a file of the marker's name is refused (:func:`marker_item`).
+    """
     _require_data_filter()
     sha, entries, items = expansion_items(repo, rev)
     marker_item(sha, items)
     _prepare_out(out)
     _extract_archive(repo, sha, entries, out)
-    (out / OPEN_COPY_MARKER).write_bytes(OPEN_COPY_MARKER_TEXT.encode("utf-8"))
+    if marker:
+        (out / OPEN_COPY_MARKER).write_bytes(OPEN_COPY_MARKER_TEXT.encode("utf-8"))
     date = commit_date(repo, sha)
     env = git_env()
     env.update(
@@ -489,6 +497,142 @@ def masked_path(path: str, patterns: Sequence[tuple[int, re.Pattern[str]]]) -> s
     return hidden(path) if matches(spelled) else spelled
 
 
+#: The eight bytes every PNG file starts with (PNG specification, 5.2).
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+_PNG_CHUNK_HEAD = struct.Struct(">I4s")
+
+_PNG_TEXT_CHUNKS = (b"tEXt", b"zTXt", b"iTXt")
+
+
+class _MalformedPng(Exception):
+    """A PNG whose chunks or text cannot be read; its caller scans the bytes instead."""
+
+
+def _png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
+    """Return a PNG's chunks as ``(type, data)`` pairs, each CRC checked, ending with ``IEND`` and nothing after."""
+    chunks = []
+    position = len(PNG_SIGNATURE)
+    while position + _PNG_CHUNK_HEAD.size + 4 <= len(data):
+        length, kind = _PNG_CHUNK_HEAD.unpack_from(data, position)
+        start = position + _PNG_CHUNK_HEAD.size
+        end = start + length
+        if end + 4 > len(data):
+            raise _MalformedPng
+        body = data[start:end]
+        if zlib.crc32(kind + body) != struct.unpack_from(">I", data, end)[0]:
+            raise _MalformedPng
+        chunks.append((kind, body))
+        position = end + 4
+        if kind == b"IEND":
+            if position != len(data):
+                raise _MalformedPng
+            return chunks
+    raise _MalformedPng
+
+
+def _inflate(data: bytes, method: int) -> bytes:
+    if method != 0:
+        raise _MalformedPng
+    try:
+        return zlib.decompress(data)
+    except zlib.error as error:
+        raise _MalformedPng from error
+
+
+def _split(data: bytes, count: int) -> list[bytes]:
+    parts = data.split(b"\0", count)
+    if len(parts) != count + 1:
+        raise _MalformedPng
+    return parts
+
+
+def _itxt_fields(body: bytes) -> list[str]:
+    keyword, rest = _split(body, 1)
+    if len(rest) < 2 or rest[0] not in (0, 1):
+        raise _MalformedPng
+    language, translated, text = _split(rest[2:], 2)
+    if rest[0] == 1:
+        text = _inflate(text, rest[1])
+    return [keyword.decode("latin-1"), language.decode("latin-1"), translated.decode("utf-8"), text.decode("utf-8")]
+
+
+def _chunk_fields(kind: bytes, body: bytes) -> list[str]:
+    """Return a text chunk's keyword and text, and an ``iTXt``'s language tag and translated keyword too."""
+    try:
+        if kind == b"iTXt":
+            return _itxt_fields(body)
+        keyword, text = _split(body, 1)
+        if kind == b"zTXt":
+            if not text:
+                raise _MalformedPng
+            text = _inflate(text[1:], text[0])
+        return [keyword.decode("latin-1"), text.decode("latin-1")]
+    except UnicodeDecodeError as error:
+        raise _MalformedPng from error
+
+
+def png_text(data: bytes) -> str | None:
+    """Return the text of a PNG's ``tEXt``, ``zTXt`` and ``iTXt`` chunks, or ``None`` for a malformed PNG.
+
+    Each field starts a line of its own, in file order, so a finding's line is the line within this
+    text. Pixel data and the other chunks are not read. A bad signature, a truncated chunk, a CRC
+    mismatch, bytes after ``IEND``, or a text chunk that does not decompress or decode is malformed.
+    """
+    if not data.startswith(PNG_SIGNATURE):
+        return None
+    try:
+        fields = [
+            field for kind, body in _png_chunks(data) if kind in _PNG_TEXT_CHUNKS for field in _chunk_fields(kind, body)
+        ]
+    except _MalformedPng:
+        return None
+    return "\n".join(fields)
+
+
+def png_text_chunk_kinds(data: bytes) -> list[str]:
+    """Return the type of each ``tEXt``, ``zTXt`` and ``iTXt`` chunk of a well-formed PNG, in file order.
+
+    A file that is not a PNG gives ``[]``, and so does a malformed one (a bad signature, a truncated
+    chunk, a CRC mismatch, bytes after ``IEND``): the deny-list scan reads that file byte by byte. A
+    text chunk is named by its type alone, whether or not its text decompresses or decodes.
+    """
+    if not data.startswith(PNG_SIGNATURE):
+        return []
+    try:
+        chunks = _png_chunks(data)
+    except _MalformedPng:
+        return []
+    return [kind.decode("ascii") for kind, _ in chunks if kind in _PNG_TEXT_CHUNKS]
+
+
+def file_text(data: bytes) -> str:
+    """Return what the deny-list reads in a file: a well-formed PNG's text chunks, else every byte as UTF-8."""
+    if data.startswith(PNG_SIGNATURE[:4]):
+        text = png_text(data)
+        if text is not None:
+            return text
+    return data.decode("utf-8", errors="surrogateescape")
+
+
+#: What marks a file's :func:`file_text` as a binary file's: a well-formed PNG's text chunks never hold
+#: a NUL, while a malformed PNG's bytes and every other binary format's do. The deny-list scan reads such
+#: a file whole; the open tree's other pattern scanners skip it (:func:`scanned_text`).
+BINARY_MARK = "\0"
+
+
+def scanned_text(data: bytes) -> str | None:
+    """Return :func:`file_text` with every undecodable byte as U+FFFD, or ``None`` for a binary file.
+
+    The one reader of the open tree's pattern scanners beside the deny-list scan: a PNG by its text
+    chunks, a text file whole, and a file whose text holds :data:`BINARY_MARK` not at all.
+    """
+    text = file_text(data)
+    if BINARY_MARK in text:
+        return None
+    return text.encode("utf-8", "surrogateescape").decode("utf-8", errors="replace")
+
+
 def deny_list_findings(root: Path, paths: Iterable[str], patterns: Sequence[tuple[int, re.Pattern[str]]]) -> list[str]:
     """Every deny-list match in a path name or a file's content, as report lines."""
     findings: list[str] = []
@@ -504,7 +648,7 @@ def deny_list_findings(root: Path, paths: Iterable[str], patterns: Sequence[tupl
         if target.is_symlink():
             content = os.readlink(target)
         elif target.is_file():
-            content = target.read_bytes().decode("utf-8", errors="surrogateescape")
+            content = file_text(target.read_bytes())
         else:
             continue
         findings.extend(
@@ -538,8 +682,19 @@ def _blob_id(data: bytes, oid_length: int) -> str:
     return digest.hexdigest()
 
 
-def check(directory: Path, repo: Path = REPO_ROOT, rev: str | None = None, deny_list: Path | None = None) -> list[str]:
-    """Every way *directory* differs from the allow-list's expansion; empty when it does not."""
+def check(
+    directory: Path,
+    repo: Path = REPO_ROOT,
+    rev: str | None = None,
+    deny_list: Path | None = None,
+    *,
+    marker: bool = True,
+) -> list[str]:
+    """Every way *directory* differs from the allow-list's expansion; empty when it does not.
+
+    The expansion includes the open-copy marker unless ``marker=False``, which expects none; either
+    way an expansion holding a file of the marker's name is refused (:func:`marker_item`).
+    """
     if not (directory / ".git").exists():
         raise SnapshotError(f"{directory} is not an assembled snapshot (no .git)")
     if rev is None:
@@ -548,7 +703,10 @@ def check(directory: Path, repo: Path = REPO_ROOT, rev: str | None = None, deny_
             raise SnapshotError(f"{directory}'s HEAD carries no {SOURCE_TRAILER} trailer; name the source with --rev")
     patterns = read_deny_list(deny_list) if deny_list is not None else []
     sha, _, items = expansion_items(repo, rev)
-    expected = {item.path: item for item in [*items, marker_item(sha, items)]}
+    marker_item(sha, items)
+    expected = {item.path: item for item in items}
+    if marker:
+        expected[OPEN_COPY_MARKER] = marker_item(sha, items)
     on_disk = files_on_disk(directory)
     committed = {item.path: item for item in list_tree(directory, "HEAD")}
     commits = int(git(directory, "rev-list", "--count", "HEAD").decode("ascii").strip())

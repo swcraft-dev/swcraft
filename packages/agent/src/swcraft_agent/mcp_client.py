@@ -93,7 +93,7 @@ class SwcraftMcpClient:
         #: A ``KeyboardInterrupt`` raised at a review prompt, re-raised on the caller's thread when the call
         #: returns, so the owning ``with`` block closes the client.
         self._interrupt: BaseException | None = None
-        self._loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
+        self._loop: asyncio.AbstractEventLoop = _new_loop_off_the_main_thread()
         self._ready: threading.Event = threading.Event()
         self._bg_error: BaseException | None = None
         self._session: Any = None
@@ -401,6 +401,31 @@ def _json_object(text: str) -> dict[str, Any] | None:
     """*text* parsed, when it is a JSON object; ``None`` for anything else."""
     parsed = _parsed(text)
     return parsed if isinstance(parsed, dict) else None
+
+
+def _new_loop_off_the_main_thread() -> asyncio.AbstractEventLoop:
+    """Return a new event loop built on a short-lived thread, for the client's own thread to run and close.
+
+    Windows' proactor loop built on the main thread installs its socket as the process's signal wakeup and
+    removes it only when closed on the main thread. The client closes its loop on its own thread, so a loop
+    built on the main thread would leave the wakeup on a closed socket, and the next Ctrl-C would write to it.
+    No signal needs to wake a loop that runs off the main thread.
+    """
+    built: list[asyncio.AbstractEventLoop] = []
+    failed: list[BaseException] = []
+
+    def build() -> None:
+        try:
+            built.append(asyncio.new_event_loop())
+        except BaseException as exc:  # noqa: BLE001 -- thread: re-raised on the caller's thread below
+            failed.append(exc)
+
+    builder = threading.Thread(target=build, name="swcraft-mcp-loop")
+    builder.start()
+    builder.join()
+    if failed:
+        raise failed[0]
+    return built[0]
 
 
 def _wait_interruptibly(future: concurrent.futures.Future[Any], slice_seconds: float = _WAIT_SLICE_SECONDS) -> Any:

@@ -7,8 +7,9 @@
 //
 // The module under test owns the whole decision — which folders get a server, the command
 // line, the environment keys — and never imports `vscode`, so it runs under plain
-// `node --test`. `commands.ts` turns a descriptor into the API's class and backs the change
-// event with a `vscode.EventEmitter`.
+// `node --test`. `mcpPublication.ts` turns a descriptor into the API's class (its tests are
+// `mcpPublication.test.ts`), and `mcpAdapter.ts` backs the change event with a
+// `vscode.EventEmitter`.
 
 import assert from "node:assert/strict";
 import * as path from "node:path";
@@ -23,13 +24,7 @@ import {
   SwcraftMcpServerProvider,
 } from "./mcpProvider";
 import { MANIFEST_FILENAME } from "./project";
-import {
-  assertNoProductionModuleNames,
-  readManifest,
-  readSource,
-  spy,
-  withoutCommentLines,
-} from "./testSupport";
+import { assertNoProductionModuleNames, readManifest, spy } from "./testSupport";
 
 const EXECUTABLE = "/Users/dev/.swcraft/current/bin/swcraft";
 //: Deliberately **not** a release: a fixture equal to the shipped version would read as a
@@ -267,64 +262,6 @@ test("package.json declares mcpServerDefinitionProviders with the id the code re
   assert.equal(providers.length, 1, "SWCraft publishes exactly one provider");
   assert.equal(providers[0].id, MCP_PROVIDER_ID);
   assert.equal(providers[0].label, MCP_SERVER_LABEL);
-});
-
-test("commands.ts registers the provider under the id package.json declares", () => {
-  // Read out of the source rather than by importing `commands.ts`, which
-  // imports `vscode` — the same route `packageCommands.test.ts` takes for the
-  // command ids.
-  const source = readSource("src/commands.ts");
-  assert.match(
-    source,
-    /registerMcpServerDefinitionProvider\(\s*MCP_PROVIDER_ID/,
-    "commands.ts must register the provider under the shared MCP_PROVIDER_ID constant",
-  );
-});
-
-test("commands.ts carries the descriptor's cwd onto the definition it publishes", () => {
-  // `cwd` is load-bearing: the server is spawned there, and it is the one field
-  // `McpStdioServerDefinition`'s constructor does not take — it is assigned afterwards, so
-  // deleting the assignment is neither a compile error nor a runtime throw, and the pure
-  // planner's `cwd` case above never reaches the adapter. Structural, because `commands.ts`
-  // imports `vscode`.
-  const source = withoutCommentLines(readSource("src/commands.ts"));
-  assert.match(
-    source,
-    /definition\.cwd\s*=\s*vscode\.Uri\.file\(descriptor\.cwd\)/,
-    "toStdioDefinition must put the descriptor's cwd on the definition it returns",
-  );
-});
-
-test("activate() registers the MCP provider", () => {
-  // Registration must happen during activation — VS Code consults the provider
-  // when a chat message is submitted, and an extension that registers later
-  // publishes nothing on that turn.
-  const source = readSource("src/extension.ts");
-  assert.match(source, /registerMcpServerProvider\(context\)/);
-});
-
-test("activate() survives an MCP registration that throws", () => {
-  // `registerMcpServerProvider()` runs first, because its return value is
-  // `registerCommands()`'s argument, so a throw from
-  // `vscode.lm.registerMcpServerDefinitionProvider` (an older VS Code, a withdrawn proposed
-  // API, a host that does not implement it) would abort activation and register no commands,
-  // `SWCraft: Install Toolchain` included. Structural: `extension.ts` imports `vscode`.
-  const source = readSource("src/extension.ts");
-  assert.match(
-    source,
-    /try \{\n\s*mcpProvider = registerMcpServerProvider\(context\);/,
-    "the MCP registration must be attempted inside a try",
-  );
-  assert.match(
-    source,
-    /catch \(error\) \{[\s\S]*inertMcpProvider\(\)/,
-    "and a throw must leave an inert provider behind so the commands still register",
-  );
-  assert.match(
-    source,
-    /registerCommands\(context, mcpProvider\)/,
-    "the commands are registered either way",
-  );
 });
 
 test("no module writes .vscode/mcp.json any more", () => {

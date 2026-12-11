@@ -19,16 +19,17 @@ import pytest
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[3] / "packages" / "tools" / "src" / "swcraft_tools" / "arxml_import"
 
-#: The chain, module by module. `registry` and
-#: `merge` share the first stage: neither imports anything of this package, and
+#: The chain, module by module. `registry`, `merge` and
+#: `identities` share the first stage: none imports anything of this package, and
 #: the chain writes them with a comma for that reason.
 STAGES: tuple[tuple[str, ...], ...] = (
-    ("registry", "merge"),
+    ("registry", "merge", "identities"),
     ("merge_verdict",),
     ("unresolved",),
     ("impl_type_resolution",),
     ("type_mapping",),
     ("type_mappers",),
+    ("port_mapping",),
     ("swc_mapping",),
     ("runnable_accesses",),
     ("swc_mapper",),

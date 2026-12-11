@@ -26,19 +26,18 @@ import pytest
 import swcraft_tools.validator as validator
 import validator_package
 import yaml
-from conftest import COMPOSITIONS_MODEL_ROOT, REPO_ROOT, SAFETY_MODEL_ROOT, model_element_path
+from emission_scan import cross_element_layer_failures, emission_layers
 from filesystem_support import case_sensitive_under
-from model_contract_fixtures import load_binding
+from golden_models import COMPOSITIONS_MODEL_ROOT, SAFETY_MODEL_ROOT
+from model_contract_fixtures import load_binding, load_contract
+from model_files import model_element_path
+from repo_paths import REPO_ROOT
+from swcraft_tools import model_view
 from swcraft_tools.diagnostics import Subject
 from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, RULE_CODES
 from swcraft_tools.model_registry import current_registry
 from swcraft_tools.model_state import LayerFile, LayerScan
-from swcraft_tools.validator import CONSISTENCY_RULES, check_cross_layer_consistency, model_view
-from test_model_contract_conformance import (
-    cross_element_layer_failures,
-    emission_layers,
-    load_contract,
-)
+from swcraft_tools.validator import CONSISTENCY_RULES, check_cross_layer_consistency
 
 RULE = "storage.filename-case-collision"
 
@@ -433,11 +432,12 @@ class TestTheComposition:
         `check_xml_representable_text` follows them, where the writer refuses such a
         text while emitting; `check_name_space_collisions` and
         `check_termination_and_restart` follow, because their writer twins run after
-        emission.
+        emission, and so does `check_duplicate_uuids`, whose twin the writer runs last;
+        `check_missing_uuids` is appended after it.
         """
         members = _composed_members()
 
-        assert members[-25:] == [
+        assert members[-27:] == [
             "check_hardware_capability",
             "check_storage_portability",
             "check_base_type_native_declarations",
@@ -463,6 +463,8 @@ class TestTheComposition:
             "check_unknown_keys",
             "check_implicit_reads",
             "check_async_calls",
+            "check_duplicate_uuids",
+            "check_missing_uuids",
         ]
 
     def test_the_aggregate_reports_it_where_the_tree_can_exist(self, tmp_path: Path) -> None:

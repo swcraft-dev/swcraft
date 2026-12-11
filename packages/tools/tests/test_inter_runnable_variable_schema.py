@@ -20,7 +20,7 @@ This module asks five questions, and only these:
 
 **Not reached:** no other cross-element rule is exercised (the validator's tests); nothing here emits
 ARXML, imports an export, compares a component export or writes through
-``writer.yaml_documents.swc_to_dict``.
+``writer.elements.element_to_dict``.
 """
 
 from __future__ import annotations
@@ -106,7 +106,7 @@ def _component(**fields: Any) -> dict[str, Any]:
 class TestTheContractDeclaresTheVariables:
     def test_the_contract_version_is_the_minor_that_admits_them(self) -> None:
         """The contract version this module was checked against; any bump moves it."""
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     def test_the_variable_is_a_member_of_the_components_variables(self) -> None:
         kind = _kinds()["kind:swc.variable"]
@@ -121,6 +121,7 @@ class TestTheContractDeclaresTheVariables:
             "init",
             "description",
             "sw_calibration_access",
+            "uuid",
         ]
 
     def test_access_is_required_with_no_default_and_names_the_two_roles(self) -> None:
@@ -150,7 +151,7 @@ class TestTheContractDeclaresTheVariables:
         fields = _fields(kind_id)
 
         assert kind["memberOf"] == [{"kind": "runnable", "field": list_name}]
-        assert list(fields) == ["variable", "name"]
+        assert list(fields) == ["variable", "name", "uuid"]
         variable = fields["variable"]
         assert (variable["required"], variable["immutable"]) == (True, True)
         assert variable["memberReference"]["collections"] == ["collection:swc.swc.variables"]

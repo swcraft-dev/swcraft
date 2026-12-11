@@ -1,6 +1,6 @@
 // Pure logic: "is the file in the active editor a model layer file?". No `vscode` import: it runs
-// under plain `node --test`; the adapter half (the `onDidChangeActiveTextEditor` listener and the
-// `setContext` call) is in commands.ts.
+// under plain `node --test`; `LayerFileContext` decides the context key, and the adapter half (the
+// `onDidChangeActiveTextEditor` subscription, the seed and the `setContext` call) is in commands.ts.
 //
 // It backs the walkthrough's *Edit a layer file* step, whose `onContext:<key>` completion event
 // means "the reader edited a layer file", not "the reader opened the step".
@@ -113,6 +113,40 @@ export function isLayerFilePath(
   rules: readonly LayerDirectoryRule[],
 ): boolean {
   return layerFileRule(filePath, modelRoot, rules) !== undefined;
+}
+
+/** What `LayerFileContext` needs of VS Code: the context key's write and the project's model root. */
+export interface LayerFileContextHost {
+  /** Set the context key *key* to *value*; not awaited. */
+  setContext(key: string, value: unknown): void;
+  /** The detected project's resolved `model_root`, or `undefined` with no project. */
+  modelRoot(): string | undefined;
+}
+
+/**
+ * The walkthrough's layer-file context key, kept in step with the active editor: `update` sets
+ * {@link LAYER_FILE_CONTEXT_KEY} to whether the editor shows a layer file on disk, and back to
+ * `false` for any other editor or none. The layer directories are recovered once from
+ * *fileMatches*, the `contributes.yamlValidation` globs; the model root is read at every update.
+ */
+export class LayerFileContext {
+  private readonly rules: LayerDirectoryRule[];
+
+  constructor(
+    private readonly host: LayerFileContextHost,
+    fileMatches: readonly string[],
+  ) {
+    this.rules = layerDirectoryRules(fileMatches);
+  }
+
+  /** Set the key for *editor*, its document's URI scheme and file path, or for no editor. */
+  update(editor: { scheme: string; file: string } | undefined): void {
+    const filePath = editor?.scheme === "file" ? editor.file : undefined;
+    this.host.setContext(
+      LAYER_FILE_CONTEXT_KEY,
+      isLayerFilePath(filePath, this.host.modelRoot(), this.rules),
+    );
+  }
 }
 
 /**

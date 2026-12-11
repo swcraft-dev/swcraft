@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools.editor_schema import yaml_validation_entries
 
 PACKAGE_JSON = REPO_ROOT / "vscode_extension" / "package.json"

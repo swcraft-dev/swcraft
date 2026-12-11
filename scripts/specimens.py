@@ -10,14 +10,17 @@ holds. For each named specimen (all by default), in sorted order, it (1) generat
 stderr, records the specimen as rejected and continues, and on any other failure stops with exit 1;
 (3) computes SWCraft's passport of the generated ``model/`` and refuses the specimen on any difference
 from the committed passport on a schema leaf it states -- the generator's self-check and SWCraft's pass
-are two implementations that must agree; (4) records ``passport_sha256`` and ``model_sha256``. The pin
-file is written once, at the end, only when no specimen was refused; the exit is 2 when one was
-rejected (the others are pinned).
+are two implementations that must agree; (4) records ``passport_sha256`` and ``model_sha256`` (the generated
+model, its UUIDs included: the generator writes them). An entry's other keys are kept; a retired one
+(``specimen_generator.RETIRED_SPECIMEN_KEYS``) is dropped from every entry by ``pin`` with no names, the one
+migration, and refused by ``pin NAME``, which would keep the others' stale digests. The pin file is written once,
+at the end, only when no specimen was refused; the exit is 2 when one was rejected (the others are pinned).
 
-``--check`` runs steps 1-3 and compares the digests with the pins instead, exit 1 naming every
-specimen that differs; it alone runs a candidate generator (``specimen_generator.VARIABLE``). ``pin``
-without ``--check`` refuses any generator but ``.venv``'s, and that one when its interpreter is not the
-pinned one. Never run in a gate. Progress goes to stdout; refusals, rejections and differences to stderr.
+``--check`` runs steps 1-3 and compares the two digests with the pins instead, exit 1 naming every
+specimen that differs, and refuses a pin file holding a retired key; it alone runs a candidate generator
+(``specimen_generator.VARIABLE``). ``pin`` without ``--check`` refuses any generator but ``.venv``'s, and that
+one when its interpreter is not the pinned one. Never run in a gate. Progress goes to stdout; refusals,
+rejections and differences to stderr.
 
 The leaf comparison is defined here once; the test trees load this script by path, since a script
 cannot import from them.
@@ -35,7 +38,8 @@ import os
 import sys
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any, TextIO
@@ -128,19 +132,22 @@ def _write_pins(repo_root: Path, pins: dict[str, Any]) -> None:
 #: :func:`_pin_one`'s outcomes besides an entry: generator exit 2, SWCraft's passport failed or differs,
 #: any other generator failure.
 _REJECTED = "rejected"
+
+#: The digests ``pin`` writes and ``--check`` compares.
+_DIGESTS = ("passport_sha256", "model_sha256")
 _REFUSED = "refused"
 _FAILED = "failed"
 
 
 def _resolve_command(
-    command: list[str] | None, *, check: bool, environ: Mapping[str, str], repo_root: Path, err: TextIO
+    command: Sequence[str] | None, *, check: bool, environ: Mapping[str, str], repo_root: Path, err: TextIO
 ) -> list[str] | None:
     """The generator to run: *command*, else the configured one; ``None`` after printing a refusal to *err*.
 
     Without *check*, only ``.venv``'s generator on the pinned interpreter is accepted.
     """
     if command is not None:
-        return command
+        return list(command)
     try:
         argv = _GENERATOR.generator_command(None, environ, repo_root)
     except _GENERATOR.GeneratorNotConfigured as error:
@@ -198,43 +205,43 @@ def _pin_one(
             for path, want, have in differing:
                 print(f"{name}: {path}: the passport states {want!r}, the generated model has {have!r}", file=err)
             return _REFUSED
-        return {
-            **pinned,
-            "passport_sha256": _GENERATOR.file_sha256(passport),
-            "model_sha256": _GENERATOR.digest(model),
-        }
+        kept = {key: value for key, value in pinned.items() if key not in _DIGESTS}
+        return {**kept, "passport_sha256": _GENERATOR.file_sha256(passport), "model_sha256": _GENERATOR.digest(model)}
 
 
-def pin(
-    names: list[str] | None = None,
-    *,
-    check: bool = False,
-    command: list[str] | None = None,
-    environ: Mapping[str, str] | None = None,
-    repo_root: Path = REPO_ROOT,
-    stream: TextIO | None = None,
-    err: TextIO | None = None,
-) -> int:
-    """Re-pin (or, with *check*, compare) the named specimens; the exit code. *command* is the tests' seam.
+@dataclass(frozen=True, kw_only=True)
+class PinSeams:
+    """The seams :func:`pin` runs through; every field ``None`` (or :data:`REPO_ROOT`) is the real one.
 
-    Progress lines go to *stream* (``None``: stdout); refusals, rejections and differences to *err*
-    (``None``: stderr).
+    *command* is the generator's argv, *environ* where it is looked up, *stream* the progress lines'
+    stream (stdout), *err* the refusals', rejections' and differences' (stderr).
     """
-    out = stream if stream is not None else sys.stdout
-    err = err if err is not None else sys.stderr
-    environ = os.environ if environ is None else environ
+
+    command: Sequence[str] | None = None
+    environ: Mapping[str, str] | None = None
+    repo_root: Path = REPO_ROOT
+    stream: TextIO | None = None
+    err: TextIO | None = None
+
+
+def pin(names: list[str] | None = None, *, check: bool = False, seams: PinSeams = PinSeams()) -> int:
+    """Re-pin (or, with *check*, compare) the named specimens; the exit code. *seams* are the tests'."""
+    out = seams.stream if seams.stream is not None else sys.stdout
+    err = seams.err if seams.err is not None else sys.stderr
+    environ = os.environ if seams.environ is None else seams.environ
     try:
-        pins = _GENERATOR.load_pins(repo_root)
+        # Only a full re-pin migrates: a named subset would keep the other entries' UUID-less digests.
+        pins = _GENERATOR.load_pins(seams.repo_root, migrate=not check and not names)
     except ValueError as error:
         print(f"pin: {error}", file=err)
         return 1
-    available = _passport_names(repo_root)
+    available = _passport_names(seams.repo_root)
     targets = sorted(set(names)) if names else available
     unknown = [name for name in targets if name not in available]
     if unknown:
         print(f"pin: no committed passport for {', '.join(unknown)}", file=err)
         return 1
-    command = _resolve_command(command, check=check, environ=environ, repo_root=repo_root, err=err)
+    command = _resolve_command(seams.command, check=check, environ=environ, repo_root=seams.repo_root, err=err)
     if command is None:
         return 1
     specimens: dict[str, Any] = dict(pins.get("specimens", {}))
@@ -244,19 +251,16 @@ def pin(
     for name in targets:
         started = time.monotonic()
         pinned = specimens.get(name, {})
-        entry = _pin_one(name, command, pinned=pinned, repo_root=repo_root, err=err)
+        entry = _pin_one(name, command, pinned=pinned, repo_root=seams.repo_root, err=err)
         if entry == _FAILED:
             return 1
         if isinstance(entry, str):
             (rejected if entry == _REJECTED else refused).append(name)
             continue
-        if check and (
-            pinned.get("model_sha256") != entry["model_sha256"]
-            or pinned.get("passport_sha256") != entry["passport_sha256"]
-        ):
+        if check and any(pinned.get(field) != entry[field] for field in _DIGESTS):
             print(
-                f"{name}: generated {entry['model_sha256']} from passport {entry['passport_sha256']}; "
-                f"pinned {pinned.get('model_sha256')} from {pinned.get('passport_sha256')}",
+                f"{name}: generated {entry['model_sha256']} from passport {entry['passport_sha256']}; pinned "
+                f"{pinned.get('model_sha256')} from {pinned.get('passport_sha256')}",
                 file=err,
             )
             differ.append(name)
@@ -273,7 +277,7 @@ def pin(
     if not names:
         specimens = {name: entry for name, entry in specimens.items() if name in available}
     pins["specimens"] = dict(sorted(specimens.items()))
-    _write_pins(repo_root, pins)
+    _write_pins(seams.repo_root, pins)
     if rejected:
         print(f"pin: rejected by the generator: {', '.join(rejected)} (the others are pinned)", file=err)
         return 2

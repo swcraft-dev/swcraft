@@ -34,6 +34,7 @@ __all__ = [
     "WRITES_A_PASSPORT",
     "WRITES_NOTHING",
     "WRITES_ONLY_WITH_REPORT",
+    "WRITES_UUIDS",
     "all_artifacts",
     "cli_page",
     "commands",
@@ -106,6 +107,12 @@ WRITES_A_CHANGE_REPORT = ("change-report",)
 #: writing command, and it passes no verdict on the model. Its sentence names what it does not reach:
 #: argparse's usage error.
 WRITES_A_PASSPORT = ("passport",)
+
+#: The commands that write ``uuid`` values into the model: ``swcraft uuid`` alone, in none of the tuples
+#: above. It writes, so it is neither in :data:`WRITES_NOTHING` nor in :data:`ALWAYS_EXITS_ZERO`; it commits
+#: through the editing engine without a review prompt and writes nothing on any failure. Its sentence names
+#: what it does not reach: argparse's usage error.
+WRITES_UUIDS = ("uuid",)
 
 _TABLE_HEADERS = ("Option or argument", "Accepted values", "Default", "What it is")
 
@@ -423,6 +430,22 @@ def _behaviour_sentence(name: str) -> str:
             "model file it could not read is named by its layer and the kind of error alone, never by its name "
             "or its content, because they may travel with the passport. What this does not reach: which file "
             "it was, which `swcraft check-model` says; and a usage error exits 2 before the command runs."
+        )
+    if name in WRITES_UUIDS:
+        parts.append(
+            "This command writes `uuid` values into the model, one change set through the editing engine and "
+            "with no review prompt, and nothing else: `assign` a fresh value wherever an element, a member or an "
+            "event of a kind that carries one holds none, never replacing a value; `renew` a fresh value on all "
+            "but one holder of each UUID the model holds more than once, the holder `--element` names yielding, "
+            "else every holder but the first in model order. Each value is minted by SWCraft, never chosen. It "
+            "succeeds when it committed and when there was nothing to do; `--dry-run` writes nothing. It fails, "
+            "and writes nothing, on a project or a model file it could not read, a project pinned to another "
+            "SWCraft release, an `--element` naming no layer or no element, a model that changed while it ran, "
+            "`assign` on a model holding a UUID twice (it names the holders and `swcraft uuid renew`), a change "
+            "set the engine refuses, and a change that would reach beyond `uuid` values of the elements it "
+            "names, write a file whole or change a safety check. Its messages name elements by layer and name, "
+            "never a path. What this does not reach: which holder keeps a duplicated UUID beyond that rule, and "
+            "a usage error, which exits 2 before the command runs."
         )
     return " ".join(parts)
 

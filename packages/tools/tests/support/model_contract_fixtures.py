@@ -10,7 +10,7 @@
   tree; the synthetic-extension fixtures are open test data under
   ``packages/tools/tests/fixtures/contracts/``.
 
-**The loaders resolve every path from ``conftest.REPO_ROOT``**, never through
+**The loaders resolve every path from ``repo_paths.REPO_ROOT``**, never through
 ``swcraft_tools.__file__``: the conformance gate reads the contract through them
 before comparing it with the production classes, and a loader that went through
 the import path under test would make an installed-versus-checkout mismatch
@@ -34,9 +34,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple, get_args, get_origin
 
-from conftest import REPO_ROOT
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel
+from repo_paths import REPO_ROOT
 from swcraft_tools import contract as contract_module
 from swcraft_tools.editing.registry import (
     _kind_name,
@@ -88,7 +88,7 @@ def _read_json(path: Path) -> Any:
 # The version guard (an unknown major is refused, never partially read) lives
 # with the production reader and is re-exported, so there is exactly one
 # supported-major set. Only the guard is imported: path resolution stays on
-# ``conftest.REPO_ROOT``; ``packages/tools/tests/test_model_contract_loader.py``
+# ``repo_paths.REPO_ROOT``; ``packages/tools/tests/test_model_contract_loader.py``
 # compares the two readers.
 SUPPORTED_CONTRACT_MAJORS = contract_module.SUPPORTED_CONTRACT_MAJORS
 UnsupportedContractVersion = contract_module.UnsupportedContractVersion
@@ -910,3 +910,40 @@ def merged_binding() -> dict[str, Any]:
     from synthetic_support import merged_binding as _merged_binding
 
     return _merged_binding()
+
+
+# --- Shared by test_model_contract_conformance.py and test_contract_rule_conformance.py: begin ---
+
+
+def contract_field_decls(
+    contract: dict[str, Any],
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """`(kind, field)` -> declaration, keyed exactly as the registry's tables are."""
+    return {
+        (kind["kind"], field["name"]): field
+        for layer in contract["layers"]
+        for kind in layer["kinds"]
+        for field in kind["fields"]
+    }
+
+
+def shipped_contract() -> dict[str, Any]:
+    return load_contract()
+
+
+def rules_of(contract: dict[str, Any], family: str) -> list[dict[str, Any]]:
+    return [rule for rule in contract["rules"] if rule["family"] == family]
+
+
+def unknown_key_rule(contract: Mapping[str, Any]) -> dict[str, Any]:
+    """Return *contract*'s ``rule:model.unknown-key`` entry itself, so a deep copy of the contract can edit it."""
+    (rule,) = (rule for rule in contract["rules"] if rule["id"] == "rule:model.unknown-key")
+    return rule
+
+
+def unknown_key_applies_to(contract: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return the layers ``rule:model.unknown-key``'s ``appliesTo`` names, in its own order."""
+    return tuple(entry.split(":", 1)[1].split(".")[0] for entry in unknown_key_rule(contract)["appliesTo"])
+
+
+# --- Shared by test_model_contract_conformance.py and test_contract_rule_conformance.py: end ---

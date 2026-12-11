@@ -33,7 +33,7 @@
       "project": {
         "name": "swcraft-basic-example",
         "arxml_version": "4.2.2",
-        "swcraft_version": "0.24.0"
+        "swcraft_version": "0.25.0"
       },
       "baseline": "rev1:kk7N755-pYf2txfvyVl9Kw",
       "reads": {
@@ -364,6 +364,11 @@
                     "kind": "list",
                     "member_identity": "whole_value"
                   }
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -435,6 +440,11 @@
                     "kind": "list",
                     "member_identity": "whole_value"
                   }
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -599,6 +609,11 @@
                     "kind": "list",
                     "member_identity": "whole_value"
                   }
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -659,6 +674,11 @@
                     "read_only",
                     "read_write"
                   ]
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -681,6 +701,11 @@
                 {
                   "name": "description",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -787,6 +812,11 @@
                   "name": "name",
                   "type": "string",
                   "immutable": true
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -811,6 +841,11 @@
                 },
                 {
                   "name": "name",
+                  "type": "string",
+                  "immutable": true
+                },
+                {
+                  "name": "uuid",
                   "type": "string",
                   "immutable": true
                 }
@@ -849,6 +884,11 @@
                 },
                 {
                   "name": "name",
+                  "type": "string",
+                  "immutable": true
+                },
+                {
+                  "name": "uuid",
                   "type": "string",
                   "immutable": true
                 }
@@ -901,6 +941,11 @@
                   "name": "name",
                   "type": "string",
                   "immutable": true
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -944,6 +989,11 @@
                   "name": "name",
                   "type": "string",
                   "immutable": true
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -980,6 +1030,11 @@
                 {
                   "name": "name",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1015,6 +1070,11 @@
                 {
                   "name": "name",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1060,6 +1120,11 @@
                 {
                   "name": "name",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1082,6 +1147,11 @@
                 {
                   "name": "name",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1104,6 +1174,11 @@
                 {
                   "name": "name",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1235,6 +1310,11 @@
                     "kind": "list",
                     "member_identity": "whole_value"
                   }
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1289,6 +1369,11 @@
                     "kind": "list",
                     "member_identity": "whole_value"
                   }
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1429,6 +1514,11 @@
                     "read_only",
                     "read_write"
                   ]
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1463,6 +1553,11 @@
                 {
                   "name": "description",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1511,6 +1606,11 @@
                 {
                   "name": "description",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             }
@@ -1553,6 +1653,11 @@
                 {
                   "name": "description",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1646,6 +1751,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1688,6 +1798,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1731,6 +1846,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1798,6 +1918,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -1856,6 +1981,11 @@
                 {
                   "name": "description",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2017,6 +2147,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2063,6 +2198,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2138,6 +2278,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2186,6 +2331,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2224,6 +2374,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2255,6 +2410,11 @@
                 {
                   "name": "description",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             }
@@ -2305,6 +2465,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             }
@@ -2482,6 +2647,11 @@
                     "kind": "list",
                     "member_identity": "whole_value"
                   }
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2522,6 +2692,11 @@
                 {
                   "name": "description",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2560,6 +2735,11 @@
                 {
                   "name": "description",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2597,6 +2777,11 @@
                 {
                   "name": "description",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             }
@@ -2671,6 +2856,11 @@
                     "kind": "list",
                     "member_identity": "whole_value"
                   }
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -2702,6 +2892,11 @@
                   "name": "runnable",
                   "type": "string",
                   "required": true,
+                  "immutable": true
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
                   "immutable": true
                 }
               ]
@@ -3090,6 +3285,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -3151,6 +3351,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             }
@@ -3200,6 +3405,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -3251,6 +3461,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             },
@@ -3367,6 +3582,11 @@
                 {
                   "name": "package",
                   "type": "string"
+                },
+                {
+                  "name": "uuid",
+                  "type": "string",
+                  "immutable": true
                 }
               ]
             }

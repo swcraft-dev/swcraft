@@ -108,7 +108,8 @@
                 "description": "Publishes the measured vehicle speed",
                 "measures": {},
                 "com_specs": [],
-                "satisfies": []
+                "satisfies": [],
+                "uuid": "00000000-0000-4000-8000-000000000002"
               }
             ],
             "runnables": [
@@ -121,7 +122,8 @@
                     "type": "timing",
                     "period": 0.01,
                     "disabled_modes": [],
-                    "name": null
+                    "name": null,
+                    "uuid": "00000000-0000-4000-8000-000000000004"
                   }
                 ],
                 "reads": [],
@@ -135,7 +137,8 @@
                 "symbol": null,
                 "wcet": null,
                 "wcet_type": null,
-                "satisfies": []
+                "satisfies": [],
+                "uuid": "00000000-0000-4000-8000-000000000003"
               }
             ],
             "variables": [],
@@ -150,7 +153,8 @@
             "package": null,
             "satisfies": [
               "REQ_EXAMPLE_001@1"
-            ]
+            ],
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc: + SpeedSensorSWC"
         }

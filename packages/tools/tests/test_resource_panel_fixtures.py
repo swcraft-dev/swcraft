@@ -17,8 +17,8 @@ and draws; the tests here run the CLI afresh and hold each committed file equal 
 The synthetic models are built into a scratch directory the documents never
 name. They are **change detectors, never correctness proofs**:
 regenerate them deliberately, after reading the difference, with
-``python packages/tools/tests/test_resource_panel_fixtures.py`` -- never to make a red run
-green.
+``.venv/bin/python -m pytest packages/tools/tests/test_resource_panel_fixtures.py --regenerate-fixtures``
+(which then fails by design) -- never to make a red run green.
 """
 
 from __future__ import annotations
@@ -33,7 +33,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, _core, _memory, _processor, _swc, _task, _write_manifest
+from model_builders import write_core, write_memory, write_processor, write_swc, write_task
+from model_files import write_project_manifest
+from repo_paths import REPO_ROOT
 from swcraft_tools import resource_report
 from swcraft_tools.cli import main
 
@@ -46,50 +48,50 @@ _FIT_MEMORIES = ("RAM_FITS", "RAM_GAP", "RAM_OVER", "RAM_UNKNOWN", "RAM_UNKNOWN_
 
 
 def _over_budget(model_root: Path) -> None:
-    _processor(model_root)
-    _core(model_root, "CORE0", threshold=0.7)
-    _task(model_root, "Task_10ms", period=0.01, priority=20, wcet="5000us")
-    _task(model_root, "Task_20ms", period=0.02, priority=10, wcet="6000us")
-    _memory(model_root, "RAM", size=4096, threshold=0.8, enforcement="advisory")
-    _swc(model_root, "Alpha", memory={"RAM": 4000})
-    _task(model_root, "Task_lost", period=0.05, priority=5, partition="NOWHERE", wcet="100us")
+    write_processor(model_root)
+    write_core(model_root, "CORE0", threshold=0.7)
+    write_task(model_root, "Task_10ms", period=0.01, priority=20, wcet="5000us")
+    write_task(model_root, "Task_20ms", period=0.02, priority=10, wcet="6000us")
+    write_memory(model_root, "RAM", size=4096, threshold=0.8, enforcement="advisory")
+    write_swc(model_root, "Alpha", memory={"RAM": 4000})
+    write_task(model_root, "Task_lost", period=0.05, priority=5, partition="NOWHERE", wcet="100us")
 
 
 def _unknown(model_root: Path) -> None:
-    _processor(model_root)
-    _core(model_root, "CORE0", threshold=0.7)
-    _task(model_root, "Task_10ms", period=0.01, priority=20, wcet="1200us")
-    _task(model_root, "Task_20ms", period=0.02, priority=10)
-    _memory(model_root, "RAM", size=8192, threshold=0.8)
-    _swc(model_root, "Alpha", memory={"RAM": 2048})
-    _swc(model_root, "Beta")
-    _swc(model_root, "Delta", memory={"RAM": 0})
-    _swc(model_root, "Epsilon", memory={"RAM": 0})
-    _swc(model_root, "Gamma", memory={"RAM": 0})
+    write_processor(model_root)
+    write_core(model_root, "CORE0", threshold=0.7)
+    write_task(model_root, "Task_10ms", period=0.01, priority=20, wcet="1200us")
+    write_task(model_root, "Task_20ms", period=0.02, priority=10)
+    write_memory(model_root, "RAM", size=8192, threshold=0.8)
+    write_swc(model_root, "Alpha", memory={"RAM": 2048})
+    write_swc(model_root, "Beta")
+    write_swc(model_root, "Delta", memory={"RAM": 0})
+    write_swc(model_root, "Epsilon", memory={"RAM": 0})
+    write_swc(model_root, "Gamma", memory={"RAM": 0})
 
 
 def _fit_memory(model_root: Path) -> None:
-    _processor(model_root)
-    _core(model_root, "CORE0", threshold=0.7)
-    _task(model_root, "Task_10ms", period=0.01, priority=10, wcet="1500us")
+    write_processor(model_root)
+    write_core(model_root, "CORE0", threshold=0.7)
+    write_task(model_root, "Task_10ms", period=0.01, priority=10, wcet="1500us")
     # both yes: 2048 used of a 52428.8 byte limit in 65536.
-    _memory(model_root, "RAM_FITS", size=65536, threshold=0.8)
+    write_memory(model_root, "RAM_FITS", size=65536, threshold=0.8)
     # the gap: 14336 used of 24576 in 32768, so 12288 breaks the threshold only.
-    _memory(model_root, "RAM_GAP", size=32768, threshold=0.75)
+    write_memory(model_root, "RAM_GAP", size=32768, threshold=0.75)
     # over the size: 8192 used in 16384.
-    _memory(model_root, "RAM_OVER", size=16384, threshold=0.75)
+    write_memory(model_root, "RAM_OVER", size=16384, threshold=0.75)
     # unknown: an undeclared consumer, within both limits as far as the figure goes.
-    _memory(model_root, "RAM_UNKNOWN", size=65536, threshold=0.8)
+    write_memory(model_root, "RAM_UNKNOWN", size=65536, threshold=0.8)
     # over the threshold already, with an undeclared consumer: the size's "yes" is unknown.
-    _memory(model_root, "RAM_UNKNOWN_OVER", size=32768, threshold=0.5)
+    write_memory(model_root, "RAM_UNKNOWN_OVER", size=32768, threshold=0.5)
     budgets = {
         "Alpha": {"RAM_FITS": 2048, "RAM_GAP": 8192, "RAM_OVER": 8192, "RAM_UNKNOWN": 1024, "RAM_UNKNOWN_OVER": 17000},
         "Beta": {"RAM_FITS": 0, "RAM_GAP": 6144, "RAM_OVER": 0, "RAM_UNKNOWN": 0, "RAM_UNKNOWN_OVER": 0},
     }
     for name, memory in budgets.items():
         assert set(memory) == set(_FIT_MEMORIES)
-        _swc(model_root, name, memory=memory)
-    _swc(model_root, "Gamma", memory={"RAM_FITS": 0, "RAM_GAP": 0, "RAM_OVER": 0})
+        write_swc(model_root, name, memory=memory)
+    write_swc(model_root, "Gamma", memory={"RAM_FITS": 0, "RAM_GAP": 0, "RAM_OVER": 0})
 
 
 #: Each fixture: the model builder (``None``: ``examples/basic``) and the CLI's extra arguments.
@@ -124,7 +126,7 @@ def generated(name: str) -> str:
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         build(root / "model")
-        return _cli_json(_write_manifest(root), extra)
+        return _cli_json(write_project_manifest(root), extra)
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -166,7 +168,8 @@ def test_the_documents_hold_what_the_panel_tests_need() -> None:
     assert read["fit-core.json"]["fit"] == {"kind": "core", "asked": "5.00%"}
 
 
-if __name__ == "__main__":
+def regenerate() -> None:
+    """Rewrite every committed document under :data:`FIXTURES`; ``--regenerate-fixtures`` calls it."""
     FIXTURES.mkdir(parents=True, exist_ok=True)
     for fixture in sorted(CASES):
         (FIXTURES / fixture).write_text(generated(fixture), encoding="utf-8", newline="\n")

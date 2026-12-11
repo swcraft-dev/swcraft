@@ -6,23 +6,33 @@ runnables:
   events:
   - type: timing
     period: 0.01
+    uuid: 67c9d64e-3f60-46df-b4dd-99832686d16a
   runs_inside:
   - area: SpeedState
+  uuid: 5f637f13-0809-42dc-ba12-a39fcf4e375c
 - name: MonitorSpeed
   events:
   - type: timing
     period: 0.1
+    uuid: c573886e-0872-4614-aef1-7ae3c18b1d46
   runs_inside:
   - area: SpeedState
+  uuid: fbf8d5ac-6cce-4c6d-8e18-f50bacfc00d0
 - name: CalibrateOffsets
   events:
   - type: timing
     period: 1.0
+    uuid: 4d2a3e54-4eeb-4835-9048-ccdc9734f430
   can_enter:
   - area: OffsetTable
+  uuid: 8d2e1757-dae4-4326-9dd7-49b7577447f9
 exclusive_areas:
 - name: SpeedState
   description: Guards the filtered speed shared by the 10 ms filter and the 100 ms monitor.
+  uuid: b6c6e3dc-6b5a-4fb9-95d8-73f6e9f10d66
 - name: OffsetTable
+  uuid: 01dac598-6f7c-4a9b-9ac0-aed9d9abd447
 - name: SpareArea
+  uuid: 57333be0-dd22-4576-b81a-6e1011e64609
 handle_termination_and_restart: no_support
+uuid: 516662ca-fad6-48f1-bc6f-645fccb6c052

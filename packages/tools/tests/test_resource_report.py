@@ -11,7 +11,7 @@ result. Three properties are load-bearing:
   ``cli.cmd_resource_report`` runs ``check_hardware_topology`` and hands the
   records to :func:`resource_report`, which renders them in a ``TOPOLOGY``
   section and imports no gate of its own. The rendering is asserted here, the
-  composition in ``test_cli.py``.
+  composition in ``test_cli_resource_report.py``.
 """
 
 from __future__ import annotations
@@ -26,23 +26,14 @@ from fractions import Fraction
 from types import SimpleNamespace
 
 import pytest
-from conftest import (
-    AGENT_BENCH,
-    AGENT_TASK_BENCH,
-    REPO_ROOT,
-    SAFETY_MODEL_ROOT,
-    _core,
-    _memory,
-    _partition,
-    _processor,
-    _swc,
-    _task,
-    _write,
-    _write_manifest,
-    element_path,
-)
+from golden_models import SAFETY_MODEL_ROOT
+from model_builders import write_core, write_memory, write_partition, write_processor, write_swc, write_task
+from model_files import element_path, write_project_manifest, write_yaml_file
+from repo_paths import REPO_ROOT
+from repo_scripts import AGENT_BENCH, AGENT_TASK_BENCH
 from swcraft_tools import resource_report as resource_report_module
 from swcraft_tools.cli import main
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.resource_analysis import (
     FINDING_MISSING_BUDGET,
     SEVERITY_INFO,
@@ -59,6 +50,7 @@ from swcraft_tools.resource_analysis import (
 from swcraft_tools.resource_report import ResourceReport, resource_report
 from swcraft_tools.validator import check_hardware_capability, check_hardware_topology, check_resource_budgets
 from swcraft_tools.writer import needs_export
+from view_reads import count_view_reads
 
 #: The multi-core, multi-memory acceptance fixture model.
 _FIXTURE_MODEL = str(pathlib.Path(__file__).parent / "fixtures" / "hardware" / "model")
@@ -84,9 +76,9 @@ def _lines(text: str) -> list[str]:
 
 class TestCpuRendering:
     def test_cpu_resource_renders_consumption_threshold_headroom_and_breakdown(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_1ms", period=0.001, priority=30, partition="PARTITION0", wcet="400us")
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="1500us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_1ms", period=0.001, priority=30, partition="PARTITION0", wcet="400us")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="1500us")
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -98,9 +90,9 @@ class TestCpuRendering:
         assert "    - Task_10ms: 15.00% (wcet 1500us / period 0.01s)" in rendered
 
     def test_a_task_without_a_declared_budget_is_counted_and_marked(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_budgeted", period=0.01, priority=10, partition="PARTITION0", wcet="1500us")
-        _task(tmp_path, "Task_untracked", period=0.02, priority=5, partition="PARTITION0")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_budgeted", period=0.01, priority=10, partition="PARTITION0", wcet="1500us")
+        write_task(tmp_path, "Task_untracked", period=0.02, priority=5, partition="PARTITION0")
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -108,7 +100,7 @@ class TestCpuRendering:
         assert "    - Task_untracked: not declared (period 0.02s, no wcet declared)" in rendered
 
     def test_a_core_with_no_tasks_renders_an_empty_breakdown(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
+        write_core(tmp_path, "CORE0", threshold=0.7)
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -118,9 +110,9 @@ class TestCpuRendering:
 
 class TestMemoryRendering:
     def test_memory_resource_renders_consumption_budget_headroom_and_breakdown(self, tmp_path):
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 1024})
-        _swc(tmp_path, "Beta", memory={"RAM": 512})
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 1024})
+        write_swc(tmp_path, "Beta", memory={"RAM": 512})
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -132,9 +124,9 @@ class TestMemoryRendering:
         assert "    - Beta: 512 bytes" in rendered
 
     def test_an_swc_without_a_declared_budget_is_counted_and_marked(self, tmp_path):
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 1024})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 1024})
+        write_swc(tmp_path, "Beta")
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -149,8 +141,8 @@ class TestMemoryRendering:
 
 class TestBreachMarking:
     def test_a_cpu_breach_is_marked_over_budget_and_lists_the_finding(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.5)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
+        write_core(tmp_path, "CORE0", threshold=0.5)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -160,8 +152,8 @@ class TestBreachMarking:
         assert "  UTILIZATION 80.00% of a 50.00% threshold (headroom -30.00%)" in rendered
 
     def test_a_memory_breach_is_marked_over_budget(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1000, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 801})
+        write_memory(tmp_path, "RAM", size=1000, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 801})
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -171,9 +163,9 @@ class TestBreachMarking:
     def test_a_non_threshold_finding_does_not_mark_the_resource_over_budget(self, tmp_path):
         # A rate-monotonic violation is a finding, but the core is not over its
         # load threshold — the status line must say so.
-        _core(tmp_path, "CORE0", threshold=0.9)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
-        _task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
+        write_core(tmp_path, "CORE0", threshold=0.9)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=5, partition="PARTITION0", wcet="100us")
+        write_task(tmp_path, "Task_100ms", period=0.1, priority=20, partition="PARTITION0", wcet="1000us")
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -188,8 +180,8 @@ class TestBreachMarking:
 
 class TestAdvisoryFindingsAreRenderedHere:
     def test_an_advisory_breach_is_rendered_although_validate_never_prints_it(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.5, enforcement="advisory")
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
+        write_core(tmp_path, "CORE0", threshold=0.5, enforcement="advisory")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
 
         analysis = analyze_resource_budgets(str(tmp_path))
         message = analysis.resources[0].findings[0].message
@@ -203,8 +195,8 @@ class TestAdvisoryFindingsAreRenderedHere:
         assert f"    - [info] threshold_breach: {message}" in rendered
 
     def test_an_advisory_missing_budget_is_rendered_as_info(self, tmp_path):
-        _memory(tmp_path, "RAM", size=1024, threshold=0.8, enforcement="advisory")
-        _swc(tmp_path, "Alpha")
+        write_memory(tmp_path, "RAM", size=1024, threshold=0.8, enforcement="advisory")
+        write_swc(tmp_path, "Alpha")
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -212,10 +204,10 @@ class TestAdvisoryFindingsAreRenderedHere:
         assert "    - [info] missing_budget:" in rendered
 
     def test_the_report_counts_both_severities_separately(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.5)
-        _core(tmp_path, "CORE1", threshold=0.5, enforcement="advisory")
-        _task(tmp_path, "Task_a", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
-        _task(tmp_path, "Task_b", period=0.01, priority=10, partition="PARTITION1", wcet="8000us")
+        write_core(tmp_path, "CORE0", threshold=0.5)
+        write_core(tmp_path, "CORE1", threshold=0.5, enforcement="advisory")
+        write_task(tmp_path, "Task_a", period=0.01, priority=10, partition="PARTITION0", wcet="8000us")
+        write_task(tmp_path, "Task_b", period=0.01, priority=10, partition="PARTITION1", wcet="8000us")
 
         report = resource_report(str(tmp_path))
 
@@ -238,14 +230,14 @@ class TestTheDeletedModelWideChannel:
 
     What this class does **not** reach: where the finding a reader wants *is*
     reported. That is ``test_hardware_topology.py``'s; the composition into this
-    command's output is ``cmd_resource_report``'s, asserted in ``test_cli.py`` and,
+    command's output is ``cmd_resource_report``'s, asserted in ``test_cli_resource_report.py`` and,
     on the renderer's side, in :class:`TestTheComposedTopologySection` below.
     """
 
     def test_the_analysis_has_no_model_wide_finding_level_at_all(self, tmp_path):
         """The field is deleted, not merely empty: asserted on the dataclass, not an instance."""
-        _core(tmp_path, "CORE0", threshold=1.0)
-        _task(tmp_path, "Task_declared", period=0.01, priority=10, partition="PARTITION0", wcet="10us")
+        write_core(tmp_path, "CORE0", threshold=1.0)
+        write_task(tmp_path, "Task_declared", period=0.01, priority=10, partition="PARTITION0", wcet="10us")
 
         analysis = analyze_resource_budgets(str(tmp_path))
 
@@ -253,8 +245,8 @@ class TestTheDeletedModelWideChannel:
         assert "findings" not in {f.name for f in dataclasses.fields(ResourceAnalysis)}
 
     def test_no_model_reaches_a_model_wide_section_because_there_is_none(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=1.0)
-        _task(tmp_path, "Task_declared", period=0.01, priority=10, partition="PARTITION0", wcet="10us")
+        write_core(tmp_path, "CORE0", threshold=1.0)
+        write_task(tmp_path, "Task_declared", period=0.01, priority=10, partition="PARTITION0", wcet="10us")
 
         assert "Model-wide findings:" not in resource_report(str(tmp_path)).render()
 
@@ -285,10 +277,10 @@ class TestTheDeletedModelWideChannel:
 
         The "not here" half alone would not say the finding is reported anywhere.
         """
-        _processor(tmp_path, "CPU")
-        _core(tmp_path, "CORE0", threshold=1.0)
-        _memory(tmp_path, "RAM", size=1024, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 128, "NoSuchMemory": 64})
+        write_processor(tmp_path, "CPU")
+        write_core(tmp_path, "CORE0", threshold=1.0)
+        write_memory(tmp_path, "RAM", size=1024, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 128, "NoSuchMemory": 64})
 
         report = resource_report(str(tmp_path))
 
@@ -306,11 +298,11 @@ class TestTheDeletedModelWideChannel:
         row, no finding -- and the summary still reads `FINDINGS 0 error(s), 0 informational`.
         The *command* reports it in a `TOPOLOGY` section, asserted at the CLI where the
         composition happens:
-        `test_cli.py::TestCliResourceReport::test_cli_resource_report_reports_a_task_in_an_undeclared_partition`.
+        `test_cli_resource_report.py::TestCliResourceReport::test_cli_resource_report_reports_a_task_in_an_undeclared_partition`.
         """
-        _processor(tmp_path, "CPU")
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
+        write_processor(tmp_path, "CPU")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
 
         rendered = resource_report(str(tmp_path)).render()
 
@@ -336,7 +328,7 @@ class TestTheComposedTopologySection:
     """What the renderer does with the records a caller hands it, and only that.
 
     Given records it renders them, given none nothing; either way it computes no
-    topology and counts none of it into `FINDINGS`. The composition is `test_cli.py`'s.
+    topology and counts none of it into `FINDINGS`. The composition is `test_cli_resource_report.py`'s.
     """
 
     def test_the_section_renders_the_records_it_is_handed(self, tmp_path):
@@ -345,9 +337,9 @@ class TestTheComposedTopologySection:
         The records come from a real `check_hardware_topology` run, so the line is one a
         caller can actually produce.
         """
-        _processor(tmp_path, "CPU")
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
+        write_processor(tmp_path, "CPU")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
 
         records = check_hardware_topology(str(tmp_path)).records
         rendered = resource_report(str(tmp_path), records).render()
@@ -360,9 +352,9 @@ class TestTheComposedTopologySection:
 
         Separated by the one blank line every section of this report is.
         """
-        _processor(tmp_path, "CPU")
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
+        write_processor(tmp_path, "CPU")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
 
         records = check_hardware_topology(str(tmp_path)).records
         lines = _lines(resource_report(str(tmp_path), records).render())
@@ -379,8 +371,8 @@ class TestTheComposedTopologySection:
 
         A count taken from anything else would still read plausibly on a one-finding model.
         """
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
 
         records = check_hardware_topology(str(tmp_path)).records
         rendered = resource_report(str(tmp_path), records).render()
@@ -392,8 +384,8 @@ class TestTheComposedTopologySection:
 
     def test_a_caller_that_passes_nothing_renders_no_section(self, tmp_path):
         """The default: a model *with* topology findings renders no section unless handed them."""
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
 
         assert not check_hardware_topology(str(tmp_path)).consistent
         assert "TOPOLOGY" not in resource_report(str(tmp_path)).render()
@@ -403,9 +395,9 @@ class TestTheComposedTopologySection:
 
         Folding them in would make `FINDINGS 0 error(s)` depend on the caller.
         """
-        _processor(tmp_path, "CPU")
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
+        write_processor(tmp_path, "CPU")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_orphan", period=0.01, priority=10, partition="PARTITION9", wcet="9000us")
 
         records = check_hardware_topology(str(tmp_path)).records
         report = resource_report(str(tmp_path), records)
@@ -485,7 +477,7 @@ def test_the_command_names_neither_placement_rule_over_the_acceptance_fixture(tm
     components, every partition's `RAM0` below its `D`), so the absence is not vacuous.
     """
     shutil.copytree(SAFETY_MODEL_ROOT, tmp_path / "model")
-    manifest = _write_manifest(tmp_path)
+    manifest = write_project_manifest(tmp_path)
     assert {record.rule for record in check_hardware_capability(str(tmp_path / "model")).records} == {
         "safety.partition-on-unqualified-core",
         "safety.memory-below-component",
@@ -516,8 +508,8 @@ class TestNoBudgetDeclared:
     """
 
     def test_a_model_with_no_budget_renders_the_header_and_a_zero_count(self, tmp_path):
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0")
-        _swc(tmp_path, "Alpha")
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, partition="PARTITION0")
+        write_swc(tmp_path, "Alpha")
 
         report = resource_report(str(tmp_path))
         rendered = report.render()
@@ -645,9 +637,9 @@ class TestStructuredAnswers:
         )
 
     def test_the_overview_carries_the_topology_records_it_is_handed(self, tmp_path):
-        _processor(tmp_path)
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_10ms", partition="PARTITION9", wcet="1000us")
+        write_processor(tmp_path)
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_10ms", partition="PARTITION9", wcet="1000us")
         records = check_hardware_topology(str(tmp_path)).records
 
         answer = resource_report_module.overview(resource_report(str(tmp_path), records))
@@ -656,12 +648,12 @@ class TestStructuredAnswers:
         assert any(entry["rule"] == "hardware.undeclared-partition" for entry in answer["topology"])
 
     def test_one_memory_lists_its_consumers_largest_first(self, tmp_path):
-        _memory(tmp_path, "RAM", size=8192, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 512})
-        _swc(tmp_path, "Beta", memory={"RAM": 2048})
-        _swc(tmp_path, "Gamma", memory={"RAM": 512})
-        _swc(tmp_path, "Delta", memory={"RAM": 0})
-        _swc(tmp_path, "Epsilon")
+        write_memory(tmp_path, "RAM", size=8192, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 512})
+        write_swc(tmp_path, "Beta", memory={"RAM": 2048})
+        write_swc(tmp_path, "Gamma", memory={"RAM": 512})
+        write_swc(tmp_path, "Delta", memory={"RAM": 0})
+        write_swc(tmp_path, "Epsilon")
 
         answer = resource_report_module.resource_answer(resource_report(str(tmp_path)), "memory", "RAM")
 
@@ -684,10 +676,10 @@ class TestStructuredAnswers:
         one ``missing_budget`` finding per component of the other -- the shape a model takes when
         nothing writes a ``0`` for a memory a component does not use.
         """
-        _memory(tmp_path, "RAM0", size=65536, threshold=0.8)
-        _memory(tmp_path, "RAM1", size=65536, threshold=0.8, enforcement="advisory")
+        write_memory(tmp_path, "RAM0", size=65536, threshold=0.8)
+        write_memory(tmp_path, "RAM1", size=65536, threshold=0.8, enforcement="advisory")
         for index in range(30):
-            _swc(tmp_path, f"Swc{index:02d}", memory={f"RAM{index % 2}": 128})
+            write_swc(tmp_path, f"Swc{index:02d}", memory={f"RAM{index % 2}": 128})
         report = resource_report(str(tmp_path))
 
         overview = resource_report_module.overview(report)
@@ -707,7 +699,7 @@ class TestStructuredAnswers:
         assert pointed["findings"][0]["message"].endswith("declare no budget for it. Ask memory RAM0.")
 
     def test_a_kind_the_model_declares_none_of_is_refused_naming_that(self, tmp_path):
-        _core(tmp_path, "CORE0")
+        write_core(tmp_path, "CORE0")
 
         with pytest.raises(resource_report_module.UnknownResource) as refused:
             resource_report_module.resource_answer(resource_report(str(tmp_path)), "memory", "RAM")
@@ -723,13 +715,13 @@ class TestStructuredAnswers:
         assert answer["consumers"][0]["name"] == task["expect"]["answer"]["first_of"]["expected"]
 
     def test_one_core_lists_its_tasks_and_the_memories_it_reaches(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _core(tmp_path, "CORE1", threshold=0.7)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
-        _task(tmp_path, "Task_1ms", period=0.001, priority=30, wcet="400us")
-        _task(tmp_path, "Task_idle", period=0.1, priority=1)
-        _memory(tmp_path, "RAM0", accessible=["CORE0"])
-        _memory(tmp_path, "RAM1", accessible=["CORE1"])
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_core(tmp_path, "CORE1", threshold=0.7)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
+        write_task(tmp_path, "Task_1ms", period=0.001, priority=30, wcet="400us")
+        write_task(tmp_path, "Task_idle", period=0.1, priority=1)
+        write_memory(tmp_path, "RAM0", accessible=["CORE0"])
+        write_memory(tmp_path, "RAM1", accessible=["CORE1"])
         report = resource_report(str(tmp_path))
 
         answer = resource_report_module.resource_answer(report, "core", "CORE0")
@@ -773,9 +765,9 @@ class TestStructuredAnswers:
         assert reference["size"] - reference["consumed"] >= 12288
 
     def test_a_fit_on_an_unknown_status_is_null(self, tmp_path):
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 512})
-        _swc(tmp_path, "Beta")
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 512})
+        write_swc(tmp_path, "Beta")
 
         answer = resource_report_module.fits_answer(resource_report(str(tmp_path)), "memory", "RAM", Fraction(1))
 
@@ -783,8 +775,8 @@ class TestStructuredAnswers:
         assert answer["status"].startswith("unknown")
 
     def test_a_core_fit_is_spelled_in_percent(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
 
         answer = resource_report_module.fits_answer(resource_report(str(tmp_path)), "core", "CORE0", Fraction("0.05"))
 
@@ -796,7 +788,7 @@ class TestStructuredAnswers:
 
     def test_an_unknown_name_lists_at_most_ten_declared_names(self, tmp_path):
         for index in range(12):
-            _memory(tmp_path, f"RAM{index:02d}")
+            write_memory(tmp_path, f"RAM{index:02d}")
 
         with pytest.raises(resource_report_module.UnknownResource) as refused:
             resource_report_module.resource_answer(resource_report(str(tmp_path)), "memory", "RAMX")
@@ -806,13 +798,13 @@ class TestStructuredAnswers:
 
     def test_a_name_two_resources_carry_is_refused_whatever_the_reader_order(self, tmp_path):
         """Sized 1000 and 100 at 0.8, a 200-byte fit is yes for one and no for the other: neither is the answer."""
-        _memory(tmp_path, "RAM", size=1000)
+        write_memory(tmp_path, "RAM", size=1000)
         (tmp_path / "hardware" / "RAM_copy.yaml").write_text(
             "name: RAM\nkind: memory\ntype: RAM\nsize: 100\naccessible:\n  - CORE0\nthreshold: 0.8\n",
             encoding="utf-8",
             newline="\n",
         )
-        _core(tmp_path, "CORE1")
+        write_core(tmp_path, "CORE1")
         (tmp_path / "hardware" / "CORE1_mem.yaml").write_text(
             "name: CORE1\nkind: memory\ntype: RAM\nsize: 100\naccessible:\n  - CORE0\nthreshold: 0.8\n",
             encoding="utf-8",
@@ -854,23 +846,23 @@ def _verdicts(model_root, kind: str, name: str, amount: Fraction) -> dict:
 
 def _strict_with_an_undeclared_consumer(tmp_path, *, budget: int) -> None:
     """A strict 4096-byte RAM at 0.8 (a 3276.8 byte limit), Alpha budgeting *budget*, Beta declaring nothing."""
-    _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-    _swc(tmp_path, "Alpha", memory={"RAM": budget})
-    _swc(tmp_path, "Beta")
+    write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+    write_swc(tmp_path, "Alpha", memory={"RAM": budget})
+    write_swc(tmp_path, "Beta")
 
 
 def _strict_core_with_an_undeclared_task(tmp_path, *, wcet: str) -> None:
     """A strict CORE0 at 0.7, Task_A declaring *wcet* every 10 ms, Task_B declaring no wcet."""
-    _core(tmp_path, "CORE0", threshold=0.7)
-    _task(tmp_path, "Task_A", period=0.01, priority=10, wcet=wcet)
-    _task(tmp_path, "Task_B", period=0.01, priority=11)
+    write_core(tmp_path, "CORE0", threshold=0.7)
+    write_task(tmp_path, "Task_A", period=0.01, priority=10, wcet=wcet)
+    write_task(tmp_path, "Task_B", period=0.01, priority=11)
 
 
 def _task_09_memory(tmp_path) -> None:
     """The bench's task 09 case: a strict 32768-byte RAM at 0.75 (a 24576 byte limit) with 14336 bytes used."""
-    _memory(tmp_path, "RAM", size=32768, threshold=0.75)
-    _swc(tmp_path, "Alpha", memory={"RAM": 8192})
-    _swc(tmp_path, "Beta", memory={"RAM": 6144})
+    write_memory(tmp_path, "RAM", size=32768, threshold=0.75)
+    write_swc(tmp_path, "Alpha", memory={"RAM": 8192})
+    write_swc(tmp_path, "Beta", memory={"RAM": 6144})
 
 
 class TestFitVerdicts:
@@ -1008,7 +1000,7 @@ class TestFitVerdicts:
         assert under["answer"] == resource_report_module.ANSWER_UNKNOWN.format(count=1)
 
     def test_one_unit_over_is_one_byte(self, tmp_path):
-        _memory(tmp_path, "RAM", size=100, threshold=0.5)
+        write_memory(tmp_path, "RAM", size=100, threshold=0.5)
 
         over_the_threshold = _verdicts(tmp_path, "memory", "RAM", Fraction(51))
         over_the_size = _verdicts(tmp_path, "memory", "RAM", Fraction(101))
@@ -1018,7 +1010,7 @@ class TestFitVerdicts:
 
     def test_an_inexact_excess_carries_the_approximation_marker(self, tmp_path):
         """1003 bytes at 0.333 is a 333.999 byte limit: 400 bytes break it by 66.001, which two decimals miss."""
-        _memory(tmp_path, "RAM", size=1003, threshold=0.333)
+        write_memory(tmp_path, "RAM", size=1003, threshold=0.333)
 
         verdicts = _verdicts(tmp_path, "memory", "RAM", Fraction(400))
 
@@ -1026,8 +1018,8 @@ class TestFitVerdicts:
         assert verdicts["answer"] == "fits physically, breaks the threshold by ~66 bytes"
 
     def test_a_core_is_spelled_in_percent_against_its_100_percent(self, tmp_path):
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
 
         breaks = _verdicts(tmp_path, "core", "CORE0", Fraction("0.6"))
         over = _verdicts(tmp_path, "core", "CORE0", Fraction("0.9"))
@@ -1044,8 +1036,8 @@ class TestFitVerdicts:
         """Zero fits a resource within its threshold, and is still a "no" for one already over it."""
         _task_09_memory(tmp_path)
         # Advisory, so the two RAM consumers that budget nothing for it count as zero.
-        _memory(tmp_path, "ROM", size=1000, threshold=0.5, enforcement="advisory")
-        _swc(tmp_path, "Gamma", memory={"RAM": 0, "ROM": 600})
+        write_memory(tmp_path, "ROM", size=1000, threshold=0.5, enforcement="advisory")
+        write_swc(tmp_path, "Gamma", memory={"RAM": 0, "ROM": 600})
 
         within = _verdicts(tmp_path, "memory", "RAM", Fraction(0))
         over = _verdicts(tmp_path, "memory", "ROM", Fraction(0))
@@ -1060,8 +1052,8 @@ class TestFitVerdicts:
 
     def test_every_row_carries_the_physical_headroom(self, tmp_path):
         _task_09_memory(tmp_path)
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
         report = resource_report(str(tmp_path))
 
         overview = resource_report_module.overview(report)
@@ -1105,8 +1097,8 @@ def _memory_fit(amount: int) -> resource_report_module.FitQuestion:
 
 def _core_and_task_09_memory(tmp_path) -> None:
     _task_09_memory(tmp_path)
-    _core(tmp_path, "CORE0", threshold=0.7)
-    _task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
+    write_core(tmp_path, "CORE0", threshold=0.7)
+    write_task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
 
 
 class TestThePhysicalHeadroomAndFitLines:
@@ -1203,9 +1195,9 @@ class TestTheJsonDocument:
             ] == [{key: value for key, value in entry.items() if key not in aside} for entry in overview[kind]]
 
     def test_a_memory_row_reads_in_whole_bytes_and_the_rest_of_the_document_stays_exact(self, tmp_path):
-        _processor(tmp_path)
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 4000})
+        write_processor(tmp_path)
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 4000})
         report = resource_report(str(tmp_path))
 
         document = json.loads(resource_report_module.format_report_json(report, _memory_fit(1)))
@@ -1218,12 +1210,12 @@ class TestTheJsonDocument:
         assert (answer["limit"], answer["headroom"]) == ("3276.8", "-723.2")
 
     def test_the_consumers_are_ordered_as_the_mcp_answer_orders_them(self, tmp_path):
-        _memory(tmp_path, "RAM", size=8192, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 512})
-        _swc(tmp_path, "Delta", memory={"RAM": 0})
-        _swc(tmp_path, "Beta", memory={"RAM": 2048})
-        _swc(tmp_path, "Epsilon")
-        _swc(tmp_path, "Gamma", memory={"RAM": 512})
+        write_memory(tmp_path, "RAM", size=8192, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 512})
+        write_swc(tmp_path, "Delta", memory={"RAM": 0})
+        write_swc(tmp_path, "Beta", memory={"RAM": 2048})
+        write_swc(tmp_path, "Epsilon")
+        write_swc(tmp_path, "Gamma", memory={"RAM": 512})
         answer = resource_report_module.resource_answer(resource_report(str(tmp_path)), "memory", "RAM")
 
         consumers = self._document(tmp_path)["memories"][0]["consumers"]
@@ -1256,7 +1248,7 @@ class TestTheJsonDocument:
     def test_every_finding_is_unfolded_with_its_subjects(self, tmp_path):
         """The CLI is the whole report: one entry per finding, the `missing_budget` ones included."""
         _strict_with_an_undeclared_consumer(tmp_path, budget=512)
-        _swc(tmp_path, "Gamma")
+        write_swc(tmp_path, "Gamma")
         report = resource_report(str(tmp_path))
         (usage,) = report.analysis.resources
 
@@ -1284,8 +1276,8 @@ class TestTheJsonDocument:
 
     def test_a_question_of_a_kind_the_model_has_none_of_stands_on_no_row(self, tmp_path):
         """``--fit-bytes`` over a model with cores only: the document states the question, and no row a fit."""
-        _core(tmp_path, "CORE0", threshold=0.7)
-        _task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
+        write_core(tmp_path, "CORE0", threshold=0.7)
+        write_task(tmp_path, "Task_10ms", period=0.01, priority=10, wcet="1500us")
 
         document = self._document(tmp_path, _memory_fit(12288))
 
@@ -1304,9 +1296,9 @@ class TestTheJsonDocument:
         assert "fit" not in document["memories"][0]
 
     def test_the_topology_records_and_the_counts(self, tmp_path):
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8, enforcement="advisory")
-        _swc(tmp_path, "Alpha", memory={"RAM": 4000})
-        _task(tmp_path, "Task_lost", period=0.01, priority=10, partition="NOWHERE", wcet="100us")
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8, enforcement="advisory")
+        write_swc(tmp_path, "Alpha", memory={"RAM": 4000})
+        write_task(tmp_path, "Task_lost", period=0.01, priority=10, partition="NOWHERE", wcet="100us")
         records = check_hardware_topology(str(tmp_path)).records
         report = resource_report(str(tmp_path), records)
 
@@ -1374,7 +1366,7 @@ class TestReportMarkdown:
     def test_a_resource_with_no_consumer_says_so(self, tmp_path: pathlib.Path) -> None:
         model_root = tmp_path / "model"
         (model_root / "hardware").mkdir(parents=True)
-        _core(model_root, "CORE0")
+        write_core(model_root, "CORE0")
 
         text = resource_report_module.report_markdown(resource_report(str(model_root)), "Demo")
 
@@ -1393,19 +1385,19 @@ class TestReportMarkdown:
 
 
 def _two_partitions_on_one_core(model_root: pathlib.Path) -> None:
-    _processor(model_root)
-    _core(model_root, "CORE0", partition=False)
-    _core(model_root, "CORE1", partition=False)
-    _partition(model_root, "P_SAFE", core="CORE0")
-    _partition(model_root, "P_QM", core="CORE0")
-    _partition(model_root, "P_EMPTY", core="CORE0")
-    _partition(model_root, "P_OTHER", core="CORE1")
+    write_processor(model_root)
+    write_core(model_root, "CORE0", partition=False)
+    write_core(model_root, "CORE1", partition=False)
+    write_partition(model_root, "P_SAFE", core="CORE0")
+    write_partition(model_root, "P_QM", core="CORE0")
+    write_partition(model_root, "P_EMPTY", core="CORE0")
+    write_partition(model_root, "P_OTHER", core="CORE1")
     # 1/3 of a third is a figure two decimals cannot state, so the sum has to be the exact one.
-    _task(model_root, "Task_A", period=0.03, priority=30, partition="P_SAFE", wcet="1ms")
-    _task(model_root, "Task_B", period=0.03, priority=30, partition="P_SAFE", wcet="1ms")
-    _task(model_root, "Task_C", period=0.06, priority=20, partition="P_QM", wcet="3ms")
-    _task(model_root, "Task_D", period=0.06, priority=20, partition="P_QM")
-    _task(model_root, "Task_E", period=0.01, priority=40, partition="P_OTHER", wcet="1ms")
+    write_task(model_root, "Task_A", period=0.03, priority=30, partition="P_SAFE", wcet="1ms")
+    write_task(model_root, "Task_B", period=0.03, priority=30, partition="P_SAFE", wcet="1ms")
+    write_task(model_root, "Task_C", period=0.06, priority=20, partition="P_QM", wcet="3ms")
+    write_task(model_root, "Task_D", period=0.06, priority=20, partition="P_QM")
+    write_task(model_root, "Task_E", period=0.01, priority=40, partition="P_OTHER", wcet="1ms")
 
 
 class TestThePartitionsOfACore:
@@ -1420,8 +1412,8 @@ class TestThePartitionsOfACore:
 
     def test_each_task_carries_its_partition_and_a_component_none(self, tmp_path) -> None:
         _two_partitions_on_one_core(tmp_path)
-        _memory(tmp_path, "RAM", size=4096, accessible=["CORE0"])
-        _swc(tmp_path, "Alpha", memory={"RAM": 10})
+        write_memory(tmp_path, "RAM", size=4096, accessible=["CORE0"])
+        write_swc(tmp_path, "Alpha", memory={"RAM": 10})
 
         usages = {usage.name: usage for usage in analyze_resource_budgets(str(tmp_path)).resources}
 
@@ -1445,12 +1437,12 @@ class TestThePartitionsOfACore:
         assert sum(share for _, share in partition_shares(usage)) == usage.consumption
 
     def test_a_tie_is_ordered_by_name(self, tmp_path) -> None:
-        _processor(tmp_path)
-        _core(tmp_path, "CORE0", partition=False)
-        _partition(tmp_path, "P_B", core="CORE0")
-        _partition(tmp_path, "P_A", core="CORE0")
-        _task(tmp_path, "Task_B", partition="P_B", wcet="1ms")
-        _task(tmp_path, "Task_A", partition="P_A", wcet="1ms")
+        write_processor(tmp_path)
+        write_core(tmp_path, "CORE0", partition=False)
+        write_partition(tmp_path, "P_B", core="CORE0")
+        write_partition(tmp_path, "P_A", core="CORE0")
+        write_task(tmp_path, "Task_B", partition="P_B", wcet="1ms")
+        write_task(tmp_path, "Task_A", partition="P_A", wcet="1ms")
 
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
@@ -1478,20 +1470,20 @@ class TestThePartitionsOfACore:
         assert "| `P_OTHER` | 10.00% |" in self._section(text, "CORE1")
 
     def test_a_task_outside_a_declared_partition_is_on_no_core_so_no_row_lacks_one(self, tmp_path) -> None:
-        _processor(tmp_path)
-        _core(tmp_path, "CORE0")
-        _task(tmp_path, "Task_in", wcet="1ms")
-        _task(tmp_path, "Task_lost", partition="NOWHERE", wcet="1ms")
+        write_processor(tmp_path)
+        write_core(tmp_path, "CORE0")
+        write_task(tmp_path, "Task_in", wcet="1ms")
+        write_task(tmp_path, "Task_lost", partition="NOWHERE", wcet="1ms")
 
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
         assert [(c.name, bool(c.partition)) for c in usage.consumers] == [("Task_in", True)]
 
     def test_no_task_on_a_core_means_no_column_and_no_subtotal(self, tmp_path) -> None:
-        _processor(tmp_path)
-        _core(tmp_path, "CORE0")
-        _memory(tmp_path, "RAM", size=4096)
-        _swc(tmp_path, "Alpha", memory={"RAM": 10})
+        write_processor(tmp_path)
+        write_core(tmp_path, "CORE0")
+        write_memory(tmp_path, "RAM", size=4096)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 10})
 
         text = resource_report_module.report_markdown(resource_report(str(tmp_path)), "Demo")
 
@@ -1532,9 +1524,9 @@ class TestWholeBytes:
         self, tmp_path, used: int, status_is_breach: bool
     ) -> None:
         """4096 x 0.8 is 3276.8: 3276 is within it and 3277 over, as they are against the whole 3276."""
-        _processor(tmp_path)
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": used})
+        write_processor(tmp_path)
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": used})
         report = resource_report(str(tmp_path))
         usage = report.analysis.resources[0]
 
@@ -1554,26 +1546,26 @@ class TestWholeBytes:
     @pytest.mark.parametrize("amount", [0, 1, 2, 3])
     def test_a_fit_of_whole_bytes_answers_as_it_would_against_the_floor(self, tmp_path, amount: int) -> None:
         """The display rule's premise at `fits`: a whole use and amount never tell a budget from its floor."""
-        _processor(tmp_path)
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 3275})
+        write_processor(tmp_path)
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 3275})
         usage = analyze_resource_budgets(str(tmp_path)).resources[0]
 
         assert fits(usage, Fraction(amount)) is (3275 + amount <= 3276)
         assert fits_size(usage, Fraction(amount)) is True
 
     def test_a_fractional_component_budget_is_refused_at_load_which_is_the_premise(self, tmp_path) -> None:
-        _processor(tmp_path)
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 10.5})
+        write_processor(tmp_path)
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 10.5})
 
         with pytest.raises(ValueError, match="integer"):
             analyze_resource_budgets(str(tmp_path))
 
     def test_a_verdict_sentence_stays_exact_in_the_file(self, tmp_path) -> None:
-        _processor(tmp_path)
-        _memory(tmp_path, "RAM", size=4096, threshold=0.8)
-        _swc(tmp_path, "Alpha", memory={"RAM": 4000})
+        write_processor(tmp_path)
+        write_memory(tmp_path, "RAM", size=4096, threshold=0.8)
+        write_swc(tmp_path, "Alpha", memory={"RAM": 4000})
         report = resource_report(str(tmp_path))
 
         text = resource_report_module.report_markdown(report, "Demo", _memory_fit(1))
@@ -1601,7 +1593,7 @@ class TestWholeBytes:
 def _one_data_received_event(model_root: pathlib.Path) -> None:
     """The bench's task 09 budgets, and ``Sensor.Sample`` in ``Task_10ms`` sending what ``Monitor.OnSpeed`` receives."""
     _core_and_task_09_memory(model_root)
-    _write(
+    write_yaml_file(
         element_path(model_root, "interfaces", "ISpeed"),
         {
             "name": "ISpeed",
@@ -1609,19 +1601,19 @@ def _one_data_received_event(model_root: pathlib.Path) -> None:
             "data_elements": [{"name": "Speed", "implementation_type": "u8"}],
         },
     )
-    _swc(
+    write_swc(
         model_root,
         "WheelSpeed",
         ports=[{"name": "pSpeed", "direction": "provide", "interface": "ISpeed"}],
         runnables=[{"name": "Sample", "writes": [{"port": "pSpeed", "element": "Speed"}]}],
     )
-    _swc(
+    write_swc(
         model_root,
         "WheelMonitor",
         ports=[{"name": "rSpeed", "direction": "require", "interface": "ISpeed"}],
         runnables=[{"name": "OnSpeed", "events": [{"type": "data", "port": "rSpeed", "element": "Speed"}]}],
     )
-    _write(
+    write_yaml_file(
         element_path(model_root, "compositions", "Vehicle"),
         {
             "name": "Vehicle",
@@ -1630,7 +1622,7 @@ def _one_data_received_event(model_root: pathlib.Path) -> None:
             "members": [{"name": "Sensor", "type": "WheelSpeed"}, {"name": "Monitor", "type": "WheelMonitor"}],
         },
     )
-    _write(
+    write_yaml_file(
         element_path(model_root, "connectors", "C1"),
         {
             "name": "C1",
@@ -1638,7 +1630,7 @@ def _one_data_received_event(model_root: pathlib.Path) -> None:
             "to": {"swc": "WheelMonitor", "port": "rSpeed"},
         },
     )
-    _task(
+    write_task(
         model_root,
         "Task_10ms",
         period=0.01,
@@ -1739,7 +1731,7 @@ class TestTheArrivalsSection:
 
     def test_a_period_is_printed_exactly_in_milliseconds(self, tmp_path):
         _one_data_received_event(tmp_path)
-        _task(
+        write_task(
             tmp_path,
             "Task_10ms",
             period=0.0025,
@@ -1827,7 +1819,7 @@ class TestTheArrivalsSection:
         _one_data_received_event(tmp_path)
         after = resource_report(str(tmp_path))
         # The same model with the receiving runnable started by nothing: the budgets are the same.
-        _swc(
+        write_swc(
             tmp_path,
             "WheelMonitor",
             ports=[{"name": "rSpeed", "direction": "require", "interface": "ISpeed"}],
@@ -1843,7 +1835,7 @@ class TestTheArrivalsSection:
 
     def test_the_command_prints_the_section_and_exits_0(self, tmp_path, monkeypatch, capsys):
         _one_data_received_event(tmp_path / "model")
-        manifest = _write_manifest(tmp_path)
+        manifest = write_project_manifest(tmp_path)
         monkeypatch.setattr("sys.argv", ["swcraft", "resource-report", "--project", str(manifest)])
 
         main()  # exits 0: it must not raise
@@ -1856,7 +1848,7 @@ class TestTheArrivalsSection:
     def test_a_second_writer_and_an_unplaced_receiver_render_on_every_surface(self, tmp_path):
         """A bound counting one more writer, and a not-derived line, on the text, Markdown, JSON and overview."""
         _one_data_received_event(tmp_path)
-        _swc(
+        write_swc(
             tmp_path,
             "WheelSpeed",
             ports=[{"name": "pSpeed", "direction": "provide", "interface": "ISpeed"}],
@@ -1865,7 +1857,7 @@ class TestTheArrivalsSection:
                 {"name": "Fast", "writes": [{"port": "pSpeed", "element": "Speed"}]},
             ],
         )
-        _task(
+        write_task(
             tmp_path,
             "Task_20ms",
             period=0.02,
@@ -1873,7 +1865,7 @@ class TestTheArrivalsSection:
             wcet="1000us",
             runnables=[{"swc": "WheelSpeed", "runnable": "Fast"}],
         )
-        _swc(
+        write_swc(
             tmp_path,
             "SpareMonitor",
             ports=[{"name": "rSpeed", "direction": "require", "interface": "ISpeed"}],
@@ -1922,7 +1914,7 @@ class TestTheArrivalsSection:
     def test_the_header_counts_lines_and_a_type_placed_twice_gives_two(self, tmp_path):
         """One event on a type placed twice: two lines, and the header says lines, not events."""
         _one_data_received_event(tmp_path)
-        _write(
+        write_yaml_file(
             element_path(tmp_path, "compositions", "Vehicle"),
             {
                 "name": "Vehicle",
@@ -1969,7 +1961,7 @@ class TestTheArrivalsSection:
         (tmp_path / "model" / "connectors" / "Broken.yaml").write_text(
             "name: [unclosed\n", encoding="utf-8", newline="\n"
         )
-        manifest = _write_manifest(tmp_path)
+        manifest = write_project_manifest(tmp_path)
         monkeypatch.setattr("sys.argv", ["swcraft", "resource-report", "--project", str(manifest)])
 
         with pytest.raises(SystemExit) as exc_info:
@@ -1982,3 +1974,46 @@ class TestTheArrivalsSection:
         # The CLI names a file of the user's own project by its full native path (`render(full_path=...)`),
         # so the separator is the platform's: a backslash on Windows.
         assert str(pathlib.Path("connectors", "Broken.yaml")) in captured.err
+
+
+class TestOneView:
+    """Outside a ``single_read()`` block the report builds one view and asks each layer's reader once."""
+
+    def test_each_layer_is_read_once_although_three_analyses_read_it(self, tmp_path, monkeypatch):
+        model_root = tmp_path / "model"
+        _one_data_received_event(model_root)
+        write_swc(
+            model_root,
+            "WheelSpeed",
+            ports=[{"name": "pSpeed", "direction": "provide", "interface": "ISpeed"}],
+            runnables=[{"name": "Sample", "writes": [{"port": "pSpeed", "element": "Speed", "by": "implicit"}]}],
+        )
+        reads = count_view_reads(monkeypatch)
+
+        report = resource_report(str(model_root))
+
+        assert report.analysis.resources and report.arrivals and report.implicit
+        readers = (
+            "read_hardware",
+            "read_tasks",
+            "read_swc_model",
+            "read_interfaces",
+            "read_compositions",
+            "read_connectors",
+        )
+        assert reads == {name: 1 for name in readers}
+
+    def test_a_view_handed_in_is_used_and_a_second_report_on_it_reads_nothing(self, tmp_path, monkeypatch):
+        model_root = tmp_path / "model"
+        _one_data_received_event(model_root)
+        view = ModelView(model_root)
+        reads = count_view_reads(monkeypatch)
+
+        first = resource_report(view)
+        read_once = dict(reads)
+        second = resource_report(view)
+
+        assert first.model_root == view.model_root == str(model_root)
+        assert first == second
+        assert read_once and all(count == 1 for count in read_once.values())
+        assert reads == read_once

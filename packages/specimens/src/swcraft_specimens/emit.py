@@ -39,6 +39,7 @@ from .output import validate_output
 from .passport import PASSPORT_LAYERS
 from .preset import ASIL
 from .toolchain import toolchain_version
+from .uuids import carrier_uuid
 
 # The fifteen storage directories under ``model/``, in the order of the pinned SWCraft release's
 # model contract.  ``swc`` holds one sub-directory per group; an empty directory holds a
@@ -113,12 +114,17 @@ def _satisfies(entries: list[str]) -> tuple[tuple[str, Any], ...]:
     return (("satisfies", entries),) if entries else ()
 
 
+def _uuid(seed: bytes | None, *address: str) -> tuple[tuple[str, str], ...]:
+    """The ``uuid`` pair of the carrier at ``address``, written last in its mapping; none without a seed."""
+    return () if seed is None else (("uuid", carrier_uuid(seed, address)),)
+
+
 def data_type_directory(item: DataType) -> str:
     """Return the storage directory of one data type: a base type, or the implementation side."""
     return "data_types/base" if isinstance(item, BaseType) else "data_types/implementation"
 
 
-def _data_type(item: DataType) -> dict[str, Any]:
+def _data_type(item: DataType, seed: bytes | None) -> dict[str, Any]:
     if isinstance(item, BaseType):
         return _map(
             ("name", item.name),
@@ -126,9 +132,11 @@ def _data_type(item: DataType) -> dict[str, Any]:
             ("size", item.size_bits),
             ("encoding", item.encoding),
             ("native_declaration", item.native_declaration),
+            *_uuid(seed, "base_types", item.name),
         )
+    own = _uuid(seed, "implementation_types", item.name)
     if isinstance(item, ValueType):
-        return _map(("name", item.name), ("kind", "value_type"), ("base", item.base))
+        return _map(("name", item.name), ("kind", "value_type"), ("base", item.base), *own)
     if isinstance(item, ArrayType):
         return _map(
             ("name", item.name),
@@ -136,10 +144,16 @@ def _data_type(item: DataType) -> dict[str, Any]:
             ("element_type", item.element_type),
             ("length", item.length),
             ("element_name", ARRAY_ELEMENT_NAME),
+            *own,
         )
     if isinstance(item, RecordType):
-        elements = [_map(("name", f.name), ("type", f.type)) for f in item.fields]
-        return _map(("name", item.name), ("kind", "implementation_record"), ("elements", elements))
+        elements = [
+            _map(
+                ("name", f.name), ("type", f.type), *_uuid(seed, "implementation_types", item.name, "elements", f.name)
+            )
+            for f in item.fields
+        ]
+        return _map(("name", item.name), ("kind", "implementation_record"), ("elements", elements), *own)
     raise GenerationError(f"unsupported data type: {item}")
 
 
@@ -147,12 +161,17 @@ def type_layer_documents(project: Project) -> dict[str, list[tuple[str, dict[str
     """Return the five type layers' ``(name, document)`` pairs, keyed by storage directory.
 
     Each kind has exactly the fields SWCraft's schema gives it, keys in a fixed order; an empty
-    optional field is not written.
+    optional field is not written. Every element of the five layers carries its ``uuid``, last.
     """
+    seed = project.uuid_seed
     units = [
         (
             u.name,
-            _map(("name", u.name), *((("display_name", u.display_name),) if u.display_name else ())),
+            _map(
+                ("name", u.name),
+                *((("display_name", u.display_name),) if u.display_name else ()),
+                *_uuid(seed, "units", u.name),
+            ),
         )
         for u in project.units
     ]
@@ -165,12 +184,14 @@ def type_layer_documents(project: Project) -> dict[str, list[tuple[str, dict[str
                 ("unit", m.unit),
                 ("factor", m.factor),
                 ("offset", m.offset),
+                *_uuid(seed, "compu_methods", m.name),
             )
             if isinstance(m, LinearCompuMethod)
             else _map(
                 ("name", m.name),
                 ("kind", "texttable"),
                 ("entries", [_map(("name", n), ("value", v)) for n, v in m.entries]),
+                *_uuid(seed, "compu_methods", m.name),
             ),
         )
         for m in project.compu_methods
@@ -181,6 +202,7 @@ def type_layer_documents(project: Project) -> dict[str, list[tuple[str, dict[str
             _map(
                 ("name", c.name),
                 *((key, value) for key, value in (("min", c.min), ("max", c.max)) if value is not None),
+                *_uuid(seed, "data_constraints", c.name),
             ),
         )
         for c in project.data_constraints
@@ -200,6 +222,7 @@ def type_layer_documents(project: Project) -> dict[str, list[tuple[str, dict[str
                     )
                     if value is not None
                 ),
+                *_uuid(seed, "application_types", a.name),
             ),
         )
         for a in project.application_types
@@ -213,6 +236,7 @@ def type_layer_documents(project: Project) -> dict[str, list[tuple[str, dict[str
                     "maps",
                     [_map(("application", a), ("implementation", i)) for a, i in m.maps],
                 ),
+                *_uuid(seed, "mapping_sets", m.name),
             ),
         )
         for m in project.mapping_sets
@@ -226,7 +250,7 @@ def type_layer_documents(project: Project) -> dict[str, list[tuple[str, dict[str
     }
 
 
-def _interface(interface: Interface | ExternalInterface, satisfies: list[str]) -> dict[str, Any]:
+def _interface(interface: Interface | ExternalInterface, satisfies: list[str], seed: bytes | None) -> dict[str, Any]:
     if isinstance(interface, ExternalInterface):
         # A stub: the reference pair and no member names.
         return _map(
@@ -236,15 +260,24 @@ def _interface(interface: Interface | ExternalInterface, satisfies: list[str]) -
             ("external_dest", interface.external_dest),
             *_satisfies(satisfies),
         )
+    own = ("interfaces", interface.name)
     if interface.kind == "sender_receiver":
         return _map(
             ("name", interface.name),
             ("kind", interface.kind),
             (
                 "data_elements",
-                [_map(("name", e.name), ("implementation_type", e.type)) for e in interface.data_elements],
+                [
+                    _map(
+                        ("name", e.name),
+                        ("implementation_type", e.type),
+                        *_uuid(seed, *own, "data_elements", e.name),
+                    )
+                    for e in interface.data_elements
+                ],
             ),
             *_satisfies(satisfies),
+            *_uuid(seed, *own),
         )
     if interface.kind == "client_server":
         return _map(
@@ -262,15 +295,18 @@ def _interface(interface: Interface | ExternalInterface, satisfies: list[str]) -
                                     ("name", a.name),
                                     ("direction", a.direction),
                                     ("implementation_type", a.type),
+                                    *_uuid(seed, *own, "operations", op.name, "arguments", a.name),
                                 )
                                 for a in op.arguments
                             ],
                         ),
+                        *_uuid(seed, *own, "operations", op.name),
                     )
                     for op in interface.operations
                 ],
             ),
             *_satisfies(satisfies),
+            *_uuid(seed, *own),
         )
     raise GenerationError(f"unsupported interface kind: {interface.kind}")
 
@@ -309,18 +345,32 @@ def _yaml(value: dict[str, Any]) -> bytes:
     return text.replace("\r\n", "\n").encode("utf-8")
 
 
-def _swc(component: Component, satisfies: Mapping[Site, list[str]], emit_runnable_wcet: bool) -> dict[str, Any]:
+def _accesses(
+    seed: bytes | None, address: tuple[str, ...], key: str, target: str, accesses: tuple[tuple[str, str], ...]
+) -> tuple[str, list[dict[str, Any]]]:
+    """A runnable's ``reads``, ``writes`` or ``calls`` pair: each access a carrier addressed by its index."""
+    return key, [
+        _map(("port", p), (target, t), *_uuid(seed, *address, key, str(i))) for i, (p, t) in enumerate(accesses)
+    ]
+
+
+def _swc(
+    component: Component, satisfies: Mapping[Site, list[str]], emit_runnable_wcet: bool, seed: bytes | None
+) -> dict[str, Any]:
+    own = ("swc", component.name)
     ports = [
         _map(
             ("name", p.name),
             ("direction", p.direction),
             ("interface", p.interface),
             *_satisfies(satisfies.get((PORT_SITE, component.name, p.name), [])),
+            *_uuid(seed, *own, "ports", p.name),
         )
         for p in component.ports
     ]
     runnables = []
     for runnable in component.runnables:
+        address = (*own, "runnables", runnable.name)
         events = (
             []
             if runnable.period_us is None
@@ -328,15 +378,16 @@ def _swc(component: Component, satisfies: Mapping[Site, list[str]], emit_runnabl
                 _map(
                     ("type", "timing"),
                     ("period", Decimal(runnable.period_us) / Decimal(1_000_000)),
+                    *_uuid(seed, *address, "events", "0"),
                 )
             ]
         )
         pairs: list[tuple[str, Any]] = [
             ("name", runnable.name),
             ("events", events),
-            ("reads", [_map(("port", p), ("element", e)) for p, e in runnable.reads]),
-            ("writes", [_map(("port", p), ("element", e)) for p, e in runnable.writes]),
-            ("calls", [_map(("port", p), ("operation", o)) for p, o in runnable.calls]),
+            _accesses(seed, address, "reads", "element", runnable.reads),
+            _accesses(seed, address, "writes", "element", runnable.writes),
+            _accesses(seed, address, "calls", "operation", runnable.calls),
         ]
         if emit_runnable_wcet:
             # The calibrated integer the load arithmetic uses, never the raw draw; ``net`` because
@@ -344,6 +395,7 @@ def _swc(component: Component, satisfies: Mapping[Site, list[str]], emit_runnabl
             pairs.append(("wcet", _microseconds_text(runnable.wcet_us)))
             pairs.append(("wcet_type", RUNNABLE_WCET_TYPE))
         pairs.extend(_satisfies(satisfies.get((RUNNABLE_SITE, component.name, runnable.name), [])))
+        pairs.extend(_uuid(seed, *address))
         runnables.append(_map(*pairs))
     # ``group`` is SWCraft placement metadata and is represented by the
     # model/swc/<group>/ directory, not by a physical YAML property.
@@ -358,6 +410,7 @@ def _swc(component: Component, satisfies: Mapping[Site, list[str]], emit_runnabl
         *((("asil", component.asil.value),) if component.asil is not ASIL.ABSENT else ()),
         ("handle_termination_and_restart", HANDLE_TERMINATION_AND_RESTART),
         *_satisfies(satisfies.get((SWC_SITE, component.name, None), [])),
+        *_uuid(seed, *own),
     )
 
 
@@ -383,9 +436,10 @@ def _connector_endpoint(value: ConnectorEndpoint) -> dict[str, Any]:
 
 def _add_component_files(files: _FileMap, project: Project, satisfies: Mapping[Site, list[str]]) -> None:
     """The SWC layer: one document per component, under its group directory."""
+    seed = project.uuid_seed
     for component in project.components:
         files[f"model/swc/{component.group}/{component.name}.yaml"] = _yaml(
-            _swc(component, satisfies, project.emit_runnable_wcet)
+            _swc(component, satisfies, project.emit_runnable_wcet, seed)
         )
 
 
@@ -407,7 +461,9 @@ def _add_requirement_files(files: _FileMap, project: Project) -> None:
 
 def _add_composition_files(files: _FileMap, project: Project, satisfies: Mapping[Site, list[str]]) -> None:
     """The compositions layer: one document per composition, with its members, ports and delegations."""
+    seed = project.uuid_seed
     for composition in project.compositions:
+        own = ("compositions", composition.name)
         members = []
         for m in composition.members:
             pairs: list[tuple[str, Any]] = [("name", m.name)]
@@ -417,6 +473,7 @@ def _add_composition_files(files: _FileMap, project: Project, satisfies: Mapping
                 pairs.append(("composition", m.composition))
             if m.description:
                 pairs.append(("description", m.description))
+            pairs.extend(_uuid(seed, *own, "members", m.name))
             members.append(_map(*pairs))
         ports = [
             _map(
@@ -424,6 +481,7 @@ def _add_composition_files(files: _FileMap, project: Project, satisfies: Mapping
                 ("direction", p.direction),
                 ("interface", p.interface),
                 *((("description", p.description),) if p.description else ()),
+                *_uuid(seed, *own, "ports", p.name),
             )
             for p in composition.ports
         ]
@@ -434,6 +492,7 @@ def _add_composition_files(files: _FileMap, project: Project, satisfies: Mapping
                 ("member", d.member),
                 ("member_port", d.member_port),
                 *((("description", d.description),) if d.description else ()),
+                *_uuid(seed, *own, "delegations", d.name),
             )
             for d in composition.delegations
         ]
@@ -445,14 +504,16 @@ def _add_composition_files(files: _FileMap, project: Project, satisfies: Mapping
         pairs += [("ports", ports), ("members", members), ("delegations", delegations)]
         site = (COMPOSITION_SITE, composition.name, None)
         pairs.extend(_satisfies(satisfies.get(site, [])))
+        pairs.extend(_uuid(seed, *own))
         files[f"model/compositions/{composition.name}.yaml"] = _yaml(_map(*pairs))
 
 
 def _add_interface_files(files: _FileMap, project: Project, satisfies: Mapping[Site, list[str]]) -> None:
     """The interfaces layer: one document per interface."""
+    seed = project.uuid_seed
     for interface in project.interfaces:
         files[f"model/interfaces/{interface.name}.yaml"] = _yaml(
-            _interface(interface, satisfies.get((INTERFACE_SITE, interface.name, None), []))
+            _interface(interface, satisfies.get((INTERFACE_SITE, interface.name, None), []), seed)
         )
 
 
@@ -460,15 +521,17 @@ def _add_data_type_layer_files(
     files: _FileMap, project: Project, layer: str, type_layers: dict[str, list[tuple[str, dict[str, Any]]]]
 ) -> None:
     """One ``data_types/`` layer: the project's data types stored there, then the type-layer documents of that layer."""
+    seed = project.uuid_seed
     for data_type in project.data_types:
         if data_type_directory(data_type) == layer:
-            files[f"model/{layer}/{data_type.name}.yaml"] = _yaml(_data_type(data_type))
+            files[f"model/{layer}/{data_type.name}.yaml"] = _yaml(_data_type(data_type, seed))
     for name, document in type_layers.get(layer, []):
         files[f"model/{layer}/{name}.yaml"] = _yaml(document)
 
 
 def _add_connector_files(files: _FileMap, project: Project) -> None:
     """The connectors layer: one document per connector."""
+    seed = project.uuid_seed
     for connector in project.connectors:
         pairs: list[tuple[str, Any]] = [
             ("name", connector.name),
@@ -479,12 +542,18 @@ def _add_connector_files(files: _FileMap, project: Project) -> None:
             pairs.append(("composition", connector.composition))
         if connector.description:
             pairs.append(("description", connector.description))
+        pairs.extend(_uuid(seed, "connectors", connector.name))
         files[f"model/connectors/{connector.name}.yaml"] = _yaml(_map(*pairs))
 
 
 def _add_task_files(files: _FileMap, project: Project, satisfies: Mapping[Site, list[str]]) -> None:
-    """The tasks layer: one document per task."""
+    """The tasks layer: one document per task.
+
+    The task and each of its entries carry a ``uuid``, an entry addressed by its index in the task's list.
+    """
+    seed = project.uuid_seed
     for task in project.tasks:
+        own = ("tasks", task.name)
         # Task YAML has no asil property; the effective ASIL stays in the sidecar.
         files[f"model/tasks/{task.name}.yaml"] = _yaml(
             _map(
@@ -495,10 +564,14 @@ def _add_task_files(files: _FileMap, project: Project, satisfies: Mapping[Site, 
                 ("wcet", _microseconds_text(task.wcet_us)),
                 (
                     "runnables",
-                    [_map(("swc", s), ("runnable", r)) for s, r in task.runnables],
+                    [
+                        _map(("swc", s), ("runnable", r), *_uuid(seed, *own, "runnables", str(i)))
+                        for i, (s, r) in enumerate(task.runnables)
+                    ],
                 ),
                 *((("coexistence", task.coexistence),) if task.coexistence else ()),
                 *_satisfies(satisfies.get((TASK_SITE, task.name, None), [])),
+                *_uuid(seed, *own),
             )
         )
 

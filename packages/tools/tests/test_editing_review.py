@@ -48,7 +48,7 @@ from swcraft_tools.editing.staging import RewrittenFile
 #: space, swept over ranges: C0 + Latin-1, Cyrillic, general punctuation, the
 #: specials block and three astral format controls.
 #:
-#: `packages/agent/tests/test_scope_proposal.py` declares the identical sweep on
+#: `packages/agent/agent_tests/test_scope_proposal.py` declares the identical sweep on
 #: purpose: the two adversary sets stay independent of each other, and that tree
 #: has no import path to this one.
 SWEPT_CODE_POINTS = (
@@ -1161,7 +1161,8 @@ class TestASummarisedBeforeSaysWhatItLeftOut:
 
         assert json.loads(lines[before].split(": ", 1)[1]) == SUMMARISED_REMOVE.before
         assert lines[before + 1].strip() == (
-            "the whole value is elided: 4 ports, 2 runnables, 1 satisfies, 9 other fields; "
+            # The component's `uuid` is the tenth other field since contract 12.10.0.
+            "the whole value is elided: 4 ports, 2 runnables, 1 satisfies, 10 other fields; "
             "read the full value with 'read'"
         )
 

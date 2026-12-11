@@ -29,13 +29,14 @@ from pathlib import Path
 import pytest
 from arxml_import_shapes_support import shape_path
 from external_stubs_support import change, listed_stub_model_root
+from fixed_uuids import remove_uuid_lines, without_uuid_attributes, without_uuids
 from lxml import etree
 from report_family_support import uncarried_family_counts
 from swcraft_tools.arxml_import import connectors as connectors_module
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.reconcile import reserved_data_type_names, reserved_interface_names
 from swcraft_tools.arxml_import.registry import stub_name, stub_names
-from swcraft_tools.arxml_import.report import ImportReport, closure_data_type_names, interface_to_dict
+from swcraft_tools.arxml_import.report import ImportReport, closure_data_type_names
 from swcraft_tools.arxml_import.unresolved import CAUSE_ABSENT, CAUSE_CONFLICT, CAUSE_SELECTION
 from swcraft_tools.arxml_reader import SkipCategory
 from swcraft_tools.cli import main
@@ -62,7 +63,6 @@ from swcraft_tools.schema import (
 from swcraft_tools.validator import check_cross_layer_consistency
 from swcraft_tools.writer.arxml_generation import generate_arxml
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.yaml_documents import data_type_to_dict
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "arxml_external_stubs"
 ROLES = FIXTURES / "stub_roles.arxml"
@@ -496,12 +496,10 @@ class TestTheSharedPieces:
             ("", "", ""),
         ],
     )
-    def test_the_two_serializers_write_what_the_derived_one_writes(self, ref: str, dest: str, description: str) -> None:
-        """The hand-written serializers equal the derived one key for key, a blank half included.
-
-        The derived serializer omits a ``""`` default; a hand-written arm writing it would give one element two file
-        shapes.
-        """
+    def test_the_serializer_writes_a_stated_half_and_omits_a_blank_one(
+        self, ref: str, dest: str, description: str
+    ) -> None:
+        """A ``""`` default is omitted, so one element has one file shape."""
         interface = ExternalInterface(
             name="IX", kind="external_interface", external_ref=ref, external_dest=dest, description=description
         )
@@ -509,8 +507,20 @@ class TestTheSharedPieces:
             name="TX", kind="external_type", external_ref=ref, external_dest=dest, description=description
         )
 
-        assert list(interface_to_dict(interface).items()) == list(element_to_dict(interface).items())
-        assert list(data_type_to_dict(data_type).items()) == list(element_to_dict(data_type).items())
+        stated = [(key, value) for key, value in (("external_ref", ref), ("external_dest", dest)) if value]
+        described = [("description", description)] if description else []
+        assert list(element_to_dict(interface).items()) == [
+            ("name", "IX"),
+            ("kind", "external_interface"),
+            *stated,
+            *described,
+        ]
+        assert list(element_to_dict(data_type).items()) == [
+            ("name", "TX"),
+            ("kind", "external_type"),
+            *stated,
+            *described,
+        ]
 
     def test_the_closure_walk_passes_an_interface_stub(self) -> None:
         stub = ExternalInterface(
@@ -1295,7 +1305,7 @@ def members(tmp_path: Path) -> tuple[str, ImportReport]:
 
 def _server(model_root: str):
     (server,) = read_swc_model(model_root)
-    return server
+    return without_uuids(server)
 
 
 def _lines(report: ImportReport, path_end: str, tag: str | None = None) -> list[str]:
@@ -1505,6 +1515,8 @@ class TestSWCraftsOwnOutputRoundTrips:
     @pytest.mark.parametrize("version", ["4.2.2", "4.3.0"])
     def test_no_line_and_the_same_bytes(self, tmp_path: Path, version: str) -> None:
         model = listed_stub_model_root(tmp_path / "model")
+        # A source stating no UUID, as the base project was written before the field existed: the import mints them.
+        remove_uuid_lines(model)
         # The import lists a stub's members sorted, so a list the project holds
         # sorted is the fixed point.
         change(model, "interfaces/IForeignSR.yaml", lambda d: d.update(data_elements=["angle", "speed"]))
@@ -1542,7 +1554,13 @@ class TestSWCraftsOwnOutputRoundTrips:
             ["Get", "Set"],
             ["angle", "speed"],
         )
-        assert second.read_bytes() == first.read_bytes()
+        # The source states no UUID and the import mints one for every element: those are the only bytes added.
+        assert without_uuid_attributes(second.read_bytes()) == first.read_bytes()
+        # SWCraft's own output, the UUIDs included, comes back byte for byte.
+        again_root, _again = _import(tmp_path, second, name="again")
+        third = tmp_path / "third.arxml"
+        generate_arxml(again_root, str(third), version=version)
+        assert third.read_bytes() == second.read_bytes()
 
 
 # What the stub decision cannot list is a counted line, never a raise

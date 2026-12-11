@@ -1,9 +1,12 @@
 name: WheelSpeedIf
 kind: sender_receiver
 description: The front wheel speeds; FrontRight is queued, so every sample is kept.
+uuid: a39ac32b-e041-4727-8a23-3d2552f59ba5
 data_elements:
 - name: FrontLeft
   implementation_type: uint16
+  uuid: 02f7e1e1-5e2e-495d-acb1-67bb52eda0f8
 - name: FrontRight
   implementation_type: uint16
   sw_impl_policy: queued
+  uuid: c1149b6a-cb29-4301-b7d7-fb14c9c7c99b

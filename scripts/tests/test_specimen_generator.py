@@ -4,8 +4,8 @@ Every test runs a stub generator (``stub_generator.py``) through ``run``'s ``com
 the variable or the real generator, so the module is held with no generator installed. The POSIX-only
 cases use a one-line ``sh`` wrapper, skipped where the executable bit means nothing.
 
-The last class is the call-site scan: an AST read of ``packages/tools/tests``, ``packages/mcp/tests``,
-``packages/agent/tests`` and ``scripts/`` that holds the callers of ``configured()``,
+The last class is the call-site scan: an AST read of ``packages/tools/tests``, ``packages/mcp/mcp_tests``,
+``packages/agent/agent_tests`` and ``scripts/`` that holds the callers of ``configured()``,
 ``generator_command()``, ``run()`` and ``run_document()``, the spelling of the variable's value and
 ``keep_stderr=True`` to the named sites. The scripts and tests the open copy does not carry are
 scanned by a closed half.
@@ -28,11 +28,13 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT, agent_task_bench_module, specimen_generator_module
 from mode_bit_support import require_executable_bit
+from repo_paths import REPO_ROOT
+from repo_scripts import agent_task_bench_module, specimen_generator_module
 from stub_generator import stub_command, write_sh_wrapper, write_stub
 
 _GENERATOR = specimen_generator_module()
+_Generator = _GENERATOR._Generator
 
 SENTINEL = "zq-sentinel-stderr-7f3a"
 
@@ -368,6 +370,31 @@ class TestConfigured:
             _GENERATOR.load_pins(repo)
         assert "migration" in str(excinfo.value) and "no longer carries" in str(excinfo.value)
 
+    def test_a_specimen_holding_the_retired_assigned_digest_is_refused_by_name(self, tmp_path):
+        repo = _repo_with_pins(tmp_path / "repo")
+        entry = {"passport_sha256": "1" * 64, "model_sha256": "2" * 64, "assigned_sha256": "3" * 64}
+        _rewrite_pins(repo, top={"specimens": {"demo": entry}})
+        with pytest.raises(ValueError) as excinfo:
+            _GENERATOR.load_pins(repo)
+        assert (
+            "the pin key `assigned_sha256` of the specimen demo is retired: the generator writes the specimens' "
+            "UUIDs; run `scripts/specimens.py pin` with no names"
+        ) in str(excinfo.value)
+
+    def test_the_installed_generator_is_found_past_a_retired_key_and_the_file_is_left_as_it_was(self, tmp_path):
+        repo = _repo_with_pins(tmp_path / "repo")
+        _rewrite_pins(repo, top={"specimens": {"demo": {"model_sha256": "2" * 64, "assigned_sha256": "3" * 64}}})
+        before = (repo / _GENERATOR.PIN_FILE).read_bytes()
+        name = json.loads(before)["generator"]["executable"]
+        assert _GENERATOR.installed_executable(repo, os_name="posix") == repo / ".venv" / "bin" / name
+        assert (repo / _GENERATOR.PIN_FILE).read_bytes() == before
+
+    def test_the_migrating_read_drops_the_retired_digest_and_keeps_every_other_key(self, tmp_path):
+        repo = _repo_with_pins(tmp_path / "repo")
+        kept = {"passport_sha256": "1" * 64, "model_sha256": "2" * 64, "because": {"leaf": "a reason"}}
+        _rewrite_pins(repo, top={"specimens": {"demo": {**kept, "assigned_sha256": "3" * 64}}})
+        assert _GENERATOR.load_pins(repo, migrate=True)["specimens"] == {"demo": kept}
+
     @pytest.mark.parametrize(
         ("key", "value", "sentence"),
         [
@@ -406,6 +433,11 @@ class TestThePinFile:
         assert generator["bin_variable"] == "SWCRAFT_SPECIMENS_BIN"
         assert generator["imports"][0] == "swcraft_specimens"
         assert len(set(generator["imports"])) == len(generator["imports"])
+
+    def test_no_committed_specimen_holds_a_retired_key(self):
+        specimens = _GENERATOR.load_pins(REPO_ROOT)["specimens"]
+        held = {name: sorted(set(entry) & set(_GENERATOR.RETIRED_SPECIMEN_KEYS)) for name, entry in specimens.items()}
+        assert {name: keys for name, keys in held.items() if keys} == {}
 
     def test_the_executable_is_the_generators_console_script(self):
         """The pin's ``executable`` is the one console script ``packages/specimens/pyproject.toml`` declares."""
@@ -604,6 +636,71 @@ class TestTheSourceDigest:
         assert _GENERATOR.SOURCE_DIR.as_posix() in str(caught.value)
 
 
+# -- a regeneration ----------------------------------------------------------------------------------
+
+
+class _Fill:
+    """A ``_regenerate`` call on a stub generator, every ``subprocess.run`` argv of the fill recorded."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.source = _generated_project(tmp_path / "generated")
+        self.stub = write_stub(tmp_path / "stub")
+        self.key = tmp_path / "cache" / "source" / "key"
+        self.key.parent.mkdir(parents=True)
+        self.model_sha256 = _GENERATOR.digest(self.source / "model")
+        self.command = stub_command(self.stub, "copy", os.fspath(self.source))
+        self.started: list[list[str]] = []
+        real_run = subprocess.run
+
+        def recording_run(argv, *args, **kwargs):
+            self.started.append(list(argv))
+            return real_run(argv, *args, **kwargs)
+
+        monkeypatch.setattr(_GENERATOR.subprocess, "run", recording_run)
+
+    def regenerate(self, passport: Path, **pins: str) -> None:
+        pinned = {"model_sha256": self.model_sha256, **pins}
+        _GENERATOR._regenerate(
+            "demo", self.key, passport, pinned, _Generator(repo_root=REPO_ROOT, command=self.command, environ=None)
+        )
+
+    def leftovers(self) -> list[str]:
+        return sorted(entry.name for entry in self.key.parent.iterdir())
+
+
+class TestTheFill:
+    def test_a_fill_runs_the_generator_once_and_publishes_its_output_as_it_is(self, tmp_path, monkeypatch, passport):
+        fill = _Fill(tmp_path, monkeypatch)
+        fill.regenerate(passport)
+        assert len(fill.started) == 1, fill.started
+        argv = fill.started[0]
+        assert argv == [*fill.command, "specimen", os.fspath(passport), "--out", argv[-1]], argv
+        assert sorted(entry.name for entry in fill.key.iterdir()) == ["model", "swcraft.yaml"]
+        assert _GENERATOR.digest(fill.key / "model") == fill.model_sha256
+        assert fill.leftovers() == ["key"]
+
+    def test_the_model_pin_is_checked_and_a_miss_names_it_publishing_nothing(self, tmp_path, monkeypatch, passport):
+        fill = _Fill(tmp_path, monkeypatch)
+        with pytest.raises(_GENERATOR.SpecimenDigestMismatch) as caught:
+            fill.regenerate(passport, model_sha256="0" * 64)
+        assert f"the pin file's model_sha256 is {'0' * 64}" in str(caught.value)
+        assert caught.value.actual == fill.model_sha256
+        assert len(fill.started) == 1
+        assert fill.leftovers() == []
+
+    def test_no_uuid_launcher_is_left_to_start(self):
+        """The generator writes the specimens' UUIDs, so the cache has no assign step to run."""
+        retired = (
+            "assign_uuids",
+            "assign_command",
+            "UUID_LAUNCHER",
+            "ASSIGN_TIMEOUT_SECONDS",
+            "AssignedDigestMismatch",
+        )
+        assert [name for name in retired if hasattr(_GENERATOR, name)] == []
+        assert not (REPO_ROOT / "scripts" / "specimen_uuids.py").exists()
+
+
 # -- the POSIX call site: one executable file ------------------------------------------------------
 
 
@@ -623,7 +720,7 @@ class TestAnExecutableGenerator:
 
 # -- the call-site scan ----------------------------------------------------------------------------
 
-SCANNED_TREES = ("packages/tools/tests", "packages/mcp/tests", "packages/agent/tests", "scripts")
+SCANNED_TREES = ("packages/tools/tests", "packages/mcp/mcp_tests", "packages/agent/agent_tests", "scripts")
 DEFINING_MODULE = "scripts/specimen_generator.py"
 THIS_MODULE = "scripts/tests/test_specimen_generator.py"
 
@@ -645,8 +742,8 @@ EXPECTED_CALLERS = {
     ("scripts/specimens.py", "run"),
     ("scripts/agent_task_bench.py", "generator_command"),
     ("scripts/agent_task_bench.py", "run_document"),
-    ("packages/mcp/tests/functional/real_models.py", "generator_command"),
-    ("packages/mcp/tests/functional/real_models.py", "run_document"),
+    ("packages/mcp/mcp_tests/functional/real_models.py", "generator_command"),
+    ("packages/mcp/mcp_tests/functional/real_models.py", "run_document"),
 }
 
 #: The modules allowed to spell the variable's value.

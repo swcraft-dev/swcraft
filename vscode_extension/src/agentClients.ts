@@ -4,9 +4,9 @@
 // The table is `packages/tools/src/swcraft_tools/templates/clients.json`; the extension
 // reads a byte-equal copy among its onboarding assets (`fixtures/agents/clients.json`,
 // shipped as `dist/onboarding-assets/clients.json`), pinned by `packageVsix.test.ts` and
-// `packages/mcp/tests/test_vscode_agent_profile.py`. Everything is read from the table at
+// `packages/mcp/mcp_tests/test_vscode_agent_profile.py`. Everything is read from the table at
 // run time, so a further client is a row of the table plus its assets (`onboarding.ts`'s
-// `CLIENT_FILE_ASSETS`). No `vscode` import: the quick pick is `commands.ts`'s.
+// `CLIENT_FILE_ASSETS`). No `vscode` import: the quick pick is onboardProject.ts's.
 //
 // The reader refuses what `swcraft_tools.agent_clients` refuses, so the two readers cannot
 // accept different tables. What the checks here do not reach: whether a listed file exists

@@ -19,6 +19,7 @@ from typing import Literal, NamedTuple
 
 from swcraft_tools.diagnostics import Subject, field_step, key_step, member_step
 from swcraft_tools.execution_budget import Budget, finest, format_exact, parse_budget
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.resource_analysis import (
     FINDING_MISSING_BUDGET,
     FINDING_RATE_MONOTONIC_VIOLATION,
@@ -59,7 +60,6 @@ from swcraft_tools.validator.asil import (
     resolves,
 )
 from swcraft_tools.validator.description_elements import duplicates
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 from swcraft_tools.validator.scheduling import entry_step
 

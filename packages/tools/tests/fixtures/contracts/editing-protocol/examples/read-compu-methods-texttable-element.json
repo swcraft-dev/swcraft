@@ -67,7 +67,8 @@
           }
         ],
         "description": "Probe gear values",
-        "package": null
+        "package": null,
+        "uuid": null
       }
     },
     "notes": "An entry is a member of the `entries` collection identified by its `name`; two entries of one table that share a name or a value are `rule:compu-method.table-entry-repeated`'s finding."

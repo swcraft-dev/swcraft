@@ -45,6 +45,7 @@ import time
 import zipfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from dataclasses import replace as replace_fields
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 
 #: The interpreter the installed toolchain runs on. Checked only where a caller chose the
@@ -1252,7 +1253,7 @@ PROBE_TIMEOUT_SECONDS = 30
 
 #: What :func:`interpreter_stamp` asks another interpreter to print; ``%``-formatting
 #: and single quotes so it survives as an argv part and parses on any interpreter.
-#: ``build_artifacts.py``'s ``_INTERPRETER_STAMP_PROGRAM`` restates it with
+#: ``artifact_base.py``'s ``_INTERPRETER_STAMP_PROGRAM`` restates it with
 #: ``major.minor.micro``.
 _STAMP_PROGRAM = (
     "import json, sys, sysconfig; "
@@ -2049,27 +2050,75 @@ class Progress:
             forward(sentence)
 
 
+@dataclass(frozen=True)
+class Seams:
+    """The installer's replaceable parts, for tests; a field left ``None`` takes its real default.
+
+    A field left ``None`` is not injected: ``Seams(run=None)`` and ``Seams()`` are one value.
+
+    :func:`execute_plan` reads ``run`` (a subprocess, :func:`run_argv`), ``link`` (the ``current``
+    directory), ``remove`` (a directory), ``registry`` (the Windows user ``PATH``), ``echo`` (a
+    report), ``stamp`` and ``current`` (the two halves of ``check-platform``), ``floor``
+    (:func:`engine_floor_refusal`), ``unpack`` (a payload) and ``place`` (the unpacked ``node``).
+    :func:`main` also reads ``current`` (the ``--python`` interpreter), ``open_log``
+    (:func:`open_install_log`) and ``clock`` (:class:`Progress`'s).
+    """
+
+    run: Callable | None = None
+    link: Callable | None = None
+    remove: Callable | None = None
+    registry: object | None = None
+    echo: Callable | None = None
+    stamp: Callable | None = None
+    current: Callable | None = None
+    floor: Callable | None = None
+    unpack: Callable | None = None
+    place: Callable | None = None
+    open_log: Callable | None = None
+    clock: Callable | None = None
+
+
+@dataclass(frozen=True)
+class _Executing:
+    """The seams :func:`execute_plan` runs with, each default resolved for *platform*."""
+
+    platform: str
+    run: Callable
+    link: Callable
+    remove: Callable
+    registry: object | None
+    echo: Callable
+    stamp: Callable
+    current: Callable
+    floor: Callable
+    unpack: Callable
+    place: Callable
+
+
+@dataclass
+class _ExecutionState:
+    """What :func:`execute_plan`'s steps change as they run.
+
+    ``floor`` and ``package`` are rebound once the first companion has asked the floor;
+    ``unremoved`` collects the ``remove`` steps that failed, in step order; ``say`` is the
+    progress's ``echo``, read once before the first step.
+    """
+
+    floor: Callable
+    package: Step | None
+    unremoved: list[str]
+    say: Callable
+
+
 def execute_plan(
     steps: Iterable[Step],
     platform: str,
-    run: Callable | None = None,
-    link: Callable | None = None,
-    remove: Callable | None = None,
-    registry: object | None = None,
-    echo: Callable | None = None,
-    stamp: Callable | None = None,
-    current: Callable | None = None,
-    floor: Callable | None = None,
-    unpack: Callable | None = None,
-    place: Callable | None = None,
+    seams: Seams | None = None,
     progress: Progress | None = None,
 ) -> tuple[str, ...]:
     """Do what :func:`plan_install` planned, in order, one call per step.
 
-    Every step kind reaches one seam with a real default: ``run`` a subprocess,
-    ``link`` the ``current`` directory, ``remove`` a directory, ``registry`` the
-    Windows user ``PATH``, ``echo`` a report, ``stamp`` + ``current`` the two halves
-    of ``check-platform``, ``unpack`` a payload, ``place`` the unpacked ``node``.
+    Every step kind reaches one field of *seams* (:class:`Seams`), each with a real default.
     ``floor`` (:func:`engine_floor_refusal`) is asked of SWCraft's own ``vsix`` step
     once, before the first companion, so a VS Code too old for SWCraft is refused
     before anything is handed over; never of a companion.
@@ -2090,83 +2139,126 @@ def execute_plan(
         The paths of the ``remove`` steps that failed, in order; :func:`main` refuses
         an ``--uninstall`` success over any.
     """
-    run = run_argv if run is None else run
-    remove = remove_tree if remove is None else remove
-    echo = echo_line if echo is None else echo
-    stamp = read_stamp if stamp is None else stamp
-    current = interpreter_stamp if current is None else current
-    floor = engine_floor_refusal if floor is None else floor
-    link = functools.partial(replace_link, platform=platform) if link is None else link
-    unpack = unpack_payload if unpack is None else unpack
-    place = functools.partial(place_node, platform=platform) if place is None else place
-    unremoved: list[str] = []
-    if registry is None and platform == "nt":
-        registry = WindowsUserPath()
+    context = _executing(Seams() if seams is None else seams, platform)
     steps = tuple(steps)
     progress = Progress(len(steps)) if progress is None else progress
     # SWCraft's own extension step, whose floor is asked before the first companion.
     package = next((step for step in steps if step.kind == "vsix" and step.argv), None)
-    say = progress.echo
-
+    state = _ExecutionState(floor=context.floor, package=package, unremoved=[], say=progress.echo)
     for index, step in enumerate(steps, 1):
-        # `step_label` refuses a kind this installer does not know, before anything is done.
-        label = step_label(step, platform)
-        # A step with no argv (no `code` resolved) starts nothing, whatever its kind.
-        progress.start(index, label, spawns=step.kind in SPAWNING_KINDS and bool(step.argv))
+        _execute_step(context, state, progress, index, step)
+    return tuple(state.unremoved)
+
+
+def _executing(seams: Seams, platform: str) -> _Executing:
+    """*seams* with every field left ``None`` replaced by its real default for *platform*."""
+    run = _run_seam(seams)
+    remove = remove_tree if seams.remove is None else seams.remove
+    echo = echo_line if seams.echo is None else seams.echo
+    stamp = read_stamp if seams.stamp is None else seams.stamp
+    current = interpreter_stamp if seams.current is None else seams.current
+    floor = engine_floor_refusal if seams.floor is None else seams.floor
+    link = functools.partial(replace_link, platform=platform) if seams.link is None else seams.link
+    unpack = unpack_payload if seams.unpack is None else seams.unpack
+    place = functools.partial(place_node, platform=platform) if seams.place is None else seams.place
+    registry = seams.registry
+    if registry is None and platform == "nt":
+        registry = WindowsUserPath()
+    return _Executing(
+        platform=platform,
+        run=run,
+        link=link,
+        remove=remove,
+        registry=registry,
+        echo=echo,
+        stamp=stamp,
+        current=current,
+        floor=floor,
+        unpack=unpack,
+        place=place,
+    )
+
+
+def _run_seam(seams: Seams) -> Callable:
+    """The ``run`` seam of *seams*, :func:`run_argv` when it is left ``None``."""
+    return run_argv if seams.run is None else seams.run
+
+
+def _execute_step(context: _Executing, state: _ExecutionState, progress: Progress, index: int, step: Step) -> None:
+    """Step *index* of :func:`execute_plan`: its progress line around its call."""
+    # `step_label` refuses a kind this installer does not know, before anything is done.
+    label = step_label(step, context.platform)
+    # A step with no argv (no `code` resolved) starts nothing, whatever its kind.
+    progress.start(index, label, spawns=step.kind in SPAWNING_KINDS and bool(step.argv))
+    try:
+        _do_step(context, state, step, state.say)
+    except BaseException:
+        # The step's own exception is what propagates: a console or a log that cannot
+        # take the closing line (a pipe whose reader left) must not replace the refusal.
+        with contextlib.suppress(OSError):
+            progress.finish(failed=True, forward=context.echo)
+        raise
+    progress.finish(failed=False, forward=context.echo)
+
+
+def _do_step(context: _Executing, state: _ExecutionState, step: Step, say: Callable) -> None:
+    """The call *step*'s kind maps to; its sentences go to *say*."""
+    platform = context.platform
+    if step.kind == "check-platform":
+        recorded = context.stamp(step.path)
+        check_platform_stamp(recorded, context.current(step.argv))
+    elif step.kind in ("venv", "pip"):
+        _require_success(context.run(step.argv), step.argv)
+    elif step.kind == "runtime":
+        context.unpack(step.path, step.target)
+    elif step.kind == "node":
+        context.place(step.path, step.target)
+        say(node_placed_sentence(step, platform))
+    elif step.kind == "link":
+        context.link(step.path, step.target)
+    elif step.kind == "path":
+        _add_path_entry(step.entry, platform, context.registry, say)
+    elif step.kind == "path-remove":
+        _drop_path_entry(step.entry, platform, context.registry, say)
+    elif step.kind == "vsix-companion":
+        _companion_step(context, state, step, say)
+    elif step.kind == "vsix":
+        _install_extension(step, context.run, say, state.floor)
+    elif step.kind == "vsix-remove":
+        _uninstall_extension(step, context.run, say)
+    elif step.kind == "remove":
+        _remove_step(context, state, step, say)
+    elif step.kind == "bootstrap-remove":
+        # On Windows the running interpreter lives inside it and
+        # `swcraft_install.cmd` removes it after exit: the normal path, so silent.
         try:
-            if step.kind == "check-platform":
-                recorded = stamp(step.path)
-                check_platform_stamp(recorded, current(step.argv))
-            elif step.kind in ("venv", "pip"):
-                _require_success(run(step.argv), step.argv)
-            elif step.kind == "runtime":
-                unpack(step.path, step.target)
-            elif step.kind == "node":
-                place(step.path, step.target)
-                say(node_placed_sentence(step, platform))
-            elif step.kind == "link":
-                link(step.path, step.target)
-            elif step.kind == "path":
-                _add_path_entry(step.entry, platform, registry, say)
-            elif step.kind == "path-remove":
-                _drop_path_entry(step.entry, platform, registry, say)
-            elif step.kind == "vsix-companion":
-                if package is not None and step.argv:
-                    refusal = floor(package)
-                    if refusal is not None:
-                        raise InstallError(refusal)
-                    # Asked once: the `vsix` step takes this answer instead of spawning `code` again.
-                    floor, package = _floor_already_answered, None
-                _install_companion(step, run, say)
-            elif step.kind == "vsix":
-                _install_extension(step, run, say, floor)
-            elif step.kind == "vsix-remove":
-                _uninstall_extension(step, run, say)
-            elif step.kind == "remove":
-                try:
-                    remove(step.path)
-                except OSError as error:
-                    unremoved.append(step.path)
-                    say(
-                        f"{step.path} could not be removed ({error}), so the previous version is still on disk: "
-                        f"close anything that is using it and remove the directory yourself"
-                    )
-            elif step.kind == "bootstrap-remove":
-                # On Windows the running interpreter lives inside it and
-                # `swcraft_install.cmd` removes it after exit: the normal path, so silent.
-                try:
-                    remove(step.path)
-                except OSError as error:
-                    if platform != "nt":
-                        say(bootstrap_left_sentence(step.path, error))
-        except BaseException:
-            # The step's own exception is what propagates: a console or a log that cannot
-            # take the closing line (a pipe whose reader left) must not replace the refusal.
-            with contextlib.suppress(OSError):
-                progress.finish(failed=True, forward=echo)
-            raise
-        progress.finish(failed=False, forward=echo)
-    return tuple(unremoved)
+            context.remove(step.path)
+        except OSError as error:
+            if platform != "nt":
+                say(bootstrap_left_sentence(step.path, error))
+
+
+def _companion_step(context: _Executing, state: _ExecutionState, step: Step, say: Callable) -> None:
+    """The ``vsix-companion`` step: the floor asked once, before the first companion, then the install."""
+    if state.package is not None and step.argv:
+        refusal = state.floor(state.package)
+        if refusal is not None:
+            raise InstallError(refusal)
+        # Asked once: the `vsix` step takes this answer instead of spawning `code` again.
+        state.floor, state.package = _floor_already_answered, None
+    _install_companion(step, context.run, say)
+
+
+def _remove_step(context: _Executing, state: _ExecutionState, step: Step, say: Callable) -> None:
+    """The ``remove`` step: an ``OSError`` is one sentence, and the path joins ``unremoved``."""
+    try:
+        context.remove(step.path)
+    except OSError as error:
+        state.unremoved.append(step.path)
+        say(
+            f"{step.path} could not be removed ({error}), so the previous version is still on disk: "
+            f"close anything that is using it and remove the directory yourself"
+        )
 
 
 def _require_success(code: int, argv: Sequence[str]) -> None:
@@ -2403,26 +2495,46 @@ def _report_failure(log, log_path: str | None, refusal: str) -> None:
     sys.stderr.write(refusal + "\n")
 
 
+@dataclass(frozen=True)
+class Host:
+    """The facts :func:`main` reads of the running host; a field left ``None`` is read at call time.
+
+    ``env`` (``os.environ``), ``platform`` (``os.name``), ``which`` (``shutil.which``),
+    ``version_info`` (``sys.version_info``) and ``executable`` (``sys.executable``).
+    """
+
+    env: Mapping[str, str] | None = None
+    platform: str | None = None
+    which: Callable[[str], str | None] | None = None
+    version_info: Sequence[int] | None = None
+    executable: str | None = None
+
+
+def _resolved_host(host: Host | None) -> Host:
+    """*host* with every field left ``None`` read from the running host, at the call."""
+    host = Host() if host is None else host
+    return Host(
+        env=os.environ if host.env is None else host.env,
+        platform=os.name if host.platform is None else host.platform,
+        which=shutil.which if host.which is None else host.which,
+        version_info=sys.version_info if host.version_info is None else host.version_info,
+        executable=sys.executable if host.executable is None else host.executable,
+    )
+
+
 def main(
     argv: Sequence[str] | None = None,
-    env: Mapping[str, str] | None = None,
-    platform: str | None = None,
-    which: Callable[[str], str | None] | None = None,
     archive_root: str | None = None,
-    version_info: Sequence[int] | None = None,
-    executable: str | None = None,
-    current: Callable | None = None,
-    open_log: Callable | None = None,
-    clock: Callable | None = None,
-    **seams: Callable,
+    host: Host | None = None,
+    seams: Seams | None = None,
 ) -> int:
     """Read the archive, plan, execute; answer the process exit code.
 
     Measures what :func:`plan_install` does not read (:func:`installed_versions`,
     :func:`venv_is_usable`, ``which("code")``) and turns an :class:`InstallError` into
     one sentence on stderr and exit 1. ``--uninstall`` is first checked by
-    :func:`require_installation` and writes no log. Everything a test replaces is a
-    parameter; ``**seams`` are :func:`execute_plan`'s; *clock* is :class:`Progress`'s. Its own
+    :func:`require_installation` and writes no log. Everything a test replaces is in *host*
+    (:class:`Host`) or *seams* (:class:`Seams`, handed on to :func:`execute_plan`). Its own
     announcements and refusals go to ``stdout``/``stderr``, not through ``echo``.
 
     ``--home`` must be absolute under the target platform's rules (:func:`home_is_absolute`): the
@@ -2430,116 +2542,59 @@ def main(
 
     The version floor is held against the interpreter that builds the venv:
 
-    * ``--python P``: *P* is asked (*current*, :func:`interpreter_stamp` by default)
+    * ``--python P``: *P* is asked (the ``current`` seam, :func:`interpreter_stamp` by default)
       and refused by :func:`python_refusal` below 3.11, also with ``--index-url``.
     * no ``--python``, a Python payload: the running interpreter must be
       :data:`REQUIRED_PYTHON` (:func:`carried_python_refusal`).
-    * no ``--python``, no payload: *version_info* is held to the floor.
+    * no ``--python``, no payload: the host's ``version_info`` is held to the floor.
 
-    Without ``--python`` the plan gets *executable*; no ``PATH`` lookup happens. An
+    Without ``--python`` the plan gets the host's ``executable``; no ``PATH`` lookup happens. An
     argparse usage error on an interpreter below the floor carries the version
     sentence too, unless argv names ``--python``.
 
-    An install opens ``<home>/install.log`` (via *open_log*, by default
-    :func:`open_install_log`, only when no ``run`` seam was injected or *open_log*
+    An install opens ``<home>/install.log`` (via the ``open_log`` seam, by default
+    :func:`open_install_log`, only when no ``run`` seam was injected or ``open_log``
     was given) and binds ``run`` to it unless ``--verbose``. A log that cannot be
     opened is a refusal before any step. A successful run prints the log path only
     when :attr:`Progress.output_then_sentences`.
     """
-    env = os.environ if env is None else env
-    platform = os.name if platform is None else platform
-    which = shutil.which if which is None else which
-    version_info = sys.version_info if version_info is None else version_info
-    executable = sys.executable if executable is None else executable
+    host = _resolved_host(host)
+    seams = Seams() if seams is None else seams
     log = None
     log_path = None
     try:
         tokens = sys.argv[1:] if argv is None else argv
-        try:
-            args = parse_args(tokens, archive_root=archive_root)
-        except SystemExit as exit_code:
-            # A usage error only (`--help` exits zero). On an interpreter below the floor
-            # the version sentence is the more useful fact, and the check below is too
-            # late to print it; with `--python` in argv the running version does not matter.
-            refusal = None if _names_python(tokens) else python_refusal(version_info)
-            if exit_code.code and refusal is not None:
-                raise InstallError(refusal) from None
-            raise
-        if args.home is not None and not home_is_absolute(args.home, platform):
-            # Refused, not absolutised: that would need the running host's cwd while
-            # every path here is spelled the target platform's way.
-            raise InstallError(
-                f"--home must be an absolute path and {args.home} is not: the current link is written "
-                f"with it as the target, so a relative one resolves against the link's own directory and "
-                f"dangles -- pass the full path"
-            )
-        home = home_directory(args, env, platform)
-        found_python = ()
-        names: tuple[str, ...] = ()
-        if args.uninstall:
-            # Spelled as the running host spells it: `home_directory()` answers the
-            # target platform's spelling, which this host may not be able to stat.
-            require_installation(args.home if args.home else str(home))
-        else:
-            names = verify_archive(args)
-            if not args.version:
-                args.version = archive_version(names)
-            if args.python:
-                found_python = (args.python,)
-                asked = current or interpreter_stamp
-                measured = _version_parts(asked(found_python).get("python_version"))
-                refusal = None if measured is None else python_refusal(measured, named=args.python)
-                if refusal is not None:
-                    raise InstallError(refusal)
-            else:
-                found_python = (executable,)
-                if PYTHON_PAYLOAD_MEMBER not in names:
-                    refusal = python_refusal(version_info)
-                else:
-                    refusal = carried_python_refusal(version_info)
-                if refusal is not None:
-                    raise InstallError(refusal)
-        found_code = None if args.no_vsix else which("code")
+        args = _parsed(tokens, archive_root, host.version_info)
+        _require_absolute_home(args, host.platform)
+        home = home_directory(args, host.env, host.platform)
+        names, found_python = _checked_archive_and_python(args, home, host, seams.current)
+        found_code = None if args.no_vsix else host.which("code")
         steps = plan_install(
             args,
-            env,
-            platform,
+            host.env,
+            host.platform,
             found_python,
             installed=installed_versions(home),
             found_code=found_code,
             venv_usable=venv_is_usable,
             members=names,
         )
-        if args.uninstall:
-            print(f"Removing the SWCraft installation in {home}", flush=True)
-        else:
-            print(f"Installing SWCraft {args.version} into {home}", flush=True)
-        if not args.uninstall and (open_log is not None or "run" not in seams):
-            # The host's spelling, for the reason the `--uninstall` branch above gives.
+        _announce_start(args, home)
+        if not args.uninstall and (seams.open_log is not None or seams.run is None):
+            # The host's spelling, for the reason `_checked_archive_and_python`'s `--uninstall` branch gives.
             log_path = os.path.join(args.home if args.home else str(home), LOG_FILENAME)
             log = _opened_log(
-                open_log or open_install_log,
+                seams.open_log or open_install_log,
                 log_path,
-                functools.partial(_write_log_header, args=args, tokens=tokens, platform=platform),
+                functools.partial(_write_log_header, args=args, tokens=tokens, platform=host.platform),
             )
             if not args.verbose:
-                seams = dict(seams)
-                seams["run"] = functools.partial(seams.get("run", run_argv), log=log)
-        progress = Progress(len(steps), clock=clock, log=log, inherits_console=bool(args.verbose or args.uninstall))
-        unremoved = execute_plan(steps, platform, current=current, progress=progress, **seams)
-        if args.uninstall:
-            if unremoved:
-                raise InstallError(
-                    f"the SWCraft installation in {home} could not be removed ({', '.join(unremoved)} is "
-                    f"still there), so it is still on this machine: close anything that is using it and "
-                    f"run --uninstall again"
-                )
-            print(f"The SWCraft installation in {home} is gone", flush=True)
-        else:
-            print(f"SWCraft {args.version} is installed in {home}", flush=True)
-            if progress.output_then_sentences:
-                # A logged program's step ended with a sentence; its reason is only in the file.
-                print(log_pointer_line(log_path), flush=True)
+                seams = replace_fields(seams, run=functools.partial(_run_seam(seams), log=log))
+        progress = Progress(
+            len(steps), clock=seams.clock, log=log, inherits_console=bool(args.verbose or args.uninstall)
+        )
+        unremoved = execute_plan(steps, host.platform, seams=seams, progress=progress)
+        _announce_end(args, home, unremoved, progress, log_path)
     except InstallError as error:
         _report_failure(log, log_path, str(error))
         return 1
@@ -2557,6 +2612,95 @@ def main(
             with contextlib.suppress(OSError):
                 log.close()
     return 0
+
+
+def _parsed(tokens: Sequence[str], archive_root: str | None, version_info: Sequence[int]) -> argparse.Namespace:
+    """:func:`parse_args` over *tokens*; a usage error below the floor becomes the version refusal."""
+    try:
+        return parse_args(tokens, archive_root=archive_root)
+    except SystemExit as exit_code:
+        # A usage error only (`--help` exits zero). On an interpreter below the floor
+        # the version sentence is the more useful fact, and the check below is too
+        # late to print it; with `--python` in argv the running version does not matter.
+        refusal = None if _names_python(tokens) else python_refusal(version_info)
+        if exit_code.code and refusal is not None:
+            raise InstallError(refusal) from None
+        raise
+
+
+def _require_absolute_home(args: argparse.Namespace, platform: str) -> None:
+    """Refuse a ``--home`` that is not absolute under *platform*'s rules."""
+    if args.home is not None and not home_is_absolute(args.home, platform):
+        # Refused, not absolutised: that would need the running host's cwd while
+        # every path here is spelled the target platform's way.
+        raise InstallError(
+            f"--home must be an absolute path and {args.home} is not: the current link is written "
+            f"with it as the target, so a relative one resolves against the link's own directory and "
+            f"dangles -- pass the full path"
+        )
+
+
+def _checked_archive_and_python(
+    args: argparse.Namespace, home: PurePath, host: Host, current: Callable | None
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The archive's member names and the interpreter the venv is built with, each refusal raised.
+
+    ``--uninstall`` checks the installation instead and answers ``((), ())``. Sets
+    ``args.version`` from the archive when ``--version`` did not.
+    """
+    found_python: tuple[str, ...] = ()
+    names: tuple[str, ...] = ()
+    if args.uninstall:
+        # Spelled as the running host spells it: `home_directory()` answers the
+        # target platform's spelling, which this host may not be able to stat.
+        require_installation(args.home if args.home else str(home))
+    else:
+        names = verify_archive(args)
+        if not args.version:
+            args.version = archive_version(names)
+        if args.python:
+            found_python = (args.python,)
+            asked = current or interpreter_stamp
+            measured = _version_parts(asked(found_python).get("python_version"))
+            refusal = None if measured is None else python_refusal(measured, named=args.python)
+            if refusal is not None:
+                raise InstallError(refusal)
+        else:
+            found_python = (host.executable,)
+            if PYTHON_PAYLOAD_MEMBER not in names:
+                refusal = python_refusal(host.version_info)
+            else:
+                refusal = carried_python_refusal(host.version_info)
+            if refusal is not None:
+                raise InstallError(refusal)
+    return names, found_python
+
+
+def _announce_start(args: argparse.Namespace, home: PurePath) -> None:
+    """The run's first line: what is installed or removed, and where."""
+    if args.uninstall:
+        print(f"Removing the SWCraft installation in {home}", flush=True)
+    else:
+        print(f"Installing SWCraft {args.version} into {home}", flush=True)
+
+
+def _announce_end(
+    args: argparse.Namespace, home: PurePath, unremoved: tuple[str, ...], progress: Progress, log_path: str | None
+) -> None:
+    """The run's last line; an ``--uninstall`` that left a path behind is refused instead."""
+    if args.uninstall:
+        if unremoved:
+            raise InstallError(
+                f"the SWCraft installation in {home} could not be removed ({', '.join(unremoved)} is "
+                f"still there), so it is still on this machine: close anything that is using it and "
+                f"run --uninstall again"
+            )
+        print(f"The SWCraft installation in {home} is gone", flush=True)
+    else:
+        print(f"SWCraft {args.version} is installed in {home}", flush=True)
+        if progress.output_then_sentences:
+            # A logged program's step ended with a sentence; its reason is only in the file.
+            print(log_pointer_line(log_path), flush=True)
 
 
 if __name__ == "__main__":

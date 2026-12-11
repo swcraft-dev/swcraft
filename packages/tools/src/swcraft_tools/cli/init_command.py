@@ -13,9 +13,11 @@ from typing import Any
 import yaml
 from pydantic import TypeAdapter
 
+from swcraft_tools import element_identity
 from swcraft_tools.agent_clients import ClientTable, load_client_table
 from swcraft_tools.cli.messages import error_text
 from swcraft_tools.cli.project_args import check_toolchain_pin
+from swcraft_tools.element_identity import UUID_FIELD
 from swcraft_tools.exclusive_create import open_new
 from swcraft_tools.model_registry import ModelRegistry, current_registry
 from swcraft_tools.project import require_project, resolved_path
@@ -465,6 +467,17 @@ def _withheld_root_composition(model_root: Path, plan: Mapping[str, str | bytes]
     return withheld
 
 
+def _mint_root_composition_uuid(plan: dict[str, str | bytes]) -> None:
+    """Append ``uuid: <a fresh value>`` as the last line of the root composition *plan* still holds, if any.
+
+    The value comes from the product's one minter at each run, so no two scaffolded projects share it; the
+    template and :func:`_default_file_plan` hold none.
+    """
+    for relative in _ROOT_COMPOSITION_PLAN_FILES:
+        if relative in plan:
+            plan[relative] = f"{_plan_entry_text(plan, relative)}{UUID_FIELD}: {element_identity.mint_uuid()}\n"
+
+
 def _scaffold_model_directories(model_root: Path, *, registry: ModelRegistry | None = None) -> list[Path]:
     """One directory created under *model_root* per non-optional declared layer, returned in contract order.
 
@@ -505,7 +518,8 @@ def cmd_init(args: argparse.Namespace) -> None:
     Without ``--integration`` it writes the default plan and one directory per non-optional layer; with a
     profile, that profile's template instead (so the defaults are never written first). Neither writes
     ``.vscode/mcp.json``. Existing files are never overwritten, except that ``.env`` is appended to a
-    ``.gitignore`` lacking it; the model elements are also withheld by content rules.
+    ``.gitignore`` lacking it; the model elements are also withheld by content rules. The root composition it
+    writes gains a fresh ``uuid`` as its last line; no other element gets one.
 
     ``.vscode/settings.json`` is the one derived write: rendered from the roots of the manifest in place,
     plus the client table's companion keys when they apply. With a profile, ``args.client`` (default: the
@@ -568,6 +582,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         ):
             del plan[relative]
             print(f"Skipped {target / relative} ({reason})")
+        _mint_root_composition_uuid(plan)
 
         for relative in sorted(plan):
             if relative == ".gitignore" and _add_env_to_gitignore(target):

@@ -7,5 +7,7 @@ ports:
 - name: pNvStorage
   direction: provide
   observed_interface: INvStorage
+  uuid: 8adf40aa-aea6-450f-8ed9-10d45eaea2f3
 satisfies:
 - REQ_BTP_DIAGNOSTICS@1
+uuid: 8e4bfd8d-add0-4961-8b98-a23b0e18c828

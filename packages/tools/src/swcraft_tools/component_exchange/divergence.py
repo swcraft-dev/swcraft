@@ -12,7 +12,8 @@ What the writer does write is compared as it stands, except a **shared** definit
 which are projected out. The runnable's ``reads``/``writes``/``calls`` are compared only for a marked
 export or ``--replace-access-lists``; otherwise nulled on BOTH sides. A data element's ``init`` is
 projected out **one-directionally**: an incoming ``None`` is ignored, an incoming value the target
-contradicts is a conflict (:func:`incoming_init_disagreements`).
+contradicts is a conflict (:func:`incoming_init_disagreements`). Every ``uuid``, at every depth, is projected out of
+both sides: the target keeps its own identity, and a file's differing one is reported, never a conflict.
 """
 
 from __future__ import annotations
@@ -20,6 +21,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from pydantic import BaseModel
+
+from swcraft_tools.element_identity import UUID_FIELD
 from swcraft_tools.rendering import render_model_scalar
 from swcraft_tools.schema import (
     CSInterface,
@@ -47,6 +51,22 @@ from swcraft_tools.writer.arxml_generation import (
 )
 
 from .capabilities import Decision, project_runnable, project_swc
+
+
+def _without_uuids(value: Any) -> Any:
+    """*value* with every ``uuid`` blanked, at every depth of its models, lists and maps."""
+    if isinstance(value, BaseModel):
+        update = {name: _without_uuids(item) for name, item in value}
+        if UUID_FIELD in update:
+            update[UUID_FIELD] = None
+        return value.model_copy(update=update)
+    if isinstance(value, list):
+        return [_without_uuids(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_without_uuids(item) for item in value)
+    if isinstance(value, dict):
+        return {key: _without_uuids(item) for key, item in value.items()}
+    return value
 
 
 def _projected_runnable(runnable: Runnable, decisions: Mapping[str, Decision] | None = None) -> Runnable:
@@ -88,7 +108,7 @@ def projected_swc(
     they stand. A port's ``com_specs`` go through :func:`_projected_com_specs` on both sides, so the
     spellings of one ARXML compare equal.
     """
-    return swc.model_copy(
+    projected = swc.model_copy(
         update={
             # `description` is compared (the writer writes it as `DESC`) once an empty incoming
             # text has been given the target's (`carry_target_descriptions`).
@@ -121,6 +141,7 @@ def projected_swc(
             **project_swc(swc, decisions),
         }
     )
+    return _without_uuids(projected)
 
 
 def projected_interface(iface: Interface) -> Interface:
@@ -153,7 +174,7 @@ def projected_interface(iface: Interface) -> Interface:
             )
             for operation in iface.operations
         ]
-    return iface.model_copy(update=update)
+    return _without_uuids(iface.model_copy(update=update))
 
 
 def _init_word(value: object | None) -> str:
@@ -203,7 +224,7 @@ def projected_data_type(dt: DataType) -> DataType:
         update["elements"] = [element.model_copy(update={"description": ""}) for element in dt.elements]
     # A base type's `native_declaration` is compared as declared: the writer emits it exactly and
     # derives none, so a value equal to the type's own name is a declaration, not a default.
-    return dt.model_copy(update=update)
+    return _without_uuids(dt.model_copy(update=update))
 
 
 #: The note on a divergent shared **data type** or **interface**: a shared definition ignores every
@@ -340,4 +361,4 @@ def projected_element(element: DataDescriptionElement) -> DataDescriptionElement
     update: dict[str, Any] = {"description": "", "package": None}
     if isinstance(element, TextTable):
         update["entries"] = [entry.model_copy(update={"description": ""}) for entry in element.entries]
-    return element.model_copy(update=update)
+    return _without_uuids(element.model_copy(update=update))

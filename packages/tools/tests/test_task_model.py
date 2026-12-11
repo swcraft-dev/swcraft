@@ -2,26 +2,33 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 import pytest
 import validator_package
 import yaml
-from conftest import _core, _root_composition, _swc, _task, _write, element_path
+from engine_model import commit, commit_on_scaffold, complete_component, create, partition_operations, root_member
+from engine_refusal import fields_named, refused
+from model_builders import write_core, write_root_composition, write_swc, write_task
+from model_files import element_path, write_yaml_file
 from pydantic import ValidationError
-from swcraft_tools.auditor import AuditLog
 from swcraft_tools.contract import load_binding, load_contract
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, RULE_CODES
-from swcraft_tools.reader import find_task_file, read_tasks
+from swcraft_tools.reader import find_element_file, read_tasks
 from swcraft_tools.schema import Task, TaskRunnableRef, TimingEvent
 from swcraft_tools.validator import CONSISTENCY_RULES, ConsistencyResult, check_task_consistency, scheduling
-from swcraft_tools.writer import (
-    add_init_event,
-    add_runnable,
-    add_timing_event,
-    create_swc,
-    create_task,
-    map_runnable_to_task,
-)
+
+
+def _committed_component(tmp_path: Path, name: str, *runnables: dict[str, Any]) -> Path:
+    """Commit the scaffold and one completed ``body`` component holding *runnables*; return the model root."""
+    value = {"name": name, "group": "body", "type": "application", "runnables": list(runnables)}
+    return commit_on_scaffold(tmp_path / "model", create("swc", name, complete_component(value)))
+
+
+def _timing_runnable(name: str, period: float) -> dict[str, Any]:
+    return {"name": name, "events": [{"type": "timing", "period": period}]}
 
 
 def _write_yaml(path, data):
@@ -234,6 +241,7 @@ class TestTheSelector:
             "swc": "A",
             "instance": None,
             "runnable": "Run",
+            "uuid": None,
         }
 
 
@@ -274,155 +282,160 @@ class TestReadTasks:
 
 
 # ---------------------------------------------------------------------------
-# find_task_file
+# find_element_file over tasks
 # ---------------------------------------------------------------------------
 
 
-class TestFindTaskFile:
+class TestFindElementFileTasks:
     def test_finds_existing_task_returns_path(self, tmp_path):
         _write_yaml(tmp_path / "tasks" / "Task_10ms.yaml", VALID_TASK)
-        result = find_task_file(str(tmp_path), "Task_10ms")
+        result = find_element_file(str(tmp_path), "tasks", "Task_10ms")
         assert result is not None
         assert "Task_10ms.yaml" in result
 
     def test_nonexistent_task_returns_none(self, tmp_path):
         (tmp_path / "tasks").mkdir()
-        result = find_task_file(str(tmp_path), "Missing")
+        result = find_element_file(str(tmp_path), "tasks", "Missing")
         assert result is None
 
     def test_missing_tasks_dir_returns_none(self, tmp_path):
-        result = find_task_file(str(tmp_path), "Missing")
+        result = find_element_file(str(tmp_path), "tasks", "Missing")
         assert result is None
 
 
 # ---------------------------------------------------------------------------
-# create_task
+# A task created and mapped through the editing engine
 # ---------------------------------------------------------------------------
 
+_MAPPED_COMPONENTS = {"SwcA": "RunA", "SwcB": "RunB"}
 
-class TestCreateTask:
-    def test_creates_valid_yaml_and_audits(self, tmp_path):
-        auditor = AuditLog(str(tmp_path / "dist" / "audit.jsonl"), project_root=str(tmp_path))
-        path = create_task(
-            str(tmp_path),
-            "Task_10ms",
-            period=0.01,
-            priority=5,
-            partition="PARTITION0",
-            description="10 ms application task",
-            auditor=auditor,
+
+@pytest.fixture
+def mapping_project(tmp_path: Path) -> Path:
+    """``SwcA.RunA`` and ``SwcB.RunB`` on the root, and the partition ``PARTITION0``."""
+    components = [
+        create(
+            "swc",
+            swc,
+            complete_component({"name": swc, "group": "body", "runnables": [_timing_runnable(runnable, 0.01)]}),
         )
-        expected = tmp_path / "tasks" / "Task_10ms.yaml"
-        assert expected.exists()
-        assert path == str(expected)
-
-        tasks = read_tasks(str(tmp_path))
-        assert len(tasks) == 1
-        assert tasks[0].name == "Task_10ms"
-        assert tasks[0].period == pytest.approx(0.01)
-        assert tasks[0].priority == 5
-        assert tasks[0].partition == "PARTITION0"
-        assert tasks[0].description == "10 ms application task"
-        assert tasks[0].runnables == []
-
-        entries = auditor.get_entries()
-        assert len(entries) == 1
-        assert entries[0]["operation"] == "create_task"
-
-    def test_defaults(self, tmp_path):
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        tasks = read_tasks(str(tmp_path))
-        assert tasks[0].partition == "PARTITION0"
-        assert tasks[0].description == ""
-
-    def test_blank_partition_raises(self, tmp_path):
-        with pytest.raises(ValidationError):
-            create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="  ")
-
-    def test_integer_partition_raises(self, tmp_path):
-        """`create_task` refuses an integer as `schema.Task` does."""
-        with pytest.raises(ValidationError):
-            create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition=0)
-
-    def test_duplicate_task_name_raises(self, tmp_path):
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        with pytest.raises(ValueError, match="Task_10ms"):
-            create_task(str(tmp_path), "Task_10ms", period=0.02, priority=1, partition="PARTITION0")
-
-    def test_empty_name_raises(self, tmp_path):
-        with pytest.raises(ValueError):
-            create_task(str(tmp_path), "", period=0.01, priority=5, partition="PARTITION0")
-
-    @pytest.mark.parametrize("bad_name", ["a/b", "a\\b", "..", "../evil"])
-    def test_path_traversal_name_raises(self, tmp_path, bad_name):
-        with pytest.raises(ValueError):
-            create_task(str(tmp_path), bad_name, period=0.01, priority=5, partition="PARTITION0")
-
-    def test_invalid_period_raises(self, tmp_path):
-        with pytest.raises(ValidationError):
-            create_task(str(tmp_path), "Task_10ms", period=0.0, priority=5, partition="PARTITION0")
+        for swc, runnable in _MAPPED_COMPONENTS.items()
+    ]
+    commit_on_scaffold(
+        tmp_path / "model", *partition_operations("PARTITION0"), *components, *map(root_member, _MAPPED_COMPONENTS)
+    )
+    return tmp_path
 
 
-# ---------------------------------------------------------------------------
-# map_runnable_to_task
-# ---------------------------------------------------------------------------
+def _task(name: str = "Task_10ms", **fields: Any) -> dict[str, Any]:
+    return create("tasks", name, {"name": name, "period": 0.01, "priority": 5, "partition": "PARTITION0", **fields})
 
 
-class TestMapRunnableToTask:
-    def _make_swc_with_runnable(self, tmp_path, swc_name="ExampleConsumerSWC", runnable_name="ExampleConsumerRun"):
-        create_swc(str(tmp_path), swc_name, group="body")
-        add_runnable(str(tmp_path), swc_name, runnable_name)
+def _mapping(task: str, swc: str, runnable: str) -> dict[str, Any]:
+    entry = {"swc": swc, "runnable": runnable}
+    return create("tasks", task, entry, [{"field": "runnables"}, {"member": entry}])
 
-    def test_appends_in_order_and_audits(self, tmp_path):
-        self._make_swc_with_runnable(tmp_path, "SwcA", "RunA")
-        self._make_swc_with_runnable(tmp_path, "SwcB", "RunB")
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
 
-        auditor = AuditLog(str(tmp_path / "dist" / "audit.jsonl"), project_root=str(tmp_path))
-        map_runnable_to_task(str(tmp_path), "Task_10ms", "SwcA", "RunA", auditor=auditor)
-        map_runnable_to_task(str(tmp_path), "Task_10ms", "SwcB", "RunB", auditor=auditor)
+class TestCreatingATask:
+    """A task created through the engine, and what pass B and C refuse of it."""
 
-        tasks = read_tasks(str(tmp_path))
-        assert len(tasks) == 1
-        refs = tasks[0].runnables
-        assert len(refs) == 2
-        assert (refs[0].swc, refs[0].runnable) == ("SwcA", "RunA")
-        assert (refs[1].swc, refs[1].runnable) == ("SwcB", "RunB")
+    def test_a_task_is_stored_in_its_layer_and_reads_back(self, mapping_project: Path) -> None:
+        commit(mapping_project, _task(description="10 ms application task"))
 
-        entries = auditor.get_entries()
-        assert len(entries) == 2
-        assert all(e["operation"] == "map_runnable_to_task" for e in entries)
+        assert (mapping_project / "model" / "tasks" / "Task_10ms.yaml").is_file()
+        (task,) = read_tasks(str(mapping_project / "model"))
+        assert task.name == "Task_10ms"
+        assert task.period == pytest.approx(0.01)
+        assert task.priority == 5
+        assert task.partition == "PARTITION0"
+        assert task.description == "10 ms application task"
+        assert task.runnables == []
 
-    def test_unknown_task_raises(self, tmp_path):
-        self._make_swc_with_runnable(tmp_path)
-        with pytest.raises(ValueError, match="Missing"):
-            map_runnable_to_task(str(tmp_path), "Missing", "ExampleConsumerSWC", "ExampleConsumerRun")
+    def test_a_task_stating_no_description_reads_back_an_empty_one(self, mapping_project: Path) -> None:
+        commit(mapping_project, _task())
 
-    def test_unknown_swc_raises(self, tmp_path):
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        with pytest.raises(ValueError, match="MissingSWC"):
-            map_runnable_to_task(str(tmp_path), "Task_10ms", "MissingSWC", "SomeRun")
+        (task,) = read_tasks(str(mapping_project / "model"))
+        assert task.partition == "PARTITION0"
+        assert task.description == ""
 
-    def test_unknown_runnable_on_existing_swc_raises(self, tmp_path):
-        create_swc(str(tmp_path), "ExampleConsumerSWC", group="body")
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        with pytest.raises(ValueError, match="MissingRun"):
-            map_runnable_to_task(str(tmp_path), "Task_10ms", "ExampleConsumerSWC", "MissingRun")
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            pytest.param({"partition": "  "}, id="blank-partition"),
+            pytest.param({"partition": 0}, id="integer-partition"),
+            pytest.param({"period": 0.0}, id="zero-period"),
+        ],
+    )
+    def test_an_inadmissible_field_is_a_schema_violation(self, mapping_project: Path, fields: dict[str, Any]) -> None:
+        response = refused(mapping_project, _task(**fields))
 
-    def test_duplicate_mapping_in_same_task_raises(self, tmp_path):
-        self._make_swc_with_runnable(tmp_path)
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        map_runnable_to_task(str(tmp_path), "Task_10ms", "ExampleConsumerSWC", "ExampleConsumerRun")
-        with pytest.raises(ValueError, match="already mapped"):
-            map_runnable_to_task(str(tmp_path), "Task_10ms", "ExampleConsumerSWC", "ExampleConsumerRun")
+        assert response["error"] == "schema-violation"
+        assert response["addresses"] == [{"layer": "tasks", "element": "Task_10ms"}]
+        assert f"task.{next(iter(fields))}" in response["message"]
 
-    def test_mapping_already_owned_by_another_task_raises(self, tmp_path):
-        self._make_swc_with_runnable(tmp_path)
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        create_task(str(tmp_path), "Task_20ms", period=0.02, priority=1, partition="PARTITION0")
-        map_runnable_to_task(str(tmp_path), "Task_10ms", "ExampleConsumerSWC", "ExampleConsumerRun")
-        with pytest.raises(ValueError, match="already mapped"):
-            map_runnable_to_task(str(tmp_path), "Task_20ms", "ExampleConsumerSWC", "ExampleConsumerRun")
+    def test_a_name_the_layer_holds_is_refused(self, mapping_project: Path) -> None:
+        commit(mapping_project, _task())
+
+        response = refused(mapping_project, _task(period=0.02, priority=1))
+
+        assert response["error"] == "identity-conflict"
+        assert response["addresses"] == [{"layer": "tasks", "element": "Task_10ms"}]
+
+    @pytest.mark.parametrize("name", [pytest.param("", id="empty"), "a/b", "a\\b", "..", "../evil"])
+    def test_a_name_that_is_no_single_path_segment_is_refused(self, mapping_project: Path, name: str) -> None:
+        assert refused(mapping_project, _task(name))["error"] == "schema-violation"
+
+
+class TestMappingARunnableToATask:
+    """A runnable mapped onto a task as a member of its ``runnables``, and what the engine refuses of it."""
+
+    def test_entries_are_appended_in_order(self, mapping_project: Path) -> None:
+        commit(mapping_project, _task())
+
+        commit(mapping_project, _mapping("Task_10ms", "SwcA", "RunA"))
+        commit(mapping_project, _mapping("Task_10ms", "SwcB", "RunB"))
+
+        (task,) = read_tasks(str(mapping_project / "model"))
+        assert [(entry.swc, entry.runnable) for entry in task.runnables] == [("SwcA", "RunA"), ("SwcB", "RunB")]
+
+    def test_an_entry_of_an_absent_task_is_a_broken_reference(self, mapping_project: Path) -> None:
+        response = refused(mapping_project, _mapping("Missing", "SwcA", "RunA"))
+
+        assert response["error"] == "broken-reference"
+        assert [address["element"] for address in response["addresses"]] == ["Missing"]
+
+    @pytest.mark.parametrize(
+        ("swc", "runnable", "field"),
+        [
+            pytest.param("MissingSWC", "SomeRun", "swc", id="unknown-component"),
+            pytest.param("SwcA", "MissingRun", "runnable", id="unknown-runnable"),
+        ],
+    )
+    def test_an_entry_naming_nothing_is_a_broken_reference_at_the_field(
+        self, mapping_project: Path, swc: str, runnable: str, field: str
+    ) -> None:
+        commit(mapping_project, _task())
+
+        response = refused(mapping_project, _mapping("Task_10ms", swc, runnable))
+
+        assert response["error"] == "broken-reference"
+        assert fields_named(response) == ["runnables", field]
+        assert (swc if field == "swc" else runnable) in response["message"]
+
+    def test_an_entry_the_task_holds_is_refused(self, mapping_project: Path) -> None:
+        commit(mapping_project, _task(), _mapping("Task_10ms", "SwcA", "RunA"))
+
+        response = refused(mapping_project, _mapping("Task_10ms", "SwcA", "RunA"))
+
+        assert response["error"] == "identity-conflict"
+
+    def test_a_runnable_another_task_maps_is_refused_at_both(self, mapping_project: Path) -> None:
+        commit(mapping_project, _task(), _task("Task_10ms_b", priority=1), _mapping("Task_10ms", "SwcA", "RunA"))
+
+        response = refused(mapping_project, _mapping("Task_10ms_b", "SwcA", "RunA"))
+
+        assert response["error"] == "consistency-violation"
+        assert sorted(address["element"] for address in response["addresses"]) == ["Task_10ms", "Task_10ms_b"]
 
 
 # ---------------------------------------------------------------------------
@@ -431,15 +444,34 @@ class TestMapRunnableToTask:
 
 
 class TestCheckTaskConsistency:
-    def _make_swc_with_timing_runnable(self, tmp_path, swc_name, runnable_name, period):
-        create_swc(str(tmp_path), swc_name, group="body")
-        add_runnable(str(tmp_path), swc_name, runnable_name)
-        add_timing_event(str(tmp_path), swc_name, runnable_name, period)
+    @staticmethod
+    def _hand_written_task_over(tmp_path: Path, event: dict[str, Any]) -> Path:
+        """Write ``SwcA.RunA`` with *event* and ``Task_10ms`` in ``PARTITION0`` by hand; return the model root.
 
-    def _make_swc_with_init_runnable(self, tmp_path, swc_name, runnable_name):
-        create_swc(str(tmp_path), swc_name, group="body")
-        add_runnable(str(tmp_path), swc_name, runnable_name)
-        add_init_event(str(tmp_path), swc_name, runnable_name)
+        By hand, because the subject reads partitions: neither the engine's scaffold nor a partition core may be
+        added, and the engine refuses a task in a partition no file declares.
+        """
+        model = tmp_path / "model"
+        write_yaml_file(
+            element_path(model, "swc", "SwcA", group="body"),
+            {"name": "SwcA", "type": "application", "ports": [], "runnables": [{"name": "RunA", "events": [event]}]},
+        )
+        TestCheckTaskConsistency._write_task_running_run_a(model)
+        return model
+
+    @staticmethod
+    def _write_task_running_run_a(model: Path) -> None:
+        """Write ``Task_10ms`` in ``PARTITION0`` running ``SwcA.RunA`` by hand."""
+        write_yaml_file(
+            element_path(model, "tasks", "Task_10ms"),
+            {
+                "name": "Task_10ms",
+                "period": 0.01,
+                "priority": 5,
+                "partition": "PARTITION0",
+                "runnables": [{"swc": "SwcA", "runnable": "RunA"}],
+            },
+        )
 
     def test_model_without_tasks_dir_is_consistent(self, tmp_path):
         result = check_task_consistency(str(tmp_path))
@@ -463,9 +495,9 @@ class TestCheckTaskConsistency:
         assert any("MissingSWC" in issue for issue in result.issues)
 
     def test_unknown_runnable_is_inconsistent(self, tmp_path):
-        create_swc(str(tmp_path), "ExampleConsumerSWC", group="body")
+        model = _committed_component(tmp_path, "ExampleConsumerSWC")
         _write_yaml(
-            tmp_path / "tasks" / "Task_10ms.yaml",
+            model / "tasks" / "Task_10ms.yaml",
             {
                 "name": "Task_10ms",
                 "period": 0.01,
@@ -474,14 +506,14 @@ class TestCheckTaskConsistency:
                 "runnables": [{"swc": "ExampleConsumerSWC", "runnable": "MissingRun"}],
             },
         )
-        result = check_task_consistency(str(tmp_path))
+        result = check_task_consistency(str(model))
         assert result.consistent is False
         assert any("MissingRun" in issue for issue in result.issues)
 
     def test_runnable_mapped_in_two_tasks_is_inconsistent(self, tmp_path):
-        self._make_swc_with_timing_runnable(tmp_path, "SwcA", "RunA", 0.01)
+        model = _committed_component(tmp_path, "SwcA", _timing_runnable("RunA", 0.01))
         _write_yaml(
-            tmp_path / "tasks" / "Task_A.yaml",
+            model / "tasks" / "Task_A.yaml",
             {
                 "name": "Task_A",
                 "period": 0.01,
@@ -491,7 +523,7 @@ class TestCheckTaskConsistency:
             },
         )
         _write_yaml(
-            tmp_path / "tasks" / "Task_B.yaml",
+            model / "tasks" / "Task_B.yaml",
             {
                 "name": "Task_B",
                 "period": 0.01,
@@ -500,12 +532,12 @@ class TestCheckTaskConsistency:
                 "runnables": [{"swc": "SwcA", "runnable": "RunA"}],
             },
         )
-        result = check_task_consistency(str(tmp_path))
+        result = check_task_consistency(str(model))
         assert result.consistent is False
         assert any("SwcA.RunA" in issue and "Task_A" in issue and "Task_B" in issue for issue in result.issues)
 
     def test_duplicate_task_name_across_files_is_inconsistent(self, tmp_path):
-        self._make_swc_with_timing_runnable(tmp_path, "SwcA", "RunA", 0.01)
+        model = _committed_component(tmp_path, "SwcA", _timing_runnable("RunA", 0.01))
         task_data = {
             "name": "Task_10ms",
             "period": 0.01,
@@ -513,36 +545,32 @@ class TestCheckTaskConsistency:
             "partition": "PARTITION0",
             "runnables": [],
         }
-        _write_yaml(tmp_path / "tasks" / "one.yaml", task_data)
-        _write_yaml(tmp_path / "tasks" / "two.yaml", task_data)
-        result = check_task_consistency(str(tmp_path))
+        _write_yaml(model / "tasks" / "one.yaml", task_data)
+        _write_yaml(model / "tasks" / "two.yaml", task_data)
+        result = check_task_consistency(str(model))
         assert result.consistent is False
         assert any("Task_10ms" in issue and "uplicate" in issue for issue in result.issues)
 
     def test_runnable_period_not_integer_multiple_is_inconsistent(self, tmp_path):
-        self._make_swc_with_timing_runnable(tmp_path, "SwcA", "RunA", 0.005)
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        map_runnable_to_task(str(tmp_path), "Task_10ms", "SwcA", "RunA")
+        model = _committed_component(tmp_path, "SwcA", _timing_runnable("RunA", 0.005))
+        # The mapping that breaks the period rule is the task file, written by hand.
+        self._write_task_running_run_a(model)
 
-        result = check_task_consistency(str(tmp_path))
+        result = check_task_consistency(str(model))
         assert result.consistent is False
         assert any("0.005" in issue or "period" in issue for issue in result.issues)
 
     def test_runnable_period_integer_multiple_is_consistent(self, tmp_path):
-        self._make_swc_with_timing_runnable(tmp_path, "SwcA", "RunA", 0.02)
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        map_runnable_to_task(str(tmp_path), "Task_10ms", "SwcA", "RunA")
+        model = self._hand_written_task_over(tmp_path, {"type": "timing", "period": 0.02})
 
-        result = check_task_consistency(str(tmp_path))
+        result = check_task_consistency(str(model))
         assert result.consistent is True
         assert result.issues == []
 
     def test_init_event_only_runnable_has_no_period_constraint(self, tmp_path):
-        self._make_swc_with_init_runnable(tmp_path, "SwcA", "RunA")
-        create_task(str(tmp_path), "Task_10ms", period=0.01, priority=5, partition="PARTITION0")
-        map_runnable_to_task(str(tmp_path), "Task_10ms", "SwcA", "RunA")
+        model = self._hand_written_task_over(tmp_path, {"type": "init"})
 
-        result = check_task_consistency(str(tmp_path))
+        result = check_task_consistency(str(model))
         assert result.consistent is True
         assert result.issues == []
 
@@ -560,7 +588,7 @@ def _split_findings(model_root) -> list:
 
 def _composition(model_root, name: str, members: list[dict]) -> None:
     """One non-root composition holding *members* verbatim."""
-    _write(element_path(model_root, "compositions", name), {"name": name, "title": name, "members": members})
+    write_yaml_file(element_path(model_root, "compositions", name), {"name": name, "title": name, "members": members})
 
 
 class TestTheSplitRule:
@@ -573,13 +601,13 @@ class TestTheSplitRule:
     """
 
     def _model(self, tmp_path, *, root_members=(), partitions=("PARTITION0", "PARTITION1"), root=True):
-        _core(tmp_path, "CORE0")
-        _core(tmp_path, "CORE1")
-        _swc(tmp_path, "Split", runnables=[{"name": "RunA"}, {"name": "RunB"}])
-        _task(tmp_path, "Task_A", partition=partitions[0], runnables=[{"swc": "Split", "runnable": "RunA"}])
-        _task(tmp_path, "Task_B", partition=partitions[1], runnables=[{"swc": "Split", "runnable": "RunB"}])
+        write_core(tmp_path, "CORE0")
+        write_core(tmp_path, "CORE1")
+        write_swc(tmp_path, "Split", runnables=[{"name": "RunA"}, {"name": "RunB"}])
+        write_task(tmp_path, "Task_A", partition=partitions[0], runnables=[{"swc": "Split", "runnable": "RunA"}])
+        write_task(tmp_path, "Task_B", partition=partitions[1], runnables=[{"swc": "Split", "runnable": "RunB"}])
         if root:
-            _root_composition(tmp_path, root_members)
+            write_root_composition(tmp_path, root_members)
 
     def test_a_type_placed_once_in_two_partitions_fires(self, tmp_path):
         self._model(tmp_path, root_members=["Split"])
@@ -654,13 +682,13 @@ class TestTheSplitRule:
             tmp_path,
             root_members=[{"name": "Split_1", "type": "Split"}, {"name": "Split_2", "type": "Split"}],
         )
-        _task(
+        write_task(
             tmp_path,
             "Task_A",
             partition="PARTITION0",
             runnables=[{"instance": "Split_1", "runnable": "RunA"}, {"instance": "Split_2", "runnable": "RunA"}],
         )
-        _task(
+        write_task(
             tmp_path,
             "Task_B",
             partition="PARTITION1",
@@ -669,7 +697,7 @@ class TestTheSplitRule:
         (finding,) = _split_findings(tmp_path)
         assert _rules(tmp_path) == [SPLIT_RULE]
         assert "SWC 'Split' at instance 'Split_1' below the root composition" in finding.message
-        _task(tmp_path, "Task_B", partition="PARTITION0", runnables=[{"instance": "Split_1", "runnable": "RunB"}])
+        write_task(tmp_path, "Task_B", partition="PARTITION0", runnables=[{"instance": "Split_1", "runnable": "RunB"}])
         assert _rules(tmp_path) == []
 
     def test_a_composition_the_root_does_not_reach_places_nothing(self, tmp_path):
@@ -687,7 +715,7 @@ class TestTheSplitRule:
 
     def test_two_roots_abstain(self, tmp_path):
         self._model(tmp_path, root_members=["Split"])
-        _root_composition(tmp_path, [], name="OtherRoot")
+        write_root_composition(tmp_path, [], name="OtherRoot")
         assert _split_findings(tmp_path) == []
 
     def test_a_cycle_the_root_reaches_abstains(self, tmp_path):
@@ -709,7 +737,7 @@ class TestTheSplitRule:
     def test_two_files_of_one_task_name_address_each_subject_once(self, tmp_path):
         """Both files are counted (`task.duplicate-name` reports them), each address once."""
         self._model(tmp_path, root_members=["Split"])
-        _write(
+        write_yaml_file(
             tmp_path / "tasks" / "Task_B~1.yaml",
             {
                 "name": "Task_B",
@@ -746,15 +774,15 @@ class TestTheSplitRule:
 
     def test_an_uncounted_task_is_not_a_subject(self, tmp_path):
         self._model(tmp_path, root_members=["Split"])
-        _swc(tmp_path, "Split", runnables=[{"name": "RunA"}, {"name": "RunB"}, {"name": "RunC"}])
-        _task(tmp_path, "Task_C", partition="PARTITION9", runnables=[{"swc": "Split", "runnable": "RunC"}])
+        write_swc(tmp_path, "Split", runnables=[{"name": "RunA"}, {"name": "RunB"}, {"name": "RunC"}])
+        write_task(tmp_path, "Task_C", partition="PARTITION9", runnables=[{"swc": "Split", "runnable": "RunC"}])
         (finding,) = _split_findings(tmp_path)
         assert {subject.element for subject in finding.subjects} == {"Task_A", "Task_B"}
 
     def test_an_unresolved_mapping_is_not_counted(self, tmp_path):
         # `task.mapping-unknown-runnable` reports it; the split rule does not.
         self._model(tmp_path, root_members=["Split"])
-        _task(tmp_path, "Task_B", partition="PARTITION1", runnables=[{"swc": "Split", "runnable": "Missing"}])
+        write_task(tmp_path, "Task_B", partition="PARTITION1", runnables=[{"swc": "Split", "runnable": "Missing"}])
         records = check_task_consistency(str(tmp_path)).records
         assert [record.rule for record in records] == ["task.mapping-unknown-runnable"]
 
@@ -785,14 +813,14 @@ class TestTheSplitRule:
 
     def test_one_finding_per_component_in_name_order(self, tmp_path):
         self._model(tmp_path, root_members=["Split", "Another"])
-        _swc(tmp_path, "Another", runnables=[{"name": "RunA"}, {"name": "RunB"}])
-        _task(
+        write_swc(tmp_path, "Another", runnables=[{"name": "RunA"}, {"name": "RunB"}])
+        write_task(
             tmp_path,
             "Task_A",
             partition="PARTITION0",
             runnables=[{"swc": "Split", "runnable": "RunA"}, {"swc": "Another", "runnable": "RunA"}],
         )
-        _task(
+        write_task(
             tmp_path,
             "Task_B",
             partition="PARTITION1",
@@ -802,8 +830,8 @@ class TestTheSplitRule:
 
     def test_two_runnables_in_one_task_are_two_subjects(self, tmp_path):
         self._model(tmp_path, root_members=["Split"])
-        _swc(tmp_path, "Split", runnables=[{"name": "RunA"}, {"name": "RunB"}, {"name": "RunC"}])
-        _task(
+        write_swc(tmp_path, "Split", runnables=[{"name": "RunA"}, {"name": "RunB"}, {"name": "RunC"}])
+        write_task(
             tmp_path,
             "Task_A",
             partition="PARTITION0",
@@ -866,12 +894,12 @@ class TestTheInstanceIdentity:
     ``Solo`` component placed once as the root member ``solo``."""
 
     def _model(self, tmp_path, *, root: bool = True) -> None:
-        _core(tmp_path, "CORE0")
-        _core(tmp_path, "CORE1")
-        _swc(tmp_path, "Worker", runnables=[{"name": "Run"}, {"name": "Other"}])
-        _swc(tmp_path, "Solo", runnables=[{"name": "Run", "events": [{"type": "timing", "period": 0.01}]}])
+        write_core(tmp_path, "CORE0")
+        write_core(tmp_path, "CORE1")
+        write_swc(tmp_path, "Worker", runnables=[{"name": "Run"}, {"name": "Other"}])
+        write_swc(tmp_path, "Solo", runnables=[{"name": "Run", "events": [{"type": "timing", "period": 0.01}]}])
         if root:
-            _root_composition(
+            write_root_composition(
                 tmp_path,
                 [
                     {"name": "left", "composition": "Pair"},
@@ -883,14 +911,14 @@ class TestTheInstanceIdentity:
 
     def test_left_and_right_worker_in_two_partitions_are_two_instances_and_no_finding(self, tmp_path):
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left/worker", "Run")])
-        _task(tmp_path, "Task_B", partition="PARTITION1", runnables=[_entry("instance", "right/worker", "Run")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left/worker", "Run")])
+        write_task(tmp_path, "Task_B", partition="PARTITION1", runnables=[_entry("instance", "right/worker", "Run")])
         assert _rules(tmp_path) == []
 
     def test_left_worker_in_both_partitions_is_one_finding(self, tmp_path):
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left/worker", "Run")])
-        _task(tmp_path, "Task_B", partition="PARTITION1", runnables=[_entry("instance", "left/worker", "Other")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left/worker", "Run")])
+        write_task(tmp_path, "Task_B", partition="PARTITION1", runnables=[_entry("instance", "left/worker", "Other")])
         (finding,) = _split_findings(tmp_path)
         assert "SWC 'Worker' at instance 'left/worker' below the root composition" in finding.message
         assert finding.subjects[1] == Subject(
@@ -901,8 +929,8 @@ class TestTheInstanceIdentity:
 
     def test_swc_and_instance_of_one_occurrence_in_two_tasks_is_mapped_to_multiple_tasks(self, tmp_path):
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Solo", "Run")])
-        _task(tmp_path, "Task_B", partition="PARTITION0", runnables=[_entry("instance", "solo", "Run")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Solo", "Run")])
+        write_task(tmp_path, "Task_B", partition="PARTITION0", runnables=[_entry("instance", "solo", "Run")])
         (finding,) = [
             r
             for r in check_task_consistency(str(tmp_path)).records
@@ -924,7 +952,7 @@ class TestTheInstanceIdentity:
 
     def test_swc_and_instance_of_one_occurrence_in_one_task_is_a_resolved_duplicate(self, tmp_path):
         self._model(tmp_path)
-        _task(
+        write_task(
             tmp_path,
             "Task_A",
             partition="PARTITION0",
@@ -937,14 +965,16 @@ class TestTheInstanceIdentity:
 
     def test_the_runnable_is_checked_on_the_resolved_type(self, tmp_path):
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left/worker", "Missing")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left/worker", "Missing")])
         (finding,) = check_task_consistency(str(tmp_path)).records
         assert finding.rule == "task.mapping-unknown-runnable"
         assert finding.message == "Task 'Task_A' references unknown runnable 'Missing' on SWC 'Worker'."
 
     def test_the_period_is_checked_on_the_resolved_type(self, tmp_path):
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", period=0.02, partition="PARTITION0", runnables=[_entry("instance", "solo", "Run")])
+        write_task(
+            tmp_path, "Task_A", period=0.02, partition="PARTITION0", runnables=[_entry("instance", "solo", "Run")]
+        )
         (finding,) = check_task_consistency(str(tmp_path)).records
         assert finding.rule == "task.runnable-period-not-multiple"
         assert "runnable 'solo.Run'" in finding.message
@@ -952,7 +982,7 @@ class TestTheInstanceIdentity:
 
     def test_a_type_placed_twice_named_by_swc_is_ambiguous_with_its_paths(self, tmp_path):
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Run")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Run")])
         (finding,) = check_task_consistency(str(tmp_path)).records
         assert finding.rule == "task.instance-ambiguous"
         assert "placed 2 times below the root composition: 'left/worker', 'right/worker'" in finding.message
@@ -960,19 +990,19 @@ class TestTheInstanceIdentity:
 
     def test_an_unknown_path_is_refused(self, tmp_path):
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left/nope", "Run")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left/nope", "Run")])
         (finding,) = check_task_consistency(str(tmp_path)).records
         assert finding.rule == "task.instance-unknown"
         assert finding.subjects[0].path[-1] == field_step("instance")
 
     def test_a_path_ending_on_a_composition_is_refused(self, tmp_path):
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left", "Run")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("instance", "left", "Run")])
         assert _rules(tmp_path) == ["task.instance-not-a-component"]
 
     def test_an_unknown_swc_is_still_the_swc_selectors_finding(self, tmp_path):
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Ghost", "Run")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Ghost", "Run")])
         assert _rules(tmp_path) == ["task.mapping-unknown-swc"]
 
     def test_an_undeclared_swc_placed_twice_is_the_unknown_swc_finding_and_not_an_ambiguity(self, tmp_path):
@@ -980,7 +1010,7 @@ class TestTheInstanceIdentity:
 
         The order between the two: the resolver would refuse `Ghost` as placed twice."""
         self._model(tmp_path)
-        _root_composition(
+        write_root_composition(
             tmp_path,
             [
                 {"name": "ghost_1", "type": "Ghost"},
@@ -988,13 +1018,13 @@ class TestTheInstanceIdentity:
                 {"name": "solo", "type": "Solo"},
             ],
         )
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Ghost", "Run")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Ghost", "Run")])
         assert _rules(tmp_path) == ["task.mapping-unknown-swc"]
 
     def test_a_type_placed_more_than_64_times_lists_the_first_64_paths_and_the_exact_count(self, tmp_path):
         self._model(tmp_path)
-        _root_composition(tmp_path, [{"name": f"w{index}", "type": "Worker"} for index in range(70)])
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Run")])
+        write_root_composition(tmp_path, [{"name": f"w{index}", "type": "Worker"} for index in range(70)])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Run")])
         (record,) = check_task_consistency(str(tmp_path)).records
         assert record.rule == "task.instance-ambiguous"
         assert record.message.startswith(
@@ -1010,13 +1040,13 @@ class TestTheInstanceIdentity:
         `swc: Worker` (placed twice) in two tasks is two `task.instance-ambiguous` findings and no
         `runnable-mapped-to-multiple-tasks`."""
         self._model(tmp_path)
-        _task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Run")])
-        _task(tmp_path, "Task_B", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Run")])
+        write_task(tmp_path, "Task_A", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Run")])
+        write_task(tmp_path, "Task_B", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Run")])
         assert _rules(tmp_path) == ["task.instance-ambiguous", "task.instance-ambiguous"]
 
     def test_under_an_undefined_walk_the_identity_is_syntactic_and_the_resolver_is_silent(self, tmp_path):
         self._model(tmp_path, root=False)
-        _task(
+        write_task(
             tmp_path,
             "Task_A",
             partition="PARTITION0",
@@ -1028,8 +1058,8 @@ class TestTheInstanceIdentity:
         )
         # `Worker` runs in both partitions through one syntactic identity: the split
         # rule would judge it under a defined walk, and abstains under this one.
-        _task(tmp_path, "Task_B", partition="PARTITION1", runnables=[_entry("swc", "Worker", "Run")])
-        _task(tmp_path, "Task_C", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Other")])
+        write_task(tmp_path, "Task_B", partition="PARTITION1", runnables=[_entry("swc", "Worker", "Run")])
+        write_task(tmp_path, "Task_C", partition="PARTITION0", runnables=[_entry("swc", "Worker", "Other")])
         # No refusal, no resolved duplicate (two triples are two identities), no
         # split finding; the composition rules own the missing root.
         assert _rules(tmp_path) == []

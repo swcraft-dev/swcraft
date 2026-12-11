@@ -24,8 +24,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from conftest import model_element_storage_name
 from external_stubs_support import CS_INTERFACE, PROVIDER, SR_INTERFACE, baseline_model_root, change, put
+from model_files import model_element_storage_name
 
 #: Every data type the model adds, in the order the helper writes them.
 DATA_TYPES: tuple[dict[str, Any], ...] = (

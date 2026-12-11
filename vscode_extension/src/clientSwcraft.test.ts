@@ -23,7 +23,6 @@ import {
   KIRO_MCP_JSON_ASSET_NAME,
   TOML_MARKER_LINE,
 } from "./onboarding";
-import { functionBody, readSource, withoutCommentLines } from "./testSupport";
 import { resolveBareCommand } from "./toolchain";
 
 const OWN = "/home/u/.swcraft/current/bin/swcraft";
@@ -412,24 +411,4 @@ test("resolveBareCommand: Windows without %PATHEXT% reads the default list", () 
     "C:\\a\\swcraft.BAT",
     "C:\\a\\swcraft.CMD",
   ]);
-});
-
-// --- the wiring ----------------------------------------------------------------
-
-test("the adapter runs the check on activation and after Onboard Project, never on a save", () => {
-  const extension = withoutCommentLines(readSource("src/extension.ts"));
-  assert.match(extension, /checkClientSwcraftOnPath\(context\)\.catch\(logClientSwcraftFailure\)/);
-  const commands = withoutCommentLines(readSource("src/commands.ts"));
-  const onboarding = functionBody(commands, "async function runOnboarding(");
-  assert.match(
-    onboarding,
-    /checkClientSwcraftOnPath\(context, targetDir\)\.catch\(logClientSwcraftFailure\)/,
-  );
-  const callers = [...commands.matchAll(/checkClientSwcraftOnPath\(/g)].length;
-  // The definition and the onboarding call; nothing on a save or a watcher.
-  assert.equal(callers, 2, `commands.ts calls checkClientSwcraftOnPath ${callers - 1} times`);
-  assert.match(
-    commands,
-    /resolveBareCommand\(SWCRAFT_COMMAND_NAME, process\.env, platform, isExecutableFile\)/,
-  );
 });

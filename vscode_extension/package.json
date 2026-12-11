@@ -2,7 +2,7 @@
   "name": "swcraft-vscode",
   "displayName": "SWCraft",
   "description": "VS Code integration for SWCraft: project detection, the SWCraft MCP server for Agent mode, toolchain install and health, CLI passthrough commands, and the model check's findings in the Problems panel. Never writes an architecture model file directly: a quick fix is an edit of the open buffer the user applies and saves.",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "publisher": "swcraft-local",
   "icon": "media/icon-128-color.png",
   "private": true,
@@ -103,6 +103,18 @@
       {
         "command": "swcraft.testTables",
         "title": "SWCraft: Test Tables"
+      },
+      {
+        "command": "swcraft.assignUuids",
+        "title": "SWCraft: Assign UUIDs"
+      },
+      {
+        "command": "swcraft.assignElementUuids",
+        "title": "SWCraft: Assign UUIDs to This Element"
+      },
+      {
+        "command": "swcraft.renewElementUuids",
+        "title": "SWCraft: Give This Element New UUIDs"
       },
       {
         "command": "swcraft.exportComponent",
@@ -429,6 +441,14 @@
         },
         {
           "command": "swcraft.impactOpen",
+          "when": "false"
+        },
+        {
+          "command": "swcraft.assignElementUuids",
+          "when": "false"
+        },
+        {
+          "command": "swcraft.renewElementUuids",
           "when": "false"
         }
       ],

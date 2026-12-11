@@ -1,8 +1,8 @@
 """The enum category change is gated, not trusted: every moved byte is one category line.
 
-The writer emits an enumeration as an ``APPLICATION-PRIMITIVE-DATA-TYPE`` of ``CATEGORY``
-``VALUE``, keeping ``TEXTTABLE`` on its ``COMPU-METHOD`` (the rationale is
-``writer.arxml_generation._emit_enum_type``'s); a ``TEXTTABLE`` category on the type is the form it does not write.
+The writer emits an enumeration as an ``APPLICATION-PRIMITIVE-DATA-TYPE`` of ``CATEGORY`` ``VALUE``, keeping
+``TEXTTABLE`` on its ``COMPU-METHOD`` (the rationale is ``writer.arxml_generation.data_types._emit_enum_type``'s); a
+``TEXTTABLE`` category on the type is the form it does not write.
 
 **The check.** Each moved document is mapped back: the ``<CATEGORY>`` line of every
 ``APPLICATION-PRIMITIVE-DATA-TYPE`` whose ``COMPU-METHOD-REF`` names a ``TEXTTABLE`` method
@@ -27,8 +27,8 @@ import hashlib
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
 from enum_category_support import rewrite_enum_type_category
+from repo_paths import REPO_ROOT
 from swcraft_tools.reader import read_layer
 from swcraft_tools.schema import EnumDataType
 from swcraft_tools.writer import generate_arxml
@@ -47,7 +47,7 @@ PRE_CHANGE: dict[tuple[str, str], str] = {
 }
 
 #: The committed golden is the ``component_exchange`` model's 4.2.2 document
-#: (``conftest.GOLDEN_MODEL_ROOTS``' ``composite-4.2.2``), so its pre-change digest is that entry's.
+#: (``golden_models.GOLDEN_MODEL_ROOTS``' ``composite-4.2.2``), so its pre-change digest is that entry's.
 GOLDEN = REPO_ROOT / "packages/tools/tests/fixtures/arxml_golden/composite-4.2.2.arxml"
 GOLDEN_MODEL = REPO_ROOT / _COMPONENT_EXCHANGE
 GOLDEN_PRE_CHANGE = PRE_CHANGE[(_COMPONENT_EXCHANGE, "4.2.2")]

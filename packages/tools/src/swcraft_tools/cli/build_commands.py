@@ -498,8 +498,8 @@ def add_generate_parser(subparsers: argparse._SubParsersAction) -> None:
         default=None,
         metavar="DIR",
         help=(
-            "The test side's directory of annotated tables to join by row_id (test-tables format only); "
-            "read, never written"
+            "The test side's directory of annotated tables to join by row_uuid alone "
+            "(test-tables format only); read, never written"
         ),
     )
 
@@ -683,6 +683,12 @@ def _generate_test_tables(args: argparse.Namespace, project: SwcraftProject) -> 
         print(
             "Warning: the annotations directory holds files that name no table, ignored: "
             + ", ".join(generated.unknown_files),
+            file=sys.stderr,
+        )
+    if generated.retired_kept:
+        print(
+            "Warning: an earlier format's table file could not be removed from the test tables' directory: "
+            + ", ".join(generated.retired_kept),
             file=sys.stderr,
         )
     print(f"Generated test tables: {generated.directory}")

@@ -1,8 +1,7 @@
 """The validator package's facade: what ``swcraft_tools.validator`` serves by its ``__all__``.
 
-The facade serves every public name a module of the package defines, except the edge's own
-(``model_view.py``'s, which its callers import from that module), and no private name: no production
-module outside the package reads one from the facade. Each entry resolves on the facade.
+The facade serves every public name a module of the package defines, and no private name: no
+production module outside the package reads one from the facade. Each entry resolves on the facade.
 
 What it does not reach: a production reader that names a private symbol by a string
 (``getattr(validator, "_x")``), that binds the facade by a relative import (``from . import
@@ -17,17 +16,14 @@ from pathlib import Path
 
 import pytest
 import validator_package
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools import validator
-
-#: The module whose public names the facade does not serve.
-EDGE = "model_view.py"
 
 
 def _defined_public_names() -> set[str]:
     names: set[str] = set()
     for path in validator_package.paths():
-        if path.name in {"__init__.py", EDGE}:
+        if path.name == "__init__.py":
             continue
         names |= {name for name in validator_package.top_level_names(path) if not name.startswith("_")}
     return names

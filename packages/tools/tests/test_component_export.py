@@ -17,8 +17,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import _write_manifest, model_element_path, write_model_element
+from engine_model import assign_uuids
 from external_stubs_support import change, interface_stub, type_stub
+from model_builders import write_processor, write_root_composition
+from model_files import element_path, model_element_path, write_model_element, write_project_manifest
 from swcraft_tools.arxml_validation import MODE_XSD, check_arxml
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.capability_markers import (
@@ -46,7 +48,7 @@ from swcraft_tools.component_exchange import (
 from swcraft_tools.component_exchange.closure import MissingReferenceError, compute_closure
 from swcraft_tools.component_exchange.export import _batch_file_names
 from swcraft_tools.diagnostics import Subject
-from swcraft_tools.reader import find_swc_file
+from swcraft_tools.reader import find_element_file
 from swcraft_tools.schema import ExternalDataType, ExternalInterface
 from swcraft_tools.validator import check_cross_layer_consistency, check_name_space_collisions
 from swcraft_tools.writer import generate_arxml
@@ -67,6 +69,18 @@ def _dump(path: Path, data: dict[str, Any]) -> None:
         path = model_element_path(path.parent.parent, path.stem, kind=data["kind"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data, default_flow_style=False, sort_keys=False), encoding="utf-8")
+
+
+def _assign_uuids_without_completing(model_root: Path) -> None:
+    """Give every element of *model_root* its UUIDs, leaving it without a processor and a root composition.
+
+    The command refuses a model that lacks the two, so they are written for the run and removed after it.
+    """
+    write_processor(model_root)
+    write_root_composition(model_root)
+    assign_uuids(model_root)
+    for added in (element_path(model_root, "hardware", "CPU"), element_path(model_root, "compositions", "Root")):
+        added.unlink()
 
 
 def _build_model(tmp_path: Path) -> str:
@@ -347,8 +361,9 @@ class TestScopedValidation:
                 "source": "architecture",
             },
         )
-        other = Path(find_swc_file(model_root, "OtherSwc"))
+        other = Path(find_element_file(model_root, "swc", "OtherSwc"))
         _dump(other, {**yaml.safe_load(other.read_text(encoding="utf-8")), "satisfies": ["REQ-OTHER-001@1"]})
+        _assign_uuids_without_completing(Path(model_root))
         whole = check_cross_layer_consistency(model_root)
         assert whole.warnings == ()
         assert not any(Subject("swc", "TargetSwc") in record.subjects for record in whole.records)
@@ -371,6 +386,19 @@ class TestScopedValidation:
         with pytest.raises(ClosureValidationError, match="not declared in the base_types layer") as exc_info:
             validate_component_closure(str(closure_root))
         assert any("B_T" in issue and "'A_T'" in issue for issue in exc_info.value.issues)
+
+    def test_validate_component_closure_names_a_duplicate_data_type_once(self, tmp_path: Path) -> None:
+        """A data type name declared twice in one layer is one refusal of the closure check, not one per check."""
+        closure_root = tmp_path / "closure"
+        base = {"name": "f32", "kind": "base_type", "size": 32, "encoding": "IEEE754"}
+        write_model_element(closure_root, base)
+        _dump(model_element_path(closure_root, "f32_again", kind="base_type"), base)
+
+        with pytest.raises(ClosureValidationError) as exc_info:
+            validate_component_closure(str(closure_root))
+        assert exc_info.value.rules == ("data-type.duplicate-name",)
+        (issue,) = exc_info.value.issues
+        assert "'f32'" in issue
 
 
 class TestExportFailures:
@@ -777,7 +805,7 @@ class TestBatchExport:
 
     @staticmethod
     def _cli_export(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str) -> None:
-        manifest = _write_manifest(tmp_path)
+        manifest = write_project_manifest(tmp_path)
         monkeypatch.setattr("sys.argv", ["swcraft", "generate", "arxml", "--project", str(manifest), *extra])
         main()
 
@@ -1961,7 +1989,7 @@ class TestEveryComponentExportCarriesTheDataTypesMarker:
     one; only the exporter's statement tells a model's own such types apart.
 
     **What this class does not reach:** the import side (``test_component_import.py``'s) and the MCP and CLI
-    routes (``test_component_exchange_tools.py`` and ``test_cli.py``).
+    routes (``test_component_exchange_tools.py`` and ``test_cli_component.py``).
     """
 
     def test_the_block_sits_after_the_behaviours_short_name(self, tmp_path: Path) -> None:

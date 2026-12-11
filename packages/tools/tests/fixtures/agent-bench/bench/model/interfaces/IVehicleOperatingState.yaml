@@ -4,6 +4,9 @@ data_elements:
 - name: state
   application_type: VehicleOperatingState
   asil: QM
+  uuid: bd5281a3-ab19-40da-ac21-7c27c2cdad1e
 - name: vehicleSpeed
   application_type: VehicleSpeed_Kmh
   asil: QM
+  uuid: 92ebdef1-5c19-4796-b2f5-3ef256921422
+uuid: df2e9ef9-60fc-4b48-ae97-4daadd086ba3

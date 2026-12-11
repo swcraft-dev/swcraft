@@ -23,7 +23,8 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import COMPOSITIONS_MODEL_ROOT
+from fixed_uuids import without_uuids
+from golden_models import COMPOSITIONS_MODEL_ROOT
 from lxml import etree
 from project_support import files_of, init_project
 from swcraft_tools.arxml_import import run_import
@@ -42,10 +43,9 @@ from swcraft_tools.arxml_reader import (
     SwcInfo,
     SwcPortInfo,
     SwcRunnableInfo,
-    _extract_description,
-    _extract_long_name,
     read_arxml,
 )
+from swcraft_tools.arxml_reader.reporting import extract_description, extract_long_name
 from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.component_exchange import (
     ComponentImportConflictError,
@@ -476,7 +476,7 @@ class TestFilterAlwaysIsNoFilter:
         assert _lines(report) == []
 
     def test_no_filter_is_silent(self) -> None:
-        from swcraft_tools.arxml_reader import _filter_is_silent
+        from swcraft_tools.arxml_reader.component_readers import _filter_is_silent
 
         assert _filter_is_silent(etree.Element(f"{NS}NONQUEUED-RECEIVER-COM-SPEC")) is True
         assert _filter_is_silent(self._spec({"DATA-FILTER-TYPE": "ALWAYS"})) is True
@@ -487,7 +487,7 @@ class TestFilterAlwaysIsNoFilter:
         ids=["never", "always-with-a-mask", "empty"],
     )
     def test_any_other_filter_is_not(self, children: dict[str, str]) -> None:
-        from swcraft_tools.arxml_reader import _filter_is_silent
+        from swcraft_tools.arxml_reader.component_readers import _filter_is_silent
 
         assert _filter_is_silent(self._spec(children)) is False
 
@@ -588,7 +588,7 @@ def _disable(tree: etree._ElementTree, port_path: str) -> None:
 
 def _timing_events(model_root: Path) -> list[dict[str, Any]]:
     (runnable,) = _file_of(model_root, "swc", "ActuatorSwc")["runnables"]
-    return [event for event in runnable["events"] if event["type"] == "timing"]
+    return [without_uuids(event) for event in runnable["events"] if event["type"] == "timing"]
 
 
 class TestDisabledModes:
@@ -670,19 +670,19 @@ class TestTextsAreReadExactly:
         owner = etree.Element(f"{NS}RUNNABLE-ENTITY")
         _sub(owner, "SHORT-NAME", "R")
         _l_paragraph(owner, "DESC", "L-2", text)
-        assert _extract_description(owner) == text
+        assert extract_description(owner) == text
 
     def test_an_empty_desc_is_the_empty_string(self) -> None:
         owner = etree.Element(f"{NS}RUNNABLE-ENTITY")
         _sub(owner, "SHORT-NAME", "R")
         _l_paragraph(owner, "DESC", "L-2", None)
-        assert _extract_description(owner) == ""
+        assert extract_description(owner) == ""
 
     def test_a_long_name_keeps_its_whitespace(self) -> None:
         owner = etree.Element(f"{NS}COMPOSITION-SW-COMPONENT-TYPE")
         _sub(owner, "SHORT-NAME", "C")
         _l_paragraph(owner, "LONG-NAME", "L-4", "  The Title \n")
-        assert _extract_long_name(owner) == "  The Title \n"
+        assert extract_long_name(owner) == "  The Title \n"
 
     def test_an_imported_runnable_description_keeps_its_whitespace(self, source: Path, tmp_path: Path) -> None:
         text = "  Runs the actuator.\n  Twice.  "

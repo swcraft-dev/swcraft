@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from swcraft_tools import __version__
 from swcraft_tools.editor_schema import editor_artifacts
 

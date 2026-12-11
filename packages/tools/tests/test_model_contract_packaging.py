@@ -25,8 +25,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
 from model_contract_fixtures import CONTRACT_PACKAGE_ROOT, NORMATIVE_CONTRACT_FILES
+from repo_paths import REPO_ROOT
 
 #: Where the contract lands inside the wheel: package data shipped by hatchling's
 #: ``packages`` entry, with no ``force-include`` and no build-time copy step.

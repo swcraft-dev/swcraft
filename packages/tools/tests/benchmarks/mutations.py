@@ -24,7 +24,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
-from conftest import model_element_path, write_model_element
+from model_files import model_element_path, write_model_element
 from swcraft_tools.model_state import load_model_state
 from swcraft_tools.yaml_load import load_yaml_document
 

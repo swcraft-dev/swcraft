@@ -3,3 +3,5 @@ kind: sender_receiver
 data_elements:
   - name: value
     implementation_type: float32
+    uuid: e0a86b58-e312-4075-9cdf-9c368214d24d
+uuid: 5a71405d-670f-44f6-a357-43a93439a753

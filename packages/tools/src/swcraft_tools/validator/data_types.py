@@ -17,6 +17,7 @@ from typing import NamedTuple
 from swcraft_tools.arxml_version import ROOT_PACKAGE_NAMES
 from swcraft_tools.data_description import APPLICATION_DATA_TYPE_CLASSES, DataDescription
 from swcraft_tools.diagnostics import Subject, field_step, member_step
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.schema import (
     ApplicationDataType,
     ArrayDataType,
@@ -53,7 +54,6 @@ from swcraft_tools.validator.generated_names import (
     generated_data_type_forms,
     generates_compu_method,
 )
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result, deduplicated
 
 #: The ``DEST`` values an ``external_type`` stub may carry: ``IMPLEMENTATION-DATA-TYPE``
@@ -724,29 +724,6 @@ def check_data_type_cycles(model_root: ModelInput) -> ConsistencyResult:
     data_types = view.data_description.data_types
 
     records: list[ConsistencyIssue] = []
-
-    _seen: dict[tuple[str, str], int] = {}
-    for dt in data_types:
-        _key = (data_type_layer(dt), dt.name)
-        _seen[_key] = _seen.get(_key, 0) + 1
-    for (dt_layer, dt_name), count in _seen.items():
-        if count > 1:
-            records.append(
-                ConsistencyIssue(
-                    rule="data-type.duplicate-name",
-                    message=f"Duplicate data type name '{dt_name}' declared in multiple files.",
-                    subjects=(
-                        Subject(
-                            "base_types"
-                            if dt_layer == "base_types"
-                            else "application_types"
-                            if dt_layer == "application_types"
-                            else "implementation_types",
-                            dt_name,
-                        ),
-                    ),
-                )
-            )
 
     # A pointer's target is an edge like any other, so a recursive pointer graph (a
     # linked list) is one cycle finding.

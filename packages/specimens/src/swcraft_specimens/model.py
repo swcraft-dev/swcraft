@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from decimal import Decimal
 from typing import Literal, TypeAlias
 
 from .errors import GenerationError
 from .names import validate_identifier, validate_unique_identifiers
 from .preset import ASIL, Preset
+from .uuids import preset_uuid_seed
 
 
 @dataclass(frozen=True)
@@ -380,6 +382,9 @@ class Project:
     requirements: tuple[Requirement, ...]
     tasks: tuple[Task, ...]
     compositions: tuple[Composition, ...]
+    #: The seed of every carrier's UUID (``uuids.carrier_uuid``); ``None`` emits no UUID, which only the specimen
+    #: builder uses, to take its seed from the model.
+    uuid_seed: bytes | None = dataclass_field(kw_only=True)
     emit_runnable_wcet: bool = False
     #: The explicit partitions (a specimen's); ``None`` derives one unrated partition per core.
     partitions: tuple[Partition, ...] | None = None
@@ -536,6 +541,7 @@ def build_tiny_project(preset: Preset) -> Project:
                 (CompositionMember(c0, c0), CompositionMember(c1, c1)),
             ),
         ),
+        uuid_seed=preset_uuid_seed(preset.name, preset.seed),
     )
 
 

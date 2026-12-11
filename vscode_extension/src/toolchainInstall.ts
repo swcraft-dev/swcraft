@@ -5,8 +5,8 @@
 // unpacks what the user points it at and starts the archive's own wrapper. A second copy of
 // the installer in the extension would have nothing keeping the two in step.
 //
-// Pure: no `vscode` import. `commands.ts` is the adapter: picker, temporary directory,
-// spawn, streamed output, notifications.
+// Pure: no `vscode` import. toolchainRun.ts runs the commands (picker, temporary directory,
+// spawn, streamed output, notifications) behind the host commands.ts builds.
 //
 // **What this module does not reach.** It never runs anything and never touches a disk
 // (`which` and the directory listing are handed in), so "this is an archive" is a filename
@@ -150,7 +150,8 @@ export function pathLookup(
 
 /**
  * The characters `cmd.exe` re-reads on the line after `/c`: the same set as
- * `scripts/workstation/install.py`'s `CMD_REPARSED_CHARACTERS`, held equal by a test.
+ * `scripts/workstation/install.py`'s `CMD_REPARSED_CHARACTERS`, held equal by
+ * `pythonParity.test.ts` through the scripts parity vector's `cmdReparsedCharacters`.
  */
 export const CMD_REPARSED_CHARACTERS = '&|<>^%"';
 
@@ -482,8 +483,9 @@ export function installerFailureMessage(
  *
  * Read as text: there is no structured channel between the installer and this extension,
  * and one for two sentences would be a second contract. The fragments are
- * `_install_extension`'s in `scripts/workstation/install.py`, its Python suite asserts
- * them, and a drift makes a note *missing* rather than wrong. They are this long because
+ * `_install_extension`'s in `scripts/workstation/install.py`, the installer sentence vector
+ * (`src/fixtures/installer/sentences.json`) holds them, and a drift makes a note *missing*
+ * rather than wrong. They are this long because
  * `_uninstall_extension` reads "which is also what it answers when the extension was not
  * installed", which a shorter fragment would match.
  */
@@ -509,7 +511,7 @@ export function extensionWasNotInstalled(output: string): boolean {
  *
  * `buildInstallerArgv` passes no `--no-vsix`, so when `code` is missing or will not run,
  * `install.py` reports the `.vsix` inside the archive root it was given; for a zip that is
- * the temporary directory `toolchainCommand` removes in its `finally`. The note names the
+ * the temporary directory `ToolchainRun` removes in its `finally`. The note names the
  * zip the reader picked instead. Its caller emits it **before** the failure return, because
  * two of the three branches it answers are refusals. A directory source, or an install that
  * placed the extension, needs nothing.
@@ -535,7 +537,7 @@ export function sideloadNote(
 /**
  * The installer's own sentence when it hands the `PATH` entry to the reader rather than
  * editing a shell file (`_add_path_entry` in `scripts/workstation/install.py`, macOS and
- * Linux). Read as text like `EXTENSION_NOT_INSTALLED_MARKERS`; the Python suite pins it.
+ * Linux). Read as text like `EXTENSION_NOT_INSTALLED_MARKERS`; the installer sentence vector holds it.
  */
 const PATH_LINE_PRINTED_MARKER = "Add this to your shell profile";
 
@@ -576,9 +578,10 @@ export interface ArchiveSourceItem {
  * The archive's own platform token for a Node.js `process.platform` / `process.arch` pair,
  * or `undefined` for a host no archive is built for.
  *
- * The tokens are `scripts/build_artifacts.py`'s `workstation_platform_token()`, held equal
- * by `toolchainInstall.test.ts`. Not `commandCore.ts`'s `currentPlatform()`, which answers
- * a path layout without the architecture.
+ * The tokens are `scripts/artifact_base.py`'s `workstation_platform_token()`, held equal by
+ * `pythonParity.test.ts` through the scripts parity vector's `platformTokens` and
+ * `returnedTokens`. Not `commandCore.ts`'s `currentPlatform()`, which answers a path
+ * layout without the architecture.
  */
 export function archivePlatformToken(nodePlatform: string, arch: string): string | undefined {
   if (nodePlatform === "win32" && arch === "x64") {

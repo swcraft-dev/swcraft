@@ -3,7 +3,8 @@
 // (`ImportTabs`) and the flows (`importRequirementsFlow()`, `importComponentFlow()`,
 // `traceApplyFlow()`, with the requirements import's questions `askRequirementsMapping()` and
 // `askDeliveryVersion()`). No `vscode` import: it runs under plain `node --test` with scripted
-// fakes; `commands.ts` hands in the webview, the dialogs, the setting and the runs.
+// fakes; exchangeFlows.ts hands in the dialogs, the setting and the runs, and commands.ts the
+// webview.
 //
 // The page is the review tab's form, built by its own helper `reviewTabPage()` (its CSP with a
 // fresh nonce, its style and document), never a copy: the report rendered as Markdown, the

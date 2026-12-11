@@ -23,8 +23,8 @@ from typing import Any
 import pytest
 import validator_package
 import yaml
-from conftest import model_element_path
 from emission_scan import constructs
+from model_files import model_element_path
 from swcraft_tools.reader import read_data_types, read_layer
 from swcraft_tools.schema import BaseDataType, EnumDataType, RecordDataType, ValueDataType
 
@@ -307,6 +307,7 @@ class TestWhatTheModuleIs:
             "Iterable",
             "Mapping",
             # The typing names of the per-layer index.
+            "Any",
             "Generic",
             "Protocol",
             "TypeVar",
@@ -348,8 +349,14 @@ class TestWhatTheModuleIs:
             "compu_methods",
             "data_constraints",
             "elements",
+            "layer_elements",
         }
-        assert module_public == {"DataDescription", "read_data_description", "APPLICATION_DATA_TYPE_CLASSES"}
+        assert module_public == {
+            "DataDescription",
+            "read_data_description",
+            "is_data_description_layer",
+            "APPLICATION_DATA_TYPE_CLASSES",
+        }
 
     def test_the_application_classes_are_the_four_top_level_kinds_of_the_application_types_layer(self) -> None:
         """``APPLICATION_DATA_TYPE_CLASSES`` is the classes of the contract's ``application_types`` kinds."""
@@ -367,8 +374,9 @@ class TestWhatTheModuleIs:
 
 class TestTheValidatorReadsTheDataDescriptionThroughTheView:
     def test_the_validator_names_no_reader_wrapper_of_the_data_types_layer(self) -> None:
-        """Every type lookup of the validator package goes through the view; the wrappers are not imported."""
-        body = [node for path in validator_package.paths() for node in ast.parse(path.read_text(encoding="utf-8")).body]
+        """Every type lookup of the validator package goes through the view; the wrapper is not imported."""
+        scanned = [*validator_package.paths(), PACKAGE_ROOT / "model_view.py"]
+        body = [node for path in scanned for node in ast.parse(path.read_text(encoding="utf-8")).body]
         tree = ast.Module(body=body, type_ignores=[])
         imported = {
             alias.asname or alias.name
@@ -380,7 +388,7 @@ class TestTheValidatorReadsTheDataDescriptionThroughTheView:
             node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
 
-        assert {"read_data_types", "find_data_type_file"}.isdisjoint(imported | called)
+        assert "read_data_types" not in imported | called
         assert "read_data_description" in called
 
     def test_a_base_type_and_an_enumeration_of_one_name_are_two_layers_elements(self, tmp_path: Path) -> None:
@@ -439,12 +447,14 @@ class TestTheValidatorReadsTheDataDescriptionThroughTheView:
 
 # The writer, the model writers, the importers and the component exchange on the view
 
-#: The consumers on the view, each with the reader wrapper it still calls. ``find_data_type_file``
-#: answers a FILE PATH (``create_data_type``'s duplicate message names it), which the view does not
-#: hold, so it stays a storage lookup.
+#: The consumers on the view, each with the reader wrapper it still calls. The generator's rows are its
+#: package's files, so a new module is held.
 _CONSUMERS_ON_THE_VIEW: dict[str, frozenset[str]] = {
-    "writer/arxml_generation.py": frozenset(),
-    "writer/mutations.py": frozenset({"find_data_type_file"}),
+    **{
+        path.relative_to(PACKAGE_ROOT).as_posix(): frozenset()
+        for path in (PACKAGE_ROOT / "writer" / "arxml_generation").glob("*.py")
+    },
+    "writer/write_checks.py": frozenset(),
     "arxml_import/orchestrator.py": frozenset(),
     "arxml_import/pipeline.py": frozenset(),
     "arxml_import/type_mapping.py": frozenset(),
@@ -483,14 +493,14 @@ def _callers_of(source: Path, callee: str) -> set[str]:
 class TestTheOtherConsumersReadTheDataDescriptionThroughTheView:
     @pytest.mark.parametrize("module", sorted(_CONSUMERS_ON_THE_VIEW))
     def test_no_consumer_reads_the_layer_through_a_reader_wrapper(self, module: str) -> None:
-        """``read_data_types`` is called by no consumer but the view itself; ``find_data_type_file`` by one, named.
+        """``read_data_types`` is called by no consumer but the view itself.
 
         What it does not reach: a wrapper reached under another name, or through
         ``reader.`` as an attribute — none of these modules imports the module whole.
         """
         imported, called = _named_and_called(PACKAGE_ROOT / module)
 
-        assert {"read_data_types", "find_data_type_file"} & (imported | called) == _CONSUMERS_ON_THE_VIEW[module]
+        assert {"read_data_types"} & (imported | called) == _CONSUMERS_ON_THE_VIEW[module]
 
     def test_the_reader_wrapper_of_the_layer_is_called_by_the_view_alone(self) -> None:
         """Across the package, every ``read_data_types`` call is made by ``read_data_description``, however many."""
@@ -598,3 +608,28 @@ class TestEveryDataTypeClassAnswersTheLayerOfItsKind:
 
         with pytest.raises(ValueError, match="is no data description class$"):
             DataDescription([SWComponent.model_construct(name="ProbeAny")])
+
+
+class TestEachLayerAlone:
+    """``layer_elements`` gives each data description layer's elements as its own reader reads them."""
+
+    @pytest.mark.parametrize(
+        "layer",
+        ["application_types", "implementation_types", "base_types", "units", "compu_methods", "data_constraints"],
+    )
+    def test_a_layer_is_its_readers_elements(self, layer: str) -> None:
+        from repo_paths import REPO_ROOT
+        from swcraft_tools.data_description import is_data_description_layer, read_data_description
+
+        root = str(REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "data_description" / "model")
+        expected = read_data_types(root) if layer == "implementation_types" else read_layer(root, layer)
+
+        assert is_data_description_layer(layer)
+        assert list(read_data_description(root).layer_elements(layer)) == expected
+
+    def test_another_layer_is_refused(self) -> None:
+        from swcraft_tools.data_description import DataDescription, is_data_description_layer
+
+        assert not is_data_description_layer("swc")
+        with pytest.raises(ValueError, match="no data description layer"):
+            DataDescription([]).layer_elements("swc")

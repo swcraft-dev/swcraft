@@ -8,7 +8,7 @@ page nothing produces any more).
 **The exemption.** ``reference/tools.md`` is generated in ``packages/mcp/`` (``swcraft_tools`` may
 not import ``swcraft_mcp``), so it is exempted from the orphan direction **by name**, and no
 assertion here requires it to exist; its own drift gate is
-``packages/mcp/tests/test_tool_reference.py``'s. For the same reason the navigation gate is two
+``packages/mcp/mcp_tests/test_tool_reference.py``'s. For the same reason the navigation gate is two
 inclusions, not one equality: every generated page is in ``mkdocs.yml``'s reference section, and
 every row there names a generated page or the exempted one.
 

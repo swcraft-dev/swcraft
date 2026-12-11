@@ -18,7 +18,7 @@ generate and through import -> generate.
 What it does **not** reach: a time value (``TimeValue`` is an ``xsd:double``) and a YAML
 float literal the loader has already rounded. An init value has the same rule in
 ``test_exact_init.py``; the two canonical equality keys are exact in
-``test_editing_address.py``, ``test_query.py`` and ``test_editing_engine.py``.
+``test_editing_address.py``, ``test_query_slice.py`` and ``test_editing_engine.py``.
 """
 
 from __future__ import annotations
@@ -30,8 +30,9 @@ from typing import Any, ClassVar
 import pytest
 import yaml
 from behaviour_losses_support import snippet
-from conftest import model_element_path
+from engine_model import commit, commit_on_scaffold, create
 from lxml import etree
+from model_files import model_element_path
 from project_support import files_of, init_project
 from pydantic import ValidationError
 from swcraft_tools.arxml_import import run_import
@@ -49,7 +50,6 @@ from swcraft_tools.editing.registry import REGISTRY
 from swcraft_tools.schema import Conversion, ValueDataType, ValueRange
 from swcraft_tools.validator import check_init_conformance
 from swcraft_tools.writer.arxml_generation import generate_arxml
-from swcraft_tools.writer.mutations import create_data_type
 
 NS = f"{{{NAMESPACE}}}"
 TESTS = Path(__file__).resolve().parent
@@ -230,9 +230,18 @@ class TestTheModelHoldsAnIntegerAsTheInteger:
         assert REGISTRY.element_kind(kind).get_field(field).type == "number"
 
     def test_the_write_path_keeps_the_digits(self, tmp_path: Path) -> None:
-        model_root = _exchange_model(tmp_path / "model")
-        create_data_type(str(model_root), "Wide", "value_type", base="uint16_base", value_max=UINT64_MAX)
-        create_data_type(str(model_root), "Phys", "application_type", range={"min": INT64_MIN})
+        uint16_base = {
+            "name": "uint16_base",
+            "kind": "base_type",
+            "size": 16,
+            "encoding": "NONE",
+            "native_declaration": "u16",
+        }
+        model_root = commit_on_scaffold(tmp_path / "model", create("base_types", "uint16_base", uint16_base))
+        wide = {"name": "Wide", "kind": "value_type", "base": "uint16_base", "value_max": UINT64_MAX}
+        phys = {"name": "Phys", "kind": "application_type", "range": {"min": INT64_MIN}}
+
+        commit(tmp_path, create("implementation_types", "Wide", wide), create("application_types", "Phys", phys))
 
         assert "value_max: 18446744073709551615\n" in _text(model_element_path(model_root, "Wide", kind="value_type"))
         assert "min: -9223372036854775808\n" in _text(model_element_path(model_root, "Phys", kind="application_type"))

@@ -17,8 +17,8 @@ from fractions import Fraction
 from pathlib import Path
 
 import pytest
-from conftest import REPO_ROOT
-from swcraft_tools import metrics, metrics_conclusions
+from repo_paths import REPO_ROOT
+from swcraft_tools import element_identity, metrics, metrics_conclusions
 from swcraft_tools.metrics import (
     COHESION_REASONS,
     EMPTY_COMPOSITION,
@@ -1545,7 +1545,8 @@ class TestMeasuredMovement:
         project, model_root = wired_project(tmp_path)
         write(
             model_root / "interfaces" / "ISecond.yaml",
-            "name: ISecond\nkind: client_server\noperations:\n  - name: op\n",
+            f"name: ISecond\nkind: client_server\nuuid: {element_identity.mint_uuid()}\noperations:\n"
+            f"  - name: op\n    uuid: {element_identity.mint_uuid()}\n",
         )
         write(model_root / "swc" / "C.yaml", component_yaml("C", "rC").replace("IExample", "ISecond"))
         sentences, heading = measured(project, "HEAD")
@@ -1982,7 +1983,7 @@ class TestRules:
             ),
             ("Model elements", "a placement is a member of a composition that puts a type in it"),
             ("Mean and deviation", "σ = √(Σ(Ct − μ)² / n)"),
-            ("Movement", "A finding is the same at both revisions when its rule and message are"),
+            ("Movement", "A finding is the same at both revisions when its rule and the place it names are"),
             ("Movement", "a coverage row shows a count, not a share"),
             ("Movement", "named among the components present at both revisions"),
             ("Movement", "It does not follow the other size rows"),

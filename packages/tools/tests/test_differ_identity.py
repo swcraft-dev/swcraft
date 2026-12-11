@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import _dump
+from model_files import dump_element_yaml
 from pydantic import BaseModel
 from swcraft_tools.differ import _reordered, collection_identity, collection_rule
 from swcraft_tools.model_registry import production_registry
@@ -132,13 +132,13 @@ NAME_KEYED = [
 
 @pytest.mark.parametrize(("owner", "field_name", "item"), NAME_KEYED)
 def test_a_name_keyed_collection_keys_on_its_items_name(owner, field_name, item):
-    assert _key(owner, field_name, _dump(item)) == item.name
+    assert _key(owner, field_name, dump_element_yaml(item)) == item.name
 
 
 @pytest.mark.parametrize(("owner", "field_name", "item"), NAME_KEYED)
 def test_a_name_keyed_item_that_changed_everything_but_its_name_keeps_its_key(owner, field_name, item):
     """Identity is the name alone, so a changed item is not a removal plus an addition."""
-    dumped = _dump(item)
+    dumped = dump_element_yaml(item)
     mutated = {name: (value if name == "name" else f"{value}X") for name, value in dumped.items()}
     assert _key(owner, field_name, mutated) == _key(owner, field_name, dumped)
 
@@ -182,7 +182,7 @@ def test_the_name_keyed_rows_cover_every_name_keyed_collection():
 )
 def test_a_reference_collection_keys_on_the_swc_runnable_pair(owner, field_name, item):
     # The absent `instance` selector is `None`.
-    assert _key(owner, field_name, _dump(item)) == ("EngineController", None, "RunEngine")
+    assert _key(owner, field_name, dump_element_yaml(item)) == ("EngineController", None, "RunEngine")
 
 
 @pytest.mark.parametrize(
@@ -194,15 +194,15 @@ def test_a_reference_collection_keys_on_the_swc_runnable_pair(owner, field_name,
 )
 def test_two_references_differing_only_in_swc_are_distinct_items(owner, field_name, make):
     """The same runnable name under two SWCs is two items, never one that changed."""
-    first = _key(owner, field_name, _dump(make(swc="EngineController", runnable="Run")))
-    second = _key(owner, field_name, _dump(make(swc="Dashboard", runnable="Run")))
+    first = _key(owner, field_name, dump_element_yaml(make(swc="EngineController", runnable="Run")))
+    second = _key(owner, field_name, dump_element_yaml(make(swc="Dashboard", runnable="Run")))
     assert first != second
 
 
 def test_a_sequence_steps_note_does_not_take_part_in_its_identity():
     """``note`` is annotation, so editing it is a changed step, not a removal and an addition."""
-    plain = _dump(SequenceStep(swc="A", runnable="R"))
-    annotated = _dump(SequenceStep(swc="A", runnable="R", note="then this"))
+    plain = dump_element_yaml(SequenceStep(swc="A", runnable="R"))
+    annotated = dump_element_yaml(SequenceStep(swc="A", runnable="R", note="then this"))
     assert _key(Sequence, "steps", plain) == _key(Sequence, "steps", annotated)
 
 
@@ -212,14 +212,14 @@ def test_a_sequence_steps_note_does_not_take_part_in_its_identity():
 def test_memory_is_a_mapping_keyed_by_its_pool_name():
     rule = collection_rule(SWComponent, "memory")
     assert rule.kind == "mapping"
-    dumped = _dump(SWComponent(name="A", memory={"PoolA": 128, "PoolB": 64}))["memory"]
+    dumped = dump_element_yaml(SWComponent(name="A", memory={"PoolA": 128, "PoolB": 64}))["memory"]
     assert [rule.key(element) for element in dumped] == ["PoolA", "PoolB"]
 
 
 def test_satisfies_is_a_list_whose_string_is_its_own_key():
     rule = collection_rule(SWComponent, "satisfies")
     assert rule.kind == "list"
-    dumped = _dump(SWComponent(name="A", satisfies=["REQ-1@1", "REQ-2@3"]))["satisfies"]
+    dumped = dump_element_yaml(SWComponent(name="A", satisfies=["REQ-1@1", "REQ-2@3"]))["satisfies"]
     assert [rule.key(element) for element in dumped] == ["REQ-1@1", "REQ-2@3"]
 
 
@@ -237,37 +237,37 @@ def test_the_two_mapping_backed_collections_are_the_only_ones():
 
 
 def test_an_init_event_keys_as_its_type_alone():
-    assert _key(Runnable, "events", _dump(InitEvent(type="init"))) == ("init",)
+    assert _key(Runnable, "events", dump_element_yaml(InitEvent(type="init"))) == ("init",)
 
 
 def test_a_timing_event_keys_as_its_type_and_period():
-    assert _key(Runnable, "events", _dump(TimingEvent(type="timing", period=0.01))) == ("timing", 0.01)
+    assert _key(Runnable, "events", dump_element_yaml(TimingEvent(type="timing", period=0.01))) == ("timing", 0.01)
 
 
 def test_two_timing_events_with_different_periods_have_different_keys():
     """The period is part of the key, so a changed period is one event removed and one added."""
-    slow = _key(Runnable, "events", _dump(TimingEvent(type="timing", period=0.02)))
-    fast = _key(Runnable, "events", _dump(TimingEvent(type="timing", period=0.01)))
+    slow = _key(Runnable, "events", dump_element_yaml(TimingEvent(type="timing", period=0.02)))
+    fast = _key(Runnable, "events", dump_element_yaml(TimingEvent(type="timing", period=0.01)))
     assert slow != fast
 
 
 def test_two_identical_timing_events_have_the_same_key():
     """Two copies collide, so the multiset comparison reports "lost one of two" as one removal."""
-    first = _key(Runnable, "events", _dump(TimingEvent(type="timing", period=0.01)))
-    second = _key(Runnable, "events", _dump(TimingEvent(type="timing", period=0.01)))
+    first = _key(Runnable, "events", dump_element_yaml(TimingEvent(type="timing", period=0.01)))
+    second = _key(Runnable, "events", dump_element_yaml(TimingEvent(type="timing", period=0.01)))
     assert first == second
 
 
 def test_an_init_event_and_a_timing_event_never_share_a_key():
-    init = _key(Runnable, "events", _dump(InitEvent(type="init")))
-    timing = _key(Runnable, "events", _dump(TimingEvent(type="timing", period=0.01)))
+    init = _key(Runnable, "events", dump_element_yaml(InitEvent(type="init")))
+    timing = _key(Runnable, "events", dump_element_yaml(TimingEvent(type="timing", period=0.01)))
     assert init != timing
 
 
 def test_an_event_key_is_hashable_because_the_comparison_counts_keys():
     keys = [
-        _key(Runnable, "events", _dump(InitEvent(type="init"))),
-        _key(Runnable, "events", _dump(TimingEvent(type="timing", period=0.01))),
+        _key(Runnable, "events", dump_element_yaml(InitEvent(type="init"))),
+        _key(Runnable, "events", dump_element_yaml(TimingEvent(type="timing", period=0.01))),
     ]
     assert len(set(keys)) == 2
 
@@ -369,11 +369,15 @@ def test_a_reordered_list_differs_under_model_dump_while_a_reordered_mapping_doe
         Port(name="pSpeed", direction="provide", interface="ISpeed"),
         Port(name="rTorque", direction="require", interface="ITorque"),
     ]
-    assert _dump(SWComponent(name="A", ports=ports)) != _dump(SWComponent(name="A", ports=list(reversed(ports))))
+    assert dump_element_yaml(SWComponent(name="A", ports=ports)) != dump_element_yaml(
+        SWComponent(name="A", ports=list(reversed(ports)))
+    )
 
     pools = {"PoolA": 128, "PoolB": 64}
     reversed_pools = dict(reversed(list(pools.items())))
-    assert _dump(SWComponent(name="A", memory=pools)) == _dump(SWComponent(name="A", memory=reversed_pools))
+    assert dump_element_yaml(SWComponent(name="A", memory=pools)) == dump_element_yaml(
+        SWComponent(name="A", memory=reversed_pools)
+    )
 
 
 def test_a_reordered_satisfies_list_differs_under_model_dump():
@@ -381,7 +385,7 @@ def test_a_reordered_satisfies_list_differs_under_model_dump():
     links = ["REQ-2@1", "REQ-7@1"]
     forward = SWComponent(name="A", satisfies=links)
     backward = SWComponent(name="A", satisfies=list(reversed(links)))
-    assert _dump(forward) != _dump(backward)
+    assert dump_element_yaml(forward) != dump_element_yaml(backward)
 
 
 # Evidence for the order-semantic claims.
@@ -582,13 +586,17 @@ def test_degenerate_key_sequences_are_never_a_reorder(old_keys, new_keys):
 #: (owner, field, one dumped item, the identity an address step carries).
 MEMBER_IDENTITY_ROWS = [
     pytest.param(
-        SWComponent, "ports", _dump(Port(name="pSpeed", direction="provide", interface="ISpeed")), "pSpeed", id="ports"
+        SWComponent,
+        "ports",
+        dump_element_yaml(Port(name="pSpeed", direction="provide", interface="ISpeed")),
+        "pSpeed",
+        id="ports",
     ),
     # Addressed by the application type it maps.
     pytest.param(
         MappingSet,
         "maps",
-        _dump(DataTypeMap(application="Kph", implementation="Speed")),
+        dump_element_yaml(DataTypeMap(application="Kph", implementation="Speed")),
         "Kph",
         id="maps",
     ),
@@ -598,72 +606,76 @@ MEMBER_IDENTITY_ROWS = [
     pytest.param(
         ImplementationRecordDataType,
         "elements",
-        _dump(ImplementationElement(name="speed", type="uint32_impl")),
+        dump_element_yaml(ImplementationElement(name="speed", type="uint32_impl")),
         "speed",
         id="elements",
     ),
-    pytest.param(TextTable, "entries", _dump(TableEntry(name="Idle", value=0)), "Idle", id="entries"),
-    pytest.param(SWComponent, "runnables", _dump(Runnable(name="RunEngine")), "RunEngine", id="swc-runnables"),
+    pytest.param(TextTable, "entries", dump_element_yaml(TableEntry(name="Idle", value=0)), "Idle", id="entries"),
+    pytest.param(
+        SWComponent, "runnables", dump_element_yaml(Runnable(name="RunEngine")), "RunEngine", id="swc-runnables"
+    ),
     pytest.param(SWComponent, "memory", "PoolA", "PoolA", id="memory"),
     pytest.param(Port, "measures", "speed", "speed", id="measures"),
     pytest.param(
         SRInterface,
         "data_elements",
-        _dump(DataElement(name="speed", implementation_type="uint32")),
+        dump_element_yaml(DataElement(name="speed", implementation_type="uint32")),
         "speed",
         id="data_elements",
     ),
-    pytest.param(CSInterface, "operations", _dump(CSOperation(name="ReadDtc")), "ReadDtc", id="operations"),
+    pytest.param(CSInterface, "operations", dump_element_yaml(CSOperation(name="ReadDtc")), "ReadDtc", id="operations"),
     pytest.param(
         CSOperation,
         "arguments",
-        _dump(CSArgument(name="dtc", direction="out", implementation_type="uint32")),
+        dump_element_yaml(CSArgument(name="dtc", direction="out", implementation_type="uint32")),
         "dtc",
         id="arguments",
     ),
-    pytest.param(EnumDataType, "literals", _dump(EnumLiteral(name="Idle", value=0)), "Idle", id="literals"),
-    pytest.param(RecordDataType, "fields", _dump(RecordField(name="speed", type="uint32")), "speed", id="fields"),
+    pytest.param(EnumDataType, "literals", dump_element_yaml(EnumLiteral(name="Idle", value=0)), "Idle", id="literals"),
+    pytest.param(
+        RecordDataType, "fields", dump_element_yaml(RecordField(name="speed", type="uint32")), "speed", id="fields"
+    ),
     pytest.param(
         Task,
         "runnables",
-        _dump(TaskRunnableRef(swc="EngineController", runnable="RunEngine")),
+        dump_element_yaml(TaskRunnableRef(swc="EngineController", runnable="RunEngine")),
         {"swc": "EngineController", "instance": None, "runnable": "RunEngine"},
         id="task-runnables",
     ),
     pytest.param(
         Sequence,
         "steps",
-        _dump(SequenceStep(swc="EngineController", runnable="RunEngine", note="first")),
+        dump_element_yaml(SequenceStep(swc="EngineController", runnable="RunEngine", note="first")),
         {"swc": "EngineController", "instance": None, "runnable": "RunEngine"},
         id="steps",
     ),
-    # The dumped value, defaults included; the delta projection publishes it
-    # reduced (`editing.address.reduce_whole_value`).
+    # The dumped value without its `uuid`, defaults included; the delta projection
+    # publishes it reduced (`editing.address.reduce_whole_value`).
     pytest.param(
         Runnable,
         "events",
-        _dump(TimingEvent(type="timing", period=0.01)),
+        dump_element_yaml(TimingEvent(type="timing", period=0.01)),
         {"type": "timing", "period": 0.01, "disabled_modes": [], "name": None},
         id="events",
     ),
     pytest.param(
         Port,
         "com_specs",
-        _dump(PortComSpec(data_element="speed", enable_update=True)),
+        dump_element_yaml(PortComSpec(data_element="speed", enable_update=True)),
         "speed",
         id="com_specs",
     ),
     pytest.param(
         TimingEvent,
         "disabled_modes",
-        _dump(DisabledMode(port="rMode", mode_group_ref="/Ifs/IMode/mode", mode_ref="/Modes/M/OFF")),
+        dump_element_yaml(DisabledMode(port="rMode", mode_group_ref="/Ifs/IMode/mode", mode_ref="/Modes/M/OFF")),
         {"port": "rMode", "mode_group_ref": "/Ifs/IMode/mode", "mode_ref": "/Modes/M/OFF"},
         id="disabled_modes",
     ),
     pytest.param(
         DataEvent,
         "disabled_modes",
-        _dump(DisabledMode(port="rMode", mode_group_ref="/Ifs/IMode/mode", mode_ref="/Modes/M/OFF")),
+        dump_element_yaml(DisabledMode(port="rMode", mode_group_ref="/Ifs/IMode/mode", mode_ref="/Modes/M/OFF")),
         {"port": "rMode", "mode_group_ref": "/Ifs/IMode/mode", "mode_ref": "/Modes/M/OFF"},
         id="data_event-disabled_modes",
     ),
@@ -691,21 +703,21 @@ MEMBER_IDENTITY_ROWS = [
     pytest.param(
         Runnable,
         "reads",
-        _dump(DataReadRef(port="rSpeed", element="value", by="value")),
+        dump_element_yaml(DataReadRef(port="rSpeed", element="value", by="value")),
         {"port": "rSpeed", "element": "value"},
         id="reads",
     ),
     pytest.param(
         Runnable,
         "writes",
-        _dump(DataWriteRef(port="pTorque", element="value")),
+        dump_element_yaml(DataWriteRef(port="pTorque", element="value")),
         {"port": "pTorque", "element": "value"},
         id="writes",
     ),
     pytest.param(
         Runnable,
         "calls",
-        _dump(OperationCallRef(port="rDiag", operation="ReadDtc")),
+        dump_element_yaml(OperationCallRef(port="rDiag", operation="ReadDtc")),
         {"port": "rDiag", "operation": "ReadDtc"},
         id="calls",
     ),
@@ -713,51 +725,55 @@ MEMBER_IDENTITY_ROWS = [
     pytest.param(
         SWComponent,
         "variables",
-        _dump(Variable(name="FilteredSpeed", access="implicit", implementation_type="uint16", init=0)),
+        dump_element_yaml(Variable(name="FilteredSpeed", access="implicit", implementation_type="uint16", init=0)),
         "FilteredSpeed",
         id="variables",
     ),
     pytest.param(
         Runnable,
         "reads_variables",
-        _dump(VariableReadRef(variable="FilteredSpeed", name="RV_Filtered")),
+        dump_element_yaml(VariableReadRef(variable="FilteredSpeed", name="RV_Filtered")),
         "FilteredSpeed",
         id="reads_variables",
     ),
     pytest.param(
         Runnable,
         "writes_variables",
-        _dump(VariableWriteRef(variable="FilteredSpeed")),
+        dump_element_yaml(VariableWriteRef(variable="FilteredSpeed")),
         "FilteredSpeed",
         id="writes_variables",
     ),
     pytest.param(
         SWComponent,
         "exclusive_areas",
-        _dump(ExclusiveArea(name="SpeedState", description="Guards the speed.")),
+        dump_element_yaml(ExclusiveArea(name="SpeedState", description="Guards the speed.")),
         "SpeedState",
         id="exclusive_areas",
     ),
-    pytest.param(Runnable, "can_enter", _dump(CanEnterArea(area="OffsetTable")), "OffsetTable", id="can_enter"),
-    pytest.param(Runnable, "runs_inside", _dump(RunsInsideArea(area="SpeedState")), "SpeedState", id="runs_inside"),
+    pytest.param(
+        Runnable, "can_enter", dump_element_yaml(CanEnterArea(area="OffsetTable")), "OffsetTable", id="can_enter"
+    ),
+    pytest.param(
+        Runnable, "runs_inside", dump_element_yaml(RunsInsideArea(area="SpeedState")), "SpeedState", id="runs_inside"
+    ),
     pytest.param(
         Composition,
         "ports",
-        _dump(CompositionPort(name="pSpeed", direction="provide", interface="ISpeed")),
+        dump_element_yaml(CompositionPort(name="pSpeed", direction="provide", interface="ISpeed")),
         "pSpeed",
         id="composition-ports",
     ),
     pytest.param(
         Composition,
         "members",
-        _dump(CompositionMember(name="sensor", type="SpeedSensor")),
+        dump_element_yaml(CompositionMember(name="sensor", type="SpeedSensor")),
         "sensor",
         id="members",
     ),
     pytest.param(
         Composition,
         "delegations",
-        _dump(Delegation(name="dSpeed", port="pSpeed", member="sensor", member_port="pOut")),
+        dump_element_yaml(Delegation(name="dSpeed", port="pSpeed", member="sensor", member_port="pOut")),
         "dSpeed",
         id="delegations",
     ),
@@ -800,7 +816,9 @@ def test_the_declared_strategy_is_what_the_key_function_actually_reads(owner, fi
 
     read = _probed_identity_fields(rule, item)
     if rule.strategy == "whole_value":
-        assert set(read) == set(item), "a whole_value key must move with every part of its member"
+        assert set(read) == set(item) - {"uuid"}, (
+            "a whole_value key must move with every part of its member but its uuid"
+        )
         assert rule.identity_fields == ()
     else:
         assert set(read) == set(rule.identity_fields)
@@ -822,7 +840,7 @@ def test_the_address_identity_and_the_comparison_key_name_the_same_member(owner,
 def test_a_composite_identity_is_an_object_and_not_the_comparison_tuple():
     """An address names a composite's parts; the comparison key is a positional tuple."""
     rule = collection_rule(Task, "runnables")
-    item = _dump(TaskRunnableRef(swc="EngineController", runnable="RunEngine"))
+    item = dump_element_yaml(TaskRunnableRef(swc="EngineController", runnable="RunEngine"))
 
     assert rule.key(item) == ("EngineController", None, "RunEngine")
     assert rule.member_identity(item) == {"swc": "EngineController", "instance": None, "runnable": "RunEngine"}
@@ -831,17 +849,20 @@ def test_a_composite_identity_is_an_object_and_not_the_comparison_tuple():
 def test_a_name_keyed_identity_ignores_everything_but_the_name():
     """An address names a changed member, not one that no longer exists."""
     rule = collection_rule(SWComponent, "ports")
-    before = _dump(Port(name="pSpeed", direction="provide", interface="ISpeed"))
-    after = _dump(Port(name="pSpeed", direction="require", interface="IOther"))
+    before = dump_element_yaml(Port(name="pSpeed", direction="provide", interface="ISpeed"))
+    after = dump_element_yaml(Port(name="pSpeed", direction="require", interface="IOther"))
 
     assert rule.member_identity(before) == rule.member_identity(after) == "pSpeed"
 
 
 def test_a_whole_value_member_is_addressed_by_the_dumped_value_itself():
-    """A whole-value member has no addressable interior: a changed part is a different member."""
+    """A whole-value member has no addressable interior: a changed part is a different member, its UUID aside."""
     rule = collection_rule(Runnable, "events")
-    slow = _dump(TimingEvent(type="timing", period=0.02))
-    fast = _dump(TimingEvent(type="timing", period=0.01))
+    slow = dump_element_yaml(TimingEvent(type="timing", period=0.02))
+    fast = dump_element_yaml(TimingEvent(type="timing", period=0.01))
+    identified = dump_element_yaml(TimingEvent(type="timing", period=0.02, uuid="DCE:slow"))
 
-    assert rule.member_identity(slow) == slow
+    assert rule.member_identity(slow) == {name: value for name, value in slow.items() if name != "uuid"}
     assert rule.member_identity(slow) != rule.member_identity(fast)
+    assert rule.member_identity(identified) == rule.member_identity(slow)
+    assert rule.key(identified) == rule.key(slow)

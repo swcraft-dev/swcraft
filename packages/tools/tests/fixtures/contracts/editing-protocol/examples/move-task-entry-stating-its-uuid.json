@@ -1,0 +1,172 @@
+{
+  "name": "move-task-entry-stating-its-uuid",
+  "description": "A task entry moved to another task in one change set: a `remove` from the first task and a `create` in the second that states the entry's `uuid`. Names infer no move, so the stated value is what carries the entry's identity across; no address holds it once the `remove` is applied, so it is taken, and the delta's `after` shows it. The same `create` stating none would be minted for, and stating it while the first task's entry survives is `identity-conflict`.",
+  "kind": "example",
+  "context": {
+    "summary": "The `examples/basic` model with a second 10 ms task, `Task_10ms_B`, on the same partition, mapping `ExampleSWC.ExampleRun` through an entry holding the UUID `6f1d2c3b-8a4e-4b7f-9c0d-2e5a7b9c1d3f`. The change set moves that entry to `Task_10ms`.",
+    "existing_elements": [
+      {
+        "layer": "tasks",
+        "element": "Task_10ms"
+      },
+      {
+        "layer": "tasks",
+        "element": "Task_10ms_B"
+      }
+    ],
+    "baseline_state": "current",
+    "authorization": {
+      "approved_scope": [
+        {
+          "operation": "remove",
+          "address": {
+            "layer": "tasks",
+            "element": "Task_10ms_B",
+            "path": [
+              {
+                "field": "runnables"
+              },
+              {
+                "member": {
+                  "swc": "ExampleSWC",
+                  "instance": null,
+                  "runnable": "ExampleRun"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "operation": "create",
+          "address": {
+            "layer": "tasks",
+            "element": "Task_10ms",
+            "path": [
+              {
+                "field": "runnables"
+              },
+              {
+                "member": {
+                  "swc": "ExampleSWC",
+                  "instance": null,
+                  "runnable": "ExampleRun"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "notes": "One scope entry per operation, each at the entry's member address in its own task."
+    }
+  },
+  "input": {
+    "operation": "change_set",
+    "baseline": "rev1:9f4c2a7be3d18056",
+    "intent": "Run ExampleRun in the 10 ms application task, keeping its entry's identity.",
+    "operations": [
+      {
+        "operation": "remove",
+        "address": {
+          "layer": "tasks",
+          "element": "Task_10ms_B",
+          "path": [
+            {
+              "field": "runnables"
+            },
+            {
+              "member": {
+                "swc": "ExampleSWC",
+                "runnable": "ExampleRun"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "operation": "create",
+        "address": {
+          "layer": "tasks",
+          "element": "Task_10ms",
+          "path": [
+            {
+              "field": "runnables"
+            },
+            {
+              "member": {
+                "swc": "ExampleSWC",
+                "runnable": "ExampleRun"
+              }
+            }
+          ]
+        },
+        "value": {
+          "swc": "ExampleSWC",
+          "runnable": "ExampleRun",
+          "uuid": "6f1d2c3b-8a4e-4b7f-9c0d-2e5a7b9c1d3f"
+        }
+      }
+    ]
+  },
+  "expected": {
+    "response": {
+      "response": "change_set",
+      "status": "staged",
+      "baseline": "rev1:9f4c2a7be3d18056",
+      "delta": [
+        {
+          "operation": "create",
+          "address": {
+            "layer": "tasks",
+            "element": "Task_10ms",
+            "path": [
+              {
+                "field": "runnables"
+              },
+              {
+                "member": {
+                  "swc": "ExampleSWC",
+                  "instance": null,
+                  "runnable": "ExampleRun"
+                }
+              }
+            ]
+          },
+          "after": {
+            "swc": "ExampleSWC",
+            "instance": null,
+            "runnable": "ExampleRun",
+            "uuid": "6f1d2c3b-8a4e-4b7f-9c0d-2e5a7b9c1d3f"
+          },
+          "summary": "tasks/Task_10ms: + runnables[{swc: ExampleSWC, instance: None, runnable: ExampleRun}]"
+        },
+        {
+          "operation": "remove",
+          "address": {
+            "layer": "tasks",
+            "element": "Task_10ms_B",
+            "path": [
+              {
+                "field": "runnables"
+              },
+              {
+                "member": {
+                  "swc": "ExampleSWC",
+                  "instance": null,
+                  "runnable": "ExampleRun"
+                }
+              }
+            ]
+          },
+          "before": {
+            "swc": "ExampleSWC",
+            "instance": null,
+            "runnable": "ExampleRun",
+            "uuid": "6f1d2c3b-8a4e-4b7f-9c0d-2e5a7b9c1d3f"
+          },
+          "summary": "tasks/Task_10ms_B: - runnables[{swc: ExampleSWC, instance: None, runnable: ExampleRun}]"
+        }
+      ]
+    },
+    "notes": "The `create`'s `after` holds the UUID the `remove`'s `before` held: the moved entry is the same entry to every reader that follows it by UUID, the test tables included. Nothing paired the two by name: the identity pass pairs a removed and a created entry only inside one task, so this value is here because the `create` states it, and it is taken because once the `remove` is applied no other address holds it. The staged result satisfies the task rules: `ExampleRun`'s 10 ms timing event is a multiple of `Task_10ms`'s period, and the runnable is mapped to one task."
+  }
+}

@@ -1,6 +1,8 @@
 name: ISignal
 kind: sender_receiver
 description: The interface both boundary ports of the hierarchy carry.
+uuid: 4fd67194-f949-4227-9d37-be8981892e61
 data_elements:
   - name: value
     implementation_type: uint8
+    uuid: bf43b11c-58db-4cc6-95b0-b364a542f7d3

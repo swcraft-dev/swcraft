@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from swcraft_tools.editing import registry as reg
@@ -111,14 +111,59 @@ def link_confirmations(
             another update of the set also states (a subclass of the above).
     """
     registry = reg.or_current(registry)
+    flagged = _flagged_updates(operations)
+    if not flagged:
+        return ()
+    _check_version_stated_once(flagged, operations)
+    client = _client_operations(operations, registry)
+    sites, held = _sites_to_confirm(snapshot, flagged)
+
+    added: list[ChangeOperation] = []
+    confirmation = _Confirmation(registry, client, sites, held, added)
+    # The confirmation carries the registry; the block binds the same one as the
+    # ambient kernel registry, so a callee that resolves it agrees.
+    with reg.kernel_context(registry):
+        for operation in flagged:
+            _confirm_flagged(confirmation, operation)
+    return tuple(added)
+
+
+@dataclass(frozen=True)
+class _ClientOperations:
+    """The client's removes, the occurrences they still take away, and its creates, reduced.
+
+    Confirming the flagged updates decrements :attr:`remaining` and adds the confirmations' creates to :attr:`created`.
+    """
+
+    removed: list[Address]
+    remaining: Counter[Address]
+    created: set[Address]
+
+
+@dataclass(frozen=True)
+class _Confirmation:
+    """What confirming each flagged update reads, and the list its operations are appended to."""
+
+    registry: reg.Registry
+    client: _ClientOperations
+    sites: list[tuple[LinkSite, Address]]
+    held: dict[Address, set[str]]
+    added: list[ChangeOperation]
+
+
+def _flagged_updates(operations: Sequence[ChangeOperation]) -> list[UpdateOperation]:
+    """Return the flagged updates, refusing one the flag does not apply to."""
     flagged = [
         operation for operation in operations if isinstance(operation, UpdateOperation) and operation.confirm_links
     ]
     for operation in flagged:
         if not _applies(operation):
             raise LinkConfirmationNotApplicable(operation.address)
-    if not flagged:
-        return ()
+    return flagged
+
+
+def _check_version_stated_once(flagged: list[UpdateOperation], operations: Sequence[ChangeOperation]) -> None:
+    """Refuse a flagged update of a requirement whose version another update also states."""
     for operation in flagged:
         stating = [
             other
@@ -129,6 +174,10 @@ def link_confirmations(
         ]
         if len(stating) > 1:
             raise VersionStatedTwice(operation.address)
+
+
+def _client_operations(operations: Sequence[ChangeOperation], registry: reg.Registry) -> _ClientOperations:
+    """Return the client's own removes and creates, reduced."""
     removed = [
         reduce_address(operation.address, registry=registry)
         for operation in operations
@@ -141,6 +190,13 @@ def link_confirmations(
         for operation in operations
         if isinstance(operation, CreateOperation)
     }
+    return _ClientOperations(removed, remaining, created)
+
+
+def _sites_to_confirm(
+    snapshot: Any, flagged: list[UpdateOperation]
+) -> tuple[list[tuple[LinkSite, Address]], dict[Address, set[str]]]:
+    """Return the baseline's sites naming a flagged requirement, and the values each list holds."""
     requirements = {operation.address.element for operation in flagged}
     # Each site naming a flagged requirement, with the address of its list, computed once.
     sites = [
@@ -151,29 +207,33 @@ def link_confirmations(
     held: dict[Address, set[str]] = {}
     for site, holder in sites:
         held.setdefault(holder, set()).add(site.value)
+    return sites, held
 
-    added: list[ChangeOperation] = []
-    for operation in flagged:
-        requirement = operation.address.element
-        version = operation.value
-        confirmed = f"{requirement}@{version}"
-        for site, holder in sites:
-            if parse_link(site.value).id != requirement:
-                continue
-            if stale_link(site.value, {requirement: [version]}) is None:
-                continue
-            old = reduce_address(replace(holder, path=(*holder.path, MemberStep(site.value))), registry=registry)
-            new = reduce_address(replace(holder, path=(*holder.path, MemberStep(confirmed))), registry=registry)
-            if remaining[old] > 0:
-                # The client's own remove takes this occurrence away: the link is theirs.
-                remaining[old] -= 1
-                continue
-            if covered(old, [other for other in removed if len(other.path) < len(old.path)]):
-                # The client removes the element or member holding the list.
-                continue
-            added.append(RemoveOperation(old))
-            if confirmed in held[holder] or new in created:
-                continue
-            created.add(new)
-            added.append(CreateOperation(address=new, value=confirmed))
-    return tuple(added)
+
+def _confirm_flagged(confirmation: _Confirmation, operation: UpdateOperation) -> None:
+    """Append the removes and creates that confirm one flagged update's links."""
+    registry = confirmation.registry
+    remaining = confirmation.client.remaining
+    created = confirmation.client.created
+    requirement = operation.address.element
+    version = operation.value
+    confirmed = f"{requirement}@{version}"
+    for site, holder in confirmation.sites:
+        if parse_link(site.value).id != requirement:
+            continue
+        if stale_link(site.value, {requirement: [version]}) is None:
+            continue
+        old = reduce_address(replace(holder, path=(*holder.path, MemberStep(site.value))), registry=registry)
+        new = reduce_address(replace(holder, path=(*holder.path, MemberStep(confirmed))), registry=registry)
+        if remaining[old] > 0:
+            # The client's own remove takes this occurrence away: the link is theirs.
+            remaining[old] -= 1
+            continue
+        if covered(old, [other for other in confirmation.client.removed if len(other.path) < len(old.path)]):
+            # The client removes the element or member holding the list.
+            continue
+        confirmation.added.append(RemoveOperation(old))
+        if confirmed in confirmation.held[holder] or new in created:
+            continue
+        created.add(new)
+        confirmation.added.append(CreateOperation(address=new, value=confirmed))

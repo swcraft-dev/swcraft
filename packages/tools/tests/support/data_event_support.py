@@ -18,6 +18,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from engine_model import assign_uuids
 from external_stubs_support import change, put
 from swcraft_tools.reader import read_swc_model, read_tasks
 from swcraft_tools.schema import DataEvent
@@ -94,9 +95,10 @@ def tasks_of_runnables_started_by(model: Path, element: str) -> dict[str, list[s
 
 
 def data_event_model(destination: Path) -> Path:
-    """Copy the data-received event fixture to *destination*, add its root composition and return *destination*."""
+    """Copy the data-received event fixture to *destination*, add its root, assign its UUIDs; return *destination*."""
     shutil.copytree(DATA_EVENT_MODEL_ROOT, destination)
     put(destination, "compositions/Root.yaml", ROOT_COMPOSITION)
+    assign_uuids(destination)
     return destination
 
 

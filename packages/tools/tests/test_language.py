@@ -17,7 +17,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from conftest import REPO_ROOT
+from repo_paths import REPO_ROOT
 from tracked_files_support import listed_files
 
 #: The basic Cyrillic block, built from its code points: this file carries no Cyrillic of its own.
@@ -54,7 +54,7 @@ TEXT_FILES_FLOOR = 1_000
 ALLOWED_TEST_DATA = frozenset(
     {
         "packages/tools/tests/test_identifier.py",
-        "packages/tools/tests/test_query.py",
+        "packages/tools/tests/test_query_slice.py",
         "docs/plans/completed/20261009-one-copy-on-the-wire.md",
     }
 )

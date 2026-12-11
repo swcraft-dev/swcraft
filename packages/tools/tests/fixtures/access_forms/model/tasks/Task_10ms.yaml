@@ -6,7 +6,11 @@ wcet: 1ms
 runnables:
 - instance: FrontWheelSensor
   runnable: SampleSpeed
+  uuid: 6dd096be-8da8-4e8e-b5af-aaef547f6be0
 - swc: BrakePedal
   runnable: SamplePedal
+  uuid: bf064ad2-8fb8-41b7-a8a3-fc700d7ccd71
 - swc: BrakeController
   runnable: ComputeBrakeTorque
+  uuid: 2a7fad71-0910-413a-822a-79167b7902ec
+uuid: 8a3a0f41-bb7e-4b69-b10b-fa69c8708b36

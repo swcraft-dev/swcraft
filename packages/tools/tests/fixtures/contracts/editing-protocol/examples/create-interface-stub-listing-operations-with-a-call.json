@@ -172,7 +172,8 @@
             "description": "",
             "measures": {},
             "com_specs": [],
-            "satisfies": []
+            "satisfies": [],
+            "uuid": "00000000-0000-4000-8000-000000000001"
           },
           "summary": "swc/ExampleConsumerSWC: + ports[rCalib]"
         },
@@ -206,7 +207,8 @@
             "poll": false,
             "result": null,
             "timeout": null,
-            "name": "ReadForeignOffset"
+            "name": "ReadForeignOffset",
+            "uuid": "00000000-0000-4000-8000-000000000002"
           },
           "summary": "swc/ExampleConsumerSWC: + runnables[ExampleConsumerRun].calls[{port: rCalib, operation: ReadOffset}]"
         },

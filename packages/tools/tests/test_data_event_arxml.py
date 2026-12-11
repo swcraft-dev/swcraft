@@ -51,16 +51,17 @@ from data_event_support import (
     tasks_of_runnables_started_by,
 )
 from external_stubs_support import change, put
+from fixed_uuids import minted
 from lxml import etree
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.validator import WARNING_RULES, check_cross_layer_consistency
 from swcraft_tools.writer.arxml_generation import (
     DATA_EVENT_PREFIX,
     INTERNAL_BEHAVIOR_SUFFIX,
-    _event_base_name,
     event_element,
     generate_arxml,
 )
+from swcraft_tools.writer.arxml_generation.components import _event_base_name
 
 NS = {"ar": "http://autosar.org/schema/r4.0"}
 VERSIONS = ("4.2.2", "4.3.0")
@@ -96,14 +97,15 @@ def _runnable_entry(document: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 def _add_runnable(model_root: Path, name: str, *events: dict[str, Any]) -> None:
-    _component(model_root, lambda d: d["runnables"].append({"name": name, "events": list(events)}))
+    runnable = {"name": name, "events": [minted(event) for event in events]}
+    _component(model_root, lambda d: d["runnables"].append(minted(runnable)))
 
 
 def _add_port(model_root: Path, name: str, direction: str, interface: str) -> None:
     port: dict[str, Any] = {"name": name, "direction": direction, "interface": interface}
     if direction == "require" and interface == WHEEL_INTERFACE:
         port["com_specs"] = QUEUE_SPEC
-    _component(model_root, lambda d: d["ports"].append(port))
+    _component(model_root, lambda d: d["ports"].append(minted(port)))
 
 
 def _generate(model_root: Path, output: Path, version: str = "4.2.2") -> etree._Element:
@@ -385,16 +387,25 @@ def _a_port_of_another_component(root: Path) -> None:
     put(
         root,
         "swc/chassis/Other.yaml",
-        {
-            "name": "Other",
-            "type": "application",
-            "ports": [
-                {"name": "R_Elsewhere", "direction": "require", "interface": WHEEL_INTERFACE, "com_specs": QUEUE_SPEC}
-            ],
-            "handle_termination_and_restart": "no_support",
-        },
+        minted(
+            {
+                "name": "Other",
+                "type": "application",
+                "ports": [
+                    minted(
+                        {
+                            "name": "R_Elsewhere",
+                            "direction": "require",
+                            "interface": WHEEL_INTERFACE,
+                            "com_specs": QUEUE_SPEC,
+                        }
+                    )
+                ],
+                "handle_termination_and_restart": "no_support",
+            }
+        ),
     )
-    change(root, "compositions/Root.yaml", lambda d: d["members"].append({"name": "Other", "type": "Other"}))
+    change(root, "compositions/Root.yaml", lambda d: d["members"].append(minted({"name": "Other", "type": "Other"})))
     _add_runnable(root, "Extra", data_event("R_Elsewhere", FRONT_LEFT))
 
 
@@ -407,7 +418,7 @@ def _a_client_server_port(root: Path) -> None:
     put(
         root,
         "interfaces/SpeedServiceIf.yaml",
-        {"name": "SpeedServiceIf", "kind": "client_server", "operations": [{"name": "Get"}]},
+        minted({"name": "SpeedServiceIf", "kind": "client_server", "operations": [minted({"name": "Get"})]}),
     )
     _add_port(root, "R_SpeedService", "require", "SpeedServiceIf")
     _add_runnable(root, "Extra", data_event("R_SpeedService", FRONT_LEFT))
@@ -444,13 +455,13 @@ def _a_variable_named_like_a_derived_name(root: Path) -> None:
     _component(
         root,
         lambda d: d.update(
-            variables=[{"name": FRONT_LEFT_NAME.lower(), "access": "explicit", "implementation_type": "uint16"}]
+            variables=[minted({"name": FRONT_LEFT_NAME.lower(), "access": "explicit", "implementation_type": "uint16"})]
         ),
     )
 
 
 def _a_runnable_named_like_a_derived_name(root: Path) -> None:
-    _component(root, lambda d: d["runnables"].append({"name": FRONT_LEFT_NAME}))
+    _component(root, lambda d: d["runnables"].append(minted({"name": FRONT_LEFT_NAME})))
 
 
 def _a_duplicate_stated_name(root: Path) -> None:

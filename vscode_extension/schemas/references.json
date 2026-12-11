@@ -13,7 +13,8 @@
         {
           "kind": "swc",
           "discriminatorValue": null,
-          "guideAnchor": "swc"
+          "guideAnchor": "swc",
+          "carriesUuid": true
         }
       ]
     },
@@ -30,17 +31,20 @@
         {
           "kind": "sender_receiver",
           "discriminatorValue": "sender_receiver",
-          "guideAnchor": "sender_receiver"
+          "guideAnchor": "sender_receiver",
+          "carriesUuid": true
         },
         {
           "kind": "client_server",
           "discriminatorValue": "client_server",
-          "guideAnchor": "client_server"
+          "guideAnchor": "client_server",
+          "carriesUuid": true
         },
         {
           "kind": "external_interface",
           "discriminatorValue": "external_interface",
-          "guideAnchor": "external_interface"
+          "guideAnchor": "external_interface",
+          "carriesUuid": false
         }
       ]
     },
@@ -57,7 +61,8 @@
         {
           "kind": "connector",
           "discriminatorValue": null,
-          "guideAnchor": "connector"
+          "guideAnchor": "connector",
+          "carriesUuid": true
         }
       ]
     },
@@ -74,22 +79,26 @@
         {
           "kind": "enum",
           "discriminatorValue": "enum",
-          "guideAnchor": "enum"
+          "guideAnchor": "enum",
+          "carriesUuid": true
         },
         {
           "kind": "record",
           "discriminatorValue": "record",
-          "guideAnchor": "record"
+          "guideAnchor": "record",
+          "carriesUuid": true
         },
         {
           "kind": "array",
           "discriminatorValue": "array",
-          "guideAnchor": "array"
+          "guideAnchor": "array",
+          "carriesUuid": true
         },
         {
           "kind": "application_type",
           "discriminatorValue": "application_type",
-          "guideAnchor": "application_type"
+          "guideAnchor": "application_type",
+          "carriesUuid": true
         }
       ]
     },
@@ -106,32 +115,38 @@
         {
           "kind": "value_type",
           "discriminatorValue": "value_type",
-          "guideAnchor": "value_type"
+          "guideAnchor": "value_type",
+          "carriesUuid": true
         },
         {
           "kind": "reference_type",
           "discriminatorValue": "reference_type",
-          "guideAnchor": "reference_type"
+          "guideAnchor": "reference_type",
+          "carriesUuid": true
         },
         {
           "kind": "external_type",
           "discriminatorValue": "external_type",
-          "guideAnchor": "external_type"
+          "guideAnchor": "external_type",
+          "carriesUuid": false
         },
         {
           "kind": "implementation_record",
           "discriminatorValue": "implementation_record",
-          "guideAnchor": "implementation_record"
+          "guideAnchor": "implementation_record",
+          "carriesUuid": true
         },
         {
           "kind": "implementation_array",
           "discriminatorValue": "implementation_array",
-          "guideAnchor": "implementation_array"
+          "guideAnchor": "implementation_array",
+          "carriesUuid": true
         },
         {
           "kind": "pointer",
           "discriminatorValue": "pointer",
-          "guideAnchor": "pointer"
+          "guideAnchor": "pointer",
+          "carriesUuid": true
         }
       ]
     },
@@ -148,7 +163,8 @@
         {
           "kind": "base_type",
           "discriminatorValue": null,
-          "guideAnchor": "base_type"
+          "guideAnchor": "base_type",
+          "carriesUuid": true
         }
       ]
     },
@@ -165,7 +181,8 @@
         {
           "kind": "requirement",
           "discriminatorValue": null,
-          "guideAnchor": "requirement"
+          "guideAnchor": "requirement",
+          "carriesUuid": false
         }
       ]
     },
@@ -182,7 +199,8 @@
         {
           "kind": "composition",
           "discriminatorValue": null,
-          "guideAnchor": "composition"
+          "guideAnchor": "composition",
+          "carriesUuid": true
         }
       ]
     },
@@ -199,7 +217,8 @@
         {
           "kind": "task",
           "discriminatorValue": null,
-          "guideAnchor": "task"
+          "guideAnchor": "task",
+          "carriesUuid": true
         }
       ]
     },
@@ -216,7 +235,8 @@
         {
           "kind": "sequence",
           "discriminatorValue": null,
-          "guideAnchor": "sequence"
+          "guideAnchor": "sequence",
+          "carriesUuid": false
         }
       ]
     },
@@ -233,22 +253,26 @@
         {
           "kind": "processor",
           "discriminatorValue": "processor",
-          "guideAnchor": "processor"
+          "guideAnchor": "processor",
+          "carriesUuid": false
         },
         {
           "kind": "core",
           "discriminatorValue": "core",
-          "guideAnchor": "core"
+          "guideAnchor": "core",
+          "carriesUuid": false
         },
         {
           "kind": "memory",
           "discriminatorValue": "memory",
-          "guideAnchor": "memory"
+          "guideAnchor": "memory",
+          "carriesUuid": false
         },
         {
           "kind": "partition",
           "discriminatorValue": "partition",
-          "guideAnchor": "partition"
+          "guideAnchor": "partition",
+          "carriesUuid": false
         }
       ]
     },
@@ -265,7 +289,8 @@
         {
           "kind": "mapping_set",
           "discriminatorValue": null,
-          "guideAnchor": "mapping_set"
+          "guideAnchor": "mapping_set",
+          "carriesUuid": true
         }
       ]
     },
@@ -282,7 +307,8 @@
         {
           "kind": "unit",
           "discriminatorValue": null,
-          "guideAnchor": "unit"
+          "guideAnchor": "unit",
+          "carriesUuid": true
         }
       ]
     },
@@ -299,12 +325,14 @@
         {
           "kind": "texttable",
           "discriminatorValue": "texttable",
-          "guideAnchor": "texttable"
+          "guideAnchor": "texttable",
+          "carriesUuid": true
         },
         {
           "kind": "linear",
           "discriminatorValue": "linear",
-          "guideAnchor": "linear"
+          "guideAnchor": "linear",
+          "carriesUuid": true
         }
       ]
     },
@@ -321,7 +349,8 @@
         {
           "kind": "data_constr",
           "discriminatorValue": null,
-          "guideAnchor": "data_constr"
+          "guideAnchor": "data_constr",
+          "carriesUuid": true
         }
       ]
     }
@@ -1198,6 +1227,9 @@
         "port"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "port"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1218,6 +1250,9 @@
         "runnable"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "runnable"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1238,6 +1273,9 @@
         "variable"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "variable"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1258,6 +1296,9 @@
         "exclusive_area"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "exclusive_area"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1276,6 +1317,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1294,6 +1336,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1312,6 +1355,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1330,6 +1374,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1352,6 +1397,7 @@
         "port_com_spec"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1372,6 +1418,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1398,6 +1445,13 @@
         "call_returned_event"
       ],
       "discriminatorField": "type",
+      "uuidMemberKinds": [
+        "timing_event",
+        "init_event",
+        "operation_event",
+        "data_event",
+        "call_returned_event"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1423,6 +1477,9 @@
         "data_read"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "data_read"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1448,6 +1505,9 @@
         "data_write"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "data_write"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1473,6 +1533,9 @@
         "operation_call"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "operation_call"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1495,6 +1558,9 @@
         "variable_read"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "variable_read"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1517,6 +1583,9 @@
         "variable_write"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "variable_write"
+      ],
       "paths": [
         {
           "topKind": "swc",
@@ -1539,6 +1608,7 @@
         "can_enter_area"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1561,6 +1631,7 @@
         "runs_inside_area"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1581,6 +1652,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1603,6 +1675,7 @@
         "disabled_mode"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1627,6 +1700,7 @@
         "disabled_mode"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "swc",
@@ -1651,6 +1725,9 @@
         "data_element"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "data_element"
+      ],
       "paths": [
         {
           "topKind": "sender_receiver",
@@ -1669,6 +1746,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "sender_receiver",
@@ -1689,6 +1767,9 @@
         "operation"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "operation"
+      ],
       "paths": [
         {
           "topKind": "client_server",
@@ -1707,6 +1788,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "client_server",
@@ -1725,6 +1807,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "external_interface",
@@ -1743,6 +1826,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "external_interface",
@@ -1761,6 +1845,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "external_interface",
@@ -1781,6 +1866,9 @@
         "argument"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "argument"
+      ],
       "paths": [
         {
           "topKind": "client_server",
@@ -1803,6 +1891,7 @@
         "enum_literal"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "enum",
@@ -1823,6 +1912,9 @@
         "record_field"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "record_field"
+      ],
       "paths": [
         {
           "topKind": "record",
@@ -1843,6 +1935,9 @@
         "implementation_element"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "implementation_element"
+      ],
       "paths": [
         {
           "topKind": "implementation_record",
@@ -1861,6 +1956,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "requirement",
@@ -1881,6 +1977,9 @@
         "composition_port"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "composition_port"
+      ],
       "paths": [
         {
           "topKind": "composition",
@@ -1901,6 +2000,9 @@
         "composition_member"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "composition_member"
+      ],
       "paths": [
         {
           "topKind": "composition",
@@ -1921,6 +2023,9 @@
         "delegation"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "delegation"
+      ],
       "paths": [
         {
           "topKind": "composition",
@@ -1939,6 +2044,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "composition",
@@ -1963,6 +2069,9 @@
         "task_runnable_ref"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [
+        "task_runnable_ref"
+      ],
       "paths": [
         {
           "topKind": "task",
@@ -1981,6 +2090,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "task",
@@ -2005,6 +2115,7 @@
         "sequence_step"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "sequence",
@@ -2023,6 +2134,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "processor",
@@ -2041,6 +2153,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "core",
@@ -2059,6 +2172,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "memory",
@@ -2077,6 +2191,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "memory",
@@ -2095,6 +2210,7 @@
       "identityFields": [],
       "memberKinds": [],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "partition",
@@ -2115,6 +2231,7 @@
         "map"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "mapping_set",
@@ -2135,6 +2252,7 @@
         "table_entry"
       ],
       "discriminatorField": null,
+      "uuidMemberKinds": [],
       "paths": [
         {
           "topKind": "texttable",

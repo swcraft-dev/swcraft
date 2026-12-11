@@ -26,7 +26,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import AGENT_BENCH, REPO_ROOT, agent_task_bench_module, agent_task_check_module, copy_specimen
+from repo_paths import REPO_ROOT
+from repo_scripts import AGENT_BENCH, agent_task_bench_module, agent_task_check_module
+from specimen_cache import copy_specimen
 from swcraft_tools.safety import ASIL_LEVELS
 
 CHECK = agent_task_check_module()

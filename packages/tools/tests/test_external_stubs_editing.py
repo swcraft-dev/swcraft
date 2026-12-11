@@ -31,7 +31,12 @@ import editing_vector_fixtures as fixtures
 import external_stubs_support as stubs
 import pytest
 import yaml
-from conftest import BASE_VECTOR, model_element_path, model_element_storage_name
+
+# The safety guard suite's own projection helpers: the delta a host would review
+# over a copy of a tree, and the findings the committed safety fixture mints.
+from editing_authorization_support import delta_over, findings_after, safety_fixture_delta
+from model_builders import BASE_VECTOR
+from model_files import model_element_path, model_element_storage_name
 from swcraft_tools.authorization import SafetyChangeKind
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.engine import handle_request
@@ -40,10 +45,6 @@ from swcraft_tools.editing.safety_guard import safety_verdict
 from swcraft_tools.schema import ExternalDataType, ExternalInterface
 from swcraft_tools.validator import check_cross_layer_consistency
 from swcraft_tools.writer import elements
-
-# The safety guard suite's own projection helpers: the delta a host would review
-# over a copy of a tree, and the findings the committed safety fixture mints.
-from test_editing_authorization import _delta_over, _findings_after, _safety_fixture_delta
 
 _SR_REF = "/Foreign/PortInterfaces/IForeign"
 _TYPE_REF = "/Foreign/ImplementationDataTypes/ForeignT"
@@ -411,9 +412,9 @@ class TestARatedConsumerRePointedToAStubAsks:
 
             stubs.change(root, "swc/safety/PlainWorker.yaml", repoint)
 
-        before = Counter(_findings_after(tmp_path / "before", lambda root: None))
-        after = Counter(_findings_after(tmp_path / "after", edit))
-        delta, baseline, staged = _safety_fixture_delta(tmp_path / "delta", edit)
+        before = Counter(findings_after(tmp_path / "before", lambda root: None))
+        after = Counter(findings_after(tmp_path / "after", edit))
+        delta, baseline, staged = safety_fixture_delta(tmp_path / "delta", edit)
 
         verdict = safety_verdict(delta, baseline, staged=staged)
 
@@ -529,7 +530,7 @@ class TestARatedInterfaceReplacedByASameNamedStub:
 
     def test_the_projection_asks_once_per_rated_element_and_nothing_more(self, project: Path, tmp_path: Path) -> None:
         _rate(project)
-        delta, baseline, staged = _delta_over(
+        delta, baseline, staged = delta_over(
             tmp_path / "copy",
             project / "model",
             lambda root: stubs.put(root, "interfaces/IExample.yaml", {**STUBS["interfaces"], "name": "IExample"}),

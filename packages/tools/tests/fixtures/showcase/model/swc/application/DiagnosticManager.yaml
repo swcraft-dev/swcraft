@@ -4,13 +4,17 @@ ports:
 - name: rThermalProtectionEvent
   direction: require
   interface: IThermalProtectionEvent
+  uuid: 08540840-6840-4b0a-b838-b0c82d8d46f1
 runnables:
 - name: ProcessDiagnosticEvent
   events:
   - type: timing
     period: 0.1
+    uuid: c88d25aa-e43e-410d-9f3d-4ad621b1f450
+  uuid: 0310787c-c093-4c94-ae6b-941255e02955
 memory:
   RAM: 1536
 handle_termination_and_restart: no_support
 satisfies:
 - REQ_SHOWCASE_BASELINE_002@1
+uuid: 5ed5e3d7-1136-4f01-b9af-d994664239ae

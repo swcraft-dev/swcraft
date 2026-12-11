@@ -14,7 +14,7 @@ import yaml
 from swcraft_specimens import __version__
 from swcraft_specimens.architecture import Architecture, build_architecture, validate_architecture
 from swcraft_specimens.deterministic import SplitMix64
-from swcraft_specimens.emit import build_file_map, materialize
+from swcraft_specimens.emit import build_file_map, data_type_directory, materialize
 from swcraft_specimens.errors import GenerationError
 from swcraft_specimens.generate import generate_project
 from swcraft_specimens.metrics import LayerCounts, build_metrics
@@ -30,6 +30,7 @@ from swcraft_specimens.placement import (
 from swcraft_specimens.preset import Preset, load_preset
 from swcraft_specimens.sidecar import (
     GENERATION_SCHEMA_VERSION,
+    WatersGeneration,
     build_generation_document,
     generation_json_bytes,
     project_tree_sha256,
@@ -83,10 +84,7 @@ def _build(preset_path: Path) -> Built:
     documents = validate_file_map(files, project, task_overhead_us=preset.task_overhead_us)
     sidecar = generation_json_bytes(
         build_generation_document(
-            architecture,
-            placement,
-            project,
-            preset,
+            WatersGeneration(architecture=architecture, result=placement, project=project, preset=preset),
             digest,
             passport=compute_passport(documents),
         )
@@ -190,10 +188,7 @@ def test_sidecar_corruption_has_specific_generation_error(
     with pytest.raises(GenerationError, match=message):
         validate_sidecar(
             generation_json_bytes(document),
-            architecture,
-            placement,
-            project,
-            preset,
+            WatersGeneration(architecture=architecture, result=placement, project=project, preset=preset),
             files,
             documents=validate_file_map(files, project, task_overhead_us=preset.task_overhead_us),
         )
@@ -210,8 +205,9 @@ def test_rendered_corruption_has_specific_generation_error() -> None:
 
 def test_full_internal_validation_and_metrics() -> None:
     preset, architecture, placement, project, files, sidecar = model()
-    validate_generation(architecture, placement, project, preset, files, sidecar)
-    metrics = build_metrics(architecture, placement, project, preset)
+    generation = WatersGeneration(architecture=architecture, result=placement, project=project, preset=preset)
+    validate_generation(generation, files, sidecar)
+    metrics = build_metrics(generation)
     assert metrics.layer_counts.hardware == 2 * len(project.cores) + len(project.memories) + 1
     assert metrics.planted.total_cost < metrics.emitted.total_cost
 
@@ -267,10 +263,7 @@ def test_the_sidecar_reader_refuses_a_version_the_manifest_does_not_name(value: 
     with pytest.raises(GenerationError, match="toolchain.swcraft_version mismatch"):
         validate_sidecar(
             json.dumps(document).encode("utf-8"),
-            architecture,
-            placement,
-            project,
-            preset,
+            WatersGeneration(architecture=architecture, result=placement, project=project, preset=preset),
             files,
             documents=documents,
         )
@@ -493,10 +486,7 @@ def test_the_corruption_cases_are_specific(case: str) -> None:
             with pytest.raises(GenerationError, match=sidecar_messages[case]):
                 validate_sidecar(
                     generation_json_bytes(document),
-                    architecture,
-                    placement,
-                    project,
-                    preset,
+                    WatersGeneration(architecture=architecture, result=placement, project=project, preset=preset),
                     files,
                     documents=validate_file_map(files, project, task_overhead_us=preset.task_overhead_us),
                 )
@@ -541,7 +531,9 @@ def test_every_satisfies_entry_resolves_to_an_emitted_requirement_at_version_1(e
     text = files[path].decode("utf-8")
     head, _, _ = text.partition("satisfies:\n")
     broken = dict(files)
-    broken[path] = f"{head}satisfies:\n- {entry.format(first=first)}\n".encode()
+    # The component's uuid follows its satisfies list; it is kept, so the refusal is the entry's.
+    own = yaml.safe_load(text)["uuid"]
+    broken[path] = f"{head}satisfies:\n- {entry.format(first=first)}\nuuid: {own}\n".encode()
     with pytest.raises(GenerationError, match=rf"unresolved satisfies entry .*: {path}"):
         validate_file_map(broken, project, task_overhead_us=preset.task_overhead_us)
 
@@ -939,3 +931,159 @@ def test_a_malformed_rendered_member_is_refused_not_a_type_error(member: str, pr
     broken = _rewrite(files, path, malform)
     with pytest.raises(GenerationError, match=rf"rendered {member} .* is not a string: {path}"):
         validate_file_map(broken, project, task_overhead_us=preset.task_overhead_us)
+
+
+def _validate_sidecar_document(built: Built, document: dict[str, Any], expected_digest: str | None = None) -> None:
+    preset, architecture, placement, project, files, _ = built
+    validate_sidecar(
+        generation_json_bytes(document),
+        WatersGeneration(architecture=architecture, result=placement, project=project, preset=preset),
+        files,
+        documents=validate_file_map(files, project, task_overhead_us=preset.task_overhead_us),
+        expected_digest=expected_digest,
+    )
+
+
+def _first_connector(d: dict[str, Any]) -> dict[str, Any]:
+    connector: dict[str, Any] = d["communication"]["connectors"][0]
+    return connector
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        pytest.param(
+            lambda d: d["generator"].update(version="0.0.0-other"),
+            r"generation\.json\.generator version mismatch",
+            id="generator",
+        ),
+        pytest.param(lambda d: d["project"].update(name="Other"), r"project\.name mismatch", id="project-name"),
+        pytest.param(
+            lambda d: d["timing"].update(runnables=d["timing"]["runnables"][:-1]),
+            r"timing\.runnables mismatch",
+            id="timing",
+        ),
+        pytest.param(
+            lambda d: d["resources"].update(budgets=d["resources"]["budgets"][:-1]),
+            r"resources\.budgets mismatch",
+            id="budgets",
+        ),
+        pytest.param(
+            lambda d: d["placement"]["planted"].update(core_metrics=[]),
+            r"placement\.planted\.core_metrics mismatch",
+            id="core-metrics",
+        ),
+        pytest.param(
+            lambda d: d["placement"]["planted"].update(total_exchange_cost="0"),
+            r"placement\.planted\.exchange_cost mismatch",
+            id="exchange-cost",
+        ),
+        pytest.param(
+            lambda d: d["placement"]["planted"].update(displaced_components=["Absent"]),
+            r"placement\.planted\.component sets mismatch",
+            id="component-sets",
+        ),
+        pytest.param(
+            lambda d: _first_connector(d).update(identity="Absent"),
+            r"communication connector order mismatch",
+            id="connector-order",
+        ),
+        pytest.param(
+            lambda d: _first_connector(d).update(period_us=_first_connector(d)["period_us"] + 1),
+            r"communication connector mismatch: ",
+            id="connector-record",
+        ),
+        pytest.param(
+            lambda d: d["architecture"]["components"][0].update(component="Absent"),
+            r"architecture references absent component Absent",
+            id="absent-component",
+        ),
+        pytest.param(
+            lambda d: d["placement"]["planted"].update(component_to_core=[]),
+            r"placement\.planted mapping mismatch",
+            id="planted-mapping",
+        ),
+    ],
+)
+def test_each_sidecar_record_is_held_to_the_model_with_its_own_message(
+    mutate: Callable[[dict[str, Any]], None], message: str
+) -> None:
+    built = model()
+    document = json.loads(built[-1])
+    mutate(document)
+    with pytest.raises(GenerationError, match=message):
+        _validate_sidecar_document(built, document)
+
+
+def test_an_expected_digest_equal_to_the_sidecar_s_passes() -> None:
+    built = model()
+    document = json.loads(built[-1])
+    _validate_sidecar_document(built, document, expected_digest=document["project"]["project_tree_sha256"])
+
+
+def test_an_expected_digest_other_than_the_sidecar_s_is_refused() -> None:
+    built = model()
+    document = json.loads(built[-1])
+    with pytest.raises(GenerationError, match=r"generation\.json\.project\.project_tree_sha256 mismatch$"):
+        _validate_sidecar_document(built, document, expected_digest="0" * 64)
+
+
+def test_the_expected_digest_is_refused_before_the_rendered_tree_s() -> None:
+    built = model()
+    document = json.loads(built[-1])
+    document["project"]["project_tree_sha256"] = "f" * 64
+    with pytest.raises(GenerationError, match=r"generation\.json\.project\.project_tree_sha256 mismatch$"):
+        _validate_sidecar_document(built, document, expected_digest="0" * 64)
+    with pytest.raises(GenerationError, match="project_tree_sha256 does not match rendered tree"):
+        _validate_sidecar_document(built, document, expected_digest="f" * 64)
+
+
+def _with_alias(files: dict[str, bytes]) -> dict[str, bytes]:
+    path = next(path for path in files if path.startswith("model/swc/") and path.endswith(".yaml"))
+    return dict(files, **{path: files[path] + b"# &id001\n"})
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        pytest.param(_with_alias, r"YAML alias is forbidden: model/swc/", id="alias"),
+        pytest.param(
+            lambda files: {path: data for path, data in files.items() if path != "swcraft.yaml"},
+            "rendered tree lacks swcraft.yaml",
+            id="no-manifest",
+        ),
+        pytest.param(
+            lambda files: dict(files, **{"model/generation.json": files["generation.json"]}),
+            "generation.json must be outside model/",
+            id="sidecar-twice",
+        ),
+    ],
+)
+def test_each_rendered_tree_rule_refuses_with_its_own_message(
+    change: Callable[[dict[str, bytes]], dict[str, bytes]], message: str
+) -> None:
+    preset, _, _, project, files, _ = model()
+    with pytest.raises(GenerationError, match=message):
+        validate_file_map(change(files), project, task_overhead_us=preset.task_overhead_us)
+
+
+@pytest.mark.parametrize("directory", ["data_types/implementation", "data_types/base"])
+def test_a_rendered_type_of_a_directory_the_project_emits_nothing_into_is_refused(directory: str) -> None:
+    preset, _, _, project, files, _ = model()
+    without = replace(project, data_types=tuple(x for x in project.data_types if data_type_directory(x) != directory))
+    with pytest.raises(GenerationError, match=rf"rendered file outside every emitted layer: model/{directory}/"):
+        validate_file_map(files, without, task_overhead_us=preset.task_overhead_us)
+
+
+def test_a_second_link_between_the_same_ports_across_domains_reuses_their_boundary_ports() -> None:
+    preset, architecture, placement, _, _, _ = model()
+    domain_of = {component.name: component.domain for component in architecture.components}
+    link = next(c for c in architecture.connectors if domain_of[c.provider] != domain_of[c.consumer])
+    twin = replace(link, name=f"{link.name}Twin")
+    doubled = replace(placement, architecture=replace(architecture, connectors=(*architecture.connectors, twin)))
+    once = architecture_to_project(placement, preset)
+    twice = architecture_to_project(doubled, preset)
+    assert twice.compositions == once.compositions
+    rows = {row.name: row for row in twice.connectors}
+    assert (rows[twin.name].source, rows[twin.name].target) == (rows[link.name].source, rows[link.name].target)
+    assert len(twice.connectors) == len(once.connectors) + 1

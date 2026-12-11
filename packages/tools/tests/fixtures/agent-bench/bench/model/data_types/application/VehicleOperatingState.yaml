@@ -2,3 +2,4 @@ name: VehicleOperatingState
 kind: enum
 compu_method_ref: VehicleOperatingState_Values
 description: The vehicle operating state, its values taken from a shared table.
+uuid: d2c0eb12-23ad-4eda-9813-da14c195df1c

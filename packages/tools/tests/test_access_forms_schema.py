@@ -5,8 +5,8 @@ call's ``asynchronous: true`` (``AsynchronousServerCallPoint``) with ``poll``, `
 and the event ``{type: call_returned, port, operation}`` (``AsynchronousServerCallReturnsEvent``).
 
 This module asks what the contract declares, what loads and is refused at load, what both serializers
-write out (nothing new at its default; every form round-trips through the dumps and every ``add_*``
-mutation), how the event and the call fields are addressed, and that no event-kind site raises on the
+write out (nothing new at its default; every form round-trips through the dumps and is kept by an engine edit
+of the component), how the event and the call fields are addressed, and that no event-kind site raises on the
 new kind.
 
 What it does **not** reach: no cross-element rule is exercised (``test_async_call_validator.py``,
@@ -22,9 +22,18 @@ from typing import Any
 
 import pytest
 import yaml
-from data_event_support import COMPONENT, COMPONENT_FILE, WHEEL_INTERFACE, WHEEL_PORT, data_event_model
+from data_event_support import (
+    COMPONENT,
+    COMPONENT_FILE,
+    FRONT_RIGHT,
+    WHEEL_INTERFACE,
+    WHEEL_PORT,
+    data_event_model,
+)
+from engine_model import commit, create
 from external_stubs_support import change, put
 from model_contract_fixtures import load_contract
+from model_files import write_project_manifest
 from pydantic import ValidationError
 from swcraft_tools import editor_schema, validator
 from swcraft_tools.differ import collection_rule
@@ -39,7 +48,6 @@ from swcraft_tools.editing.diagnosis import (
 )
 from swcraft_tools.editing.resolve import REFERENCE_POOLS, UNSUGGESTED_GROUPS
 from swcraft_tools.model_registry import production_registry
-from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import (
     CallReturnedEvent,
     DataReadRef,
@@ -50,10 +58,9 @@ from swcraft_tools.schema import (
     TimingEvent,
 )
 from swcraft_tools.validator.names import _event_phrase
-from swcraft_tools.writer import arxml_generation, mutations
+from swcraft_tools.writer import arxml_generation
+from swcraft_tools.writer.arxml_generation.components import _event_base_name
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.mutations import _check_event_identifier
-from swcraft_tools.writer.yaml_documents import runnable_to_dict, swc_to_dict
 
 BINDING = Path(__file__).resolve().parents[1] / "src" / "swcraft_tools" / "model_contract" / "binding.json"
 
@@ -174,7 +181,7 @@ def _callback() -> dict[str, Any]:
 class TestTheContractDeclaresTheForms:
     def test_the_contract_version_is_the_minor_that_admits_them(self) -> None:
         """Nothing is removed or renamed, so the bump is a minor on ``12.6.0``."""
-        assert load_contract()["contractVersion"] == "12.7.1"
+        assert load_contract()["contractVersion"] == "12.11.0"
 
     def test_the_read_s_by_widens_by_implicit(self) -> None:
         by = _fields("kind:swc.data_read")["by"]
@@ -186,7 +193,7 @@ class TestTheContractDeclaresTheForms:
     def test_the_write_takes_a_by_of_its_own_after_element(self) -> None:
         fields = _fields("kind:swc.data_write")
 
-        assert list(fields) == ["port", "element", "by", "name"]
+        assert list(fields) == ["port", "element", "by", "name", "uuid"]
         by = fields["by"]
         assert (by["type"], by["enum"], by["required"], by["default"], by["immutable"]) == (
             "string",
@@ -200,7 +207,7 @@ class TestTheContractDeclaresTheForms:
     def test_the_call_takes_the_synchrony_and_its_three_companions_in_order(self) -> None:
         fields = _fields("kind:swc.operation_call")
 
-        assert list(fields) == ["port", "operation", "asynchronous", "poll", "result", "timeout", "name"]
+        assert list(fields) == ["port", "operation", "asynchronous", "poll", "result", "timeout", "name", "uuid"]
         for name in ("asynchronous", "poll"):
             field = fields[name]
             assert (field["type"], field["default"], field["omitAtDefault"], field["immutable"]) == (
@@ -233,7 +240,7 @@ class TestTheContractDeclaresTheForms:
     def test_the_kind_declares_its_five_immutable_fields_in_order(self) -> None:
         fields = _fields("kind:swc.call_returned_event")
 
-        assert list(fields) == ["type", "port", "operation", "result", "name"]
+        assert list(fields) == ["type", "port", "operation", "result", "name", "uuid"]
         for name, field in fields.items():
             assert field["id"] == f"field:swc.call_returned_event.{name}"
             assert field["immutable"] is True, name
@@ -446,31 +453,18 @@ class TestTheSerializers:
             "calls": [{"port": "c", "operation": "o", "name": "Call_Stated"}],
         }
 
-        assert runnable_to_dict(runnable) == expected
+        assert element_to_dict(runnable) == expected
         assert element_to_dict(SWComponent(name="S", runnables=[runnable]))["runnables"] == [expected]
 
     @pytest.mark.parametrize("document", [_every_form(), _callback()], ids=["accesses-and-calls", "events"])
-    def test_every_form_round_trips_and_the_two_serializers_agree(self, document: dict[str, Any]) -> None:
+    def test_every_form_round_trips_alone_and_inside_its_component(self, document: dict[str, Any]) -> None:
         runnable = Runnable.model_validate(document)
-        hand_written = runnable_to_dict(runnable)
-        (generic,) = element_to_dict(SWComponent(name="S", runnables=[runnable]))["runnables"]
+        alone = element_to_dict(runnable)
+        (inside,) = element_to_dict(SWComponent(name="S", runnables=[runnable]))["runnables"]
 
-        assert hand_written == generic == document
-        assert json.dumps(hand_written) == json.dumps(generic)  # key order included
-        assert Runnable.model_validate(yaml.safe_load(yaml.safe_dump(hand_written, sort_keys=False))) == runnable
-
-    def test_an_event_kind_it_has_not_been_taught_is_still_refused(self) -> None:
-        class Untaught:
-            type = "untaught"
-
-        runnable = Runnable.model_construct(name="R", min_start_interval=0.0, concurrent=False, events=[Untaught()])
-        with pytest.raises(TypeError, match="Untaught"):
-            runnable_to_dict(runnable)
-
-    def test_the_event_identifier_guard_refuses_the_event_by_its_own_arm(self) -> None:
-        """``add_timing_event``/``add_init_event``'s guard: a call-returned event is named for its pair."""
-        with pytest.raises(TypeError, match=r"'call_returned'.*port and operation"):
-            _check_event_identifier("R", "S", "call_returned")
+        assert alone == inside == document
+        assert json.dumps(alone) == json.dumps(document)  # key order included
+        assert Runnable.model_validate(yaml.safe_load(yaml.safe_dump(alone, sort_keys=False))) == runnable
 
 
 #: A client-server interface the fixture copy gains, and the two ports the new forms go through.
@@ -523,45 +517,88 @@ def _forms_model(model_root: Path) -> Path:
     return model_root
 
 
+#: :data:`CALLER` and :data:`CALLBACKS` as a model the engine commits: the named returns event takes a third
+#: asynchronous call of its own, since one call point has at most one result point (``swc.call.several-results``).
+ERASE_CALL: dict[str, Any] = {"port": "rNvStorage", "operation": "EraseBlock", "asynchronous": True}
+VALID_CALLER: dict[str, Any] = {**CALLER, "calls": [*CALLER["calls"], ERASE_CALL]}
+VALID_CALLBACKS: list[dict[str, Any]] = [
+    CALLBACKS[0],
+    {**CALLBACKS[1], "events": [{**CALLBACKS[1]["events"][0], "operation": "EraseBlock"}]},
+]
+
+
+def _valid_forms_model(project: Path) -> Path:
+    """:func:`_forms_model` with a manifest beside it, its named returns event on ``EraseBlock``."""
+    write_project_manifest(project)
+    model_root = _forms_model(project / "model")
+    change(
+        model_root,
+        "interfaces/NvStorageIf.yaml",
+        lambda document: document["operations"].append({"name": "EraseBlock"}),
+    )
+
+    def component(document: dict[str, Any]) -> None:
+        names = {runnable["name"] for runnable in (VALID_CALLER, *VALID_CALLBACKS)}
+        kept = [runnable for runnable in document["runnables"] if runnable["name"] not in names]
+        document["runnables"] = [*kept, VALID_CALLER, *VALID_CALLBACKS]
+
+    change(model_root, COMPONENT_FILE, component)
+    return model_root
+
+
 def _runnables(model_root: Path) -> dict[str, dict[str, Any]]:
     document = yaml.safe_load((model_root / COMPONENT_FILE).read_text(encoding="utf-8"))
     return {runnable["name"]: runnable for runnable in document["runnables"]}
 
 
-#: Every mutation that rewrites an existing component through `swc_to_dict`, but three that need
-#: more of the model than the forms do.
-REWRITING_MUTATIONS: dict[str, Any] = {
-    "add_port": lambda root: mutations.add_port(root, COMPONENT, "R_Second", "require", WHEEL_INTERFACE),
-    "add_runnable": lambda root: mutations.add_runnable(root, COMPONENT, "Other"),
-    "add_timing_event": lambda root: (
-        mutations.add_runnable(root, COMPONENT, "Other"),
-        mutations.add_timing_event(root, COMPONENT, "Other", 0.02),
+def _other(*steps: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"field": "runnables"}, {"member": "Other"}, *steps]
+
+
+def _other_event(event: dict[str, Any]) -> dict[str, Any]:
+    return create("swc", COMPONENT, event, _other({"field": "events"}, {"member": event}))
+
+
+_OTHER = create("swc", COMPONENT, {"name": "Other"}, _other())
+
+#: An engine edit of each shape a narrow writer rewrote an existing component in, but the memory budget's, which
+#: needs more of the model than the forms do: ``(setup, edit)``, committed in turn.
+COMPONENT_EDITS: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {
+    "add-port": (
+        [],
+        create(
+            "swc",
+            COMPONENT,
+            {
+                "name": "R_Second",
+                "direction": "require",
+                "interface": WHEEL_INTERFACE,
+                "com_specs": [{"data_element": FRONT_RIGHT, "queue_length": 4}],
+            },
+            [{"field": "ports"}, {"member": "R_Second"}],
+        ),
     ),
-    "add_init_event": lambda root: (
-        mutations.add_runnable(root, COMPONENT, "Other"),
-        mutations.add_init_event(root, COMPONENT, "Other"),
-    ),
+    "add-runnable": ([], _OTHER),
+    "add-timing-event": ([_OTHER], _other_event({"type": "timing", "period": 0.02})),
+    "add-init-event": ([_OTHER], _other_event({"type": "init"})),
 }
 
 
 class TestTheMutationsKeepTheForms:
-    """A preservation test per calling mutation: a hand-written dump never erases a field."""
+    """An engine edit of the component keeps every form."""
 
-    def test_the_hand_written_serializer_writes_the_component_as_the_generic_one(self, tmp_path: Path) -> None:
-        model = _forms_model(tmp_path / "model")
-        (swc,) = (swc for swc in read_swc_model(str(model)) if swc.name == COMPONENT)
-
-        assert swc_to_dict(swc) == element_to_dict(swc)
-
-    @pytest.mark.parametrize("mutation", sorted(REWRITING_MUTATIONS))
-    def test_it_keeps_every_new_form(self, tmp_path: Path, mutation: str) -> None:
-        model = _forms_model(tmp_path / "model")
+    @pytest.mark.parametrize("edit", sorted(COMPONENT_EDITS))
+    def test_an_engine_edit_keeps_every_new_form(self, tmp_path: Path, edit: str) -> None:
+        model = _valid_forms_model(tmp_path)
+        setup, operation = COMPONENT_EDITS[edit]
+        if setup:
+            commit(tmp_path, *setup)
         before = _runnables(model)
 
-        REWRITING_MUTATIONS[mutation](str(model))
+        commit(tmp_path, operation)
 
         after = _runnables(model)
-        for runnable in (CALLER, *CALLBACKS):
+        for runnable in (VALID_CALLER, *VALID_CALLBACKS):
             assert after[runnable["name"]] == before[runnable["name"]] == runnable
 
 
@@ -585,7 +622,7 @@ class TestTheEventIsAddressed:
         assert addr.reduce_whole_value(stated, _events()) == stated
 
     def test_the_defaults_are_the_contracts(self) -> None:
-        assert dict(dict(_events().member_defaults)["call_returned"]) == {"result": None, "name": None}
+        assert dict(dict(_events().member_defaults)["call_returned"]) == {"result": None, "name": None, "uuid": None}
 
     def test_the_validator_and_pass_d_name_one_identity(self) -> None:
         event = CallReturnedEvent(**PLAIN, result="Done", name="ASRT_Done")
@@ -699,9 +736,7 @@ class TestNoEventKindSiteRaises:
 
         assert validator.derived_event_names(swc) == ["ASRT_rNvStorage_WriteBlock", "ASRT_rNvStorage_EraseBlock"]
         assert validator.emitted_event_names(swc) == ["ASRT_rNvStorage_WriteBlock", "ASRT_Erased"]
-        assert arxml_generation._event_base_name(swc.runnables[0], swc.runnables[0].events[0]) == (
-            "ASRT_rNvStorage_WriteBlock"
-        )
+        assert _event_base_name(swc.runnables[0], swc.runnables[0].events[0]) == ("ASRT_rNvStorage_WriteBlock")
         assert arxml_generation.event_element(swc.runnables[0].events[0]) == "ASYNCHRONOUS-SERVER-CALL-RETURNS-EVENT"
 
     def test_the_event_phrase(self) -> None:

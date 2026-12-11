@@ -4,9 +4,9 @@
   built by perturbing exactly one element of ``fixtures/compositions/model``, a model the gate calls clean, so "and
   nothing else" is assertable;
 * **the identifier scope.** The composition, each boundary port, each member and each delegation are ``SHORT-NAME``s
-  the AUTOSAR ``Identifier`` rule reaches: ``check_identifier_conformance`` reports, the two
-  ``_check_composition_names`` write-path twins refuse, and ``editing/diagnosis.emitted_identifier_violations`` is
-  the protocol's pre-materialization half;
+  the AUTOSAR ``Identifier`` rule reaches: ``check_identifier_conformance`` reports, the two write-path twins
+  (``elements._check_composition_names``, ``arxml_generation.model_checks.check_composition_names``) refuse, and
+  ``editing/diagnosis.emitted_identifier_violations`` is the protocol's pre-materialization half;
 * **the write-path agreement class.** The writer *refuses* what ``check-model`` *reports*, asserted as a pair.
 
 **What the agreement class does not reach:**
@@ -30,14 +30,9 @@ import editing_vector_fixtures as fixtures
 import pytest
 import swcraft_tools.editing.registry as reg
 import yaml
-from conftest import (
-    COMPOSITIONS_MODEL_ROOT,
-    INTERFACE_COMPATIBILITY_MODEL_ROOT,
-    REPO_ROOT,
-    _write_manifest,
-    model_element_path,
-    write_model_element,
-)
+from golden_models import COMPOSITIONS_MODEL_ROOT, INTERFACE_COMPATIBILITY_MODEL_ROOT
+from model_files import model_element_path, write_model_element, write_project_manifest
+from repo_paths import REPO_ROOT
 from swcraft_tools import validator
 from swcraft_tools.cli import main
 from swcraft_tools.contract import load_contract
@@ -57,7 +52,7 @@ from swcraft_tools.validator import (
 from swcraft_tools.validator.compositions import _member_type_field
 from swcraft_tools.validator.connectors import endpoint_type_field
 from swcraft_tools.writer import generate_arxml
-from swcraft_tools.writer.arxml_generation import _check_composition_names
+from swcraft_tools.writer.arxml_generation.model_checks import check_composition_names
 from swcraft_tools.writer.elements import write_element
 
 # The layer-read counter the connector half's guards use, so both callers of the
@@ -1187,7 +1182,8 @@ class TestTheWritePathHalfOfTheIdentifierScope:
         member_name = member["name"]
         assert [violation.message for violation in violations] == [
             f"the composition 'Root' {field[:-1]} name '{member_name}' is emitted as an "
-            f"AUTOSAR SHORT-NAME and {REASON_PATTERN}"
+            f"AUTOSAR SHORT-NAME and {REASON_PATTERN}. "
+            f"Rename '{member_name}' — for example to '{member_name.replace(' ', '_')}'."
         ]
         assert [address.to_json() for address in violations[0].addresses] == [
             {
@@ -1406,7 +1402,7 @@ class TestTheWriterRefusesWhatCheckModelReports:
         """The exporter's guard, at every site and on both limbs.
 
         The ``guard_label`` assertion pins the refusal to
-        ``arxml_generation._check_composition_names`` rather than to a downstream
+        ``arxml_generation.model_checks.check_composition_names`` rather than to a downstream
         resolution failure. With ``test_writer_elements.py::TestTheCompositionsFourNameSites``
         these are the four sites times the two guards times the two limbs.
         """
@@ -1430,7 +1426,7 @@ class TestTheWriterRefusesWhatCheckModelReports:
         """
         composition = Composition.model_validate(site.plant(one_of_each_site(), "N" * 128))
 
-        _check_composition_names([composition])
+        check_composition_names([composition])
 
     def test_write_element_refuses_a_composition_name_the_gate_reports(self, tmp_path: Path) -> None:
         """The other write path: ``write_element``, which the protocol's materialization calls, has its own guard."""
@@ -1457,7 +1453,7 @@ class TestTheReleaseNotesCollisionPromiseIsPinnedEndToEnd:
 
     def _project(self, model_root: Path) -> Path:
         """A manifest beside the perturbed fixture, so the CLI can open it."""
-        return _write_manifest(model_root.parent)
+        return write_project_manifest(model_root.parent)
 
     def test_check_model_reports_the_collision_and_exits_one(
         self, model_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -1919,6 +1915,11 @@ COMPOSITION_FAMILY_BREAKS: dict[str, Callable[[Path], None]] = {
     "composition.port-service-interface": lambda root: _edit(root, "interfaces/ISignal.yaml", is_service=True),
     # A composition's title holding a character XML 1.0 cannot carry.
     "text.xml-unrepresentable-character": lambda root: _edit(root, "compositions/Sub.yaml", title="Sub\x07title"),
+    # One UUID on two compositions.
+    "identity.duplicate-uuid": lambda root: (
+        _edit(root, "compositions/Sub.yaml", uuid="probe-uuid"),
+        _edit(root, "compositions/Root.yaml", uuid="probe-uuid"),
+    ),
     # A composition is a linkable element, and its `satisfies`
     # naming a requirement no file declares is the trace rule's broken reference.
     "trace.link-unknown-requirement": lambda root: _edit(root, "compositions/Sub.yaml", satisfies=["REQ_GHOST@1"]),
@@ -1975,6 +1976,8 @@ _WITNESSED_ELSEWHERE: dict[str, str] = {
     "trace.link-needs-confirmation": "test_validator_trace.py",
     # A warning too.
     "trace.link-unpublishable-id": "test_validator_trace.py",
+    # A warning too: an element, a composition included, or a member without its UUID.
+    "identity.missing-uuid": "test_missing_uuid_rule.py",
 }
 
 

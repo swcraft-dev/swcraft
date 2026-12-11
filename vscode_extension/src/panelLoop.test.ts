@@ -15,7 +15,7 @@
 // copies of the home rule fails here. An approval returns `committed` with the new title in
 // the model file; a rejection returns `abandoned` with the file byte for byte unchanged.
 //
-// The process is driven as `packages/mcp/tests/test_client_stanzas.py` drives it: raw JSON-RPC
+// The process is driven as `packages/mcp/mcp_tests/test_client_stanzas.py` drives it: raw JSON-RPC
 // lines (an SDK client would own the child's lifetime), a deadline per message, and a teardown
 // that closes stdin, waits with a deadline and, past it or on any failure, ends and reaps the
 // whole process tree. The child is started `detached`; whether a signal to its group reaches

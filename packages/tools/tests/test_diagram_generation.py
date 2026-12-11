@@ -6,7 +6,7 @@ the generator's own naming this run did not produce removed. A layout failure, o
 refuses, writes **nothing**: a failed build leaves no outputs.
 
 The goldens are the generator's whole output on four models this repository owns, under ``fixtures/diagrams_golden/``,
-frozen by ``python packages/tools/tests/test_diagram_generation.py --freeze`` (needs Node), never by hand.
+frozen by ``.venv/bin/python scripts/diagram_goldens.py --freeze`` (needs Node), never by hand.
 
 What these tests do not reach: whether a picture is right (the goldens are **change detectors**; the correctness oracle
 is a reader's look at real tool exports), and another platform's Node: the goldens' byte identity across macOS, Linux
@@ -23,32 +23,28 @@ import shutil
 import sys
 import threading
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
-from conftest import REPO_ROOT, run_captured
 from layout_seam_support import refuse_to_spawn
 from node_support import requires_node
-from swcraft_tools import writer
+from repo_paths import REPO_ROOT
+from repo_scripts import diagram_goldens_module
+from swcraft_tools import model_view, writer
 from swcraft_tools.model_state import ElementParseError
+from swcraft_tools.model_view import ModelView
 from swcraft_tools.writer import diagrams
 from swcraft_tools.writer.diagrams import deployment, graph, layout, nesting, page, report, sequence, svg
 from symlink_support import symlink_or_skip
 
-FIXTURES = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures"
-GOLDEN_DIR = FIXTURES / "diagrams_golden"
-DIAGRAMS_MODEL = FIXTURES / "diagrams" / "model"
+_GOLDENS = diagram_goldens_module()
 
-#: The four models the goldens are frozen on: golden directory -> (model root, project name).
-#: ``examples/basic`` and the showcase take their manifest's ``name``; the two fixture models
-#: have no manifest and take a name of their own.
-GOLDEN_MODELS: dict[str, tuple[Path, str]] = {
-    "basic": (REPO_ROOT / "examples" / "basic" / "model", "swcraft-basic-example"),
-    "showcase": (FIXTURES / "showcase" / "model", "vehicle-control-showcase"),
-    "compositions": (FIXTURES / "compositions" / "model", "Composition fixture"),
-    "diagrams": (DIAGRAMS_MODEL, "Diagram fixture"),
-}
+FIXTURES = _GOLDENS.FIXTURES
+GOLDEN_DIR = _GOLDENS.GOLDEN_DIR
+DIAGRAMS_MODEL = _GOLDENS.FIXTURE_MODEL
+GOLDEN_MODELS: dict[str, tuple[Path, str]] = _GOLDENS.GOLDEN_MODELS
 
 PROJECT = "Diagram fixture"
 NS = "{http://www.w3.org/2000/svg}"
@@ -104,6 +100,14 @@ def test_the_output_is_the_golden_byte_for_byte(golden: str, node: str, tmp_path
     assert sorted(produced) == sorted(frozen), "the file set moved; re-freeze with the reason in the log"
     changed = [name for name in sorted(produced) if produced[name] != frozen[name]]
     assert changed == [], f"these files differ from the golden: {changed}"
+
+
+def test_on_a_view_the_generator_writes_the_roots_files_and_result(node: str, tmp_path: Path) -> None:
+    from_root = diagrams.generate_diagrams(str(DIAGRAMS_MODEL), str(tmp_path / "root"), PROJECT)
+    from_view = diagrams.generate_diagrams(ModelView(str(DIAGRAMS_MODEL)), str(tmp_path / "view"), PROJECT)
+
+    assert _files(tmp_path / "view") == _files(tmp_path / "root")
+    assert replace(from_view, layout_seconds=0.0) == replace(from_root, layout_seconds=0.0)
 
 
 def test_every_golden_directory_is_a_frozen_model() -> None:
@@ -572,18 +576,18 @@ def test_a_lone_surrogate_the_python_api_delivers_is_refused_and_writes_nothing(
 ) -> None:
     """The generator's own surrogate guard, reached through the seam no model file can reach.
 
-    The reader the extractor calls hands it a sequence whose title holds U+D800, drawn by a Python grid after the
+    The reader the extractor's view calls hands it a sequence whose title holds U+D800, drawn by a Python grid after the
     compositions are laid out (so this needs Node); the guard refuses it, naming the code point and no location, before
     the first write.
     """
-    real = getattr(graph, reader)
+    real = getattr(model_view, reader)
 
     def with_a_surrogate(model_root: str) -> list[object]:
         elements = real(model_root)
         assert elements, f"the fixture has no element for {kind}; re-point the seam"
         return [elements[0].model_copy(update={"title": "Odd \ud800 title"}), *elements[1:]]
 
-    monkeypatch.setattr(graph, reader, with_a_surrogate)
+    monkeypatch.setattr(model_view, reader, with_a_surrogate)
     model_root = _copy_model(tmp_path)
     views_root = _populated_views(tmp_path)
     before = _snapshot(views_root)
@@ -607,14 +611,14 @@ def test_a_lone_surrogate_on_the_elk_path_is_refused_before_any_process_and_writ
     first, so every step that could start a process refuses here; no ``node`` fixture, so it runs on a ``--skip-node``
     host too.
     """
-    real = graph.read_compositions
+    real = model_view.read_compositions
 
     def with_a_surrogate(model_root: str) -> list[object]:
         elements = real(model_root)
         assert elements, "the fixture has no composition; re-point the seam"
         return [elements[0].model_copy(update={"title": "Odd \ud800 title"}), *elements[1:]]
 
-    monkeypatch.setattr(graph, "read_compositions", with_a_surrogate)
+    monkeypatch.setattr(model_view, "read_compositions", with_a_surrogate)
     monkeypatch.setattr(layout, "_refuse_a_missing_engine", refuse_to_spawn)
     monkeypatch.setattr(layout, "resolve_node", refuse_to_spawn)
     monkeypatch.setattr(layout, "node_version", refuse_to_spawn)
@@ -1268,32 +1272,3 @@ def test_no_written_file_carries_the_temporary_attribute_or_a_style_attribute(
     for name, text in _generated_texts(generated_blocks[model]).items():
         assert svg.SOURCE_ATTRIBUTE not in text, name
         assert "style=" not in text, name
-
-
-# Freezing -- run as a script, never by the gate
-
-
-def test_the_documented_freeze_script_starts_outside_pytest() -> None:
-    """This module, run as the documented script from the repository root, imports what its tests import.
-
-    A script run is a fresh interpreter, so its ``tests/support/`` helpers come from ``conftest.py`` alone. The run
-    passes no ``--freeze`` (that rewrites the goldens and needs Node) and writes no bytecode.
-    """
-    environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
-    environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    result = run_captured(
-        [sys.executable, "packages/tools/tests/test_diagram_generation.py"], REPO_ROOT, environment, timeout=120
-    )
-    assert result.returncode == 0, result.stderr
-
-
-def _freeze() -> None:
-    for golden, (model_root, project_name) in sorted(GOLDEN_MODELS.items()):
-        target = GOLDEN_DIR / golden
-        result = diagrams.generate_diagrams(str(model_root), str(target), project_name)
-        print(f"{golden}: {len(result.written)} written, {len(result.kept)} kept, {len(result.removed)} removed")
-
-
-if __name__ == "__main__":
-    if "--freeze" in sys.argv:
-        _freeze()

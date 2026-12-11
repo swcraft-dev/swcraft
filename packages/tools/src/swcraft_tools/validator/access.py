@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from swcraft_tools.diagnostics import Subject, field_step, member_step
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.schema import (
     ACCESS_LIST_NEEDS,
     INTERFACE_KIND_PROSE,
@@ -26,7 +27,6 @@ from swcraft_tools.schema import (
 from swcraft_tools.validator.compositions import stub_member_miss, stub_member_names
 from swcraft_tools.validator.generated_names import access_entries
 from swcraft_tools.validator.init_values import quoted_list
-from swcraft_tools.validator.model_view import ModelInput, as_view
 from swcraft_tools.validator.results import ConsistencyIssue, ConsistencyResult, consistency_result
 
 # ---------------------------------------------------------------------------

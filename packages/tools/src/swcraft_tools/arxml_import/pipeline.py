@@ -23,6 +23,14 @@ from swcraft_tools.arxml_import.connectors import (
     map_compositions,
     raw_swc_index,
 )
+from swcraft_tools.arxml_import.identities import (
+    UuidSettlement,
+    WrittenElement,
+    collapsed_onto_kept,
+    existing_uuids,
+    settle_uuids,
+    uncarried_uuid_entries,
+)
 from swcraft_tools.arxml_import.merge import (
     LAYER_APPLICATION_TYPES,
     LAYER_BASE_TYPES,
@@ -38,6 +46,7 @@ from swcraft_tools.arxml_import.merge import (
 )
 from swcraft_tools.arxml_import.merge_verdict import decide_merges, record_dropped_nested_descriptions
 from swcraft_tools.arxml_import.orchestrator import (
+    FinalElements,
     ImportPlacement,
     PortOwner,
     ReservedSkip,
@@ -81,7 +90,6 @@ from swcraft_tools.arxml_import.report import (
     generated_name_losses,
     imported_file_path,
     in_selected_package,
-    interface_to_dict,
     select_swc_names,
     selection_reach,
     variable_counts,
@@ -90,6 +98,7 @@ from swcraft_tools.arxml_import.report import (
 from swcraft_tools.arxml_import.swc_mapper import map_swcs
 from swcraft_tools.arxml_import.swc_mapping import (
     ImportedSwc,
+    MappedInterfaces,
     finish_stub_members,
     finish_stub_port_com_specs,
     settle_stated_names,
@@ -102,6 +111,7 @@ from swcraft_tools.arxml_import.type_mapping import (
 )
 from swcraft_tools.arxml_import.unresolved import (
     DestDisagreement,
+    ExportDecisions,
     ExternalStub,
     MintedStubs,
     UnresolvedReference,
@@ -119,20 +129,10 @@ from swcraft_tools.arxml_reader import (
     SwcInfo,
     read_arxml,
 )
-from swcraft_tools.data_description import read_data_description
 from swcraft_tools.model_registry import ModelRegistry, current_registry
-from swcraft_tools.model_state import stored_element_files
+from swcraft_tools.model_state import StorageAddress, stored_element_files
+from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.project import SwcraftProject, require_project
-from swcraft_tools.reader import (
-    read_compositions,
-    read_connectors,
-    read_interfaces,
-    read_mapping_sets,
-    read_requirements,
-    read_sequences,
-    read_swc_model,
-    read_tasks,
-)
 from swcraft_tools.schema import (
     BaseDataType,
     Composition,
@@ -148,15 +148,10 @@ from swcraft_tools.schema import (
     TextTable,
     Unit,
 )
+from swcraft_tools.validator import NameSpaceMembers
 
-# The derived serializer, not `yaml_documents.composition_to_dict`: it walks `model_fields`, so a field added to a
-# composition kind is emitted with no edit, where a hand-written dump silently erases what it does not name.
+# The derived serializer: it walks `model_fields`, so a field added to a kind is emitted with no edit.
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.yaml_documents import (
-    connector_to_dict,
-    data_type_to_dict,
-    swc_to_dict,
-)
 
 #: The two unresolved-reference roles a mapping set's own maps make. A record made only by these is about one map,
 #: and a ``--packages`` narrowing can drop that map while keeping the set.
@@ -202,47 +197,55 @@ def run_import(
     """
     project = require_project(project_manifest)
     model_root = project.resolved_model_root
+    request = _Request(source, packages, dry_run, project)
 
     if not force:
         _refuse_existing_project(model_root)
-    decided = _read_and_decide(source, packages)
-    layers, results = _map_layers(decided)
-    layers, minted, dropped_inits = _apply_stubs(decided, results, layers)
+    decided = _read_and_decide(request)
+    layers, export = _map_layers(decided)
+    results = export.results
+    layers, minted, dropped_inits = _apply_stubs(export, layers)
     records = _initial_records(results.registry, decided.unresolved, minted, dropped_inits)
-    if packages is not None:
-        layers, records = _narrow_to_packages(source, packages, decided, results, layers, records)
-    layers, records, placed = _reconcile_and_place(source, decided, results, layers, records)
-    layers, finished = _finish_stubs_and_names(decided, results, layers, placed)
-    skip_entries = _collect_skips(project, decided, results, layers, placed, finished)
+    layers, records = _narrow_to_packages(request, export, layers, records)
+    layers, records, placed = _reconcile_and_place(source, export, layers, records)
+    layers, finished = _finish_stubs_and_names(export, layers, placed)
+    final = _FinalStage(layers, records, placed, finished)
+    skip_entries = _collect_skips(request, export, final)
 
     # `PathRegistry.source_paths` builds a fresh dict on every access, so it is read once: rebuilt per item inside
     # a comprehension it cost 61 s on 200 unread-physics entries against 3 000 data types.
     type_source_paths = results.registry.source_paths
+    source_paths = _layer_source_paths(results, layers, placed)
+    written = _written_elements(results, layers, type_source_paths, source_paths)
+    root = Path(model_root)
+    kernel = current_registry()
+    settlement = _settle_uuids(root, kernel, decided, written, force=force)
+    # A source value a line already names as not kept is no second, F13, entry; nor is a collapsed duplicate's
+    # value its survivor keeps.
+    sources = decided.model.source_uuids
+    folded = collapsed_onto_kept(sources, settlement.kept, results.registry.collapsed_paths)
+    skip_entries.extend(uncarried_uuid_entries(sources, settlement.kept | settlement.reported | folded))
 
-    report = _build_report(
-        source,
-        packages,
-        dry_run,
-        project,
-        decided,
-        results,
-        layers,
-        records,
-        placed,
-        finished,
-        skip_entries,
-        type_source_paths,
-    )
+    report = _build_report(request, export, final, skip_entries, type_source_paths)
+    report.uuid_lines = settlement.lines
 
     if report.total_imported == 0:
         # As write-free as dry_run: a stray file would trip the non-empty-project guard on a legitimate retry.
         return report
 
-    root = Path(model_root)
-    kernel = current_registry()
-    batches = _plan_batches(results, layers, placed, type_source_paths)
-    _write_batches(root, kernel, batches, layers, dry_run, report)
+    batches = _plan_batches(results, layers, type_source_paths, source_paths)
+    _write_batches(root, kernel, batches, layers, report)
     return report
+
+
+@dataclass(frozen=True)
+class _Request:
+    """What the caller of `run_import()` asked for: the export, the package selection, the dry run, the project."""
+
+    source: str
+    packages: list[str] | None
+    dry_run: bool
+    project: SwcraftProject
 
 
 @dataclass(frozen=True)
@@ -282,6 +285,14 @@ class _MapperResults:
     iface_skips: SkipLog
     swc_skips: SkipLog
     composition_skips: SkipLog
+
+
+@dataclass(frozen=True)
+class _MappedExport:
+    """The export read and decided, and what its mappers returned: what every stage after the mapping reads."""
+
+    decided: _Decided
+    results: _MapperResults
 
 
 @dataclass(frozen=True)
@@ -334,6 +345,33 @@ class _Finished:
 
 
 @dataclass(frozen=True)
+class _FinalStage:
+    """The final stage's values: the layers, the records narrowed with them, the placement and the finished stubs."""
+
+    layers: _Layers
+    records: _Records
+    placed: _Placed
+    finished: _Finished
+
+
+@dataclass(frozen=True)
+class _ReselectionTables:
+    """The per-layer path-to-name relations and kept-name sets a re-admitted group is checked against."""
+
+    registry: PathRegistry
+    kept_type_keys: set[tuple[str, str]]
+    interface_name_by_path: dict[str, str]
+    kept_interface_names: set[str]
+    kept_swc_paths: set[str]
+    compositions_by_path: dict[str, CompositionInfo]
+    kept_composition_names: set[str]
+    connector_name_by_path: dict[str, str]
+    kept_connector_names: set[str]
+    mapped_sets: MappedSets
+    mapping_sets: list[MappingSet]
+
+
+@dataclass(frozen=True)
 class _ImportedFile:
     """One element `run_import()` writes: its identity, its full source path, its YAML mapping, its placement."""
 
@@ -346,11 +384,12 @@ class _ImportedFile:
     layer: str | None = None
 
 
-def _refuse_existing_project(model_root: str) -> None:
+def _refuse_existing_project(model_root: ModelInput) -> None:
     """Refuse an import into a project whose model already holds content.
 
-    Every layer the reader covers is read, not only the ones this importer
-    writes, apart from `hardware` and the empty scaffolded root composition.
+    Every layer the reader covers is read, through one model view, not only the
+    ones this importer writes, apart from `hardware` and the empty scaffolded root
+    composition.
 
     Raises:
         ValueError: the model at *model_root* is not empty.
@@ -359,32 +398,33 @@ def _refuse_existing_project(model_root: str) -> None:
     # it in every project and this importer never writes there. `compositions` is read by content: `init`
     # scaffolds an empty root, and only a composition declaring a port, a member, a delegation or `satisfies`
     # refuses the import -- the only shape `orchestrator.remove_empty_root_compositions` may remove.
-    description = read_data_description(model_root)
+    view = as_view(model_root)
+    description = view.data_description
     existing = (
-        read_swc_model(model_root)
-        or read_interfaces(model_root)
+        view.swcs
+        or view.interfaces
         or description.data_types
         or description.units
         or description.compu_methods
         or description.data_constraints
-        or read_connectors(model_root)
-        or read_requirements(model_root)
-        or read_tasks(model_root)
-        or read_sequences(model_root)
-        or read_mapping_sets(model_root)
+        or view.connectors
+        or view.requirements
+        or view.tasks
+        or view.sequences
+        or view.mapping_sets
         # A root the architect linked is not the scaffold `init` writes.
-        or [c for c in read_compositions(model_root) if c.ports or c.members or c.delegations or c.satisfies]
+        or [c for c in view.compositions if c.ports or c.members or c.delegations or c.satisfies]
     )
     if existing:
         raise ValueError(
-            f"Target project model at '{model_root}' is not empty. Import "
+            f"Target project model at '{view.model_root}' is not empty. Import "
             "into a non-empty project is refused -- pass --force to import anyway "
             "(no merge protection: existing files with colliding names "
             "will be overwritten)."
         )
 
 
-def _read_and_decide(source: str, packages: list[str] | None) -> _Decided:
+def _read_and_decide(request: _Request) -> _Decided:
     """Read the whole export, index it, and decide its merges and its unresolved-reference policy.
 
     Both decisions are taken once, before any mapping, and handed to every
@@ -392,7 +432,7 @@ def _read_and_decide(source: str, packages: list[str] | None) -> _Decided:
     first: a group conflicting over the whole file of which the selection keeps
     exactly one member is re-admitted as that member.
     """
-    model = read_arxml(source)
+    model = read_arxml(request.source)
 
     raw_swc_by_path = raw_swc_index(model)
     compositions_by_path = composition_index(model)
@@ -402,11 +442,11 @@ def _read_and_decide(source: str, packages: list[str] | None) -> _Decided:
     # afterwards: a merged group must be mapped once and a conflicting one not at all, and a post-hoc filter would
     # have to undo the registry's name reservations.
     merges = decide_merges(model)
-    if packages is not None and merges.conflicting:
+    if request.packages is not None and merges.conflicting:
         # Narrowed here, not after the closure, because a re-admitted member has to be mapped; `selection_reach`
         # reconstructs the closure over declaration paths. It takes the un-narrowed verdict, because narrowing is
         # what its answer decides (asking the narrowed one would be a cycle).
-        inside, reached = selection_reach(model, set(packages), merges)
+        inside, reached = selection_reach(model, set(request.packages), merges)
         merges = narrow_to_selection(merges, selected=inside, reached=reached)
     # A merged group keeps its primary's members, so every nested description of a later member is one skip
     # line, never dropped without a word.
@@ -419,7 +459,7 @@ def _read_and_decide(source: str, packages: list[str] | None) -> _Decided:
     return _Decided(model, raw_swc_by_path, compositions_by_path, merges, merge_skips, unresolved)
 
 
-def _map_layers(decided: _Decided) -> tuple[_Layers, _MapperResults]:
+def _map_layers(decided: _Decided) -> tuple[_Layers, _MappedExport]:
     """Map every layer, in dependency order, and the composition hierarchy over the components kept.
 
     The data types first, then the mapping sets, the interfaces, the
@@ -427,11 +467,12 @@ def _map_layers(decided: _Decided) -> tuple[_Layers, _MapperResults]:
     their connectors and external component stubs.
 
     Returns:
-        The mapped layers, and the mappers' registry, records and skip logs.
+        The mapped layers, and the export with the mappers' registry, records and skip logs.
     """
     model = decided.model
     merges = decided.merges
     unresolved = decided.unresolved
+    decisions = ExportDecisions(model, merges, unresolved)
     # Every unit, compu method and data constraint the model can hold is created as an element the types name;
     # `elements` is filled by the call and threaded beside `data_types` through every later pass.
     elements: list[DataDescriptionElement] = []
@@ -440,17 +481,13 @@ def _map_layers(decided: _Decided) -> tuple[_Layers, _MapperResults]:
     # through whose registry both sides of every map resolve.
     mapped_sets, mapping_set_skips = map_mapping_sets(model, registry, data_types, merges=merges, unresolved=unresolved)
     mapping_sets = mapped_sets.sets
-    interfaces, iface_skips = map_interfaces(
-        model, registry, data_types, merges=merges, unresolved=unresolved, elements=elements
-    )
+    interfaces, iface_skips = map_interfaces(decisions, registry, data_types, elements=elements)
+    interface_mapping = MappedInterfaces(interfaces, iface_skips)
     # Every inter-runnable variable's type and value, decided as a data element's are, and spent by `map_swcs`.
     registry.variable_types = map_variable_types(model, registry, data_types, elements=elements)
     imported_swcs, swc_skips = map_swcs(
-        model,
-        interfaces,
-        iface_skip_log=iface_skips,
-        merges=merges,
-        unresolved=unresolved,
+        decisions,
+        interface_mapping,
         mapping_set_name_by_path=mapped_sets.name_by_path,
         port_inits=registry.port_inits,
         variable_types=registry.variable_types,
@@ -458,14 +495,7 @@ def _map_layers(decided: _Decided) -> tuple[_Layers, _MapperResults]:
     # After `map_swcs`: whether a prototype becomes a member or an external stub depends on what `map_swcs` kept,
     # not on what the export declares.
     mapped, composition_skips = map_compositions(
-        model,
-        imported_swcs,
-        interfaces,
-        iface_skips,
-        registry,
-        merges=merges,
-        unresolved=unresolved,
-        swc_skip_log=swc_skips,
+        decisions, imported_swcs, interface_mapping, registry, swc_skip_log=swc_skips
     )
     compositions = mapped.compositions
     connectors = mapped.connectors
@@ -488,12 +518,10 @@ def _map_layers(decided: _Decided) -> tuple[_Layers, _MapperResults]:
         swc_skips=swc_skips,
         composition_skips=composition_skips,
     )
-    return layers, results
+    return layers, _MappedExport(decided, results)
 
 
-def _apply_stubs(
-    decided: _Decided, results: _MapperResults, layers: _Layers
-) -> tuple[_Layers, MintedStubs, frozenset[str]]:
+def _apply_stubs(export: _MappedExport, layers: _Layers) -> tuple[_Layers, MintedStubs, frozenset[str]]:
     """Mint the external interface and type stubs and re-point every layer at them.
 
     Every reference that names a minted stub follows it; an interface stub lists
@@ -505,12 +533,12 @@ def _apply_stubs(
         The re-pointed layers, the minted stubs, and the paths of the data
         elements whose `init` was dropped.
     """
-    unresolved = decided.unresolved
-    registry = results.registry
-    mapped = results.mapped
-    iface_skips = results.iface_skips
-    swc_skips = results.swc_skips
-    composition_skips = results.composition_skips
+    unresolved = export.decided.unresolved
+    registry = export.results.registry
+    mapped = export.results.mapped
+    iface_skips = export.results.iface_skips
+    swc_skips = export.results.swc_skips
+    composition_skips = export.results.composition_skips
     data_types = layers.data_types
     interfaces = layers.interfaces
     imported_swcs = layers.swcs
@@ -599,31 +627,28 @@ def _initial_records(
 
 
 def _narrow_to_packages(
-    source: str,
-    packages: list[str],
-    decided: _Decided,
-    results: _MapperResults,
-    layers: _Layers,
-    records: _Records,
+    request: _Request, export: _MappedExport, layers: _Layers, records: _Records
 ) -> tuple[_Layers, _Records]:
     """Narrow the layers and the records to a `--packages` selection's dependency closure.
 
     Returns:
-        The narrowed layers, and the narrowed records carrying the closure lines.
+        The narrowed layers, and the narrowed records carrying the closure lines; without a selection, the
+        layers and the records as given.
     """
-    narrowed = _narrow_layers(source, packages, decided, results, layers)
-    registry = results.registry
+    packages = request.packages
+    if packages is None:
+        return layers, records
+    narrowed = _narrow_layers(request.source, packages, export, layers)
+    registry = export.results.registry
     compositions = narrowed.layers.compositions
     data_type_source_paths = registry.source_paths
     kept_composition_names = {comp.name for comp in compositions}
-    records = _narrow_records(decided, results, narrowed, records, data_type_source_paths, kept_composition_names)
-    closure_lines = _selection_lines(decided, results, narrowed, data_type_source_paths, kept_composition_names)
+    records = _narrow_records(export, narrowed, records, data_type_source_paths, kept_composition_names)
+    closure_lines = _selection_lines(export, narrowed, data_type_source_paths, kept_composition_names)
     return narrowed.layers, replace(records, closure_lines=closure_lines)
 
 
-def _narrow_layers(
-    source: str, packages: list[str], decided: _Decided, results: _MapperResults, layers: _Layers
-) -> _Selection:
+def _narrow_layers(source: str, packages: list[str], export: _MappedExport, layers: _Layers) -> _Selection:
     """The layers a `--packages` selection keeps: its components and compositions, and what they need.
 
     The components and compositions the selection names, a kept composition
@@ -633,11 +658,11 @@ def _narrow_layers(
     Raises:
         ValueError: the selection matches no component or composition package.
     """
-    model = decided.model
-    merges = decided.merges
-    raw_swc_by_path = decided.raw_swc_by_path
-    compositions_by_path = decided.compositions_by_path
-    mapped = results.mapped
+    model = export.decided.model
+    merges = export.decided.merges
+    raw_swc_by_path = export.decided.raw_swc_by_path
+    compositions_by_path = export.decided.compositions_by_path
+    mapped = export.results.mapped
     interfaces = layers.interfaces
     imported_swcs = layers.swcs
     compositions = layers.compositions
@@ -686,7 +711,7 @@ def _narrow_layers(
     # `reconcile_reserved_names` renames but drops no interface, so the surviving set is decided here.
     kept_interface_names = {interface.name for interface in interfaces}
     return _narrow_closure(
-        results,
+        export.results,
         replace(layers, interfaces=interfaces, swcs=imported_swcs, compositions=compositions),
         selection,
         selected_swc_names=selected_swc_names,
@@ -810,8 +835,7 @@ def _side_kept(side: tuple[str, str], required_type_keys: set[tuple[str, str]]) 
 
 
 def _narrow_records(
-    decided: _Decided,
-    results: _MapperResults,
+    export: _MappedExport,
     narrowed: _Selection,
     records: _Records,
     data_type_source_paths: dict[tuple[str, str], str],
@@ -822,10 +846,10 @@ def _narrow_records(
     A radix line to an interface kept; an unresolved-reference record to the referrers a kept declaration made and
     the maps a kept set still carries; a stub's and a disagreement's referrers to those a kept declaration made.
     """
-    unresolved = decided.unresolved
-    compositions_by_path = decided.compositions_by_path
-    registry = results.registry
-    mapped_sets = results.mapped_sets
+    unresolved = export.decided.unresolved
+    compositions_by_path = export.decided.compositions_by_path
+    registry = export.results.registry
+    mapped_sets = export.results.mapped_sets
     data_types = narrowed.layers.data_types
     interfaces = narrowed.layers.interfaces
     imported_swcs = narrowed.layers.swcs
@@ -886,8 +910,7 @@ def _narrow_records(
 
 
 def _selection_lines(
-    decided: _Decided,
-    results: _MapperResults,
+    export: _MappedExport,
     narrowed: _Selection,
     data_type_source_paths: dict[tuple[str, str], str],
     kept_composition_names: set[str],
@@ -897,11 +920,11 @@ def _selection_lines(
     The re-admitted conflicting groups, written or excluded, then the
     selection's count and its exclusions (`_exclusion_lines`).
     """
-    merges = decided.merges
-    compositions_by_path = decided.compositions_by_path
-    registry = results.registry
-    mapped = results.mapped
-    mapped_sets = results.mapped_sets
+    merges = export.decided.merges
+    compositions_by_path = export.decided.compositions_by_path
+    registry = export.results.registry
+    mapped = export.results.mapped
+    mapped_sets = export.results.mapped_sets
     data_types = narrowed.layers.data_types
     imported_swcs = narrowed.layers.swcs
     connectors = narrowed.layers.connectors
@@ -918,24 +941,21 @@ def _selection_lines(
     interface_name_by_path = {path: name for name, path in registry.interface_source_paths.items()}
     connector_name_by_path = {path: name for name, path in mapped.connector_source_paths.items()}
 
-    reselected_written = [
-        group
-        for group in merges.reselected
-        if _reselection_was_written(
-            group,
-            registry=registry,
-            kept_type_keys=kept_type_keys,
-            interface_name_by_path=interface_name_by_path,
-            kept_interface_names=kept_interface_names,
-            kept_swc_paths=kept_swc_paths,
-            compositions_by_path=compositions_by_path,
-            kept_composition_names=kept_composition_names,
-            connector_name_by_path=connector_name_by_path,
-            kept_connector_names=kept_connector_names,
-            mapped_sets=mapped_sets,
-            mapping_sets=mapping_sets,
-        )
-    ]
+    # Built once: the tables are the same for every group the comprehension asks about.
+    tables = _ReselectionTables(
+        registry=registry,
+        kept_type_keys=kept_type_keys,
+        interface_name_by_path=interface_name_by_path,
+        kept_interface_names=kept_interface_names,
+        kept_swc_paths=kept_swc_paths,
+        compositions_by_path=compositions_by_path,
+        kept_composition_names=kept_composition_names,
+        connector_name_by_path=connector_name_by_path,
+        kept_connector_names=kept_connector_names,
+        mapped_sets=mapped_sets,
+        mapping_sets=mapping_sets,
+    )
+    reselected_written = [group for group in merges.reselected if _reselection_was_written(group, tables)]
     reselected_pruned = [group for group in merges.reselected if group not in reselected_written]
     if reselected_written:
         closure_lines.append(
@@ -1036,41 +1056,27 @@ def _exclusion_lines(
     return closure_lines
 
 
-def _reselection_was_written(
-    group: MergeGroup,
-    *,
-    registry: PathRegistry,
-    kept_type_keys: set[tuple[str, str]],
-    interface_name_by_path: dict[str, str],
-    kept_interface_names: set[str],
-    kept_swc_paths: set[str],
-    compositions_by_path: dict[str, CompositionInfo],
-    kept_composition_names: set[str],
-    connector_name_by_path: dict[str, str],
-    kept_connector_names: set[str],
-    mapped_sets: MappedSets,
-    mapping_sets: list[MappingSet],
-) -> bool:
+def _reselection_was_written(group: MergeGroup, tables: _ReselectionTables) -> bool:
     """Whether the declaration a re-admitted *group* kept lands in an element the selection writes.
 
-    Asked per layer, through each layer's own path-to-name relation; a layer
-    with none answers written.
+    Asked per layer, through each layer's own path-to-name relation in *tables*;
+    a layer with none answers written.
     """
     layer = group.key.layer
     if layer in (LAYER_APPLICATION_TYPES, LAYER_IMPLEMENTATION_TYPES, LAYER_BASE_TYPES):
-        resolved = registry.resolve(group.primary)
-        return resolved is not None and (registry.layer_of(group.primary), resolved) in kept_type_keys
+        resolved = tables.registry.resolve(group.primary)
+        return resolved is not None and (tables.registry.layer_of(group.primary), resolved) in tables.kept_type_keys
     if layer == LAYER_INTERFACES:
-        return interface_name_by_path.get(group.primary) in kept_interface_names
+        return tables.interface_name_by_path.get(group.primary) in tables.kept_interface_names
     if layer == LAYER_SWC:
-        return group.primary in kept_swc_paths
+        return group.primary in tables.kept_swc_paths
     if layer == LAYER_COMPOSITIONS:
-        info = compositions_by_path.get(group.primary)
-        return info is not None and info.name in kept_composition_names
+        info = tables.compositions_by_path.get(group.primary)
+        return info is not None and info.name in tables.kept_composition_names
     if layer == LAYER_CONNECTORS:
-        return connector_name_by_path.get(group.primary) in kept_connector_names
+        return tables.connector_name_by_path.get(group.primary) in tables.kept_connector_names
     if layer == LAYER_MAPPING_SETS:
-        return mapped_sets.name_by_path.get(group.primary) in {s.name for s in mapping_sets}
+        return tables.mapped_sets.name_by_path.get(group.primary) in {s.name for s in tables.mapping_sets}
     return True
 
 
@@ -1086,7 +1092,7 @@ def _declared_outside(source_path: str | None, selection: set[str]) -> bool:
 
 
 def _reconcile_and_place(
-    source: str, decided: _Decided, results: _MapperResults, layers: _Layers, records: _Records
+    source: str, export: _MappedExport, layers: _Layers, records: _Records
 ) -> tuple[_Layers, _Records, _Placed]:
     """Reconcile the names the writer reserves, skip the elements no file can hold, and place the rest.
 
@@ -1105,10 +1111,10 @@ def _reconcile_and_place(
             `Identifier`, or placement leaves names equal ignoring case in one
             package.
     """
-    model = decided.model
-    registry = results.registry
-    mapped_sets = results.mapped_sets
-    mapped = results.mapped
+    model = export.decided.model
+    registry = export.results.registry
+    mapped_sets = export.results.mapped_sets
+    mapped = export.results.mapped
     data_types = layers.data_types
     elements = layers.elements
     interfaces = layers.interfaces
@@ -1149,12 +1155,14 @@ def _reconcile_and_place(
             "-- " + "; ".join(conformance)
         )
 
+    # The final element set both late passes read.
+    final_elements = FinalElements(model, reconciled, registry, mapped_sets, mapped, elements)
     # After the reserved-name pass, which could rename an element onto a Windows device name. An element referring
     # to a skipped one keeps the name it spelled.
-    reserved_skips = skip_reserved_device_names(model, reconciled, registry, mapped_sets, mapped, elements)
+    reserved_skips = skip_reserved_device_names(final_elements)
     # Package placement's one skip -- the second of two declarations of one source package differing only in case
     # -- joins the device-name skips, so `_drop_reserved` drops both alike.
-    placement = place_final_packages(model, reconciled, registry, mapped_sets, mapped, reserved_skips, elements)
+    placement = place_final_packages(final_elements, reserved_skips)
     reserved_skips = [*reserved_skips, *placement.skips]
     layers = replace(
         layers,
@@ -1270,7 +1278,18 @@ def _record_placement(source: str, layers: _Layers, placement: ImportPlacement) 
         for imported in imported_swcs
     ]
     compositions = [with_package(c, placement.packages.get((LAYER_COMPOSITIONS, c.name))) for c in compositions]
-    refuse_package_level_collisions(source, data_types, mapping_sets, interfaces, imported_swcs, compositions, elements)
+    refuse_package_level_collisions(
+        source,
+        NameSpaceMembers(
+            swcs=[imported.swc for imported in imported_swcs],
+            interfaces=interfaces,
+            data_types=data_types,
+            compositions=compositions,
+            connectors=[],
+            mapping_sets=mapping_sets,
+            elements=elements,
+        ),
+    )
     return replace(
         layers,
         data_types=data_types,
@@ -1282,9 +1301,7 @@ def _record_placement(source: str, layers: _Layers, placement: ImportPlacement) 
     )
 
 
-def _finish_stubs_and_names(
-    decided: _Decided, results: _MapperResults, layers: _Layers, placed: _Placed
-) -> tuple[_Layers, _Finished]:
+def _finish_stubs_and_names(export: _MappedExport, layers: _Layers, placed: _Placed) -> tuple[_Layers, _Finished]:
     """Finish the external stubs' ports, name the stubs written, and settle the stated names, over the final sets.
 
     A stub port is kept only while a kept connector or delegation still
@@ -1296,8 +1313,8 @@ def _finish_stubs_and_names(
         The layers with the finished components, and the finished stub ports,
         the written names and the names left unstated.
     """
-    model = decided.model
-    unresolved = decided.unresolved
+    model = export.decided.model
+    unresolved = export.decided.unresolved
     reconciled = placed.reconciled
     data_types = layers.data_types
     interfaces = layers.interfaces
@@ -1337,38 +1354,30 @@ def _finish_stubs_and_names(
     return replace(layers, swcs=imported_swcs), finished
 
 
-def _collect_skips(
-    project: SwcraftProject,
-    decided: _Decided,
-    results: _MapperResults,
-    layers: _Layers,
-    placed: _Placed,
-    finished: _Finished,
-) -> list[SkipEntry]:
+def _collect_skips(request: _Request, export: _MappedExport, final: _FinalStage) -> list[SkipEntry]:
     """Every skip entry of the import, in report order.
 
     The losses of the names SWCraft generates itself and the asynchronous call
     findings the file states are taken here, over the final element sets.
     """
-    model = decided.model
-    merge_skips = decided.merge_skips
-    registry = results.registry
-    dt_skips = results.dt_skips
-    mapping_set_skips = results.mapping_set_skips
-    iface_skips = results.iface_skips
-    swc_skips = results.swc_skips
-    composition_skips = results.composition_skips
-    reserved_skips = placed.reserved_skips
-    data_types = layers.data_types
-    imported_swcs = layers.swcs
-    names_not_stated = finished.names_not_stated
+    model = export.decided.model
+    merge_skips = export.decided.merge_skips
+    registry = export.results.registry
+    dt_skips = export.results.dt_skips
+    mapping_set_skips = export.results.mapping_set_skips
+    iface_skips = export.results.iface_skips
+    swc_skips = export.results.swc_skips
+    composition_skips = export.results.composition_skips
+    reserved_skips = final.placed.reserved_skips
+    data_types = final.layers.data_types
+    imported_swcs = final.layers.swcs
+    names_not_stated = final.finished.names_not_stated
     # Over the final element sets, after every rename.
-    generated_skips = SkipLog()
-    generated_name_losses(
-        model, data_types, imported_swcs, registry.source_paths, generated_skips, not_stated=names_not_stated
+    generated_skips = generated_name_losses(
+        model, data_types, imported_swcs, registry.source_paths, not_stated=names_not_stated
     )
     # Every asynchronous call finding the file itself states, imported as stated, at the project's version.
-    async_call_skips = async_call_finding_skips(model, imported_swcs, project.resolved_arxml_version)
+    async_call_skips = async_call_finding_skips(model, imported_swcs, request.project.resolved_arxml_version)
 
     return [
         # The reader's lines about what this import carries are left out.
@@ -1387,51 +1396,44 @@ def _collect_skips(
 
 
 def _build_report(
-    source: str,
-    packages: list[str] | None,
-    dry_run: bool,
-    project: SwcraftProject,
-    decided: _Decided,
-    results: _MapperResults,
-    layers: _Layers,
-    records: _Records,
-    placed: _Placed,
-    finished: _Finished,
+    request: _Request,
+    export: _MappedExport,
+    final: _FinalStage,
     all_skip_entries: list[SkipEntry],
     type_source_paths: dict[tuple[str, str], str],
 ) -> ImportReport:
     """The import's report, every count and line taken over the final element sets."""
-    model = decided.model
-    merges = decided.merges
-    registry = results.registry
-    mapped = results.mapped
-    placement = placed.placement
-    written_interface_names = finished.written_interface_names
-    written_type_names = finished.written_type_names
+    model = export.decided.model
+    merges = export.decided.merges
+    registry = export.results.registry
+    mapped = export.results.mapped
+    placement = final.placed.placement
+    written_interface_names = final.finished.written_interface_names
+    written_type_names = final.finished.written_type_names
     # Per tag, in the order each tag first occurs.
     skipped_by_tag = dict(Counter(entry.tag for entry in all_skip_entries))
-    data_types = layers.data_types
-    elements = layers.elements
-    interfaces = layers.interfaces
-    imported_swcs = layers.swcs
-    compositions = layers.compositions
-    connectors = layers.connectors
-    mapping_sets = layers.mapping_sets
-    init_radix = records.init_radix
-    unresolved_records = records.unresolved_records
-    stub_records = records.stub_records
-    disagreement_records = records.disagreement_records
-    closure_lines = records.closure_lines
+    data_types = final.layers.data_types
+    elements = final.layers.elements
+    interfaces = final.layers.interfaces
+    imported_swcs = final.layers.swcs
+    compositions = final.layers.compositions
+    connectors = final.layers.connectors
+    mapping_sets = final.layers.mapping_sets
+    init_radix = final.records.init_radix
+    unresolved_records = final.records.unresolved_records
+    stub_records = final.records.stub_records
+    disagreement_records = final.records.disagreement_records
+    closure_lines = final.records.closure_lines
     written_type_source_paths = {type_source_paths[data_type_key(dt)] for dt in data_types}
     written_element_source_paths = {type_source_paths[data_type_key(element)] for element in elements}
-    stub_ports = finished.stub_ports
-    written_stub_paths = finished.written_stub_paths
+    stub_ports = final.finished.stub_ports
+    written_stub_paths = final.finished.written_stub_paths
 
     # The keyword values are computed left to right, in keyword order.
     return ImportReport(
-        source=source,
-        packages=list(packages) if packages else None,
-        dry_run=dry_run,
+        source=request.source,
+        packages=list(request.packages) if request.packages else None,
+        dry_run=request.dry_run,
         imported_data_types=len(data_types),
         imported_interfaces=len(interfaces),
         imported_swcs=len(imported_swcs),
@@ -1450,11 +1452,11 @@ def _build_report(
         # the source itself declares.
         declared_schema=model.declared_schema,
         # The manifest is never changed; a source version differing from it is one line of the report.
-        project_arxml_version=project.resolved_arxml_version,
+        project_arxml_version=request.project.resolved_arxml_version,
         # Narrowed to the final element sets: a line here is about an element this import writes, and a line about
         # an element in no written file would be a claim with nothing behind it.
         reduction_lines=registry.carried_reductions({data_type_key(dt) for dt in data_types}),
-        rename_lines=_carried_rename_lines(registry, layers),
+        rename_lines=_carried_rename_lines(registry, final.layers),
         init_radix_lines=_init_radix_lines(init_radix, imported_swcs),
         closure_lines=closure_lines,
         # Not narrowed to the selection, unlike `unresolved_records`: a group's verdict is a finding about the
@@ -1503,7 +1505,7 @@ def _build_report(
         stub_port_ambiguity_lines=stub_ports.ambiguous_lines,
         # Narrowed to the stubs written, as `external_stub_lines` is.
         stub_port_contradiction_lines=_written_stub_contradiction_lines(mapped, written_stub_paths),
-        unowned_stub_port_paths=_written_unowned_port_paths(mapped, finished.written_composition_names),
+        unowned_stub_port_paths=_written_unowned_port_paths(mapped, final.finished.written_composition_names),
     )
 
 
@@ -1575,14 +1577,94 @@ def _written_unowned_port_paths(mapped: MappedCompositions, written_composition_
     ]
 
 
+@dataclass(frozen=True)
+class _LayerSourcePaths:
+    """The full AUTOSAR source path of each written mapping set, interface and composition, by its written name."""
+
+    sets: dict[str, str]
+    interfaces: dict[str, str]
+    compositions: dict[str, str]
+
+
+def _layer_source_paths(results: _MapperResults, layers: _Layers, placed: _Placed) -> _LayerSourcePaths:
+    """The source paths the import's write order and UUID order read, for the layers no registry map keys by type."""
+    registry = results.registry
+    reconciled = placed.reconciled
+    # The names go through the reconciliation's `*_source_names` maps because that pass renames after the mappers
+    # recorded their paths; no pass renames a mapping set, which lies in its own package.
+    return _LayerSourcePaths(
+        sets={
+            mapping_set.name: results.mapped_sets.source_paths[mapping_set.name] for mapping_set in layers.mapping_sets
+        },
+        interfaces={
+            name: registry.interface_source_paths[reconciled.interface_source_names.get(name, name)]
+            for name in (iface.name for iface in layers.interfaces)
+        },
+        compositions={
+            composition.name: results.mapped.composition_source_paths[
+                reconciled.swc_source_names.get(composition.name, composition.name)
+            ]
+            for composition in layers.compositions
+        },
+    )
+
+
+def _written_elements(
+    results: _MapperResults,
+    layers: _Layers,
+    type_source_paths: dict[tuple[str, str], str],
+    paths: _LayerSourcePaths,
+) -> list[WrittenElement]:
+    """Every element the import writes, with its layer, placement and source path.
+
+    An external component stub is given no source path, and comes last: it is declared nowhere in the export (its
+    path is the type reference's).
+    """
+    connector_paths = results.mapped.connector_source_paths
+    written = [
+        *(
+            WrittenElement(data_type_key(dt)[0], dt, source=type_source_paths[data_type_key(dt)])
+            for dt in [*layers.data_types, *layers.elements]
+        ),
+        *(WrittenElement(LAYER_MAPPING_SETS, each, source=paths.sets[each.name]) for each in layers.mapping_sets),
+        *(WrittenElement(LAYER_INTERFACES, each, source=paths.interfaces[each.name]) for each in layers.interfaces),
+        *(
+            WrittenElement(
+                LAYER_SWC, imported.swc, {"group": imported.group}, None if imported.swc.external else imported.path
+            )
+            for imported in layers.swcs
+        ),
+        *(WrittenElement(LAYER_CONNECTORS, each, source=connector_paths[each.name]) for each in layers.connectors),
+        *(
+            WrittenElement(LAYER_COMPOSITIONS, each, source=paths.compositions[each.name])
+            for each in layers.compositions
+        ),
+    ]
+    # Stubs last: every other element keeps its place in the mint order whatever stubs the import writes.
+    return [item for item in written if item.source is not None] + [item for item in written if item.source is None]
+
+
+def _settle_uuids(
+    root: Path, kernel: ModelRegistry, decided: _Decided, written: list[WrittenElement], *, force: bool
+) -> UuidSettlement:
+    """Give every element the import writes its UUIDs (``identities.settle_uuids``), before anything is written.
+
+    On ``force`` the model the import writes over is read first, so a replaced element keeps its UUIDs and one
+    left in place keeps its own.
+    """
+    existing = existing_uuids(root, written, kernel) if force else None
+    rank = {path: position for position, path in enumerate(decided.model.path_index)}
+    return settle_uuids(written, kernel, rank=rank, sources=decided.model.source_uuids, existing=existing)
+
+
 def _plan_batches(
-    results: _MapperResults, layers: _Layers, placed: _Placed, type_source_paths: dict[tuple[str, str], str]
+    results: _MapperResults,
+    layers: _Layers,
+    type_source_paths: dict[tuple[str, str], str],
+    paths: _LayerSourcePaths,
 ) -> tuple[tuple[str, list[_ImportedFile]], ...]:
     """The files the import writes, layer by layer, each layer in its elements' source-path order."""
-    registry = results.registry
-    mapped_sets = results.mapped_sets
     mapped = results.mapped
-    reconciled = placed.reconciled
     data_types = layers.data_types
     elements = layers.elements
     mapping_sets = layers.mapping_sets
@@ -1592,27 +1674,17 @@ def _plan_batches(
     compositions = layers.compositions
     # Each layer is written in its elements' full AUTOSAR source-path order: the first writer of a name another
     # matches case-insensitively gets the plain file and the next `~1`, so which is first must be a property of the
-    # export, identical on every platform. The names go through the reconciliation's `*_source_names` maps because
-    # that pass renames after the mappers recorded their paths; no pass renames a mapping set, which lies in its
-    # own package.
-    set_paths = {mapping_set.name: mapped_sets.source_paths[mapping_set.name] for mapping_set in mapping_sets}
-    interface_paths = {
-        name: registry.interface_source_paths[reconciled.interface_source_names.get(name, name)]
-        for name in (iface.name for iface in interfaces)
-    }
-    composition_paths = {
-        composition.name: mapped.composition_source_paths[
-            reconciled.swc_source_names.get(composition.name, composition.name)
-        ]
-        for composition in compositions
-    }
+    # export, identical on every platform.
+    set_paths = paths.sets
+    interface_paths = paths.interfaces
+    composition_paths = paths.compositions
     # Each data type is written into its own layer's directory, all three layers in one source-path order.
     batches: tuple[tuple[str, list[_ImportedFile]], ...] = (
         (
             "implementation_types",
             [
                 _ImportedFile(
-                    dt.name, type_source_paths[data_type_key(dt)], data_type_to_dict(dt), layer=data_type_key(dt)[0]
+                    dt.name, type_source_paths[data_type_key(dt)], element_to_dict(dt), layer=data_type_key(dt)[0]
                 )
                 for dt in sorted(data_types, key=lambda element: type_source_paths[data_type_key(element)])
             ],
@@ -1644,23 +1716,23 @@ def _plan_batches(
         (
             "interfaces",
             [
-                _ImportedFile(iface.name, interface_paths[iface.name], interface_to_dict(iface))
+                _ImportedFile(iface.name, interface_paths[iface.name], element_to_dict(iface))
                 for iface in sorted(interfaces, key=lambda element: interface_paths[element.name])
             ],
         ),
         (
             "swc",
             [
-                _ImportedFile(imported.swc.name, imported.path, swc_to_dict(imported.swc), {"group": imported.group})
+                _ImportedFile(
+                    imported.swc.name, imported.path, element_to_dict(imported.swc), {"group": imported.group}
+                )
                 for imported in sorted(imported_swcs, key=lambda element: element.path)
             ],
         ),
         (
             "connectors",
             [
-                _ImportedFile(
-                    connector.name, mapped.connector_source_paths[connector.name], connector_to_dict(connector)
-                )
+                _ImportedFile(connector.name, mapped.connector_source_paths[connector.name], element_to_dict(connector))
                 for connector in sorted(connectors, key=lambda element: mapped.connector_source_paths[element.name])
             ],
         ),
@@ -1680,10 +1752,9 @@ def _write_batches(
     kernel: ModelRegistry,
     batches: tuple[tuple[str, list[_ImportedFile]], ...],
     layers: _Layers,
-    dry_run: bool,
     report: ImportReport,
 ) -> None:
-    """Allocate every file of *batches* in order and, unless *dry_run*, write it; record both on *report*.
+    """Allocate every file of *batches* in order and, unless *report* is a dry run's, write it; record both on *report*.
 
     Every element asks for its file in write order, with the paths already decided reserved, whether or not
     anything is written, so a preview lists exactly the file-suffix lines the import reports. Before the
@@ -1699,7 +1770,7 @@ def _write_batches(
     # does not take.
     planned: list[str] = []
     for layer, files in batches:
-        if not dry_run and layer == "compositions" and any(composition.root for composition in compositions):
+        if not report.dry_run and layer == "compositions" and any(composition.root for composition in compositions):
             # Leaving the scaffolded root beside the imported one would be refused by
             # `rule:composition.multiple-roots`; only an empty `root: true` composition is removed.
             report.replaced_scaffold_lines = remove_empty_root_compositions(
@@ -1712,19 +1783,16 @@ def _write_batches(
         }
         for item in files:
             target = imported_file_path(
-                root,
-                item.layer or layer,
-                item.identity,
+                StorageAddress(root, item.layer or layer, item.identity, placement=item.placement),
                 suffix_lines,
                 source=item.source,
                 stored=stored[item.layer or layer],
-                placement=item.placement,
                 reserved=planned,
             )
             planned.append(target.relative_to(root).as_posix())
-            if not dry_run:
+            if not report.dry_run:
                 write_yaml(target.parent, target.name, item.data, written)
 
     report.file_suffix_lines = suffix_lines
-    if not dry_run:
+    if not report.dry_run:
         report.written_paths = written

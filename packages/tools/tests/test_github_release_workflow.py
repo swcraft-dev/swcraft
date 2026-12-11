@@ -8,7 +8,8 @@ stage but ``install`` in exactly one macOS job (``install`` in every one, each a
 each under GitHub's six-hour job limit; ``pwsh``'s native exit codes checked; the candidate branch
 publishes nothing; least-privilege permissions, SHA-pinned GitHub-owned actions, no secret and no
 cache; the host steps reproduced from the work repository's workflows; and the publish job's two
-shell steps, run with ``bash`` over a stub ``gh`` (skipped where the host cannot).
+shell steps, run with ``bash`` over a stub ``gh`` (skipped where the host cannot), the release step
+writing ``scripts/release_body.py``'s body.
 
 What it does not reach: whether GitHub's runners behave as the YAML says; the real ``gh``'s
 wording (``release not found``, ``HTTP 404``), which the stub only repeats; and whether a pinned
@@ -19,12 +20,14 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, dev_module
+from repo_paths import REPO_ROOT
+from repo_scripts import dev_module, load_repo_script
 
 _WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 _GUARD = "github.server_url == 'https://github.com'"
@@ -48,6 +51,7 @@ _DEV_COMMAND = re.compile(r"scripts/dev\.py\s+([a-z][a-z-]*)")
 _MACOS_TOOLS_STEP = "Python and Node.js by proto, at the root .prototools' versions"
 _BUILD_NODE_STEP = "Node.js by proto, at the root .prototools' version"
 _MOON_STEP = "moon by proto, at the template's .prototools version"
+_BODY_SCRIPT = "scripts/release_body.py"
 
 
 def _text() -> str:
@@ -475,7 +479,7 @@ _OTHER_SHA = "b" * 40
 
 
 class _Shell:
-    """The publish job's working folder: the tree's version file, its release note, an asset, a stub gh."""
+    """The publish job's working folder: the version file, the note, the body script, an asset, a stub gh."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -485,6 +489,8 @@ class _Shell:
         )
         (root / "docs" / "release-notes").mkdir(parents=True)
         (root / "docs" / "release-notes" / "1.2.3.md").write_text("# 1.2.3\n", encoding="utf-8", newline="\n")
+        (root / "scripts").mkdir()
+        shutil.copyfile(REPO_ROOT / _BODY_SCRIPT, root / _BODY_SCRIPT)
         (root / "assets").mkdir()
         (root / "assets" / "swcraft-1.2.3-linux-x64.zip").write_bytes(b"zip")
         self.bin = root / "stub-bin"
@@ -602,3 +608,16 @@ class TestThePublishStepsRun:
         result = self._release(shell, "error", "tag", "false")
         assert result.returncode == 1 and b"HTTP 500" in result.stderr
         assert not [call for call in shell.calls() if not call.startswith("release view")]
+
+    def test_the_release_body_is_the_install_pointer_then_the_note(self, shell: _Shell) -> None:
+        assert self._release(shell, "missing", "tag", "false").returncode == 0
+        body = (shell.root / "release-body.md").read_text(encoding="utf-8")
+        pointer = load_repo_script("release_body", _BODY_SCRIPT).preamble(
+            version="1.2.3", tag="v1.2.3", repo="owner/name"
+        )
+        note = (shell.root / "docs" / "release-notes" / "1.2.3.md").read_text(encoding="utf-8")
+        assert body == pointer + note
+
+
+def test_the_release_step_declares_what_the_body_script_reads() -> None:
+    assert {"NOTE", "VERSION", "TAG", "GH_REPO"} <= set(_step(_PUBLISH, "create or update the GitHub Release")["env"])

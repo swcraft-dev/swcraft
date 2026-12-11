@@ -4,3 +4,4 @@ element_type: BrakeTemperature_C
 length: 4
 description: The brake temperatures of the four wheels.
 package: Brake
+uuid: 12a724cb-d65a-46e5-a8e1-6305c484e0fc

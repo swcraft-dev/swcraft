@@ -19,9 +19,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, write_model_element
 from lxml import etree
+from model_files import write_model_element
 from project_support import init_project as _init_project
+from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_import import run_import
 from swcraft_tools.arxml_import.type_mapping import (
     APPLICATION_TEXT_WHERE_A_NUMBER_IS_TAKEN,

@@ -24,7 +24,7 @@ import {
   preselectedClients,
 } from "./agentClients";
 import { CLIENT_FILE_ASSETS, planOnboarding } from "./onboarding";
-import { functionBody, readSource, withoutCommentLines } from "./testSupport";
+import { readSource, sweptModules } from "./testSupport";
 
 const FIXTURES_AGENTS_DIR = path.join(__dirname, "..", "fixtures", "agents");
 const TABLE_TEXT = fs.readFileSync(path.join(FIXTURES_AGENTS_DIR, CLIENT_TABLE_ASSET_NAME), "utf8");
@@ -358,47 +358,10 @@ test("no extension module copies the table: its labels, warning and companion ke
     ...TABLE.conflicts.map((conflict) => conflict.warning),
     ...Object.keys(TABLE.copilotCompanionSettings.settings),
   ];
-  for (const module of [
-    "src/agentClients.ts",
-    "src/onboarding.ts",
-    "src/commands.ts",
-    "src/clientSwcraft.ts",
-    "src/healthCheck.ts",
-  ]) {
-    const source = readSource(module);
+  for (const module of sweptModules()) {
+    const source = readSource(path.posix.join("src", module));
     for (const spelling of spellings) {
       assert.equal(source.includes(spelling), false, `${module} spells ${spelling}`);
     }
   }
-});
-
-test("Onboard Project asks with a multi-select quick pick of the table's clients and stops on a cancel", () => {
-  const body = withoutCommentLines(
-    functionBody(readSource("src/commands.ts"), "async function onboardProjectCommand("),
-  );
-  assert.match(body, /table = loadClientTable\(onboardingAssetsDir\(context\)\)/);
-  // A table that cannot be read has its own message: nothing was written yet.
-  assert.match(body, /catch \(err\) \{\s*const message = clientTableUnreadableMessage\(err\);/);
-  assert.match(
-    body,
-    /showQuickPick\(\s*clientPickItems\(table, vscode\.env\.uriScheme\),\s*\{\s*canPickMany: true,/,
-  );
-  assert.match(
-    body,
-    /const chosen = chosenClients\(pickedClients\);\s*if \(chosen === undefined\) \{/,
-  );
-  // The pick comes before anything spawns.
-  assert.ok(body.indexOf("showQuickPick(") < body.indexOf("withRunIndicator("));
-  assert.match(body, /runOnboarding\(targetDir, table, chosen,/);
-});
-
-test("the notice reads the table for its Copilot plan", () => {
-  const body = functionBody(
-    readSource("src/commands.ts"),
-    "export async function offerAgentProfile(",
-  );
-  assert.match(
-    body,
-    /planAgentProfileNotice\(projectDir, loadClientTable\(onboardingAssetsDir\(context\)\)\)/,
-  );
 });

@@ -14,7 +14,7 @@ Does not reach:
 * the exact bytes of a point: the hand-derived frozen fragments are `test_arxml_access_writer.py`'s; this
   module compares nothing byte-wise;
 * real tool exports (behind `SWCRAFT_RHAPSODY_EXPORT` and the `slow` marker);
-* the exchange: `import component`'s regimes are `test_component_import.py`'s;
+* the exchange: `import component`'s regimes are `test_component_import_regimes.py`'s;
 * a digest: this project is `examples/basic` *plus* declarations, so the digest witness is
   `test_arxml_components_writer.py::TestExamplesBasicDeclaresNoAccessAndEmitsNone`.
 """
@@ -27,7 +27,8 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, golden_slice
+from golden_models import golden_slice
+from repo_paths import REPO_ROOT
 from swcraft_tools.capability_markers import ACCESS_POINTS, SDG_GID
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.validator import check_cross_layer_consistency

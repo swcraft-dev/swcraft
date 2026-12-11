@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
-from conftest import history_markers_module
+from repo_scripts import history_markers_module
 from scratch_git import git
 from symlink_support import symlink_or_skip
 

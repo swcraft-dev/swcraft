@@ -33,9 +33,10 @@ from typing import Any
 
 import pytest
 import yaml
-from conftest import REPO_ROOT, layer_for_path
 from jsonschema import Draft7Validator
 from model_contract_fixtures import merged_binding, merged_contract
+from model_files import layer_for_path
+from repo_paths import REPO_ROOT
 from swcraft_tools import __version__
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.editor_schema import (
@@ -65,6 +66,7 @@ from swcraft_tools.editor_schema import (
     write_yaml_validation,
     yaml_validation_entries,
 )
+from swcraft_tools.element_identity import UUID_FIELD
 from swcraft_tools.guide_reference.model import kind_anchor, layer_section_page
 from swcraft_tools.model_registry import (
     CollectionFacts,
@@ -160,7 +162,7 @@ def test_tasks_renders_as_one_closed_object_in_contract_order(registry: ModelReg
     # Exactly one of `swc` and `instance` names the component -- a
     # `@model_validator` the editor schemas do not render -- so only `runnable`
     # is required.
-    assert list(member["properties"]) == ["swc", "instance", "runnable"]
+    assert list(member["properties"]) == ["swc", "instance", "runnable", "uuid"]
     assert member["required"] == ["runnable"]
 
 
@@ -254,7 +256,7 @@ def test_the_runnable_renders_its_three_composite_access_lists(registry: ModelRe
 
     read = document["definitions"]["data_read"]
     assert read["type"] == "object" and read["additionalProperties"] is False
-    assert list(read["properties"]) == ["port", "element", "by", "name"]
+    assert list(read["properties"]) == ["port", "element", "by", "name", "uuid"]
     assert read["required"] == ["port", "element"]
     assert read["properties"]["by"]["type"] == ["string", "null"]
     assert read["properties"]["by"]["enum"] == ["value", "implicit", None], (
@@ -264,10 +266,22 @@ def test_the_runnable_renders_its_three_composite_access_lists(registry: ModelRe
     assert "pattern" not in read["properties"]["port"]
 
     write = document["definitions"]["data_write"]
-    assert list(write["properties"]) == ["port", "element", "by", "name"] and write["required"] == ["port", "element"]
+    assert list(write["properties"]) == ["port", "element", "by", "name", "uuid"] and write["required"] == [
+        "port",
+        "element",
+    ]
     assert write["properties"]["by"]["enum"] == ["implicit", None]
     call = document["definitions"]["operation_call"]
-    assert list(call["properties"]) == ["port", "operation", "asynchronous", "poll", "result", "timeout", "name"]
+    assert list(call["properties"]) == [
+        "port",
+        "operation",
+        "asynchronous",
+        "poll",
+        "result",
+        "timeout",
+        "name",
+        "uuid",
+    ]
     assert call["required"] == ["port", "operation"]
     for member in (write, call):
         assert member["additionalProperties"] is False
@@ -386,8 +400,10 @@ def test_the_none_default_fields_render_nullable_with_no_default_key(registry: M
         "field:swc.swc.handle_termination_and_restart",
         "field:swc.swc.behavior_name",
         "field:swc.swc.package",
+        "field:swc.swc.uuid",
         "field:swc.port.interface",
         "field:swc.port.observed_interface",
+        "field:swc.port.uuid",
         "field:swc.port_com_spec.enable_update",
         "field:swc.port_com_spec.alive_timeout",
         "field:swc.port_com_spec.handle_never_received",
@@ -399,27 +415,42 @@ def test_the_none_default_fields_render_nullable_with_no_default_key(registry: M
         "field:swc.runnable.symbol",
         "field:swc.runnable.wcet",
         "field:swc.runnable.wcet_type",
+        "field:swc.runnable.uuid",
         "field:swc.timing_event.name",
+        "field:swc.timing_event.uuid",
         "field:swc.init_event.name",
+        "field:swc.init_event.uuid",
         "field:swc.operation_event.name",
+        "field:swc.operation_event.uuid",
         "field:swc.data_event.name",
+        "field:swc.data_event.uuid",
         "field:swc.call_returned_event.result",
         "field:swc.call_returned_event.name",
+        "field:swc.call_returned_event.uuid",
         "field:swc.data_read.by",
         "field:swc.data_read.name",
+        "field:swc.data_read.uuid",
         "field:swc.data_write.by",
         "field:swc.data_write.name",
+        "field:swc.data_write.uuid",
         "field:swc.operation_call.result",
         "field:swc.operation_call.timeout",
         "field:swc.operation_call.name",
+        "field:swc.operation_call.uuid",
         "field:swc.variable.application_type",
         "field:swc.variable.implementation_type",
         "field:swc.variable.init",
         "field:swc.variable.sw_calibration_access",
+        "field:swc.variable.uuid",
         "field:swc.variable_read.name",
+        "field:swc.variable_read.uuid",
         "field:swc.variable_write.name",
+        "field:swc.variable_write.uuid",
+        "field:swc.exclusive_area.uuid",
         "field:interfaces.sender_receiver.package",
+        "field:interfaces.sender_receiver.uuid",
         "field:interfaces.client_server.package",
+        "field:interfaces.client_server.uuid",
         # The side of a prototype's type: exactly one of the pair set.
         "field:interfaces.data_element.application_type",
         "field:interfaces.data_element.implementation_type",
@@ -427,16 +458,23 @@ def test_the_none_default_fields_render_nullable_with_no_default_key(registry: M
         "field:interfaces.data_element.asil",
         "field:interfaces.data_element.sw_impl_policy",
         "field:interfaces.data_element.sw_calibration_access",
+        "field:interfaces.data_element.uuid",
+        "field:interfaces.operation.uuid",
         "field:interfaces.argument.application_type",
         "field:interfaces.argument.implementation_type",
+        "field:interfaces.argument.uuid",
         "field:connectors.connector.composition",
+        "field:connectors.connector.uuid",
         "field:connectors.connector_endpoint.swc",
         "field:connectors.connector_endpoint.composition",
         "field:application_types.enum.literals",
         "field:application_types.enum.compu_method_ref",
         "field:application_types.enum.package",
+        "field:application_types.enum.uuid",
         "field:application_types.record.package",
+        "field:application_types.record.uuid",
         "field:application_types.array.package",
+        "field:application_types.array.uuid",
         "field:application_types.application_type.conversion",
         "field:application_types.application_type.range",
         # Each reference null where the inline form is used or the property is not stated.
@@ -444,6 +482,8 @@ def test_the_none_default_fields_render_nullable_with_no_default_key(registry: M
         "field:application_types.application_type.compu_method_ref",
         "field:application_types.application_type.data_constr_ref",
         "field:application_types.application_type.package",
+        "field:application_types.application_type.uuid",
+        "field:application_types.record_field.uuid",
         "field:application_types.conversion.limits",
         "field:application_types.conversion_limits.lower",
         "field:application_types.conversion_limits.upper",
@@ -453,24 +493,37 @@ def test_the_none_default_fields_render_nullable_with_no_default_key(registry: M
         "field:implementation_types.value_type.value_max",
         "field:implementation_types.value_type.compu_method_ref",
         "field:implementation_types.value_type.package",
+        "field:implementation_types.value_type.uuid",
         "field:implementation_types.reference_type.compu_method_ref",
         "field:implementation_types.reference_type.package",
+        "field:implementation_types.reference_type.uuid",
         "field:implementation_types.implementation_record.package",
+        "field:implementation_types.implementation_record.uuid",
         "field:implementation_types.implementation_array.package",
+        "field:implementation_types.implementation_array.uuid",
         "field:implementation_types.pointer.package",
+        "field:implementation_types.pointer.uuid",
+        "field:implementation_types.implementation_element.uuid",
         "field:base_types.base_type.package",
+        "field:base_types.base_type.uuid",
         "field:requirements.requirement.asil",
         # The requirement's provenance, null while unknown.
         "field:requirements.requirement.document",
         "field:requirements.requirement.baseline",
         "field:requirements.requirement.revision",
         "field:compositions.composition.package",
+        "field:compositions.composition.uuid",
+        "field:compositions.composition_port.uuid",
         "field:compositions.composition_member.type",
         "field:compositions.composition_member.composition",
+        "field:compositions.composition_member.uuid",
+        "field:compositions.delegation.uuid",
         "field:tasks.task.wcet",
+        "field:tasks.task.uuid",
         # Instance identity: exactly one of each pair set.
         "field:tasks.task_runnable_ref.swc",
         "field:tasks.task_runnable_ref.instance",
+        "field:tasks.task_runnable_ref.uuid",
         "field:sequences.sequence_step.swc",
         "field:sequences.sequence_step.instance",
         "field:hardware.core.asil_capability",
@@ -478,16 +531,21 @@ def test_the_none_default_fields_render_nullable_with_no_default_key(registry: M
         "field:hardware.memory.asil_capability",
         "field:hardware.partition.asil",
         "field:mapping_sets.mapping_set.package",
+        "field:mapping_sets.mapping_set.uuid",
         "field:units.unit.package",
+        "field:units.unit.uuid",
         "field:compu_methods.texttable.package",
+        "field:compu_methods.texttable.uuid",
         "field:compu_methods.linear.limits",
         "field:compu_methods.linear.package",
+        "field:compu_methods.linear.uuid",
         "field:compu_methods.linear_limits.lower",
         "field:compu_methods.linear_limits.upper",
         "field:data_constraints.data_constr.min",
         "field:data_constraints.data_constr.max",
         "field:data_constraints.data_constr.level",
         "field:data_constraints.data_constr.package",
+        "field:data_constraints.data_constr.uuid",
     ]
     for field in nullable:
         rendered = field_schema(field)
@@ -1160,6 +1218,9 @@ def test_every_layer_carries_its_nine_facts_off_layer_facts(registry: ModelRegis
         assert entry["guidePage"] == layer_section_page(layer), layer.name
         assert [kind["kind"] for kind in entry["topLevelKinds"]] == [kind.kind for kind in top_level]
         assert [kind["guideAnchor"] for kind in entry["topLevelKinds"]] == [kind_anchor(kind) for kind in top_level]
+        assert [kind["carriesUuid"] for kind in entry["topLevelKinds"]] == [
+            kind.get_field(UUID_FIELD) is not None for kind in top_level
+        ], layer.name
         if len(top_level) == 1:
             assert entry["discriminator"] is None, layer.name
             assert entry["topLevelKinds"][0]["discriminatorValue"] is None, layer.name
@@ -1170,6 +1231,21 @@ def test_every_layer_carries_its_nine_facts_off_layer_facts(registry: ModelRegis
             field = kind.get_field(discriminator)
             assert field is not None
             assert [published["discriminatorValue"]] == list(field.enum), kind.id
+
+
+def test_the_uuid_carriers_are_published_for_the_lens() -> None:
+    """The UUID metadata the extension's lens reads: a carrying kind, a kind carrying none, a member collection."""
+    document = _references_document()
+    carries = {
+        (layer, kind["kind"]): kind["carriesUuid"]
+        for layer, entry in document["layers"].items()
+        for kind in entry["topLevelKinds"]
+    }
+    assert carries[("swc", "swc")] is True
+    assert carries[("requirements", "requirement")] is False
+    members = {row["field"]: row["uuidMemberKinds"] for row in document["collections"]}
+    assert members["field:swc.swc.ports"] == ["port"]
+    assert len(members["field:swc.runnable.events"]) == 5
 
 
 def test_the_two_base_edges_differ_by_top_level_kind(registry: ModelRegistry) -> None:
@@ -1320,6 +1396,7 @@ def test_every_collection_appears_once_with_its_facts(registry: ModelRegistry) -
         kind, field = owners[row["field"]]
         collection = field.collection
         assert collection is not None
+        kind_layer = registry.layer(kind.layer)
         assert {key: value for key, value in row.items() if key != "paths"} == {
             "field": field.id,
             "layer": kind.layer,
@@ -1329,6 +1406,11 @@ def test_every_collection_appears_once_with_its_facts(registry: ModelRegistry) -
             "identityFields": list(collection.identity_fields),
             "memberKinds": list(collection.member_kinds),
             "discriminatorField": collection.discriminator_field,
+            "uuidMemberKinds": [
+                name
+                for name in collection.member_kinds
+                if next(each for each in kind_layer.kinds if each.kind == name).get_field(UUID_FIELD) is not None
+            ],
         }, row["field"]
 
 

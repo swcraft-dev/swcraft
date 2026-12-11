@@ -3,3 +3,4 @@ kind: reference_type
 base: VehicleOperatingState_Impl
 compu_method_ref: VehicleOperatingState_Values
 description: The implementation type that stores the vehicle operating state.
+uuid: c042c9e7-700c-4539-88a2-cdf28eefc639

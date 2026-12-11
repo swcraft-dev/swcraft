@@ -4,7 +4,7 @@ Two orders are observable output, each a declared fact:
 
 * the **layer** order is the contract's `displayOrder` (`registry.display_order`); its
   end-to-end comparison with the differ's order is
-  `test_cli.py::TestCliList::test_cli_list_layer_order_matches_the_order_diff_renders`, which
+  `test_cli_list.py::TestCliList::test_cli_list_layer_order_matches_the_order_diff_renders`, which
   compares the bytes a user sees without this module loading a snapshot;
 * the **element** order inside a layer is the reader's: placement values, then declared
   identity, ordinally; a file name takes no part.
@@ -24,7 +24,8 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import _root_composition, _swc, _task, _write, _write_manifest, element_path, model_element_path
+from model_builders import write_root_composition, write_swc, write_task
+from model_files import element_path, model_element_path, write_project_manifest, write_yaml_file
 from swcraft_tools.listing import (
     LISTING_SCHEMA_VERSION,
     format_listing,
@@ -43,7 +44,7 @@ def _populated_model(root: Path) -> Path:
     order fails the order assertions; `compositions` is here because this module lists it without
     a line of its own.
     """
-    _write(
+    write_yaml_file(
         element_path(root, "requirements", "REQ_ONE"),
         {
             "id": "REQ_ONE",
@@ -54,11 +55,11 @@ def _populated_model(root: Path) -> Path:
             "source": "architecture",
         },
     )
-    _write(
+    write_yaml_file(
         model_element_path(root, "float32", kind="base_type"),
         {"name": "float32", "kind": "base_type", "size": 32, "encoding": "IEEE754"},
     )
-    _write(
+    write_yaml_file(
         element_path(root, "interfaces", "IExample"),
         {
             "name": "IExample",
@@ -66,9 +67,9 @@ def _populated_model(root: Path) -> Path:
             "data_elements": [{"name": "value", "implementation_type": "float32"}],
         },
     )
-    _swc(root, "AlphaSWC")
-    _root_composition(root, ["AlphaSWC"])
-    _task(root, "Task_10ms")
+    write_swc(root, "AlphaSWC")
+    write_root_composition(root, ["AlphaSWC"])
+    write_task(root, "Task_10ms")
     return root
 
 
@@ -109,7 +110,7 @@ def test_each_layer_reports_its_own_declared_identity_field(tmp_path: Path) -> N
 def test_a_nested_swc_is_listed_by_its_name_and_not_its_group(tmp_path: Path) -> None:
     """A nested SWC is listed by its identity, not its group or path."""
     model_root = tmp_path / "model"
-    _swc(model_root, "NestedSWC")
+    write_swc(model_root, "NestedSWC")
 
     assert (model_root / "swc" / "group" / "NestedSWC.yaml").is_file()
     assert list_model(str(model_root))["swc"].identities == ("NestedSWC",)
@@ -118,7 +119,7 @@ def test_a_nested_swc_is_listed_by_its_name_and_not_its_group(tmp_path: Path) ->
 def test_an_absent_layer_directory_yields_an_empty_tuple_and_not_a_missing_key(tmp_path: Path) -> None:
     """An absent layer directory is an empty tuple, so "no SWCs" differs from "no such layer"."""
     model_root = tmp_path / "model"
-    _swc(model_root, "OnlySWC")
+    write_swc(model_root, "OnlySWC")
 
     listings = list_model(str(model_root))
 
@@ -144,8 +145,8 @@ def test_an_existing_but_empty_model_root_lists_every_layer_empty(tmp_path: Path
 def test_the_element_order_is_placement_then_identity(tmp_path: Path) -> None:
     """Placement first: `zulu` in group `alpha` precedes `alpha` in group `beta`."""
     model_root = tmp_path / "model"
-    _write(element_path(model_root, "swc", "zulu", group="alpha"), {"name": "zulu", "type": "application"})
-    _write(element_path(model_root, "swc", "alpha", group="beta"), {"name": "alpha", "type": "application"})
+    write_yaml_file(element_path(model_root, "swc", "zulu", group="alpha"), {"name": "zulu", "type": "application"})
+    write_yaml_file(element_path(model_root, "swc", "alpha", group="beta"), {"name": "alpha", "type": "application"})
 
     assert list_model(str(model_root))["swc"].identities == ("zulu", "alpha")
 
@@ -154,8 +155,8 @@ def test_a_file_name_takes_no_part_in_the_element_order(tmp_path: Path) -> None:
     """`b.yaml` declaring `A` and `a.yaml` declaring `B` list `A, B`: renaming a file reorders nothing."""
     model_root = tmp_path / "model"
     primitive = {"kind": "base_type", "size": 8, "encoding": "unsigned"}
-    _write(model_element_path(model_root, "b", kind="base_type"), {"name": "A", **primitive})
-    _write(model_element_path(model_root, "a", kind="base_type"), {"name": "B", **primitive})
+    write_yaml_file(model_element_path(model_root, "b", kind="base_type"), {"name": "A", **primitive})
+    write_yaml_file(model_element_path(model_root, "a", kind="base_type"), {"name": "B", **primitive})
 
     assert list_model(str(model_root))["base_types"].identities == ("A", "B")
 
@@ -169,8 +170,8 @@ def test_one_invalid_element_file_raises_and_names_it(tmp_path: Path) -> None:
     A silently dropped file would look like a smaller model.
     """
     model_root = tmp_path / "model"
-    _swc(model_root, "GoodSWC")
-    _write(element_path(model_root, "swc", "BadSWC", group="group"), {"name": "BadSWC", "type": "not_a_type"})
+    write_swc(model_root, "GoodSWC")
+    write_yaml_file(element_path(model_root, "swc", "BadSWC", group="group"), {"name": "BadSWC", "type": "not_a_type"})
 
     with pytest.raises(ElementParseError) as exc_info:
         list_model(str(model_root))
@@ -181,7 +182,7 @@ def test_one_invalid_element_file_raises_and_names_it(tmp_path: Path) -> None:
 def test_malformed_yaml_in_one_element_file_raises(tmp_path: Path) -> None:
     """Broken YAML syntax fails the same way — a `ValueError`, not a bare parser error."""
     model_root = tmp_path / "model"
-    _swc(model_root, "GoodSWC")
+    write_swc(model_root, "GoodSWC")
     (model_root / "swc" / "group" / "Broken.yaml").write_text("name: [unclosed\n", encoding="utf-8")
 
     with pytest.raises((ValueError, yaml.YAMLError)):
@@ -262,7 +263,7 @@ def test_a_declared_safety_level_changes_no_byte_of_the_listing(tmp_path: Path) 
 
     Two different levels (`D`, `QM`) are written and the fixture is checked to declare them, so
     neither a leak nor a vacuous copy passes. Does not reach the derived level, which no read
-    surface answers (`query`'s half is in `test_query.py`).
+    surface answers (`query`'s half is in `test_query_slice.py`).
     """
     bare = _populated_model(tmp_path / "bare")
     levelled = _levelled_model(tmp_path / "levelled")
@@ -303,7 +304,7 @@ def test_a_synthetic_layer_is_listed_with_no_source_edit(tmp_path: Path) -> None
     """An added layer is listed with no source edit, last, since it declares no `displayOrder`."""
     merged: ModelRegistry = merged_registry()
     model_root = tmp_path / "model"
-    _write(
+    write_yaml_file(
         element_path(model_root, "swc", "AlphaSWC", group="group"),
         {"name": "AlphaSWC", "type": "application"},
     )
@@ -335,7 +336,7 @@ def test_an_explicit_registry_beats_the_context(tmp_path: Path) -> None:
 def test_no_manifest_is_needed_to_list(tmp_path: Path) -> None:
     """The module takes a model root, not a project: it imports nothing from `project.py`."""
     model_root = tmp_path / "model"
-    _swc(model_root, "OnlySWC")
+    write_swc(model_root, "OnlySWC")
 
     assert not (tmp_path / "swcraft.yaml").exists()
     assert list_model(str(model_root))["swc"].identities == ("OnlySWC",)
@@ -343,7 +344,7 @@ def test_no_manifest_is_needed_to_list(tmp_path: Path) -> None:
 
 def test_the_manifest_helper_is_not_what_the_module_reads(tmp_path: Path) -> None:
     """A manifest alone lists nothing: the module reads the model root it is handed."""
-    _write_manifest(tmp_path)
+    write_project_manifest(tmp_path)
 
     with pytest.raises(FileNotFoundError):
         list_model(str(tmp_path / "model"))

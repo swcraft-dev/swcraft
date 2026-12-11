@@ -1,11 +1,9 @@
-"""The data-received event through both write paths.
+"""The data-received event through the write paths.
 
-``writer/yaml_documents.py``'s hand-written ``swc_to_dict``/``runnable_to_dict`` (both importers, the
-component export, every ``add_*`` mutation) and ``writer/elements.py``'s ``write_element`` (the editing
-protocol). The hand-written serializer has one arm per kind and raises ``TypeError`` for any other;
-it writes the event as ``type``, ``port``, ``element``, ``disabled_modes`` only when non-empty and a
-stated ``name`` last, equal to ``element_to_dict``. The mutations and the export's closure keep the
-events. The editing protocol creates, removes and replaces them (a replacement is one ``remove`` plus
+``writer/elements.py``'s ``element_to_dict`` is what both importers, the component export and the editing
+protocol's ``write_element`` write through. It writes the event as ``type``, ``port``, ``element``,
+``disabled_modes`` only when non-empty and a stated ``name`` last. An engine edit of the component and the export's
+closure keep the events. The editing protocol creates, removes and replaces them (a replacement is one ``remove`` plus
 one ``create``; a member or field ``update`` is refused as ``immutable-field``; an address without the
 event's disabled modes names no event), with an **empty** safety verdict beside the ordinary scope
 review.
@@ -17,8 +15,6 @@ read no event, and one rated shape shows it).
 
 from __future__ import annotations
 
-import ast
-import inspect
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +37,10 @@ from data_event_support import (
     data_event,
     data_event_model,
 )
+from engine_model import commit, create, remove, update
+from engine_refusal import model_tree, refused
 from external_stubs_support import change, put
+from fixed_uuids import without_uuids
 from swcraft_tools.component_exchange.closure import compute_closure
 from swcraft_tools.component_exchange.export import _materialize_closure
 from swcraft_tools.editing.authorization import ApprovalDecision
@@ -49,10 +48,7 @@ from swcraft_tools.editing.engine import handle_request
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import DataEvent, InitEvent, OperationEvent, Runnable, SWComponent, TimingEvent
 from swcraft_tools.validator import check_cross_layer_consistency
-from swcraft_tools.writer import mutations
 from swcraft_tools.writer.elements import element_to_dict
-from swcraft_tools.writer.mutations import _check_event_identifier
-from swcraft_tools.writer.yaml_documents import runnable_to_dict, swc_to_dict
 
 #: The fixture's three data-received events, as its file states them.
 FILTER_EVENT = data_event(WHEEL_PORT, FRONT_LEFT)
@@ -60,6 +56,11 @@ MONITOR_EVENT = data_event(WHEEL_PORT, FRONT_RIGHT, disabled_modes=[SLEEP_MODE])
 REAR_EVENT = data_event(REAR_PORT, REAR_LEFT)
 #: The monitor's timing event, beside its data-received event.
 MONITOR_TIMING: dict[str, Any] = {"type": "timing", "period": 0.1}
+#: The UUIDs the fixture's four events hold, as committed.
+FILTER_EVENT_UUID = "b998f589-ca10-480e-81d6-54a100ca285c"
+MONITOR_TIMING_UUID = "88342f41-b0e4-4bec-93d9-1bd48ba7faac"
+MONITOR_EVENT_UUID = "196a6989-8a5e-4bed-954e-75ac6a8c9d27"
+REAR_EVENT_UUID = "7c3f5dfb-1537-48ec-a656-4aa382653e78"
 
 
 def _load(model_root: Path, relative: str = COMPONENT_FILE) -> dict[str, Any]:
@@ -75,12 +76,12 @@ def _events_by_runnable(document: dict[str, Any]) -> dict[str, list[dict[str, An
     return {runnable["name"]: runnable["events"] for runnable in document["runnables"]}
 
 
-def _tree(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"), key=lambda path: path.as_posix())
-        if path.is_file()
-    }
+#: Each runnable's events as the fixture's file states them, their UUIDs included.
+FIXTURE_EVENTS: dict[str, list[dict[str, Any]]] = {
+    FILTER: [{**FILTER_EVENT, "uuid": FILTER_EVENT_UUID}],
+    MONITOR: [{**MONITOR_TIMING, "uuid": MONITOR_TIMING_UUID}, {**MONITOR_EVENT, "uuid": MONITOR_EVENT_UUID}],
+    TRACK_REAR: [{**REAR_EVENT, "uuid": REAR_EVENT_UUID}],
+}
 
 
 @pytest.fixture
@@ -88,14 +89,14 @@ def model(tmp_path: Path) -> Path:
     return data_event_model(tmp_path / "model")
 
 
-# The hand-written serializer
+# The serializer
 
 
 class TestTheHandWrittenSerializer:
     def test_the_fixture_s_events_are_written_as_themselves(self, model: Path) -> None:
-        written = _events_by_runnable(swc_to_dict(_component(model)))
+        written = _events_by_runnable(element_to_dict(_component(model)))
 
-        assert written == {FILTER: [FILTER_EVENT], MONITOR: [MONITOR_TIMING, MONITOR_EVENT], TRACK_REAR: [REAR_EVENT]}
+        assert written == FIXTURE_EVENTS
 
     def test_each_kind_is_written_by_its_own_arm(self) -> None:
         runnable = Runnable(
@@ -108,7 +109,7 @@ class TestTheHandWrittenSerializer:
             ],
         )
 
-        assert runnable_to_dict(runnable)["events"] == [
+        assert element_to_dict(runnable)["events"] == [
             {"type": "timing", "period": 0.02},
             {"type": "init"},
             {"type": "operation", "port": "pServe", "operation": "Op"},
@@ -118,50 +119,23 @@ class TestTheHandWrittenSerializer:
     def test_a_data_event_writes_its_disabled_modes_and_its_stated_name_in_field_order(self) -> None:
         event = DataEvent(type="data", port="rIn", element="value", disabled_modes=[SLEEP_MODE], name="DRT_Stated")
 
-        (written,) = runnable_to_dict(Runnable(name="R", events=[event]))["events"]
+        (written,) = element_to_dict(Runnable(name="R", events=[event]))["events"]
 
         assert written == {**data_event("rIn", "value", disabled_modes=[SLEEP_MODE]), "name": "DRT_Stated"}
         assert list(written) == ["type", "port", "element", "disabled_modes", "name"]
         assert list(written["disabled_modes"][0]) == ["port", "mode_group_ref", "mode_ref"]
 
     def test_no_disabled_mode_and_no_stated_name_write_no_key(self) -> None:
-        (written,) = runnable_to_dict(Runnable(name="R", events=[DataEvent(**data_event("rIn", "value"))]))["events"]
+        (written,) = element_to_dict(Runnable(name="R", events=[DataEvent(**data_event("rIn", "value"))]))["events"]
 
         assert list(written) == ["type", "port", "element"]
 
-    def test_it_agrees_with_the_generic_serializer_over_the_fixture(self, model: Path) -> None:
-        swc = _component(model)
-        hand_written, generic = swc_to_dict(swc), element_to_dict(swc)
 
-        assert hand_written == generic
-        for ours, theirs in zip(hand_written["runnables"], generic["runnables"], strict=True):
-            for our_event, their_event in zip(ours["events"], theirs["events"], strict=True):
-                assert list(our_event) == list(their_event)
-
-    def test_an_event_kind_it_has_not_been_taught_is_still_refused(self) -> None:
-        """The data arm is explicit: no ``else`` stands for another kind."""
-
-        class Untaught:
-            type = "untaught"
-
-        runnable = Runnable.model_construct(name="R", min_start_interval=0.0, concurrent=False, events=[Untaught()])
-        with pytest.raises(TypeError, match="Untaught"):
-            runnable_to_dict(runnable)
-
-    def test_the_event_identifier_guard_refuses_a_data_event_by_its_own_arm(self) -> None:
-        """``add_timing_event``/``add_init_event``'s guard: a data-received event is named for its pair."""
-        with pytest.raises(TypeError, match=r"'data'.*port and element"):
-            _check_event_identifier("R", "S", "data")
-
-    def test_the_event_identifier_guard_refuses_an_unknown_kind(self) -> None:
-        with pytest.raises(TypeError, match="'untaught'"):
-            _check_event_identifier("R", "S", "untaught")
+# An engine edit of the component
 
 
-# The add_* mutations
-
-
-#: A declared memory, so the two budget mutations have a pool to name.
+#: A declared memory, so the two budget edits have a pool to name: advisory, so the fixture's other components may
+#: leave it unbudgeted.
 RAM0: dict[str, Any] = {
     "name": "RAM0",
     "kind": "memory",
@@ -169,9 +143,10 @@ RAM0: dict[str, Any] = {
     "size": 4096,
     "accessible": ["CORE0"],
     "threshold": 0.8,
+    "enforcement": "advisory",
 }
 
-#: A requirement the trace-link mutation can link the component to.
+#: A requirement the trace-link edit can link the component to.
 REQUIREMENT: dict[str, Any] = {
     "id": "REQ_SPEED_001",
     "title": "Estimate the vehicle speed",
@@ -181,73 +156,62 @@ REQUIREMENT: dict[str, Any] = {
     "source": "architecture",
 }
 
-
-def _with_other_runnable(model_root: Path) -> None:
-    change(model_root, COMPONENT_FILE, lambda document: document["runnables"].append({"name": "Other", "events": []}))
-
-
-def _with_a_budget(model_root: Path) -> None:
-    put(model_root, "hardware/RAM0.yaml", RAM0)
-    change(model_root, COMPONENT_FILE, lambda document: document.update({"memory": {"RAM0": 64}}))
+_OTHER = create("swc", COMPONENT, {"name": "Other"}, [{"field": "runnables"}, {"member": "Other"}])
+_BUDGET = [create("hardware", "RAM0", RAM0), create("swc", COMPONENT, 64, [{"field": "memory"}, {"key": "RAM0"}])]
+_LINK = "REQ_SPEED_001@1"
 
 
-def _with_a_requirement(model_root: Path) -> None:
-    put(model_root, "requirements/REQ_SPEED_001.yaml", REQUIREMENT)
+def _other_event(event: dict[str, Any]) -> dict[str, Any]:
+    path = [{"field": "runnables"}, {"member": "Other"}, {"field": "events"}, {"member": event}]
+    return create("swc", COMPONENT, event, path)
 
 
-#: Every mutation that rewrites an existing component through `swc_to_dict` (`create_swc` writes a new
-#: file with no runnable, so it has nothing to keep): ``(prepare, call)``.
-REWRITING_MUTATIONS: dict[str, tuple[Any, Any]] = {
-    "add_port": (
-        lambda _root: None,
-        lambda root: mutations.add_port(root, COMPONENT, "R_Second", "require", WHEEL_INTERFACE),
+#: An engine edit of each shape that rewrites an existing component's file, keyed by what it adds or changes:
+#: ``(setup, edit)``, committed in turn.
+REWRITING_EDITS: dict[str, tuple[list[dict[str, Any]], dict[str, Any]]] = {
+    "a-port": (
+        [],
+        create(
+            "swc",
+            COMPONENT,
+            {
+                "name": "R_Second",
+                "direction": "require",
+                "interface": WHEEL_INTERFACE,
+                "com_specs": [{"data_element": FRONT_RIGHT, "queue_length": 4}],
+            },
+            [{"field": "ports"}, {"member": "R_Second"}],
+        ),
     ),
-    "add_runnable": (lambda _root: None, lambda root: mutations.add_runnable(root, COMPONENT, "Other")),
-    "add_timing_event": (_with_other_runnable, lambda root: mutations.add_timing_event(root, COMPONENT, "Other", 0.02)),
-    "add_init_event": (_with_other_runnable, lambda root: mutations.add_init_event(root, COMPONENT, "Other")),
-    "set_swc_memory_budget": (
-        _with_a_budget,
-        lambda root: mutations.set_swc_memory_budget(root, COMPONENT, "RAM0", 128),
+    "a-runnable": ([], _OTHER),
+    "a-timing-event": ([_OTHER], _other_event({"type": "timing", "period": 0.02})),
+    "an-init-event": ([_OTHER], _other_event({"type": "init"})),
+    "a-memory-budget": (_BUDGET, update("swc", COMPONENT, [{"field": "memory"}, {"key": "RAM0"}], 128)),
+    "no-memory-budget": (_BUDGET, remove("swc", COMPONENT, [{"field": "memory"}, {"key": "RAM0"}])),
+    "a-trace-link": (
+        [create("requirements", REQUIREMENT["id"], REQUIREMENT)],
+        create("swc", COMPONENT, _LINK, [{"field": "satisfies"}, {"member": _LINK}]),
     ),
-    "unset_swc_memory_budget": (
-        _with_a_budget,
-        lambda root: mutations.unset_swc_memory_budget(root, COMPONENT, "RAM0"),
-    ),
-    "add_trace_link": (_with_a_requirement, lambda root: mutations.add_trace_link(root, "REQ_SPEED_001", COMPONENT)),
 }
 
 
-class TestEveryRewritingMutationKeepsTheEvents:
-    """A preservation test per calling mutation: a hand-written dump never erases a field."""
+class TestEveryRewritingEditKeepsTheEvents:
+    """An engine edit of the component keeps every data-received event it does not name."""
 
-    @pytest.mark.parametrize("mutation", sorted(REWRITING_MUTATIONS))
-    def test_it_keeps_every_data_received_event(self, model: Path, mutation: str) -> None:
-        prepare, call = REWRITING_MUTATIONS[mutation]
-        prepare(model)
-        before = _events_by_runnable(_load(model))
-        assert before[FILTER] == [FILTER_EVENT] and before[MONITOR] == [MONITOR_TIMING, MONITOR_EVENT]
+    @pytest.mark.parametrize("shape", sorted(REWRITING_EDITS))
+    def test_it_keeps_every_data_received_event(self, project: Path, shape: str) -> None:
+        setup, edit = REWRITING_EDITS[shape]
+        if setup:
+            commit(project, *setup)
+        before = _events_by_runnable(_load(project / "model"))
+        assert before[FILTER] == FIXTURE_EVENTS[FILTER] and before[MONITOR] == FIXTURE_EVENTS[MONITOR]
 
-        call(str(model))
+        commit(project, edit)
 
-        # The fixture's three runnables; the mutation may add one of its own (``Other``) or an event to it.
-        after = _events_by_runnable(_load(model))
+        # The fixture's three runnables; the edit may add one of its own (``Other``) or an event to it.
+        after = _events_by_runnable(_load(project / "model"))
         for runnable in (FILTER, MONITOR, TRACK_REAR):
             assert after[runnable] == before[runnable]
-
-    def test_the_mutation_set_is_every_rewriting_caller(self) -> None:
-        """The table above against the module: every function calling ``swc_to_dict`` but ``create_swc``."""
-        tree = ast.parse(inspect.getsource(mutations))
-        callers = {
-            node.name
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef)
-            and any(
-                isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "swc_to_dict"
-                for call in ast.walk(node)
-            )
-        }
-
-        assert callers - {"create_swc"} == set(REWRITING_MUTATIONS)
 
 
 # The component export's closure
@@ -255,7 +219,7 @@ class TestEveryRewritingMutationKeepsTheEvents:
 
 class TestTheComponentExportClosure:
     def test_the_materialized_component_keeps_every_data_received_event(self, model: Path, tmp_path: Path) -> None:
-        """The mini model ``_materialize_closure`` writes through ``swc_to_dict`` keeps every event."""
+        """The mini model ``_materialize_closure`` writes through ``element_to_dict`` keeps every event."""
         root = tmp_path / "closure"
         _materialize_closure(compute_closure(str(model), COMPONENT), root)
 
@@ -323,7 +287,7 @@ def _remove_event(runnable: str, event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _events(project: Path, runnable: str) -> list[dict[str, Any]]:
-    return _events_by_runnable(_load(project / "model"))[runnable]
+    return without_uuids(_events_by_runnable(_load(project / "model"))[runnable])
 
 
 def _findings(project: Path) -> list[Any]:
@@ -337,7 +301,8 @@ def _without(runnable: str, event: dict[str, Any]) -> Any:
     def prepare(project: Path) -> None:
         def mutate(document: dict[str, Any]) -> None:
             (entry,) = (entry for entry in document["runnables"] if entry["name"] == runnable)
-            entry["events"].remove(event)
+            (held,) = (held for held in entry["events"] if without_uuids(held) == event)
+            entry["events"].remove(held)
 
         change(project / "model", COMPONENT_FILE, mutate)
 
@@ -385,35 +350,27 @@ class TestTheProtocolRemoves:
 
     def test_an_address_without_the_disabled_modes_names_no_event(self, project: Path) -> None:
         """The disabled modes are part of the identity: the bare pair is another value, which is not there."""
-        before = _tree(project / "model")
-
-        response = _change_set(project, [_remove_event(MONITOR, data_event(WHEEL_PORT, FRONT_RIGHT))])
+        response = refused(project, _remove_event(MONITOR, data_event(WHEEL_PORT, FRONT_RIGHT)))
 
         assert "error" in response, response
-        assert _tree(project / "model") == before
 
 
 class TestTheProtocolReplaces:
     def test_a_member_update_is_immutable(self, project: Path) -> None:
-        before = _tree(project / "model")
-
-        response = _change_set(
+        response = refused(
             project,
-            [{"operation": "update", "address": _events_address(FILTER, FILTER_EVENT), "value": FRONT_RIGHT_EVENT}],
+            {"operation": "update", "address": _events_address(FILTER, FILTER_EVENT), "value": FRONT_RIGHT_EVENT},
         )
 
         assert response.get("error") == "immutable-field", response
-        assert _tree(project / "model") == before
 
     def test_a_field_update_is_immutable(self, project: Path) -> None:
-        before = _tree(project / "model")
         address = _events_address(FILTER, FILTER_EVENT)
         address["path"].append({"field": "element"})
 
-        response = _change_set(project, [{"operation": "update", "address": address, "value": FRONT_RIGHT}])
+        response = refused(project, {"operation": "update", "address": address, "value": FRONT_RIGHT})
 
         assert response.get("error") == "immutable-field", response
-        assert _tree(project / "model") == before
 
     def test_a_replacement_is_one_remove_and_one_create(self, project: Path) -> None:
         review = _Review()
@@ -429,8 +386,10 @@ class TestTheProtocolReplaces:
             for entry in review.proposals[0].delta
             if entry.address.layer == "swc"
         ]
-        # A delta's halves are full values: `disabled_modes` at `[]` and `name` at `None`.
-        assert event_entries == [
+        # A delta's halves are full values: `disabled_modes` at `[]` and `name` at `None`, and the created
+        # event's minted UUID.
+        assert isinstance(event_entries[-1][1]["uuid"], str)
+        assert [(operation, without_uuids(half)) for operation, half in event_entries] == [
             ("remove", {**FILTER_EVENT, "disabled_modes": [], "name": None}),
             ("create", {**FRONT_RIGHT_EVENT, "disabled_modes": [], "name": None}),
         ]
@@ -441,8 +400,8 @@ class TestTheProtocolReads:
         response = handle_request({"operation": "read", "address": _events_address(MONITOR)}, project=str(project))
 
         assert response["value"] == [
-            {**MONITOR_TIMING, "disabled_modes": [], "name": None},
-            {**MONITOR_EVENT, "name": None},
+            {**MONITOR_TIMING, "disabled_modes": [], "name": None, "uuid": MONITOR_TIMING_UUID},
+            {**MONITOR_EVENT, "name": None, "uuid": MONITOR_EVENT_UUID},
         ]
 
 
@@ -496,12 +455,12 @@ class TestNoSafetyQuestionAndTheOrdinaryReview:
     def test_an_empty_scope_refuses_it(self, project: Path, case: str) -> None:
         prepare, operations = SAFETY_CASES[case]
         prepare(project)
-        before = _tree(project / "model")
+        before = model_tree(project / "model")
 
         response = _change_set(project, operations, approved_scope=[])
 
         assert response.get("error") == "unauthorized-delta", response
-        assert _tree(project / "model") == before
+        assert model_tree(project / "model") == before
 
     @pytest.mark.parametrize("case", sorted(SAFETY_CASES))
     def test_the_scope_that_covers_it_commits(self, project: Path, case: str) -> None:

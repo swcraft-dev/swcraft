@@ -1,38 +1,39 @@
 """The quality ratchets ``lint`` runs: numbers that may only go down.
 
-``check`` measures the tree and fails when a number grew; ``update`` rewrites
-``scripts/quality_baseline.json`` downward only (lowers values, drops stale entries, refuses any rise or
-new entry); ``update --initial`` writes the first baseline, only when none exists; ``init <key>`` adds
-one measured key (:data:`MEASURED_KEYS`) the baseline lacks and refuses one it holds. ``check`` and
-``update`` refuse a baseline lacking a measured key and name ``init``. Needs Python 3.11 and radon. Every
-message names the key, the baseline value and the new value.
+``check`` measures the tree and fails when a number grew; ``update`` rewrites ``scripts/quality_baseline.json``
+downward only (lowers values, drops stale entries, refuses any rise or new entry); ``update --initial`` writes the
+first baseline, only when none exists; ``init <key>`` adds one measured key (:data:`MEASURED_KEYS`) the baseline
+lacks and refuses one it holds or a retired one (:data:`RETIRED_KEYS`). ``check`` and ``update`` refuse a baseline
+lacking a measured key and name ``init``; ``check`` refuses one holding a retired key and ``update`` drops it.
+Needs Python 3.11 and radon. Every message names the key, the baseline value and the new value.
 
-**The metrics.** For each limited metric (:data:`LIMITS`) a listed entry may not grow and an unlisted
-one may not cross the limit: function length and cyclomatic complexity (as radon's ``cc_visit`` reports
-them, a closure its own entry) and module size over :data:`SOURCE_ROOTS`; test file size over
-:data:`TEST_FILE_TREES` and :data:`EXTENSION_TEST_ROOT`; docstring length over the source files and the
-measured Python test files. A key is ``<import module>::<qualname>`` (``<path>::<qualname>`` for a
-script and a test file, ``::`` alone for a module docstring). Besides: **mypy errors** per package
-(:data:`MYPY_PACKAGES`, :data:`MYPY_ARGUMENTS`), which may not grow, and a run mypy cannot finish is
-refused; **line citations** (``file.py:NNN``) in :data:`CITATION_TREES`, a zero check; **the test
-rule**, an allow-list that may only shrink of product tests that require an exact phrase of
-documentation, a docstring, a comment or a source; and **private crossings**, a list that may only
-shrink of product imports of another product module's private name (:func:`measure_private_crossings`).
+**The metrics.** For each limited metric (:data:`LIMITS`) a listed entry may not grow and an unlisted one may not cross
+the limit: function length and cyclomatic complexity (as radon's ``cc_visit`` reports them, a closure its own entry),
+parameters (pylint's ``too-many-arguments``) and module size over :data:`SOURCE_ROOTS`, module size also over
+:func:`extension_modules`; test file size over :data:`TEST_FILE_TREES` and :data:`EXTENSION_TEST_ROOT`; docstring length
+over the source files and the measured Python test files. A key is ``<import module>::<qualname>``
+(``<path>::<qualname>`` for a script and a test file, ``::`` alone for a module docstring; the path alone for an
+extension module). Besides: **mypy errors** per package (:data:`MYPY_PACKAGES`, :data:`MYPY_ARGUMENTS`), which may not
+grow, and a run mypy cannot finish is refused; **line citations** (``file.py:NNN``) in :data:`CITATION_TREES` and
+**extension source reads**, extension tests that read the VS Code adapter (:func:`measure_extension_source_reads`), two
+zero checks; and two lists that may only shrink: **the test rule**, product tests that require an exact phrase of
+documentation, a docstring, a comment or a source; and **private crossings**, product imports of another product
+module's private name (:func:`measure_private_crossings`).
 
-**Limits.** Test code is held by file length only. A symbol renamed while over a limit fails as a new entry (a
-rename cannot be told from a new giant), fixed by a reviewed baseline edit that keeps the old value, never a
-higher one; two definitions of one qualname in one module are one entry holding the larger value. A lowered
-value still over its limit may grow back to the baseline's until ``update`` records it. The mypy figure is a
-count, not a list. The zero check reads only the written ``file.py:NNN`` grammar and its backticked orphan
-form. The test-rule scanner misses a fixture's text, an assertion inside a helper, a phrase built at run time
-and the TypeScript tests; it is a static heuristic over common shapes: a test built to evade it is a review
-matter.
+**Limits.** Test code is held by file length only. A symbol renamed while over a limit fails as a new entry (a rename
+cannot be told from a new giant), fixed by a reviewed baseline edit that keeps the old value, never a higher one; two
+definitions of one qualname in one module are one entry holding the larger value. A lowered value still over its limit
+may grow back to the baseline's until ``update`` records it. The mypy figure is a count, not a list. No lambda's
+parameters are counted. The line-citation check reads only the written ``file.py:NNN`` grammar and its backticked orphan
+form. The test-rule scanner misses a fixture's text, an assertion inside a helper, a phrase built at run time and the
+TypeScript tests; it is a static heuristic over common shapes: a test built to evade it is a review matter.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import enum
 import functools
 import itertools
 import json
@@ -77,15 +78,17 @@ LIMITS = {
     "module_lines": 3000,
     "test_file_lines": 3000,
     "docstring_lines": 30,
+    "parameters": 5,
 }
 
 #: The baseline's keys a measurement fills: what ``init`` may create and ``check`` requires.
 MEASURED_KEYS = (*LIMITS, "mypy", "test_rule", "private_crossings")
 
-#: The trees whose Python files the test-file ratchet measures; ``packages/*/tests`` is a pattern,
-#: so a new package's tests are measured without an edit here. Wider than :data:`TEST_TREES`: it adds
-#: the closed test tree.
-TEST_FILE_TREES = ("packages/*/tests", "scripts/tests", "internal/tests")
+#: The keys whose list emptied and became a zero check, each with what replaced it: ``check`` refuses a
+#: baseline holding one, ``update`` drops it, ``init`` refuses to create it.
+RETIRED_KEYS = {
+    "extension_source_reads": "a zero check now: an extension test that reads the VS Code adapter fails `check`",
+}
 
 #: The extension's sources, whose ``*.test.ts`` files the test-file ratchet measures.
 EXTENSION_TEST_ROOT = "vscode_extension/src"
@@ -136,11 +139,15 @@ CITATION_TREES = (
 #: The product test trees the test-rule scanner reads, and the scripts' tests.
 TEST_TREES = (
     "packages/tools/tests",
-    "packages/mcp/tests",
-    "packages/agent/tests",
+    "packages/mcp/mcp_tests",
+    "packages/agent/agent_tests",
     "packages/specimens/tests",
     "scripts/tests",
 )
+
+#: The trees whose Python files the test-file ratchet measures: the open test trees and the closed one.
+#: ``scripts/tests/test_quality_ratchet.py`` holds them to ``dev.py``'s table.
+TEST_FILE_TREES = (*TEST_TREES, *CLOSED_TEST_TREES)
 
 #: The retired line grammar: a module path, a colon and a line number, or a range of two.
 LINE_CITATION = re.compile(r"(?<![\w/.])((?:[\w.]+/)*[\w.]+\.py):(\d+)(?:-(\d+))?")
@@ -207,7 +214,7 @@ def measure_sources(root: Path) -> dict[str, dict[str, int]]:
     for path in source_files(root):
         text = path.read_text(encoding="utf-8")
         module = module_key(root, path)
-        module_lines[module] = len(text.splitlines())
+        module_lines[module] = physical_lines(text)
         local_classes = _LocalClasses(ast.parse(text, filename=path.as_posix()))
         for qualname, block in local_classes.functions(cc_visit(text)):
             key = f"{module}::{qualname}"
@@ -216,14 +223,26 @@ def measure_sources(root: Path) -> dict[str, dict[str, int]]:
     return {"function_length": lengths, "complexity": complexity, "module_lines": module_lines}
 
 
+#: The line ends a physical line ends at, as Python's parser and ``wc -l`` count them; ``str.splitlines``
+#: also breaks at ``\v``, ``\f``, ``\x1c``-``\x1e``, ``\x85``, U+2028 and U+2029 inside a string or a comment.
+_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def physical_lines(text: str) -> int:
+    """Return *text*'s physical lines: its line ends, and one more for an unterminated last line."""
+    ends = list(_LINE_END.finditer(text))
+    tail = text[ends[-1].end() :] if ends else text
+    return len(ends) + (1 if tail else 0)
+
+
 def measured_test_files(root: Path) -> list[Path]:
     """Every file the test-file ratchet measures: :data:`TEST_FILE_TREES`' Python, the extension's tests."""
     modules = set(source_files(root))
     files = [
         path
-        for pattern in TEST_FILE_TREES
-        for base in root.glob(pattern)
-        for path in base.rglob("*.py")
+        for tree in TEST_FILE_TREES
+        if (root / tree).is_dir()
+        for path in (root / tree).rglob("*.py")
         if "__pycache__" not in path.parts and path not in modules
     ]
     extension = root / EXTENSION_TEST_ROOT
@@ -235,7 +254,7 @@ def measured_test_files(root: Path) -> list[Path]:
 def measure_test_files(root: Path) -> dict[str, int]:
     """Every measured test file's physical lines, keyed by its repository-relative POSIX path."""
     return {
-        path.relative_to(root).as_posix(): len(path.read_text(encoding="utf-8").splitlines())
+        path.relative_to(root).as_posix(): physical_lines(path.read_text(encoding="utf-8"))
         for path in measured_test_files(root)
     }
 
@@ -251,29 +270,39 @@ def _docstring_lines(node: ast.Module | _Definition) -> int | None:
     return None
 
 
-def docstring_lengths(tree: ast.Module) -> Iterator[tuple[str, int]]:
-    """``(qualname, lines)`` of every module, class and function docstring; the module's qualname is empty.
+def definitions(tree: ast.Module) -> Iterator[tuple[str, _Definition, ast.ClassDef | None]]:
+    """``(qualname, node, owner)`` of every class and function; *owner* is the class whose body holds it.
 
     A qualname is built as :class:`_LocalClasses` builds a function's: ``Class.method``,
     ``outer.<locals>.inner``, ``outer.<locals>.Class.method``.
     """
-    module = _docstring_lines(tree)
-    if module is not None:
-        yield "", module
 
-    def walk(node: ast.AST, prefix: str) -> Iterator[tuple[str, int]]:
+    def walk(
+        node: ast.AST, prefix: str, owner: ast.ClassDef | None
+    ) -> Iterator[tuple[str, _Definition, ast.ClassDef | None]]:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, _Definition):
                 qualname = f"{prefix}{child.name}"
-                lines = _docstring_lines(child)
-                if lines is not None:
-                    yield qualname, lines
-                inner = f"{qualname}." if isinstance(child, ast.ClassDef) else f"{qualname}.<locals>."
-                yield from walk(child, inner)
+                yield qualname, child, owner
+                if isinstance(child, ast.ClassDef):
+                    yield from walk(child, f"{qualname}.", child)
+                else:
+                    yield from walk(child, f"{qualname}.<locals>.", None)
             elif not isinstance(child, ast.Lambda):
-                yield from walk(child, prefix)
+                yield from walk(child, prefix, owner)
 
-    yield from walk(tree, "")
+    yield from walk(tree, "", None)
+
+
+def docstring_lengths(tree: ast.Module) -> Iterator[tuple[str, int]]:
+    """``(qualname, lines)`` of every module, class and function docstring; the module's qualname is empty."""
+    module = _docstring_lines(tree)
+    if module is not None:
+        yield "", module
+    for qualname, node, _ in definitions(tree):
+        lines = _docstring_lines(node)
+        if lines is not None:
+            yield qualname, lines
 
 
 def docstring_files(root: Path) -> list[tuple[Path, str]]:
@@ -294,6 +323,113 @@ def measure_docstrings(root: Path) -> dict[str, int]:
         for qualname, lines in docstring_lengths(tree):
             _keep_larger(lengths, f"{module}::{qualname}", lines)
     return lengths
+
+
+#: pylint's ``ignored-argument-names`` default: a parameter so named is not counted.
+_IGNORED_ARGUMENT = re.compile(r"_.*|^ignored_|^unused_")
+#: The decorators astroid reads as a ``staticmethod`` without inference; an alias is not one of them.
+_STATICMETHOD = frozenset({"staticmethod", "builtins.staticmethod"})
+#: The methods astroid reads as a ``classmethod`` whatever their decorator.
+_IMPLICIT_CLASSMETHODS = frozenset({"__new__", "__init_subclass__", "__class_getitem__"})
+#: The bare descriptor names astroid reads from ``name = <descriptor>(...)`` in a class body.
+_ASSIGNED_DESCRIPTORS = frozenset({"staticmethod", "classmethod"})
+#: The nodes that open a scope of their own inside a class body.
+_NESTED_SCOPES = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.Lambda,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.GeneratorExp,
+)
+
+
+def _class_scope(owner: ast.ClassDef) -> Iterator[ast.AST]:
+    """*owner*'s body in source order, not entering a nested scope (:data:`_NESTED_SCOPES`)."""
+    pending: list[ast.AST] = list(reversed(owner.body))
+    while pending:
+        node = pending.pop()
+        yield node
+        if not isinstance(node, _NESTED_SCOPES):
+            pending.extend(reversed(list(ast.iter_child_nodes(node))))
+
+
+def _binds(node: ast.AST, name: str) -> bool:
+    """Whether *node* binds *name* in the scope that holds it."""
+    if isinstance(node, _Definition):
+        return node.name == name
+    if isinstance(node, ast.Name):
+        return node.id == name and isinstance(node.ctx, ast.Store)
+    if isinstance(node, ast.alias):
+        return (node.asname or node.name.partition(".")[0]) == name
+    if isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
+        return node.name == name
+    if isinstance(node, ast.MatchMapping):
+        return node.rest == name
+    return False
+
+
+def _assigned_descriptor(owner: ast.ClassDef, name: str) -> str | None:
+    """The descriptor astroid gives *owner*'s function *name* from ``name = staticmethod(...)``, if any.
+
+    The first ``staticmethod`` or ``classmethod`` call by bare name assigned to *name* in the class's own scope
+    decides, when the name's first binding there is a function.
+    """
+    scope = list(_class_scope(owner))
+    first = next((node for node in scope if _binds(node, name)), None)
+    if not isinstance(first, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return None
+    for node in scope:
+        if (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id in _ASSIGNED_DESCRIPTORS
+            and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)
+        ):
+            return node.value.func.id
+    return None
+
+
+def _is_static(node: ast.FunctionDef | ast.AsyncFunctionDef, owner: ast.ClassDef) -> bool:
+    """Whether astroid's ``FunctionDef.type`` of *node*, held by *owner*'s body, is ``staticmethod``."""
+    assigned = _assigned_descriptor(owner, node.name)
+    if assigned is not None:
+        return assigned == "staticmethod"
+    if node.name in _IMPLICIT_CLASSMETHODS:
+        return False
+    return any(ast.unparse(decorator) in _STATICMETHOD for decorator in node.decorator_list)
+
+
+def parameter_count(node: ast.FunctionDef | ast.AsyncFunctionDef, *, owner: ast.ClassDef | None) -> int:
+    """Count *node*'s parameters as pylint's ``too-many-arguments`` does.
+
+    Positional-only, positional and keyword-only parameters count; ``*args``, ``**kwargs``, an ignored name
+    and a method's bound first parameter (not a ``staticmethod``'s) do not. *owner*: the class whose body holds
+    *node*. A ``staticmethod`` is known as astroid knows it without inference: ``@staticmethod``,
+    ``@builtins.staticmethod`` or ``name = staticmethod(...)`` in the class body; a decorator that pylint infers
+    to return one (a function wrapping ``staticmethod``) counts as bound here.
+    """
+    arguments = node.args
+    names = [argument.arg for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs)]
+    bound = owner is not None and not _is_static(node, owner)
+    if bound and (arguments.posonlyargs or arguments.args):
+        names = names[1:]
+    return sum(1 for name in names if not _IGNORED_ARGUMENT.match(name))
+
+
+def measure_parameters(root: Path) -> dict[str, int]:
+    """Every source function's :func:`parameter_count`, keyed as :func:`measure_docstrings` keys it."""
+    counts: dict[str, int] = {}
+    for path in source_files(root):
+        module = module_key(root, path)
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.as_posix())
+        for qualname, node, owner in definitions(tree):
+            if not isinstance(node, ast.ClassDef):
+                _keep_larger(counts, f"{module}::{qualname}", parameter_count(node, owner=owner))
+    return counts
 
 
 class _LocalClasses:
@@ -548,6 +684,8 @@ _INSPECT_CALLS = frozenset({"getdoc", "getsource", "getsourcelines", "getsourcef
 _PROSE_SUFFIXES = (".md", ".rst", ".txt")
 _TEXT_SUFFIXES = (".py", ".md", ".rst")
 _TEMPORARY = ("tmp_path", "tmp_path_factory", "tmpdir")
+#: The test trees' script loaders: a name bound to one of them holds the constants of the script it loads.
+_REPO_SCRIPTS = "packages/tools/tests/support/repo_scripts.py"
 #: The project directories a test may run from, so a relative path may start at one of them.
 _PROJECTS = ("packages/tools", "packages/mcp", "packages/agent", "packages/specimens")
 #: How much of a required phrase a finding quotes: enough to find it in the test, short enough
@@ -698,9 +836,15 @@ class _ModuleContext:
     string_tuples: dict[str, list[str]] = field(default_factory=dict)
     patterns: dict[str, str] = field(default_factory=dict)
     string_rows: dict[str, list[tuple[str | None, ...]]] = field(default_factory=dict)
+    #: A name bound to a :data:`_REPO_SCRIPTS` loader's result, and the script it loads.
+    scripts: dict[str, str] = field(default_factory=dict)
 
     def learn(self, module: ast.Module) -> None:
         for name, value in _assignments(module):
+            if isinstance(value, ast.Call) and not value.args:
+                script = _script_loaders(self.repo).get(_leaf(value.func) or "")
+                if script is not None:
+                    self.scripts[name] = script
             folded = self.fold(value, {})
             if folded is not None:
                 self.constants[name] = folded
@@ -764,6 +908,8 @@ class _ModuleContext:
         return parents[index].as_posix()
 
     def _fold_attribute(self, node: ast.Attribute, local: dict[str, str]) -> str | None:
+        if isinstance(node.value, ast.Name) and node.value.id in self.scripts:
+            return _script_constants(self.repo, self.scripts[node.value.id]).get(node.attr)
         if node.attr == "__file__":
             return f"<MODFILE:{node.value.id}>" if isinstance(node.value, ast.Name) else None
         if node.attr != "parent":
@@ -790,6 +936,45 @@ class _ModuleContext:
         if leaf == "files" and node.args:
             return "<SRC>"
         return None
+
+
+@functools.cache
+def _script_loaders(repo: Path) -> dict[str, str]:
+    """Map each :data:`_REPO_SCRIPTS` function returning ``load_repo_script(NAME, "<path>")`` to the path.
+
+    Not reached: a loader that computes its path, one defined outside that module, and a loader's result
+    bound inside a test function rather than at module level, whose constants stay unresolved.
+    """
+    try:
+        tree = ast.parse((repo / _REPO_SCRIPTS).read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return {}
+    loaders = {}
+    for function in tree.body:
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        for value in _returned(function):
+            if isinstance(value, ast.Call) and _leaf(value.func) == "load_repo_script" and len(value.args) == 2:
+                relative = _string(value.args[1])
+                if relative is not None:
+                    loaders[function.name] = relative
+    return loaders
+
+
+@functools.cache
+def _script_constants(repo: Path, relative: str) -> dict[str, str]:
+    """The module-level path constants of the script at *relative*, folded as a test module's are.
+
+    Not reached: a constant the script binds inside a function or imports from another module.
+    """
+    path = repo / relative
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.as_posix())
+    except (OSError, SyntaxError):
+        return {}
+    context = _ModuleContext(path, repo, {}, {})
+    context.learn(tree)
+    return context.constants
 
 
 class _FunctionScan:
@@ -1569,6 +1754,350 @@ def measure_private_crossings(root: Path) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
+# The extension: its production modules, and its tests that read the adapter
+# ---------------------------------------------------------------------------
+
+#: An adapter module's path in a test: its two modules spelled from ``src/`` or joined onto the tests'
+#: source or project root, or an ``*Adapter.ts`` module. A test spells one only to read it.
+_ADAPTER_PATH = re.compile(
+    r"""["'`]src/(?:commands|extension)\.ts["'`]"""
+    r"""|\b(?:SRC_DIR|PROJECT_ROOT)\b[^)\n]*["'`](?:commands|extension)\.ts["'`]"""
+    r"""|["'`]src/\w+Adapter\.ts["'`]"""
+)
+#: The adapter modules listed by name: ``adapterModules`` called or passed, or a filter by ``isAdapterModule``,
+#: passed (``.filter(isAdapterModule)``) or called from an arrow or a function expression
+#: (``.filter((m) => isAdapterModule(m))``, ``.filter(function (m) { return isAdapterModule(m); })``).
+_ADAPTER_SET = re.compile(
+    r"\badapterModules\b|\.filter\(\s*(?:isAdapterModule\b"
+    r"|(?:\(\s*\w+\s*(?::\s*\w+\s*)?\)|\w+)\s*=>\s*(?:\{\s*return\s+)?isAdapterModule\s*\("
+    r"|function\s*\w*\s*\(\s*\w+\s*(?::\s*\w+\s*)?\)\s*(?::\s*\w+\s*)?\{\s*return\s+isAdapterModule\s*\()"
+)
+#: A text read: a call of any name that starts with ``read`` (``readFileSync``, ``readSource``, a local ``read``),
+#: or such a reader passed as an argument (``.map(readSource)``, ``.map(fs.readFileSync)``).
+_TEXT_READ = re.compile(r"\bread\w*\s*\(|[(,]\s*(?:\w+\.)*read\w*\s*[,)]")
+_TS_TEST_CASE = re.compile(r"""^[ \t]*(?:test|it)(?:\.\w+)?\(\s*(["'`])((?:\\.|(?!\1).)*)\1""", re.MULTILINE)
+_TS_DEFINITION = re.compile(
+    r"^(?:export\s+)?(?:async\s+)?(?:function\s+(\w+)|(?:const|let)\s+(\w+)\s*[=:])", re.MULTILINE
+)
+
+
+def extension_modules(root: Path) -> list[Path]:
+    """Return the extension's non-test modules: every ``*.ts`` directly in its sources but a ``*.test.ts``."""
+    base = root / EXTENSION_TEST_ROOT
+    if not base.is_dir():
+        return []
+    return sorted((path for path in base.glob("*.ts") if not path.name.endswith(".test.ts")), key=Path.as_posix)
+
+
+def measure_extension_modules(root: Path) -> dict[str, int]:
+    """Return every extension production module's physical lines, keyed by its repository-relative path."""
+    return {
+        path.relative_to(root).as_posix(): physical_lines(path.read_text(encoding="utf-8"))
+        for path in extension_modules(root)
+    }
+
+
+#: The words after which a ``/`` opens a regular expression rather than divides (``of`` only inside a ``for`` head).
+_TS_REGEX_AFTER_WORDS = frozenset(
+    {
+        "await",
+        "break",
+        "case",
+        "continue",
+        "debugger",
+        "default",
+        "delete",
+        "do",
+        "else",
+        "extends",
+        "in",
+        "instanceof",
+        "new",
+        "of",
+        "return",
+        "throw",
+        "typeof",
+        "void",
+        "yield",
+    }
+)
+#: The punctuation after which a ``/`` opens a regular expression (a division's ``/`` and a spread's ``...``
+#: included); after ``)``, ``]``, ``++``, ``--``, a value or a word it divides.
+_TS_REGEX_AFTER_PUNCTUATION = frozenset([*"(,=:[!&|?{};+-*%<>~^/", "..."])
+_TS_WORD = re.compile(r"[\w$]+")
+#: The token a regular expression leaves as the previous one: a value, after which a ``/`` divides.
+_TS_AFTER_REGEX = "regex"
+#: The token a division's ``/`` leaves as the previous one: an operator, after which a ``/`` opens a regex.
+_TS_AFTER_DIVISION = "/"
+#: The token ``++`` or ``--`` leaves as the previous one: after it a ``/`` divides.
+_TS_AFTER_INCREMENT = "++"
+#: The token a word after ``.``, ``?.`` or ``#`` leaves as the previous one: a property name, keyword or not,
+#: after which a ``/`` divides (``x.in / 2``, ``this.#in / 2``).
+_TS_AFTER_PROPERTY = "property"
+#: The token the ``)`` closing an ``if``, ``while``, ``for`` or ``with`` head leaves: a statement starts after it,
+#: so a ``/`` opens a regular expression (``if (x) /re/.test(s)``).
+_TS_AFTER_HEAD = "head)"
+#: The words whose ``(…)`` head a statement follows.
+_TS_HEAD_WORDS = frozenset({"if", "while", "for", "with"})
+
+
+class _TsState(enum.Enum):
+    """Where :class:`_TsLexer` stands: in code, or inside a comment, a string, a template literal or a regex."""
+
+    CODE = enum.auto()
+    LINE_COMMENT = enum.auto()
+    BLOCK_COMMENT = enum.auto()
+    STRING = enum.auto()
+    TEMPLATE = enum.auto()
+    REGEX = enum.auto()
+
+
+_TS_COMMENTS = frozenset({_TsState.LINE_COMMENT, _TsState.BLOCK_COMMENT})
+
+
+class _TsLexer:
+    """A lexer of TypeScript just deep enough to tell code from a string, a template literal, a comment or a regex.
+
+    It walks *text* once and records, at every line's first offset, the bracket depth there (``{``, ``(`` and
+    ``[`` counted, a template literal's ``${`` one more) when the line starts in code, and ``None`` when it
+    starts inside a string, a template literal, a comment or a regular expression; it blanks every comment's
+    characters, keeping its line breaks. A ``/`` opens a regular expression at the start, after ``}`` or the
+    punctuation of :data:`_TS_REGEX_AFTER_PUNCTUATION`, after the ``)`` of a :data:`_TS_HEAD_WORDS` head
+    (``for await`` one too), or after a word of :data:`_TS_REGEX_AFTER_WORDS` not following ``.`` or ``#``;
+    anywhere else it divides, and a ``!`` where a ``/`` would divide is a non-null assertion. A string that
+    meets an unescaped line break ends there; a regular expression that meets one was a division, and its line
+    is read again from the ``/`` as code. A line break is ``\n`` alone.
+    Its :attr:`code` is the text with the contents of every string, template literal and regular expression
+    blanked as well (a template's ``${…}`` kept), keeping its line breaks. Its :attr:`literals` holds each
+    string, template literal and regular expression it read, as ``(offset, state)``, in order.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.out = list(text)
+        self.code = list(text)
+        self.starts: dict[int, int | None] = {0: 0}
+        self.template_depths: list[int] = []
+        self.depth = 0
+        self.state = _TsState.CODE
+        self.previous = ""
+        self.quote = ""
+        self.in_class = False
+        self.regex_start = 0
+        self.literals: list[tuple[int, _TsState]] = []
+        self.heads: list[str] = []
+
+    def run(self) -> tuple[str, dict[int, int | None]]:
+        """Lex the whole text; return it with its comments blanked, and each line start's depth or ``None``."""
+        index = 0
+        steps = {
+            _TsState.CODE: self._code,
+            _TsState.LINE_COMMENT: self._comment,
+            _TsState.BLOCK_COMMENT: self._comment,
+            _TsState.STRING: self._string,
+            _TsState.TEMPLATE: self._template,
+            _TsState.REGEX: self._regex,
+        }
+        while index < len(self.text):
+            char = self.text[index]
+            if self.state is _TsState.REGEX and (char == "\n" or self.text.startswith("\\\n", index)):
+                index = self._division(index)
+            elif char == "\n":
+                if self.state in {_TsState.STRING, _TsState.LINE_COMMENT}:
+                    self.state = _TsState.CODE
+                self.starts[index + 1] = self.depth if self.state is _TsState.CODE else None
+                index += 1
+            elif self.state is not _TsState.CODE and self.state not in _TS_COMMENTS and char == "\\":
+                self._blank(index, index + 2)
+                index += 2
+            else:
+                index = steps[self.state](index)
+        return "".join(self.out), self.starts
+
+    def _blank(self, start: int, end: int) -> None:
+        """Blank ``[start, end)`` of :attr:`code`, its line breaks kept."""
+        for at in range(start, min(end, len(self.text))):
+            if self.text[at] != "\n":
+                self.code[at] = " "
+
+    def _blank_comment(self, start: int, end: int) -> None:
+        """Blank ``[start, end)``, a comment's characters (never a line break), in both the text and :attr:`code`."""
+        self.out[start:end] = self.code[start:end] = " " * (end - start)
+
+    def _division(self, index: int) -> int:
+        """Take back a regular expression that met a line break: its ``/`` divides; go on from the next character."""
+        self.code[self.regex_start : index] = self.text[self.regex_start : index]
+        self.literals.pop()
+        self.state, self.previous = _TsState.CODE, _TS_AFTER_DIVISION
+        return self.regex_start + 1
+
+    def _comment(self, index: int) -> int:
+        if self.state is _TsState.BLOCK_COMMENT and self.text.startswith("*/", index):
+            self._blank_comment(index, index + 2)
+            self.state = _TsState.CODE
+            return index + 2
+        self._blank_comment(index, index + 1)
+        return index + 1
+
+    def _string(self, index: int) -> int:
+        if self.text[index] == self.quote:
+            self.state = _TsState.CODE
+        else:
+            self._blank(index, index + 1)
+        return index + 1
+
+    def _template(self, index: int) -> int:
+        if self.text[index] == "`":
+            self.state, self.previous = _TsState.CODE, "`"
+        elif self.text.startswith("${", index):
+            self.template_depths.append(self.depth)
+            self.depth += 1
+            self.state, self.previous = _TsState.CODE, "{"
+            return index + 2
+        else:
+            self._blank(index, index + 1)
+        return index + 1
+
+    def _regex(self, index: int) -> int:
+        char = self.text[index]
+        if char in "[]":
+            self.in_class = char == "["
+        elif char == "/" and not self.in_class:
+            self.state, self.previous = _TsState.CODE, _TS_AFTER_REGEX
+            return index + 1
+        self._blank(index, index + 1)
+        return index + 1
+
+    def _regex_allowed(self) -> bool:
+        return (
+            self.previous in {"", "}", _TS_AFTER_HEAD}
+            or self.previous in _TS_REGEX_AFTER_PUNCTUATION
+            or (self.previous in _TS_REGEX_AFTER_WORDS and (self.previous != "of" or self.heads[-1:] == ["for"]))
+        )
+
+    def _code(self, index: int) -> int:
+        char = self.text[index]
+        if char in "\"'`":
+            self.state, self.quote, self.previous = (_TsState.TEMPLATE if char == "`" else _TsState.STRING), char, char
+            self.literals.append((index, self.state))
+        elif self.text.startswith(("//", "/*"), index):
+            self.state = _TsState.LINE_COMMENT if self.text[index + 1] == "/" else _TsState.BLOCK_COMMENT
+            self._blank_comment(index, index + 2)
+            return index + 2
+        elif char == "/" and self._regex_allowed():
+            self.state, self.in_class, self.regex_start = _TsState.REGEX, False, index
+            self.literals.append((index, _TsState.REGEX))
+        elif self.text.startswith(("++", "--"), index):
+            self.previous = _TS_AFTER_INCREMENT
+            return index + 2
+        elif self.text.startswith("...", index):
+            self.previous = "..."
+            return index + 3
+        elif char == "!" and not self._regex_allowed():
+            return index + 1
+        elif char in "{([":
+            if char == "(":
+                self.heads.append(self.previous if self.previous in _TS_HEAD_WORDS else "")
+            self.depth += 1
+            self.previous = char
+        elif char in "})]":
+            self.depth -= 1
+            if char == "}" and self.template_depths and self.depth == self.template_depths[-1]:
+                self.template_depths.pop()
+                self.state = _TsState.TEMPLATE
+            head = char == ")" and bool(self.heads) and bool(self.heads.pop())
+            self.previous = _TS_AFTER_HEAD if head else char
+        elif char.isalnum() or char in "_$":
+            word = _TS_WORD.match(self.text, index)
+            assert word is not None
+            if not (word.group(0) == "await" and self.previous == "for"):
+                self.previous = _TS_AFTER_PROPERTY if self.previous in {".", "#"} else word.group(0)
+            return word.end()
+        elif not char.isspace():
+            self.previous = char
+        return index + 1
+
+
+def _ts_segments(text: str, *, code_only: bool = False) -> list[tuple[re.Match[str], str]]:
+    """Return every test case and top-level definition of *text* with its text, which runs to the next of either.
+
+    *text* is lexed first (:class:`_TsLexer`): its comments are blanked, a test case counts only where its line
+    starts in code, and a definition only where its line starts in code at bracket depth 0. With *code_only*
+    each segment's text is the lexer's :attr:`_TsLexer.code`, its literals' contents blanked too.
+    """
+    lexer = _TsLexer(text)
+    text, starts = lexer.run()
+    sliced = "".join(lexer.code) if code_only else text
+    cases = [match for match in _TS_TEST_CASE.finditer(text) if starts.get(match.start()) is not None]
+    definitions = [match for match in _TS_DEFINITION.finditer(text) if starts.get(match.start()) == 0]
+    found = sorted([*cases, *definitions], key=lambda match: match.start())
+    ends = [match.start() for match in found[1:]] + [len(text)]
+    return [(match, sliced[match.start() : end]) for match, end in zip(found, ends, strict=False)]
+
+
+def _ts_test_cases(text: str, *, code_only: bool = False) -> list[tuple[str, str]]:
+    """Return every test case of *text* as ``(name, body)``, a body running to the next case or definition."""
+    return [
+        (match.group(2), body) for match, body in _ts_segments(text, code_only=code_only) if match.re is _TS_TEST_CASE
+    ]
+
+
+def _ts_helper_bodies(text: str, *, code_only: bool = False) -> dict[str, str]:
+    """Return every name *text* defines at its top level, before, between or after its test cases, with its body."""
+    return {
+        match.group(1) or match.group(2): body
+        for match, body in _ts_segments(text, code_only=code_only)
+        if match.re is _TS_DEFINITION
+    }
+
+
+def _with_helpers(body: str, helpers: dict[str, str]) -> str:
+    """Return *body* followed by the body of every helper it uses, directly or through another."""
+    used: list[str] = []
+    pending = [body]
+    while pending:
+        text = pending.pop()
+        for name, helper in helpers.items():
+            if name not in used and re.search(rf"\b{name}\b", text):
+                used.append(name)
+                pending.append(helper)
+    return "\n".join([body, *(helpers[name] for name in used)])
+
+
+def _reads_adapter(text: str, code: str) -> bool:
+    """Whether *text* spells an adapter module's path, or its *code* lists the adapter modules and reads a text.
+
+    *code* is *text* with its literals' contents blanked, so a test title or a fixture string naming
+    ``adapterModules`` lists nothing; a path is spelled only in a literal, so it is looked for in *text*.
+    """
+    return bool(_ADAPTER_PATH.search(text) or (_ADAPTER_SET.search(code) and _TEXT_READ.search(code)))
+
+
+def measure_extension_source_reads(root: Path) -> list[str]:
+    """Return ``<test file>::<test name>`` of every extension test case that reads the VS Code adapter as text.
+
+    A test case is one ``test(…)`` or ``it(…)`` call of a ``*.test.ts`` file under :data:`EXTENSION_TEST_ROOT`
+    (:func:`_ts_test_cases`); its text is its body and the body of every top-level helper of the file it uses
+    (:func:`_with_helpers`), and :func:`_reads_adapter` decides. Two test cases of one name in one file are one
+    entry. Its reach and blind spots are stated in the build commands' concept document, beside the zero check.
+    """
+    base = root / EXTENSION_TEST_ROOT
+    if not base.is_dir():
+        return []
+    reads: set[str] = set()
+    for path in sorted(base.rglob("*.test.ts"), key=Path.as_posix):
+        text = path.read_text(encoding="utf-8")
+        helpers = _ts_helper_bodies(text)
+        code_helpers = _ts_helper_bodies(text, code_only=True)
+        relative = path.relative_to(root).as_posix()
+        cases = zip(_ts_test_cases(text), _ts_test_cases(text, code_only=True), strict=True)
+        for (name, body), (_, code) in cases:
+            if _reads_adapter(_with_helpers(body, helpers), _with_helpers(code, code_helpers)):
+                reads.add(f"{relative}::{name}")
+    return sorted(reads)
+
+
+# ---------------------------------------------------------------------------
 # Measurement, baseline, verdict
 # ---------------------------------------------------------------------------
 
@@ -1582,6 +2111,7 @@ class Measurement:
     line_citations: list[str]
     test_rule: dict[str, str]
     private_crossings: dict[str, str]
+    extension_source_reads: list[str]
     #: The :data:`CLOSED_TEST_TREES` this checkout does not hold; their listed entries are kept, unmeasured.
     absent_trees: tuple[str, ...] = ()
 
@@ -1597,16 +2127,20 @@ def measure(
     citation_files: Callable[[Path], tuple[list[Path], set[str]]] = tracked_citation_files,
 ) -> Measurement:
     files, modules = citation_files(root)
+    sources = measure_sources(root)
+    sources["module_lines"].update(measure_extension_modules(root))
     return Measurement(
         limited={
-            **measure_sources(root),
+            **sources,
             "test_file_lines": measure_test_files(root),
             "docstring_lines": measure_docstrings(root),
+            "parameters": measure_parameters(root),
         },
         mypy=measure_mypy(root, mypy_runner),
         line_citations=measure_line_citations(root, files, modules),
         test_rule=measure_test_rule(root),
         private_crossings=measure_private_crossings(root),
+        extension_source_reads=measure_extension_source_reads(root),
         absent_trees=tuple(tree for tree in CLOSED_TEST_TREES if not (root / tree).is_dir()),
     )
 
@@ -1764,6 +2298,8 @@ def lowered_baseline(baseline: dict[str, object], measurement: Measurement) -> d
 
 def refuse_init(baseline: dict[str, object], key: str) -> None:
     """Raise :class:`RatchetError` unless *key* is a measured key that *baseline* lacks."""
+    if key in RETIRED_KEYS:
+        raise RatchetError(f"{key} is retired, {RETIRED_KEYS[key]}; it is never recorded again")
     if key not in MEASURED_KEYS:
         raise RatchetError(f"{key} is not a measured key; the measured keys are {', '.join(MEASURED_KEYS)}")
     if key in baseline:
@@ -1845,12 +2381,22 @@ def run(argv: list[str] | None = None, *, measure_tree: Callable[[Path], Measure
         print(f"quality ratchet: {error}", file=sys.stderr)
         return 1
     _report(measurement.line_citations, "line citations (a zero check; cite `module.py::qualname`)")
+    _report(measurement.extension_source_reads, "extension source reads (a zero check; test the flow against a fake)")
+    banned = bool(measurement.line_citations or measurement.extension_source_reads)
     if baseline is None:
-        if measurement.line_citations:
+        if banned:
             return 1
         write_baseline(baseline_path, initial_baseline(measurement))
         print(f"quality ratchet: wrote {BASELINE}")
         return 0
+    retired = [key for key in RETIRED_KEYS if key in baseline]
+    if retired and arguments.command == "check":
+        for key in retired:
+            print(f"quality ratchet: the baseline holds {key}, retired: {RETIRED_KEYS[key]}", file=sys.stderr)
+        print("quality ratchet: `quality_ratchet.py update` drops it", file=sys.stderr)
+        return 1
+    for key in retired:
+        del baseline[key]
     try:
         verdict = compare(baseline, measurement)
     except RatchetError as error:
@@ -1860,19 +2406,21 @@ def run(argv: list[str] | None = None, *, measure_tree: Callable[[Path], Measure
     if arguments.command == "check":
         _report(verdict.stale, "stale baseline entries (`quality_ratchet.py update` drops them)")
         _report(verdict.lowered, "lowered, held only once `quality_ratchet.py update` records them")
-        if measurement.line_citations or verdict.growth or verdict.stale:
+        if banned or verdict.growth or verdict.stale:
             return 1
         print(
             f"quality ratchet: nothing grew; mypy {measurement.mypy}, {len(measurement.test_rule)} listed tests, "
             f"{len(measurement.private_crossings)} private crossings"
         )
         return 0
-    if measurement.line_citations or verdict.growth:
-        print("quality ratchet: update refuses a rise, a new entry or a line citation", file=sys.stderr)
+    if banned or verdict.growth:
+        print("quality ratchet: update refuses a rise, a new entry or a zero check's hit", file=sys.stderr)
         return 1
     _report(verdict.lowered, "lowered")
     _report(verdict.stale, "dropped")
     write_baseline(baseline_path, lowered_baseline(baseline, measurement))
+    for key in retired:
+        print(f"quality ratchet: dropped the retired key {key}, {RETIRED_KEYS[key]}")
     return 0
 
 

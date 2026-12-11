@@ -6,3 +6,4 @@ value_min: 0
 value_max: 14400
 description: Raw brake temperature as the sensor stores it, in tenths of a degree above -40 degC.
 package: Brake
+uuid: 56d3c567-21b1-4e95-afcb-42d2c221ce02

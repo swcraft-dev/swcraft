@@ -6,13 +6,15 @@ which the helper must not parse as JSON: its exit code is the verdict.
 
 The real-passport test (integration) runs the pinned release on a specimen of every passport under
 `SWCRAFT_SPECIMENS_REAL_PASSPORTS`, a directory outside the repository; it is skipped, naming the
-variable, when that is unset.
+variable, when that is unset. The assign test (integration) is the one place SWCraft's own
+`uuid assign` runs on a generated model: the `small` preset with every `uuid` line taken out.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -20,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
+from swcraft_specimens.packaged import preset_path
 from swcraft_specimens.specimen.leaves import stated_leaves
 from tests.oracle.generator_start import generator_command
 from tests.oracle.swcraft_gate import (
@@ -98,6 +102,46 @@ def test_a_text_format_check_model_exiting_non_zero_fails_the_gate(tmp_path: Pat
 def test_a_text_format_check_model_without_warnings_as_errors_is_refused(tmp_path: Path) -> None:
     with pytest.raises(AssertionError, match="passes on warnings"):
         assert_swcraft_clean("unused", tmp_path / "swcraft.yaml", [("check-model",)])
+
+
+# --- the gate runs its checks alone -----------------------------------------------------------------
+
+RECORDING_STAND_IN = """\
+import json, sys
+
+with open({record!r}, "a", encoding="utf-8", newline="\\n") as stream:
+    stream.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1] == "check-model" and "--format" in sys.argv:
+    sys.stdout.write('{{"findings": []}}\\n')
+"""
+
+
+def _recording_stand_in(tmp_path: Path) -> tuple[str, Path]:
+    record = tmp_path / "calls.jsonl"
+    script = tmp_path / "recording_stand_in.py"
+    script.write_text(RECORDING_STAND_IN.format(record=str(record)), encoding="utf-8", newline="\n")
+    return _launcher(tmp_path, script), record
+
+
+def _launcher(tmp_path: Path, script: Path) -> str:
+    """The stand-in ``swcraft`` running *script*: a ``.cmd`` file on Windows, an executable shell script elsewhere."""
+    if sys.platform == "win32":
+        launcher = tmp_path / "swcraft.cmd"
+        launcher.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8", newline="")
+        return str(launcher)
+    launcher = tmp_path / "swcraft"
+    launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8", newline="\n")
+    launcher.chmod(0o755)
+    return str(launcher)
+
+
+def test_the_gate_runs_exactly_its_checks_and_no_uuid_assign(tmp_path: Path) -> None:
+    """The generated model holds its UUIDs, so the gate runs the commands it is given and nothing before them."""
+    swcraft, record = _recording_stand_in(tmp_path)
+    project = tmp_path / "swcraft.yaml"
+    assert_swcraft_clean(swcraft, project, COMMANDS)
+    calls = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+    assert calls == [[*command, "--project", str(project)] for command in COMMANDS]
 
 
 # --- the findings a passport orders ---------------------------------------------------------------
@@ -245,3 +289,76 @@ def test_a_real_passport_builds_a_specimen_whose_live_passport_equals_it(positio
     assert differences == [], f"passport {position}: " + "; ".join(differences)
     assert json.dumps(live) == json.dumps(stated), f"passport {position}: key order or number type"
     print(f"passport {position}: {len(stated_leaves(stated))} leaves compared, 0 differences, built in {seconds:.1f} s")
+
+
+# --- SWCraft's own uuid assign, on a generated model whose UUIDs were taken out --------------------
+
+#: One `uuid` line as the generator writes it: the last key of its mapping, one canonical v4 plain scalar.
+UUID_LINE = re.compile(r"^\s*uuid: [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+
+def _uuid_keys(node: Any) -> int:
+    """How many mappings in a parsed YAML document hold a ``uuid`` key."""
+    if isinstance(node, dict):
+        return ("uuid" in node) + sum(_uuid_keys(value) for value in node.values())
+    if isinstance(node, list):
+        return sum(_uuid_keys(item) for item in node)
+    return 0
+
+
+def _swcraft(*arguments: str) -> subprocess.CompletedProcess[str]:
+    assert SWCRAFT is not None
+    return subprocess.run(
+        [SWCRAFT, *arguments],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=SUBPROCESS_TIMEOUT,
+    )
+
+
+@pytest.mark.integration
+def test_assign_gives_a_generated_model_without_uuids_every_uuid_it_lacks(tmp_path: Path) -> None:
+    """`swcraft uuid assign` completes the `small` model with every `uuid` line removed, and the gate then passes.
+
+    The one test that runs the product's assign on a specimen since the generator writes its own UUIDs. What it
+    does not reach: a model whose UUIDs are partly held, and every preset but `small`.
+    """
+    if not SWCRAFT:
+        pytest.skip("SWCRAFT_BIN is not set")
+    out = tmp_path / "small"
+    generated = subprocess.run(
+        [*generator_command(), "generate", str(preset_path("small")), "--out", str(out)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=SUBPROCESS_TIMEOUT,
+    )
+    assert generated.returncode == 0, generated.stderr
+    project = out / "swcraft.yaml"
+
+    held = removed = 0
+    for path in sorted(out.rglob("*.yaml"), key=lambda item: item.as_posix()):
+        text = path.read_text(encoding="utf-8")
+        held += _uuid_keys(yaml.safe_load(text))
+        lines = text.splitlines(keepends=True)
+        kept = [line for line in lines if not UUID_LINE.match(line.rstrip("\n"))]
+        removed += len(lines) - len(kept)
+        path.write_text("".join(kept), encoding="utf-8", newline="")
+    assert removed == held > 0, f"removed {removed} uuid line(s), the model held {held} uuid key(s)"
+
+    checked = _swcraft("check-model", "--format", "json", "--project", str(project))
+    rules = {finding.get("rule") for finding in json.loads(checked.stdout)["findings"]}
+    assert "identity.missing-uuid" in rules, checked.stdout
+
+    assigned = _swcraft("uuid", "assign", "--project", str(project))
+    assert assigned.returncode == 0, f"{assigned.stdout}\n{assigned.stderr}"
+    assert f" {removed} UUID(s) in " in assigned.stdout, assigned.stdout
+
+    assert_swcraft_clean(SWCRAFT, project, check_commands({}), cwd=ROOT)
+
+    again = _swcraft("uuid", "assign", "--dry-run", "--project", str(project))
+    assert again.returncode == 0, f"{again.stdout}\n{again.stderr}"
+    assert again.stdout.startswith("Nothing to assign:"), again.stdout
