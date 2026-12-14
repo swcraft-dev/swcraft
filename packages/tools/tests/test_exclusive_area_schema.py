@@ -108,7 +108,7 @@ class TestTheContractDeclaresTheAreas:
     def test_the_contract_version_is_the_minor_that_admits_them(self) -> None:
         """The shipped contract version; kinds, fields and rules added without removal are a minor."""
         # The contract version in force; every contract bump moves it.
-        assert load_contract()["contractVersion"] == "12.11.0"
+        assert load_contract()["contractVersion"] == "12.11.1"
 
     def test_the_area_is_a_member_of_the_components_exclusive_areas(self) -> None:
         kind = _kinds()["kind:swc.exclusive_area"]

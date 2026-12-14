@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import editing_vector_fixtures as fixtures
+import engine_model
 import pytest
 from swcraft_tools.editing.address import Address, FieldStep, KeyStep, MemberStep
 from swcraft_tools.editing.apply import (
@@ -443,18 +444,6 @@ class TestPassBCodes:
         outcome = apply_operations(base, [UpdateOperation(address=address, value=float("nan"))])
         assert _codes(outcome) == [SCHEMA_VIOLATION]
 
-    def test_a_create_whose_payload_disagrees_with_its_address_is_a_schema_violation(self, base: Any) -> None:
-        outcome = apply_operations(
-            base,
-            [
-                CreateOperation(
-                    address=Address(layer="compositions", element="NewComposition"),
-                    value={"name": "OtherName", "title": "Other", "description": "x"},
-                )
-            ],
-        )
-        assert _codes(outcome) == [SCHEMA_VIOLATION]
-
     def test_a_create_at_a_field_address_has_no_meaning(self, base: Any) -> None:
         address = Address(layer="tasks", element="Task_10ms", path=(FieldStep("priority"),))
         outcome = apply_operations(base, [CreateOperation(address=address, value=1)])
@@ -465,17 +454,134 @@ class TestPassBCodes:
         outcome = apply_operations(base, [RemoveOperation(address=address)])
         assert _codes(outcome) == [SCHEMA_VIOLATION]
 
-    def test_an_unknown_kind_discriminator_is_a_schema_violation(self, base: Any) -> None:
-        outcome = apply_operations(
-            base,
-            [
-                CreateOperation(
-                    address=Address(layer="implementation_types", element="weird"),
-                    value={"name": "weird", "kind": "matrix", "size": 8},
+
+def _request(verb: str, layer: str, element: str, *path: dict[str, Any], value: Any = None) -> dict[str, Any]:
+    """One operation as a client sends it; a ``remove`` carries no value."""
+    address = {"layer": layer, "element": element, **({"path": list(path)} if path else {})}
+    return {"operation": verb, "address": address, **({} if verb == "remove" else {"value": value})}
+
+
+_PORT = {"name": "pNew", "direction": "provide", "interface": "IExample"}
+_EVENTS_PATH = ({"field": "runnables"}, {"member": "ExampleRun"}, {"field": "events"})
+#: An ``enum`` that states a reference, so it holds no ``literals`` list.
+_ENUM_WITHOUT_LITERALS = _request(
+    "create",
+    "application_types",
+    "Enum_T",
+    value={"name": "Enum_T", "kind": "enum", "compu_method_ref": "/Methods/States"},
+)
+
+
+class TestARequestThatDoesNotFitItsAddressIsASchemaViolation:
+    """Each way a payload or a step does not fit what the address names is refused, through the engine."""
+
+    @pytest.mark.parametrize(
+        "operations",
+        [
+            pytest.param(
+                [_request("create", "compositions", "New", value={"name": "Other", "title": "Other"})],
+                id="the-payload-names-another-element",
+            ),
+            pytest.param(
+                [_request("create", "compositions", "New", value={"title": "New"})], id="the-payload-names-no-element"
+            ),
+            pytest.param(
+                [_request("create", "swc", "ExampleSWC", {"field": "ports"}, {"member": "pOther"}, value=_PORT)],
+                id="the-payload-names-another-member",
+            ),
+            pytest.param(
+                [_request("create", "swc", "ExampleSWC", *_EVENTS_PATH, {"member": TIMING_20MS}, value=TIMING_10MS)],
+                id="the-payload-is-another-event",
+            ),
+            *(
+                pytest.param(
+                    [_request(verb, "swc", "ExampleSWC", {"field": "memory"}, {"member": "RAM0"}, value=16)],
+                    id=f"a-member-step-at-a-map-{verb}",
                 )
-            ],
+                for verb in ("create", "update", "remove")
+            ),
+            *(
+                pytest.param(
+                    [_request(verb, "swc", "ExampleSWC", {"field": "ports"}, {"key": "pNew"}, value=_PORT)],
+                    id=f"a-key-step-at-a-list-{verb}",
+                )
+                for verb in ("create", "update", "remove")
+            ),
+            pytest.param(
+                [
+                    _ENUM_WITHOUT_LITERALS,
+                    _request(
+                        "create",
+                        "application_types",
+                        "Enum_T",
+                        {"field": "literals"},
+                        {"member": "Off"},
+                        value={"name": "Off", "value": 0},
+                    ),
+                ],
+                id="a-list-the-element-does-not-hold",
+            ),
+            pytest.param(
+                [_request("create", "implementation_types", "Weird", value={"name": "Weird", "size": 8})],
+                id="no-kind",
+            ),
+            pytest.param(
+                [
+                    _request(
+                        "create", "implementation_types", "Weird", value={"name": "Weird", "kind": "matrix", "size": 8}
+                    )
+                ],
+                id="an-undeclared-kind",
+            ),
+            pytest.param(
+                [
+                    _request(
+                        "create", "swc", "ExampleSWC", *_EVENTS_PATH, {"member": {"period": 1}}, value={"period": 1}
+                    )
+                ],
+                id="an-event-without-its-type",
+            ),
+            pytest.param(
+                [
+                    _request(
+                        "create",
+                        "swc",
+                        "ExampleSWC",
+                        *_EVENTS_PATH,
+                        {"member": {"type": "tick"}},
+                        value={"type": "tick"},
+                    )
+                ],
+                id="an-event-of-an-undeclared-type",
+            ),
+        ],
+    )
+    def test_it_is_answered_at_the_operation_s_address(self, tmp_path: Path, operations: list[dict[str, Any]]) -> None:
+        refused = self._refused(tmp_path, operations)
+
+        assert (refused["error"], refused["addresses"]) == (SCHEMA_VIOLATION, [operations[-1]["address"]])
+        assert "additional" not in refused
+
+    def test_a_component_without_its_group_is_answered_at_the_group(self, tmp_path: Path) -> None:
+        component = {"name": "Probe", "type": "application", "memory": {"RAM0": 16}}
+        refused = self._refused(tmp_path, [_request("create", "swc", "Probe", value=component)])
+
+        at_the_group = {"layer": "swc", "element": "Probe", "path": [{"field": "group"}]}
+        assert (refused["error"], refused["addresses"]) == (SCHEMA_VIOLATION, [at_the_group])
+        assert "additional" not in refused
+
+    @staticmethod
+    def _refused(tmp_path: Path, operations: list[dict[str, Any]]) -> dict[str, Any]:
+        project = fixtures.build_fixture(tmp_path / "project", "read-swc-element")
+        return handle_request(
+            {
+                "operation": "change_set",
+                "baseline": fixtures.current_baseline_token(project),
+                "intent": "A request that does not fit its address.",
+                "operations": operations,
+            },
+            project=project,
         )
-        assert _codes(outcome) == [SCHEMA_VIOLATION]
 
 
 # The pass boundary.
@@ -1274,8 +1380,8 @@ class TestAnOmittedCollectionIsAMembershipChangeToo:
         assert _codes(outcome) == [SCHEMA_VIOLATION]
         assert outcome.violations[0].addresses == (self._operations(MemberStep("ReadDtc"), FieldStep("arguments")),)
 
-    def test_the_two_spellings_of_the_same_edit_answer_alike(self, base: Any) -> None:
-        # An omitted and an explicitly emptied collection get one answer.
+    def test_the_two_spellings_of_the_same_edit_have_one_code_and_address(self, base: Any) -> None:
+        # The advice differs: only who spells the collection out empty asked to drop its members.
         omitted = apply_operations(
             base,
             [
@@ -1297,7 +1403,6 @@ class TestAnOmittedCollectionIsAMembershipChangeToo:
 
         assert _codes(omitted) == _codes(emptied)
         assert omitted.violations[0].addresses == emptied.violations[0].addresses
-        assert omitted.violations[0].message == emptied.violations[0].message
 
     def test_a_create_may_omit_a_defaulted_collection(self, base: Any) -> None:
         # A `create` stands in for nothing, so an omitted collection is its default.
@@ -2023,6 +2128,82 @@ def _with_data_accesses(tmp_path: Path) -> Path:
     return project
 
 
+_MODE = {"port": "rMode", "mode_group_ref": "/Modes/Group", "mode_ref": "/Modes/Off"}
+_EVENT_WITH_A_MODE = {**TIMING_10MS, "disabled_modes": [_MODE]}
+
+
+def _with_a_disabled_mode(tmp_path: Path) -> Path:
+    """``examples/basic`` whose ``ExampleConsumerRun`` event is off in one mode, received over an external interface."""
+    project = fixtures.build_fixture(tmp_path / "mode", "read-swc-element")
+    (project / "model" / "interfaces" / "IMode.yaml").write_text(
+        "name: IMode\nkind: external_interface\nexternal_ref: /Modes\nexternal_dest: MODE-SWITCH-INTERFACE\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    path = project / "model" / "swc" / "example" / "ExampleConsumerSWC.yaml"
+    text = path.read_text(encoding="utf-8")
+    for anchor, added in (
+        ("\nports:\n", "  - name: rMode\n    direction: require\n    interface: IMode\n"),
+        ("        period: 0.01\n", f"        disabled_modes: [{json.dumps(_MODE)}]\n"),
+    ):
+        assert text.count(anchor) == 1
+        text = text.replace(anchor, anchor + added)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return project
+
+
+def _with_exclusive_areas(tmp_path: Path) -> Path:
+    """``examples/basic`` whose ``ExampleConsumerRun`` can enter area ``EA`` and runs inside it; ``EB`` is unused."""
+    project = fixtures.build_fixture(tmp_path / "areas", "read-swc-element")
+    path = project / "model" / "swc" / "example" / "ExampleConsumerSWC.yaml"
+    text = path.read_text(encoding="utf-8")
+    (anchor,) = re.findall(r"        period: 0\.01\n        uuid: [^\n]*\n", text)
+    entries = "    can_enter: [{area: EA}]\n    runs_inside: [{area: EA}]\n"
+    path.write_text(
+        text.replace(anchor, anchor + entries) + "exclusive_areas: [{name: EA}, {name: EB}]\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return project
+
+
+# The lists whose member is nothing but its identity: the list, the member held, another one, a payload that leaves the
+# identity out, and what the refusal names as left out.
+_RUNNABLE = (FieldStep("runnables"), MemberStep("ExampleConsumerRun"))
+_LISTS_OF_IDENTITIES = [
+    *(
+        pytest.param(
+            Address(layer="swc", element="ExampleConsumerSWC", path=(*_RUNNABLE, FieldStep(name))),
+            {"area": "EA"},
+            {"area": "EB"},
+            "EB",
+            "(area)",
+            id=name,
+        )
+        for name in ("can_enter", "runs_inside")
+    ),
+    pytest.param(
+        Address(layer="tasks", element="Task_10ms", path=(FieldStep("runnables"),)),
+        {"swc": "ExampleConsumerSWC", "runnable": "ExampleConsumerRun"},
+        {"swc": "ExampleSWC", "runnable": "ExampleRun"},
+        {"runnable": "ExampleConsumerRun"},
+        "(swc)",
+        id="task-runnables",
+    ),
+]
+
+
+def _member_at(address: Address, member: dict[str, Any]) -> Address:
+    """The address of *member* in the list at *address*; an identity of one field is that field's value."""
+    identity = member if len(member) > 1 else next(iter(member.values()))
+    return Address(layer=address.layer, element=address.element, path=(*address.path, MemberStep(identity)))
+
+
+def _consumer_event(member: dict[str, Any], *tail: Any) -> Address:
+    path = (FieldStep("runnables"), MemberStep("ExampleConsumerRun"), FieldStep("events"), MemberStep(member), *tail)
+    return Address(layer="swc", element="ExampleConsumerSWC", path=path)
+
+
 def _read_address(*tail: Any) -> Address:
     return Address(
         layer="swc",
@@ -2039,20 +2220,45 @@ def _write_address(identity: Any = _WRITE, *tail: Any) -> Address:
     )
 
 
+def _collection(name: str, *, layer: str = "swc", element: str = "ExampleConsumerSWC") -> Address:
+    return Address(layer=layer, element=element, path=(FieldStep(name),))
+
+
+_READS = Address(layer="swc", element="ExampleConsumerSWC", path=_read_address().path[:-1])
+
+
 def _wire(address: Address) -> dict[str, Any]:
     return {"layer": address.layer, "element": address.element, "path": [step.to_json() for step in address.path]}
 
 
 def _advised_path(message: str) -> list[Any]:
-    """The field address the refusal names, parsed back exactly as written."""
-    start = message.index("its own address, ") + len("its own address, ")
-    return json.loads(message[start : message.index("; to replace the member")])
+    """The one path the refusal names, parsed back exactly as written."""
+    return json.JSONDecoder().raw_decode(message, message.index("[{"))[0]
+
+
+def _one_refusal(snapshot: Any, address: Address, value: Any) -> str:
+    """The message of the ``immutable-field`` refusal an ``update`` of *address* gets, its code and address held."""
+    outcome = apply_operations(snapshot, [UpdateOperation(address=address, value=value)])
+
+    assert _codes(outcome) == [IMMUTABLE_FIELD]
+    assert outcome.violations[0].addresses == (address,)
+    assert outcome.touched == ()
+    return outcome.violations[0].message
+
+
+_IN_ORDER = ("create ", "remove ", "in one change set")
+
+
+def _opens_with_the_action(message: str, opening: str, explanation: str) -> None:
+    """Hold a create-and-remove refusal to its order: what is to change, create, remove, and only then why."""
+    places = [message.index(part) for part in (opening, *_IN_ORDER, explanation)]
+    assert places == sorted(places) and places[0] == 0, message
 
 
 class TestTheImmutableFieldRefusalSaysWhatTheUpdateDid:
-    """An update at a member's address replaces the member; the refusal says so and names the field's own address.
+    """Each refusal opens with the next action, where one exists, and explains the rule after it.
 
-    It does not advise a remove and a create at the same identity, which the
+    No refusal advises a remove and a create at the same identity, which the
     server refuses as ``identity-conflict``.
     """
 
@@ -2061,37 +2267,75 @@ class TestTheImmutableFieldRefusalSaysWhatTheUpdateDid:
         return load_snapshot(str(_with_data_accesses(tmp_path) / "model"))
 
     def test_a_member_update_without_its_identity_names_the_field_address(self, accesses: Any) -> None:
-        outcome = apply_operations(accesses, [UpdateOperation(address=_read_address(), value={"by": "implicit"})])
+        message = _one_refusal(accesses, _read_address(), {"by": "implicit"})
 
-        assert _codes(outcome) == [IMMUTABLE_FIELD]
-        violation = outcome.violations[0]
-        assert violation.addresses == (_read_address(),)
-        assert "replaces the whole member" in violation.message
-        assert "does not carry the member's identity (port, element)" in violation.message
-        assert "a different one" not in violation.message
-        assert _advised_path(violation.message) == [step.to_json() for step in _read_address(FieldStep("by")).path]
-        assert "to replace the member, send it whole, its identity included" in violation.message
+        assert message.startswith("to change 'by', update it at its own address, ")
+        assert "a different identity" not in message
+        assert _advised_path(message) == _wire(_read_address(FieldStep("by")))["path"]
+        assert message.index("[{") < message.index("an update replaces the whole value")
+        assert "(port, element)" in message
 
     def test_a_field_identified_member_update_without_its_name_says_the_same(self, accesses: Any) -> None:
         address = Address(layer="swc", element="ExampleConsumerSWC", path=(FieldStep("ports"), MemberStep("rIn")))
-        outcome = apply_operations(accesses, [UpdateOperation(address=address, value={"description": "changed"})])
+        message = _one_refusal(accesses, address, {"description": "changed"})
 
-        assert _codes(outcome) == [IMMUTABLE_FIELD]
-        assert "does not carry the member's identity (name)" in outcome.violations[0].message
-        assert _advised_path(outcome.violations[0].message) == [
-            {"field": "ports"},
-            {"member": "rIn"},
-            {"field": "description"},
-        ]
+        assert "(name)" in message
+        assert _advised_path(message) == [{"field": "ports"}, {"member": "rIn"}, {"field": "description"}]
 
-    def test_a_payload_of_several_fields_names_the_field_as_a_placeholder(self, accesses: Any) -> None:
-        outcome = apply_operations(
-            accesses, [UpdateOperation(address=_read_address(), value={"by": "implicit", "port": "rIn"})]
+    @pytest.mark.parametrize(
+        ("payload", "left_out"),
+        [
+            pytest.param("implicit", "(port, element)", id="a-bare-value"),
+            pytest.param({}, "(port, element)", id="nothing"),
+            pytest.param({"by": "implicit", "name": "R"}, "(port, element)", id="several-fields"),
+            pytest.param({"uuid": "DCE:1"}, "(port, element)", id="the-uuid-alone"),
+            pytest.param({"period": 0.01}, "(port, element)", id="an-undeclared-key-alone"),
+            pytest.param({"port": "rIn"}, "(element)", id="a-part-of-the-identity"),
+            pytest.param({"port": None, "element": "value"}, "(port)", id="a-null-part-of-the-identity"),
+        ],
+    )
+    def test_a_payload_naming_no_one_changeable_field_gets_a_placeholder(
+        self, accesses: Any, payload: Any, left_out: str
+    ) -> None:
+        message = _one_refusal(accesses, _read_address(), payload)
+
+        assert message.startswith("to change one field, update it at its own address, [{")
+        assert '{"member": {"port": "rIn", "element": "value"}}, {"field": <name>}]' in message
+        assert left_out in message
+
+    @pytest.mark.parametrize("selector", [{}, {"swc": None}], ids=["absent", "null"])
+    def test_a_task_entry_without_its_component_left_it_out(self, accesses: Any, selector: dict[str, Any]) -> None:
+        # An entry names its component by `swc` or by `instance`, so there is none to create without both.
+        address = _collection("runnables", layer="tasks", element="Task_10ms")
+        (held,) = read_value(accesses, address)
+        member = MemberStep({"swc": held["swc"], "runnable": held["runnable"]})
+        address = Address(layer=address.layer, element=address.element, path=(*address.path, member))
+        message = _one_refusal(accesses, address, {"runnable": held["runnable"], **selector})
+
+        assert message.startswith("to keep this member, send it whole, its identity included (swc); ")
+
+    def test_a_list_alone_gets_the_placeholder_too(self, accesses: Any) -> None:
+        # An update of a list adds no member, so its own address would be refused as well.
+        address = Address(layer="swc", element="ExampleConsumerSWC", path=(FieldStep("ports"), MemberStep("rIn")))
+        message = _one_refusal(accesses, address, {"satisfies": ["REQ_EXAMPLE_001@1"]})
+
+        assert '{"field": <name>}' in message
+
+    def test_the_one_field_beside_a_part_of_the_identity_is_named(self, accesses: Any) -> None:
+        message = _one_refusal(accesses, _read_address(), {"by": "implicit", "port": "rIn"})
+
+        assert _advised_path(message) == _wire(_read_address(FieldStep("by")))["path"]
+        assert "(element)" in message
+
+    def test_a_step_without_the_optional_component_it_holds_left_it_out(self, accesses: Any) -> None:
+        member = {"swc": "ExampleConsumerSWC", "runnable": "ExampleConsumerRun"}
+        address = Address(
+            layer="sequences", element="task10ms_consumer_cycle", path=(FieldStep("steps"), MemberStep(member))
         )
+        message = _one_refusal(accesses, address, {"runnable": "ExampleConsumerRun", "note": "first"})
 
-        assert _codes(outcome) == [IMMUTABLE_FIELD]
-        assert "does not carry the member's identity (element)" in outcome.violations[0].message
-        assert '{"member": {"port": "rIn", "element": "value"}}, {"field": <name>}]' in outcome.violations[0].message
+        assert "(swc)" in message
+        assert _advised_path(message) == [*_wire(address)["path"], {"field": "note"}]
 
     def test_an_optional_identity_field_left_out_is_not_missing(self, accesses: Any) -> None:
         # `instance` is an optional part of a task entry's identity, so leaving it
@@ -2102,36 +2346,199 @@ class TestTheImmutableFieldRefusalSaysWhatTheUpdateDid:
 
         assert _codes(outcome) == []
 
-    def test_a_complete_different_identity_keeps_the_remove_and_create_sentence(self, accesses: Any) -> None:
-        outcome = apply_operations(
-            accesses, [UpdateOperation(address=_read_address(), value={"port": "rIn", "element": "status"})]
+    @pytest.mark.parametrize(
+        "payload", [{"port": "rIn", "element": "status"}, {"element": "status"}, {"by": "implicit", "port": "other"}]
+    )
+    def test_a_different_identity_is_told_from_one_left_out(self, accesses: Any, payload: dict[str, Any]) -> None:
+        message = _one_refusal(accesses, _read_address(), payload)
+
+        _opens_with_the_action(message, "to change this member's identity, ", "carries a different identity")
+        assert "repoints any reference to it" in message
+
+    @pytest.mark.parametrize(
+        ("layer", "element", "path"),
+        [
+            ("swc", "ExampleSWC", [{"field": "runnables"}, {"member": "ExampleRun"}, {"field": "name"}]),
+            ("swc", "ExampleSWC", [*_wire(_write_address())["path"], {"field": "element"}]),
+            (
+                "tasks",
+                "Task_10ms",
+                [
+                    {"field": "runnables"},
+                    {"member": {"swc": "ExampleConsumerSWC", "runnable": "ExampleConsumerRun"}},
+                    {"field": "instance"},
+                ],
+            ),
+        ],
+    )
+    def test_an_identity_field_of_a_member_is_a_member_to_create_and_one_to_remove(
+        self, accesses: Any, layer: str, element: str, path: list[Any]
+    ) -> None:
+        address = Address.from_json({"layer": layer, "element": element, "path": path})
+        message = _one_refusal(accesses, address, "Other")
+
+        _opens_with_the_action(message, f"to change '{path[-1]['field']}', ", "part of the member's identity")
+        assert "repoints any reference to it" in message
+
+    @pytest.mark.parametrize(
+        ("layer", "element", "name"),
+        [("tasks", "Task_10ms", "name"), ("requirements", "REQ_EXAMPLE_001", "id"), ("hardware", "RAM0", "name")],
+    )
+    def test_an_element_s_own_identity_is_an_element_to_create_and_one_to_remove(
+        self, accesses: Any, layer: str, element: str, name: str
+    ) -> None:
+        message = _one_refusal(accesses, Address(layer=layer, element=element, path=(FieldStep(name),)), "Other")
+
+        _opens_with_the_action(message, f"to change '{name}', create a copy of this element ", "declared immutable")
+        assert "repoints every reference to it" in message
+
+    @pytest.mark.parametrize(
+        ("layer", "element", "name"),
+        [("hardware", "RAM0", "kind"), ("interfaces", "IExample", "kind"), ("swc", "ExampleSWC", "group")],
+    )
+    def test_a_field_no_change_set_changes_names_no_action(
+        self, accesses: Any, layer: str, element: str, name: str
+    ) -> None:
+        message = _one_refusal(accesses, Address(layer=layer, element=element, path=(FieldStep(name),)), "Other")
+
+        assert message.startswith(f"'{name}' is declared immutable")
+        assert not any(verb in message for verb in ("create", "remove", "update"))
+
+    @pytest.mark.parametrize("name", ["period", "name", "disabled_modes"])
+    def test_a_field_of_an_event_names_the_event_to_replace(self, base: Any, name: str) -> None:
+        # `name` is an element's and a port's identity field too, and here it is neither.
+        event = _events_address(member=TIMING_10MS)
+        address = Address(layer=event.layer, element=event.element, path=(*event.path, FieldStep(name)))
+        message = _one_refusal(base, address, None)
+
+        _opens_with_the_action(message, f"to change '{name}', ", "its own identity")
+        assert _advised_path(message) == _wire(event)["path"]
+
+    @pytest.mark.parametrize(
+        ("tail", "what"),
+        [((), "this member"), ((FieldStep("mode_ref"),), "'mode_ref'")],
+        ids=["the-mode", "a-field-of-it"],
+    )
+    def test_a_disabled_mode_names_the_event_that_holds_it(
+        self, tmp_path: Path, tail: tuple[Any, ...], what: str
+    ) -> None:
+        # The mode lies inside the event, so replacing the mode alone would change the event's identity.
+        event = _consumer_event(_EVENT_WITH_A_MODE)
+        address = _consumer_event(_EVENT_WITH_A_MODE, FieldStep("disabled_modes"), MemberStep(_MODE), *tail)
+        message = _one_refusal(load_snapshot(str(_with_a_disabled_mode(tmp_path) / "model")), address, "/Modes/On")
+
+        _opens_with_the_action(
+            message, f"to change {what}, create a changed copy of the member around it", "its own identity"
         )
+        assert _advised_path(message) == _wire(event)["path"]
 
-        assert _codes(outcome) == [IMMUTABLE_FIELD]
-        message = outcome.violations[0].message
-        assert outcome.violations[0].addresses == (_read_address(),)
-        assert "the replacement carries a different one" in message
-        assert "a remove and a create at the new identity, in one change set, at two different identities" in message
+    @pytest.mark.parametrize(
+        ("layer", "element", "name", "member"),
+        [
+            ("swc", "ExampleSWC", "satisfies", "REQ_EXAMPLE_001@1"),
+            ("hardware", "RAM0", "accessible", "CORE0"),
+        ],
+    )
+    def test_a_plain_string_member_is_replaced_by_a_create_and_a_remove(
+        self, base: Any, layer: str, element: str, name: str, member: str
+    ) -> None:
+        address = Address(layer=layer, element=element, path=(FieldStep(name), MemberStep(member)))
+        message = _one_refusal(base, address, "Other")
 
-    def test_a_field_update_of_a_member_identity_field_says_it_is_part_of_the_identity(self, accesses: Any) -> None:
-        address = _write_address(_WRITE, FieldStep("element"))
-        outcome = apply_operations(accesses, [UpdateOperation(address=address, value="status")])
+        _opens_with_the_action(message, "to change this member, ", "its own identity")
+        other = Address(layer=layer, element=element, path=(FieldStep(name), MemberStep("Other")))
+        followed = apply_operations(
+            base, [CreateOperation(address=other, value="Other"), RemoveOperation(address=address)]
+        )
+        assert (_codes(followed), len(followed.touched)) == ([], 1)
 
-        assert _codes(outcome) == [IMMUTABLE_FIELD]
+    @pytest.mark.parametrize(
+        ("name", "value", "step"),
+        [("memory", {"RAM1": 2048}, '{"key": "RAM1"}'), ("satisfies", ["REQ_OTHER@1"], '{"member": "REQ_OTHER@1"}')],
+    )
+    def test_a_whole_collection_exchanging_an_entry_names_each(
+        self, base: Any, name: str, value: Any, step: str
+    ) -> None:
+        message = _one_refusal(base, Address(layer="swc", element="ExampleSWC", path=(FieldStep(name),)), value)
+
+        parts = (f"to add {step}, create it", "to keep ", "to drop it, remove it", "repoint any", "a whole collection")
+        places = [message.index(part) for part in parts]
+        assert places == sorted(places) and places[0] == 0, message
+
+    @pytest.mark.parametrize(
+        ("address", "value", "left_out"),
+        [
+            pytest.param(_collection("runnables"), [{"min_start_interval": 0.02}], "(name)", id="no-name"),
+            pytest.param(_collection("ports"), [{"name": None, "description": "x"}], "(name)", id="a-null-name"),
+            pytest.param(_collection("ports"), ["rIn"], "(name)", id="a-bare-value"),
+            pytest.param(_READS, [{"by": "implicit"}], "(port, element)", id="no-part-of-a-composite"),
+            pytest.param(_READS, [{"port": "rIn", "by": "implicit"}], "(element)", id="one-part-of-a-composite"),
+            pytest.param(
+                _collection("steps", layer="sequences", element="task10ms_consumer_cycle"),
+                [{"runnable": "ExampleConsumerRun", "note": "first"}],
+                "(swc)",
+                id="an-optional-part-the-step-holds",
+            ),
+        ],
+    )
+    def test_a_whole_collection_with_a_member_without_its_identity_names_the_field_address(
+        self, accesses: Any, address: Address, value: Any, left_out: str
+    ) -> None:
+        # Such a member is no new one: it has no identity to create it at.
+        message = _one_refusal(accesses, address, value)
+
+        assert message.startswith("to change one field of a member, update it at its own address, [{")
+        assert '{"member": <identity>}, {"field": <name>}]' in message
+        assert left_out in message
+        assert "create" not in message
+
+    @pytest.mark.parametrize(("address", "held", "other", "cut", "left_out"), _LISTS_OF_IDENTITIES)
+    def test_a_member_that_is_all_identity_is_offered_no_field(
+        self, tmp_path: Path, address: Address, held: dict[str, Any], other: dict[str, Any], cut: Any, left_out: str
+    ) -> None:
+        # An update at each of its fields is refused, so a refusal naming one would send the agent round in a circle.
+        snapshot = load_snapshot(str(_with_exclusive_areas(tmp_path) / "model"))
+        member = _member_at(address, held)
+        for name, value in other.items():
+            field = Address(layer=member.layer, element=member.element, path=(*member.path, FieldStep(name)))
+            _one_refusal(snapshot, field, value)
+
+        message = _one_refusal(snapshot, member, cut)
+        opening = f"to keep this member, send it whole, its identity included {left_out}; to exchange "
+        _opens_with_the_action(message, opening, "replaces the whole member")
+        assert "repoints any reference to it" in message and '"field"' not in message
+
+        message = _one_refusal(snapshot, address, [cut])
+        assert message.startswith(f"state each member with its identity {left_out}; to keep ")
+        assert message.index("state it in this update") < message.index("to drop it, remove it")
+        assert "<name>" not in message and "null" not in message.partition("; to keep ")[0]
+
+    @pytest.mark.parametrize(
+        ("address", "held", "code"),
+        [
+            pytest.param(_collection("ports"), 1, SCHEMA_VIOLATION, id="an-added-repeat"),
+            pytest.param(
+                _collection("data_elements", layer="interfaces", element="IExample"),
+                2,
+                IMMUTABLE_FIELD,
+                id="an-exchange-for-a-repeat",
+            ),
+            pytest.param(_collection("satisfies"), 1, SCHEMA_VIOLATION, id="plain-strings"),
+        ],
+    )
+    def test_a_member_stated_twice_is_told_to_state_it_once(
+        self, accesses: Any, address: Address, held: int, code: str
+    ) -> None:
+        # The list holds an identity once, so a create of the second one is refused.
+        members = read_value(accesses, address)
+        assert len(members) == held
+        outcome = apply_operations(accesses, [UpdateOperation(address=address, value=[members[0]] * 2)])
+
+        assert _codes(outcome) == [code]
         assert outcome.violations[0].addresses == (address,)
-        assert outcome.violations[0].message == (
-            "'element' is part of the member's identity: a changed value is that member removed and one created "
-            "at the new identity, in one change set"
-        )
-
-    def test_a_field_update_of_another_immutable_field_keeps_today_s_sentence(self, accesses: Any) -> None:
-        address = Address(layer="hardware", element="RAM0", path=(FieldStep("kind"),))
-        outcome = apply_operations(accesses, [UpdateOperation(address=address, value="processor")])
-
-        assert _codes(outcome) == [IMMUTABLE_FIELD]
-        assert outcome.violations[0].message == (
-            "'kind' is declared immutable, and an approved scope can never make an immutable field writable"
-        )
+        assert outcome.violations[0].message.startswith("state each member once: ")
+        assert "to add " not in outcome.violations[0].message
+        assert ("to drop it, remove it" in outcome.violations[0].message) == (code == IMMUTABLE_FIELD)
 
 
 class TestTheImmutableFieldAdviceIsExecuted:
@@ -2149,42 +2556,254 @@ class TestTheImmutableFieldAdviceIsExecuted:
             project=project,
         )
 
+    def _refused(self, project: Path, address: dict[str, Any], value: Any) -> str:
+        """The message of the refusal an ``update`` gets through the engine."""
+        refused = self._change_set(project, [{"operation": "update", "address": address, "value": value}])
+        assert (refused["response"], refused["error"]) == ("error", IMMUTABLE_FIELD)
+        return refused["message"]
+
     def test_the_named_field_address_is_staged(self, tmp_path: Path) -> None:
         # The field address the refusal names is sent next, as written.
         project = _with_data_accesses(tmp_path)
-        refused = self._change_set(
-            project, [{"operation": "update", "address": _wire(_read_address()), "value": {"by": "implicit"}}]
-        )
-        assert (refused["response"], refused["error"]) == ("error", IMMUTABLE_FIELD)
+        address = _wire(_read_address())
+        advised = {**address, "path": _advised_path(self._refused(project, address, {"by": "implicit"}))}
 
-        advised = {"layer": "swc", "element": "ExampleConsumerSWC", "path": _advised_path(refused["message"])}
         staged = self._change_set(project, [{"operation": "update", "address": advised, "value": "implicit"}])
+        whole = self._change_set(
+            project, [{"operation": "update", "address": address, "value": {**_READ, "by": "implicit"}}]
+        )
 
-        assert staged["status"] == "staged"
+        assert (staged["status"], whole["status"]) == ("staged", "staged")
 
-    def test_a_remove_and_a_create_at_a_different_identity_is_staged(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("tail", "value"),
+        [((FieldStep("element"),), "status"), ((), {"port": "pOut", "element": "status"})],
+        ids=["the-field", "the-member"],
+    )
+    def test_a_member_at_a_new_identity_is_staged(self, tmp_path: Path, tail: tuple[Any, ...], value: Any) -> None:
         # At the same identity the pair is `identity-conflict`
         # (`identity-conflict-same-identity-group-move.json`).
         project = _with_data_accesses(tmp_path)
-        refused = self._change_set(
-            project,
-            [
-                {
-                    "operation": "update",
-                    "address": _wire(_write_address(_WRITE, FieldStep("element"))),
-                    "value": "status",
-                }
-            ],
-        )
-        assert (refused["error"], "part of the member's identity" in refused["message"]) == (IMMUTABLE_FIELD, True)
+        self._refused(project, _wire(_write_address(_WRITE, *tail)), value)
 
         moved = {"port": "pOut", "element": "status"}
         staged = self._change_set(
             project,
             [
-                {"operation": "remove", "address": _wire(_write_address())},
                 {"operation": "create", "address": _wire(_write_address(moved)), "value": moved},
+                {"operation": "remove", "address": _wire(_write_address())},
             ],
         )
 
         assert staged["status"] == "staged"
+
+    def test_a_renamed_element_with_its_references_repointed_is_staged(self, tmp_path: Path) -> None:
+        # A reference may be a list entry of its own, which no `update` changes: it is created and removed too.
+        project = fixtures.build_fixture(tmp_path / "renamed", "read-swc-element")
+        old = {"layer": "requirements", "element": "REQ_EXAMPLE_001"}
+        assert "repoints every reference" in self._refused(project, {**old, "path": [{"field": "id"}]}, "REQ_NEW")
+        value = read_value(load_snapshot(str(project / "model")), Address.from_json(old))
+
+        operations = [
+            {"operation": "create", "address": {**old, "element": "REQ_NEW"}, "value": {**value, "id": "REQ_NEW"}},
+            {"operation": "remove", "address": old},
+        ]
+        assert self._change_set(project, operations)["error"] == BROKEN_REFERENCE
+        for element in ("ExampleSWC", "ExampleConsumerSWC"):
+            for verb, link in (("create", "REQ_NEW@1"), ("remove", "REQ_EXAMPLE_001@1")):
+                path = [{"field": "satisfies"}, {"member": link}]
+                stated = {"value": link} if verb == "create" else {}
+                operations.append(
+                    {"operation": verb, "address": {"layer": "swc", "element": element, "path": path}, **stated}
+                )
+
+        assert self._change_set(project, operations)["status"] == "staged"
+
+    @pytest.mark.parametrize("tail", [[{"field": "period"}], []], ids=["a-field", "the-member"])
+    def test_a_replaced_event_is_staged(self, tmp_path: Path, tail: list[Any]) -> None:
+        project = fixtures.build_fixture(tmp_path / "event", "read-swc-element")
+        held = _wire(_events_address(member=TIMING_10MS))
+        message = self._refused(project, {**held, "path": [*held["path"], *tail]}, 0.02 if tail else dict(TIMING_20MS))
+        if tail:
+            assert _advised_path(message) == held["path"]
+
+        staged = self._change_set(
+            project,
+            [
+                {
+                    "operation": "create",
+                    "address": _wire(_events_address(member=TIMING_20MS)),
+                    "value": dict(TIMING_20MS),
+                },
+                {"operation": "remove", "address": held},
+            ],
+        )
+
+        assert staged["status"] == "staged"
+
+    def test_the_one_entry_of_a_list_is_exchanged_create_first(self, tmp_path: Path) -> None:
+        project = fixtures.build_fixture(tmp_path / "exchanged", "read-swc-element")
+        elements = {"layer": "interfaces", "element": "IExample", "path": [{"field": "data_elements"}]}
+        new = {"name": "speed", "implementation_type": "float32"}
+        self._refused(project, elements, [new])
+        create = {
+            "operation": "create",
+            "address": {**elements, "path": [*elements["path"], {"member": "speed"}]},
+            "value": new,
+        }
+        remove = {"operation": "remove", "address": {**elements, "path": [*elements["path"], {"member": "value"}]}}
+
+        # The list must not be empty, and the element is validated after each operation.
+        assert self._change_set(project, [create, remove])["status"] == "staged"
+        assert self._change_set(project, [remove, create])["error"] == SCHEMA_VIOLATION
+
+    def test_a_stub_s_member_renamed_by_case_alone_is_removed_first(self, tmp_path: Path) -> None:
+        # The stub's list compares names ignoring case, so here the create cannot come first.
+        project = fixtures.build_fixture(tmp_path / "stub", "read-swc-element")
+        stub = {"name": "IStub", "kind": "external_interface", "external_ref": "/Pkg/IStub"}
+        stub |= {"external_dest": "SENDER-RECEIVER-INTERFACE", "data_elements": ["Speed"]}
+        engine_model.commit(project, engine_model.create("interfaces", "IStub", stub))
+        create, remove = (
+            {
+                "operation": verb,
+                "address": _wire(
+                    Address(layer="interfaces", element="IStub", path=(FieldStep("data_elements"), MemberStep(name)))
+                ),
+                **({"value": name} if verb == "create" else {}),
+            }
+            for verb, name in (("create", "speed"), ("remove", "Speed"))
+        )
+
+        refused = self._change_set(project, [create, remove])
+
+        assert (refused["error"], refused["addresses"]) == (SCHEMA_VIOLATION, [create["address"]])
+        assert self._change_set(project, [remove, create])["status"] == "staged"
+
+    def test_a_key_of_a_map_is_exchanged(self, tmp_path: Path) -> None:
+        # Every component budgets every memory element, so the key moves in both, with the element it names.
+        project = fixtures.build_fixture(tmp_path / "key", "read-swc-element")
+        self._refused(project, _wire(_collection("memory")), {"RAM1": 1536})
+        old = {"layer": "hardware", "element": "RAM0"}
+        value = read_value(load_snapshot(str(project / "model")), Address.from_json(old))
+        operations = [
+            {"operation": "create", "address": {**old, "element": "RAM1"}, "value": {**value, "name": "RAM1"}},
+            {"operation": "remove", "address": old},
+        ]
+        for element in ("ExampleSWC", "ExampleConsumerSWC"):
+            memory = {"layer": "swc", "element": element}
+            operations += [
+                {
+                    "operation": "create",
+                    "address": {**memory, "path": [{"field": "memory"}, {"key": "RAM1"}]},
+                    "value": 1536,
+                },
+                {"operation": "remove", "address": {**memory, "path": [{"field": "memory"}, {"key": "RAM0"}]}},
+            ]
+
+        assert self._change_set(project, operations)["status"] == "staged"
+
+    @pytest.mark.parametrize(
+        ("tail", "value", "changed"),
+        [
+            ((FieldStep("disabled_modes"), MemberStep(_MODE)), {**_MODE, "mode_ref": "/Modes/On"}, None),
+            ((FieldStep("disabled_modes"), MemberStep(_MODE), FieldStep("mode_ref")), "/Modes/On", None),
+            ((FieldStep("disabled_modes"),), [], {"disabled_modes": []}),
+            ((FieldStep("period"),), 0.02, {"period": 0.02}),
+        ],
+        ids=["the-mode", "a-field-of-it", "the-modes", "the-event-s-period"],
+    )
+    def test_an_event_that_holds_a_mode_is_replaced_whole(
+        self, tmp_path: Path, tail: tuple[Any, ...], value: Any, changed: dict[str, Any] | None
+    ) -> None:
+        project = _with_a_disabled_mode(tmp_path)
+        address = _wire(_consumer_event(_EVENT_WITH_A_MODE, *tail))
+        removed = {**address, "path": _advised_path(self._refused(project, address, value))}
+        event = {**_EVENT_WITH_A_MODE, **(changed or {"disabled_modes": [{**_MODE, "mode_ref": "/Modes/On"}]})}
+        identity = {name: item for name, item in event.items() if item != []}
+
+        staged = self._change_set(
+            project,
+            [
+                {"operation": "create", "address": _wire(_consumer_event(identity)), "value": event},
+                {"operation": "remove", "address": removed},
+            ],
+        )
+
+        assert staged["status"] == "staged"
+
+    def test_the_member_a_collection_stated_without_its_identity_is_staged(self, tmp_path: Path) -> None:
+        project = _with_data_accesses(tmp_path)
+        reads = _wire(_READS)
+        message = self._refused(project, reads, [{"by": "implicit"}])
+        named = message.replace("<identity>", json.dumps(_READ)).replace("<name>", json.dumps("by"))
+
+        field = {**reads, "path": _advised_path(named)}
+        staged = self._change_set(project, [{"operation": "update", "address": field, "value": "implicit"}])
+        whole = self._change_set(
+            project, [{"operation": "update", "address": reads, "value": [{**_READ, "by": "implicit"}]}]
+        )
+
+        assert (staged["status"], whole["status"]) == ("staged", "staged")
+
+    @pytest.mark.parametrize(("address", "held", "other", "cut", "left_out"), _LISTS_OF_IDENTITIES)
+    def test_a_member_that_is_all_identity_is_kept_whole_or_exchanged(
+        self, tmp_path: Path, address: Address, held: dict[str, Any], other: dict[str, Any], cut: Any, left_out: str
+    ) -> None:
+        project = _with_exclusive_areas(tmp_path)
+        whole, member = _wire(address), _wire(_member_at(address, held))
+        for at, refused, kept in ((member, cut, held), (whole, [cut], [held])):
+            assert left_out in self._refused(project, at, refused)
+            assert (
+                self._change_set(project, [{"operation": "update", "address": at, "value": kept}])["status"] == "staged"
+            )
+
+        # A sequence step names the task's entry, so it is repointed beside it.
+        steps = _collection("steps", layer="sequences", element="task10ms_consumer_cycle")
+        operations = [
+            operation
+            for at in (address, *([steps] if address.layer == "tasks" else []))
+            for operation in (
+                {"operation": "create", "address": _wire(_member_at(at, other)), "value": other},
+                {"operation": "remove", "address": _wire(_member_at(at, held))},
+            )
+        ]
+        exchanged = self._change_set(project, operations)
+
+        assert exchanged.get("status") == "staged", exchanged
+
+    def test_a_list_of_events_takes_a_second_equal_one(self, tmp_path: Path) -> None:
+        # Two equal events are two members, so there the second is created and the other removed.
+        project = fixtures.build_fixture(tmp_path / "equal", "create-and-remove-duplicate-runnable-events")
+        message = self._refused(project, _wire(_events_address()), [dict(TIMING_10MS)] * 3)
+        assert message.startswith("to add ") and "to drop it, remove it" in message
+
+        staged = self._change_set(
+            project,
+            [
+                {
+                    "operation": "create",
+                    "address": _wire(_events_address(member=TIMING_10MS)),
+                    "value": dict(TIMING_10MS),
+                },
+                {"operation": "remove", "address": _wire(_events_address(member=TIMING_20MS))},
+            ],
+        )
+
+        assert staged["status"] == "staged"
+
+    def test_a_second_member_of_one_identity_is_never_created(self, tmp_path: Path) -> None:
+        # Why a replacement stating a member twice is not told to create it.
+        project = _with_data_accesses(tmp_path)
+        elements = _wire(_collection("data_elements", layer="interfaces", element="IExample"))
+        links = _wire(_collection("satisfies"))
+        link = "REQ_EXAMPLE_001@1"
+        value = {"name": "value", "implementation_type": "float32"}
+        answers = [
+            self._change_set(
+                project,
+                [{"operation": "create", "address": {**at, "path": [*at["path"], {"member": member}]}, "value": new}],
+            )["error"]
+            for at, member, new in ((elements, "value", value), (links, link, link))
+        ]
+
+        assert answers == ["identity-conflict", "consistency-violation"]

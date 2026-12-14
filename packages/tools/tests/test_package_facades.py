@@ -391,7 +391,9 @@ FACADES: Mapping[str, Mapping[str, str]] = {
         **dict.fromkeys(
             ("KIRO_ALLOWED_TOOLS", "KIRO_CODE_OPERATIONS", "KIRO_JUDGED_TOOLS", "KIRO_MCP_PREFIX", "KiroTool"), "kiro"
         ),
-        **dict.fromkeys(("decide", "decide_all", "render", "run_hook"), "hook"),
+        **dict.fromkeys(
+            ("COPILOT_RUNTIME_VARIABLE", "decide", "decide_all", "is_copilot_call", "render", "run_hook"), "hook"
+        ),
     },
     "swcraft_tools.allocation": {
         **dict.fromkeys(

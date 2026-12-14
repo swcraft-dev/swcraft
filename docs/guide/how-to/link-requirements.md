@@ -130,6 +130,6 @@ nothing realises and about a link at an old version.
 | Code | What it means here | What to do |
 |---|---|---|
 | [`broken-reference`](refusals.md#broken-reference) | the link names a requirement the model does not declare; the message names the nearest | correct the `id`, or add the requirement in the same change |
-| [`immutable-field`](refusals.md#immutable-field) | an `update` of a link: a link is its own identity | remove the old link and create the new one, or confirm with step 3 |
+| [`immutable-field`](refusals.md#immutable-field) | an `update` of a link: a link is its own identity | create the new link, then remove the old one, or confirm with step 3 |
 | [`schema-violation`](refusals.md#schema-violation) | `confirm_links` on anything but a requirement's `version`, or an `id` holding `@` or `:` | move the flag to the version; correct the `id` |
 | [`identity-conflict`](refusals.md#identity-conflict) | a requirement with that `id` exists | link the one there, or choose another `id` |

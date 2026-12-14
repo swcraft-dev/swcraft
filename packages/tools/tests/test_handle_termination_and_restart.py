@@ -161,7 +161,7 @@ class TestTheContractDeclaresTheField:
 
     def test_the_minor_is_the_shipped_version(self) -> None:
         # The contract version this module was checked against; any bump moves it.
-        assert load_contract()["contractVersion"] == "12.11.0"
+        assert load_contract()["contractVersion"] == "12.11.1"
 
     def test_the_field_is_an_optional_nullable_enum_after_asil(self) -> None:
         fields = self._swc_fields()
@@ -669,7 +669,7 @@ class TestTheEditingProtocol:
 
     @staticmethod
     def _set(project: Path, element: str, value: object) -> dict:
-        from swcraft_tools.editing.engine import handle_request
+        from swcraft_tools.editing.engine import HostChannel, handle_request
 
         token = handle_request({"operation": "discover"}, project=str(project))["baseline"]
         return handle_request(
@@ -686,7 +686,7 @@ class TestTheEditingProtocol:
                 ],
             },
             project=str(project),
-            review=_approve,
+            host=HostChannel(review=_approve),
         )
 
     def test_a_declared_component_takes_the_value(self, tmp_path: Path) -> None:

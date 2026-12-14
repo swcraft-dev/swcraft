@@ -9,7 +9,10 @@ relative to the template), ``hook`` and ``server`` (one of ``files`` or ``null``
 ``guideSection`` (``<page>#<anchor>`` in the user guide), and optionally ``preselectInHosts``: the
 editor hosts in which Onboard Project pre-picks this row instead of the table's ``default`` (a
 non-empty list of non-empty strings, matched against the host's ``vscode.env.uriScheme``; Kiro's row
-names ``kiro``, its ``product.json`` ``urlProtocol``; one row at most names a given host). ``default``
+names ``kiro``, its ``product.json`` ``urlProtocol``; one row at most names a given host), and
+``hookNotice``: one line, for a row with a ``hook``, printed whenever that hook file was written (by
+``swcraft init`` as a ``Note:`` line on stderr). Codex's row holds one: until a person trusts the
+hook, Codex skips it without a word. ``default``
 names the clients chosen when the user names none, and the ones Onboard Project pre-picks in a host
 no row names (VS Code among them). ``swcraft init`` has no host: it reads ``preselectInHosts`` only
 to check it and always keeps ``default``. ``conflicts`` lists the choices that work but are known to
@@ -18,7 +21,8 @@ clash: when every client of an entry's ``clients`` is chosen, its one-line ``war
 entries share is shown once) and nothing is asked -- the choice is the confirmation.
 ``copilotCompanionSettings`` is the one combination rule: when ``with`` is chosen together with any
 of ``anyOf``, the ``settings`` keys go into ``file`` (VS Code 1.145.2 attaches a workspace-root
-``AGENTS.md``/``CLAUDE.md`` to every Copilot local-agent request unless these keys turn it off).
+``AGENTS.md``/``CLAUDE.md`` to every Copilot local-agent request unless these keys turn it off; the
+Copilot runtime of VS Code 1.150 reads the files by itself, whatever the keys say).
 
 It imports the standard library alone and names no layer, kind or field. What the checks here do
 not reach: whether a listed file exists in the template, whether a guide anchor exists, and whether
@@ -38,7 +42,7 @@ from typing import Any
 CLIENT_TABLE_RESOURCE = ("templates", "clients.json")
 
 _ROW_KEYS = frozenset({"name", "label", "files", "hook", "server", "guideSection"})
-_OPTIONAL_ROW_KEYS = frozenset({"preselectInHosts"})
+_OPTIONAL_ROW_KEYS = frozenset({"preselectInHosts", "hookNotice"})
 _COMPANION_KEYS = frozenset({"file", "with", "anyOf", "settings"})
 _CONFLICT_KEYS = frozenset({"clients", "warning", "guideSection"})
 _TABLE_KEYS = frozenset({"$comment", "template", "default", "clients", "conflicts", "copilotCompanionSettings"})
@@ -59,6 +63,7 @@ class AgentClient:
     server: str | None
     guide_section: str
     preselect_in_hosts: tuple[str, ...] = ()
+    hook_notice: str | None = None
 
 
 @dataclass(frozen=True)
@@ -115,6 +120,11 @@ class ClientTable:
         chosen_set = set(chosen)
         return tuple(dict.fromkeys(conflict.warning for conflict in self.conflicts if conflict.applies(chosen_set)))
 
+    def hook_notices_for(self, written: Iterable[str]) -> tuple[str, ...]:
+        """The notice of every row whose hook is among the *written* files, in the table's order."""
+        written_set = set(written)
+        return tuple(c.hook_notice for c in self.clients if c.hook in written_set and c.hook_notice is not None)
+
     def all_client_files(self) -> frozenset[str]:
         """Every file some client owns: the template's files that are written only when chosen."""
         return frozenset(path for client in self.clients for path in client.files)
@@ -153,6 +163,13 @@ def _guide_section(value: object, where: str) -> str:
     return section
 
 
+def _line(value: object, where: str) -> str:
+    line = _string(value, where)
+    if "\n" in line:
+        raise ClientTableError(f"{where} must be one line")
+    return line
+
+
 def _conflict(value: object, index: int) -> Conflict:
     where = f"conflicts[{index}]"
     if not isinstance(value, dict) or set(value) != _CONFLICT_KEYS:
@@ -160,11 +177,10 @@ def _conflict(value: object, index: int) -> Conflict:
     clients = _string_list(value["clients"], f"{where}.clients")
     if len(clients) < 2:
         raise ClientTableError(f"{where}.clients must name at least two clients")
-    warning = _string(value["warning"], f"{where}.warning")
-    if "\n" in warning:
-        raise ClientTableError(f"{where}.warning must be one line")
     return Conflict(
-        clients=clients, warning=warning, guide_section=_guide_section(value["guideSection"], f"{where}.guideSection")
+        clients=clients,
+        warning=_line(value["warning"], f"{where}.warning"),
+        guide_section=_guide_section(value["guideSection"], f"{where}.guideSection"),
     )
 
 
@@ -181,6 +197,9 @@ def _row(value: object, index: int) -> AgentClient:
             raise ClientTableError(f"{where}.{key} must be null or one of its files")
     section = _guide_section(value["guideSection"], f"{where}.guideSection")
     hosts = _string_list(value["preselectInHosts"], f"{where}.preselectInHosts") if "preselectInHosts" in value else ()
+    notice = _line(value["hookNotice"], f"{where}.hookNotice") if "hookNotice" in value else None
+    if notice is not None and hook is None:
+        raise ClientTableError(f"{where}.hookNotice needs a hook")
     return AgentClient(
         name=_string(value["name"], f"{where}.name"),
         label=_string(value["label"], f"{where}.label"),
@@ -189,6 +208,7 @@ def _row(value: object, index: int) -> AgentClient:
         server=server,
         guide_section=section,
         preselect_in_hosts=hosts,
+        hook_notice=notice,
     )
 
 

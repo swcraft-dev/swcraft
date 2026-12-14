@@ -277,7 +277,7 @@ def recording_client(monkeypatch):
 def _agent(
     manifest: Path, llm, approver, monkeypatch, *, scoped: bool = True, mcp=None, review: str = _core.REVIEW_ELICIT
 ) -> SwcraftAgent:
-    """An agent whose reviews the scripted *approver* answers (``elicit``, a ``--script`` replay's mode)."""
+    """An agent whose reviews the scripted *approver* answers (``elicit``; a ``chat`` run uses ``panel``)."""
     prompt_file = manifest.parent / "prompt.md"
     prompt_file.write_text("You are a test assistant.", encoding="utf-8")
     monkeypatch.setenv("SWCRAFT_AGENT_SYSTEM_PROMPT", str(prompt_file))

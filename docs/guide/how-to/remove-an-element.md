@@ -81,8 +81,13 @@ an *example*.
   ]}}
 ```
 
+This stays one change however many referrers there are: only your own operations count towards the
+limit below.
+
 Any other element is a plain `remove`; its referrers, when it has any, are removed or repointed
-by their own operations in the same change. `IDiagnosticService` has none:
+by their own operations in the same change. Over 10 elements or 30 operations such a change needs a
+[plan you approve first](../vscode.md#a-large-change-comes-as-a-plan): the referrers in the first items, the element itself in
+the last. `IDiagnosticService` has no referrers:
 
 ```json
 {"tool": "change_set", "arguments": {
@@ -122,5 +127,6 @@ approved change answers `"status": "committed"` with a new `baseline`.
 | Code | What it means here | What to do |
 |---|---|---|
 | [`broken-reference`](refusals.md#broken-reference) | something still names the element — a component removed without `with_dependents`, an interface a port still speaks — or the name does not resolve | add `with_dependents` for a component; remove or repoint the referrers the message names |
+| [`plan-required`](refusals.md#plan-required) | an element that is no component is removed together with its referrers, and they are more than 10 elements or 30 operations | ask for a plan: the referrers in the first items, the element in the last |
 | [`schema-violation`](refusals.md#schema-violation) | `with_dependents` on anything but a whole component | drop it, and remove the referrers by their own operations |
 | [`stale-baseline`](refusals.md#stale-baseline) | the model changed after the `baseline` was read | read a fresh `baseline` and send the change again |

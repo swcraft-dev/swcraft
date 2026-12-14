@@ -1172,7 +1172,7 @@ class TestConfirmedLinksAreJudgedByBothGates:
         return fixtures.build_fixture(tmp_path / "project", self.VECTOR)
 
     def _ask(self, project: Path, scope: list[dict[str, Any]] | None) -> dict[str, Any]:
-        from swcraft_tools.editing.engine import handle_request
+        from swcraft_tools.editing.engine import HostChannel, handle_request
 
         token = handle_request({"operation": "discover", "form": "baseline"}, project=project)["baseline"]
         return handle_request(
@@ -1182,7 +1182,7 @@ class TestConfirmedLinksAreJudgedByBothGates:
                 "operations": [{"operation": "update", "address": self.VERSION, "value": 2, "confirm_links": True}],
             },
             project=project,
-            approved_scope=scope,
+            host=HostChannel(approved_scope=scope),
         )
 
     def test_a_scope_covering_the_update_alone_refuses_the_servers_rows(self, seeded: Path) -> None:
@@ -1218,7 +1218,7 @@ class TestConfirmedLinksAreJudgedByBothGates:
                 "operations": [{"operation": "update", "address": self.VERSION, "value": 2, "confirm_links": True}],
             },
             project=seeded,
-            approved_scope=[],
+            host=engine.HostChannel(approved_scope=[]),
         )
         assert answer["error"] == UNAUTHORIZED_DELTA
 

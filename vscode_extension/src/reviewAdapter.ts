@@ -3,7 +3,7 @@
 
 import * as vscode from "vscode";
 import type { ReviewNode } from "./reviewCore";
-import { reviewNodeCommand } from "./reviewTabs";
+import { reviewNodeCommand, reviewNodeIcon } from "./reviewTabs";
 
 /** What the Pending Change Sets view's tree reads: its rows. */
 export interface ReviewTreeSource {
@@ -21,7 +21,7 @@ export class ReviewTreeDataProvider implements vscode.TreeDataProvider<ReviewNod
     item.id = node.key;
     item.description = node.description;
     item.tooltip = node.tooltip;
-    item.iconPath = new vscode.ThemeIcon("git-pull-request");
+    item.iconPath = new vscode.ThemeIcon(reviewNodeIcon(node));
     item.contextValue = "review.row";
     item.command = reviewNodeCommand(node);
     return item;

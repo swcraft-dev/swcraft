@@ -86,7 +86,7 @@ def serve(project: Path, *, review: str | None = "elicit", scope: Any = None, sc
 
 
 # ---------------------------------------------------------------------------
-# The one atomic initial change set
+# The initial model: a plan of two items, each one atomic change set
 # ---------------------------------------------------------------------------
 
 
@@ -112,8 +112,9 @@ def place(name: str) -> dict[str, Any]:
     }
 
 
-#: Nine layers in one transaction, ordered so every reference is created before the element that names it: the
-#: protocol applies operations in order and refuses a set that would need re-ordering (`partial-change-set`).
+#: Nine layers, ordered so every reference is created before the element that names it: the protocol applies
+#: operations in order and refuses a set that would need re-ordering (`partial-change-set`). Its thirteen elements
+#: are more than one change set without a plan may state, so :data:`SEED_ITEMS` divides it.
 SEED_OPERATIONS: list[dict[str, Any]] = [
     create(
         "base_types",
@@ -241,6 +242,27 @@ SEED_OPERATIONS: list[dict[str, Any]] = [
         },
     ),
 ]
+
+#: The two items of the plan, by the title the user approves: what the signals carry, then the software that uses
+#: them. The first leaves a valid model without the second, which needs it.
+SEED_ITEMS: dict[str, list[dict[str, Any]]] = {
+    "Data types and interfaces": SEED_OPERATIONS[:6],
+    "Components, their connection, task and requirement": SEED_OPERATIONS[6:],
+}
+
+
+#: The key each item's answer is held under in :attr:`ScenarioRun.responses`.
+SEED_STEPS = ("seed_data", "seed_software")
+
+#: Every change set of the run, by the key of its answer, in the order they commit.
+COMMITTED_STEPS = (*SEED_STEPS, "pair", "elements", "values", "names", "update", "remove")
+
+
+def planned_elements(operations: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """The distinct elements *operations* touch, in order, as an item of a plan names them."""
+    addressed = [(entry["address"]["layer"], entry["address"]["element"]) for entry in operations]
+    return [{"layer": layer, "element": element} for layer, element in dict.fromkeys(addressed)]
+
 
 #: The identity rule, as a step of its own: an application type and an implementation type under one name -- two
 #: identities in two layers, never an `identity-conflict` -- the mapping set pairing them, and an interface with a
@@ -598,11 +620,11 @@ def audit_records(project: Path) -> list[dict[str, Any]]:
 def run_scenario(root: Path) -> ScenarioRun:
     """The whole positive flow, driven only through `tools/call`.
 
-    `discover` -> one atomic creating change set -> three reads -> the bounded reads (`where`, `limit`/`after`,
-    `members`) and `discover` at `form: "full"` -> the same-name pair, the data description elements, the value
-    forms and the stated names, each committed and read back -> a nested update -> the approved removal ->
-    `validate` -> `build`, whose ARXML :func:`value_forms` and :func:`stated_names_and_members` read back. Every
-    model mutation is a `change_set` call.
+    `discover` -> a plan of two items and the creating change set of each -> three reads -> the bounded reads
+    (`where`, `limit`/`after`, `members`) and `discover` at `form: "full"` -> the same-name pair, the data
+    description elements, the value forms and the stated names, each committed and read back -> a nested update ->
+    the approved removal -> `validate` -> `build`, whose ARXML :func:`value_forms` and
+    :func:`stated_names_and_members` read back. Every model mutation is a `change_set` call.
 
     **What this scenario does not reach**: it exercises each bounded-read key once, so it witnesses that the key
     reached the installed wheel and was answered -- never the width of the answer, the refusal classes
@@ -624,15 +646,27 @@ def run_scenario(root: Path) -> ScenarioRun:
     run.responses["discover"] = discovered
     run.first_baseline = discovered["baseline"]
 
-    seeded = protocol(
-        "change_set",
+    plan = protocol(
+        "change_plan",
         ScriptedHuman(True),
-        baseline=discovered["baseline"],
-        operations=SEED_OPERATIONS,
-        intent="Create the brake control baseline across eight model layers.",
+        intent="Create the brake control baseline across nine model layers.",
+        items=[{"title": title, "elements": planned_elements(operations)} for title, operations in SEED_ITEMS.items()],
     )
-    run.responses["seed"] = seeded
-    assert seeded["status"] == "committed", seeded
+    run.responses["plan"] = plan
+    assert plan["status"] == "approved", plan
+    baseline = discovered["baseline"]
+    for number, (key, (title, operations)) in enumerate(zip(SEED_STEPS, SEED_ITEMS.items(), strict=True), start=1):
+        committed = protocol(
+            "change_set",
+            ScriptedHuman(True),
+            baseline=baseline,
+            operations=operations,
+            intent=title,
+            plan_item=f"{plan['plan']}/{number}",
+        )
+        run.responses[key] = committed
+        assert committed["status"] == "committed", committed
+        baseline = committed["baseline"]
 
     # A whole layer, one element, and one field through a nested address. `form` is named on the layer read: a
     # layer address answers a `summary` by default.
@@ -681,7 +715,7 @@ def run_scenario(root: Path) -> ScenarioRun:
     paired = protocol(
         "change_set",
         ScriptedHuman(True),
-        baseline=seeded["baseline"],
+        baseline=baseline,
         operations=SAME_NAME_PAIR_OPERATIONS,
         intent="Declare the synthetic torque's two views under one name, pair them and carry each on the bus.",
     )
@@ -769,15 +803,15 @@ def run_scenario(root: Path) -> ScenarioRun:
 
 
 #: The only tools the scenario may call; `validate` and `build` write no model file.
-ALLOWED_TOOLS = frozenset({"discover", "read", "change_set", "validate", "build"})
+ALLOWED_TOOLS = frozenset({"discover", "read", "change_plan", "change_set", "validate", "build"})
 
 
 # ---------------------------------------------------------------------------
-# The seven invalid-class change sets
+# The eight invalid-class change sets
 # ---------------------------------------------------------------------------
 
 
-#: The seven invalid-class refusals, each with the operations that produce
+#: The eight invalid-class refusals, each with the operations that produce
 #: it against the committed greenfield model.
 INVALID_CHANGE_SETS: dict[str, list[dict[str, Any]]] = {
     # A value `schema.py` refuses: `wcet` is a whole number and a unit, and positive.
@@ -848,6 +882,8 @@ INVALID_CHANGE_SETS: dict[str, list[dict[str, Any]]] = {
             {"name": "Root2", "title": "A second root", "root": True},
         )
     ],
+    # The initial model undivided: thirteen elements in one change set that names no plan.
+    "plan-required": SEED_OPERATIONS,
 }
 
 
@@ -893,12 +929,12 @@ UNAUTHORIZED_OPERATIONS: list[dict[str, Any]] = [
 ]
 
 #: Submitted against :attr:`ScenarioRun.first_baseline` — the token the run
-#: started from, six commits later.
+#: started from, eight commits later.
 STALE_OPERATIONS: list[dict[str, Any]] = [
     {
         "operation": "update",
         "address": {"layer": "swc", "element": "BrakeCtrlSWC", "path": [{"field": "description"}]},
-        "value": "Stated against a model state that is six commits old",
+        "value": "Stated against a model state that is eight commits old",
     }
 ]
 

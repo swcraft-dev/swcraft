@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -109,8 +110,30 @@ def render(decision: Decision, host: str = COPILOT, folded: list[str] | None = N
     )
 
 
+#: The environment variable Copilot's runtime sets for a hook it runs.
+COPILOT_RUNTIME_VARIABLE = "COPILOT_PROJECT_DIR"
+
+
+def is_copilot_call(payload: Mapping[str, object]) -> bool:
+    """Whether *payload*, handed to Claude Code's hook, is a call of Copilot's runtime and not of Claude Code.
+
+    Copilot also runs the hook of ``.claude/settings.json``: with Claude Code's tool names but Copilot's arguments
+    (``path``, a patch as text), which Claude Code's rules cannot read. All the signs must hold -- Copilot's
+    ``timestamp`` a string, Claude Code's ``transcript_path`` and ``permission_mode`` absent,
+    :data:`COPILOT_RUNTIME_VARIABLE` set -- so a doubtful call keeps Claude Code's stricter rules. The variable alone
+    is no sign: Claude Code started from a terminal of Copilot's may inherit it."""
+    return (
+        isinstance(payload.get("timestamp"), str)
+        and "transcript_path" not in payload
+        and "permission_mode" not in payload
+        and bool(os.environ.get(COPILOT_RUNTIME_VARIABLE))
+    )
+
+
 def run_hook(host: str = COPILOT) -> int:
     """``swcraft guard``'s whole run: read the payload from stdin, decide, answer in *host*'s dialect; the exit code.
+
+    A call of Copilot's that reached Claude Code's hook (:func:`is_copilot_call`) is answered as Copilot's throughout.
 
     A process spawned with no stdin reads as no payload. A payload that is not a
     JSON object names no tool, so it is allowed with a note on stderr -- under
@@ -134,6 +157,8 @@ def run_hook(host: str = COPILOT) -> int:
             if decision.allow:
                 notes.append("Note: the hook payload is not a JSON object, so no tool is named; allowed.")
         else:
+            if host == CLAUDE and is_copilot_call(payload):
+                host = COPILOT
             directory = payload_directory(payload, Path.cwd())
             projects = guarded_projects(directory, host)
             for guarded in projects:

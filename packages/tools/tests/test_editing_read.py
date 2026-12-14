@@ -49,7 +49,7 @@ from swcraft_tools.editing.address import (
     resolve,
 )
 from swcraft_tools.editing.discovery import discover
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.editing.protocol import (
     EnvelopeError,
     ReadRequest,
@@ -456,8 +456,8 @@ REQUEST = {"operation": "read", "address": {"layer": "swc", "element": "ExampleS
 @pytest.mark.parametrize("approved_scope", [None, [], [{"operation": "update", "address": {"layer": "tasks"}}]])
 def test_a_read_needs_no_scope_and_no_scope_changes_its_answer(tmp_path: Path, approved_scope: Any) -> None:
     project = vector_project(tmp_path)  # noqa: F811 - shadows the imported fixture
-    unscoped = handle_request(REQUEST, project=project, approved_scope=None)
-    assert handle_request(REQUEST, project=project, approved_scope=approved_scope) == unscoped
+    unscoped = handle_request(REQUEST, project=project, host=HostChannel(approved_scope=None))
+    assert handle_request(REQUEST, project=project, host=HostChannel(approved_scope=approved_scope)) == unscoped
 
 
 def test_the_engine_dispatches_a_read_to_this_module(tmp_path: Path) -> None:

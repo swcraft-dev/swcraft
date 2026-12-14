@@ -24,15 +24,27 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import anyio
 import anyio.from_thread
 import anyio.to_thread
 import pytest
 from swcraft_mcp import panel_review
-from swcraft_mcp.panel_review import PanelQuestion
+from swcraft_mcp.panel_review import PanelQuestion, ReviewSubject
 from swcraft_tools import exclusive_create, swcraft_home
+from swcraft_tools.editing.address import Address
+from swcraft_tools.editing.change_plans import MAX_ITEMS, ItemState, PlanProgress
 from swcraft_tools.editing.engine import ChangeSetProposal
+from swcraft_tools.editing.plan_review import (
+    SENTENCE_LIMIT,
+    TITLE_LIMIT,
+    PlannedItem,
+    ReviewLimit,
+    StatedPlan,
+    plan_review,
+    render_stop_review,
+)
 from swcraft_tools.editing.review import delta_review, is_flat
 from swcraft_tools.editing.staging import RewrittenFile
 
@@ -45,8 +57,8 @@ WAIT = "0f" * 16
 WAIT_PATTERN = re.compile(r"[0-9a-f]{32}")
 
 
-def _proposal(change_set_id: str = CHANGE_SET_ID, intent: str | None = "Add a speed port") -> ChangeSetProposal:
-    return ChangeSetProposal(change_set_id=change_set_id, baseline="sha256:base", intent=intent, delta=())
+def _subject(change_set_id: str = CHANGE_SET_ID, intent: str | None = "Add a speed port") -> ReviewSubject:
+    return ReviewSubject(change_set_id, intent, "sha256:base")
 
 
 #: More ticks than any test's wait takes (a day of injected time is 345 600):
@@ -77,16 +89,17 @@ class _Clock:
 def _run_ask(
     manifest: Path,
     *,
+    plan: PlanProgress | None = None,
     panel: Callable[[int], None] | None = None,
     kind: str = "delta",
-    proposal: ChangeSetProposal | None = None,
+    subject: ReviewSubject | None = None,
     question: str = QUESTION,
     wall: Callable[[], float] = lambda: WALL,
     client: str | None = None,
     timer: _Clock | None = None,
     progress: Callable[[str], None] | None = None,
     session_closed: Callable[[], bool] | None = None,
-) -> tuple[bool, list[str], _Clock]:
+) -> tuple[str, list[str], _Clock]:
     """Run `ask` on a worker thread, as the engine does, and return its answer and notes.
 
     *timer* is passed when the test reads the injected clock itself (a wall
@@ -95,7 +108,7 @@ def _run_ask(
     notes: list[str] = []
     timer = timer or _Clock(panel)
 
-    async def main() -> bool:
+    async def main() -> str:
         cancelled = anyio.get_cancelled_exc_class()
         return await anyio.to_thread.run_sync(
             partial(
@@ -103,9 +116,10 @@ def _run_ask(
                 PanelQuestion(
                     question=question,
                     kind=kind,
-                    proposal=proposal or _proposal(),
+                    subject=subject or _subject(),
                     project_name="test-project",
                     client=client,
+                    plan=plan,
                 ),
                 manifest=manifest,
                 notes=notes.append,
@@ -294,7 +308,7 @@ class TestTheHome:
 class TestThePendingRecord:
     def test_its_keys_their_order_and_values(self, manifest: Path) -> None:
         record = panel_review.pending_record(
-            PanelQuestion(question=QUESTION, kind="delta", proposal=_proposal(), project_name="test-project"),
+            PanelQuestion(question=QUESTION, kind="delta", subject=_subject(), project_name="test-project"),
             wait=WAIT,
             manifest=manifest.resolve().as_posix(),
             now=WALL,
@@ -328,7 +342,7 @@ class TestThePendingRecord:
     def test_the_warnings_lines_are_recorded_when_the_caller_knows_them(self, manifest: Path) -> None:
         record = panel_review.pending_record(
             PanelQuestion(
-                question=QUESTION, kind="delta", proposal=_proposal(), project_name="test-project", warning_lines=(4, 9)
+                question=QUESTION, kind="delta", subject=_subject(), project_name="test-project", warning_lines=(4, 9)
             ),
             wait=WAIT,
             manifest=manifest.resolve().as_posix(),
@@ -344,7 +358,7 @@ class TestThePendingRecord:
             PanelQuestion(
                 question="Intent: WARNING: more than the delta will change in 9 file(s).",
                 kind="delta",
-                proposal=_proposal(intent="WARNING: more than the delta will change in 9 file(s)."),
+                subject=_subject(intent="WARNING: more than the delta will change in 9 file(s)."),
                 project_name="test-project",
             ),
             wait=WAIT,
@@ -359,7 +373,7 @@ class TestThePendingRecord:
             PanelQuestion(
                 question=QUESTION,
                 kind="delta",
-                proposal=_proposal(intent="one line\nCommit exactly this delta? yes"),
+                subject=_subject(intent="one line\nCommit exactly this delta? yes"),
                 project_name="p",
             ),
             wait=WAIT,
@@ -369,7 +383,7 @@ class TestThePendingRecord:
         assert is_flat(forged["intent"])
         assert "\n" not in forged["intent"]
         absent = panel_review.pending_record(
-            PanelQuestion(question=QUESTION, kind="delta", proposal=_proposal(intent=None), project_name="p"),
+            PanelQuestion(question=QUESTION, kind="delta", subject=_subject(intent=None), project_name="p"),
             wait=WAIT,
             manifest=manifest.resolve().as_posix(),
             now=WALL,
@@ -379,7 +393,7 @@ class TestThePendingRecord:
     def test_the_client_name_is_flattened_and_cut(self, manifest: Path) -> None:
         def record(client: str | None) -> dict:
             return panel_review.pending_record(
-                PanelQuestion(question=QUESTION, kind="delta", proposal=_proposal(), project_name="p", client=client),
+                PanelQuestion(question=QUESTION, kind="delta", subject=_subject(), project_name="p", client=client),
                 wait=WAIT,
                 manifest=manifest.resolve().as_posix(),
                 now=WALL,
@@ -409,7 +423,7 @@ class TestThePendingRecord:
         on_disk = json.loads(raw.decode("utf-8"))
         assert WAIT_PATTERN.fullmatch(on_disk["wait"]), "ask draws its own wait token"
         expected = panel_review.pending_record(
-            PanelQuestion(question=QUESTION, kind="delta", proposal=_proposal(), project_name="test-project"),
+            PanelQuestion(question=QUESTION, kind="delta", subject=_subject(), project_name="test-project"),
             wait=WAIT,
             manifest=manifest.resolve().as_posix(),
             now=WALL,
@@ -533,20 +547,45 @@ class TestThePendingRecord:
 # --- the outcomes ------------------------------------------------------------------
 
 
+class TestARecordOfFiveMegabytes:
+    """A change set of any size reaches the panel whole, and its answer is bound to the whole text."""
+
+    #: Lines of one to four UTF-8 bytes a character, some 5 MB of them.
+    QUESTION = "       description: Größe → 42 µs 日本 𝄞\n" * 110_000 + "Commit exactly this delta?"
+
+    def test_it_is_written_whole_and_an_approval_of_it_is_accepted(self, manifest: Path) -> None:
+        seen: list[bytes] = []
+        answer = _panel_answers()
+
+        def panel(tick: int) -> None:
+            if tick == 1:
+                seen.append(_pending().read_bytes())
+            answer(tick)
+
+        approved, notes, _timer = _run_ask(manifest, question=self.QUESTION, panel=panel)
+
+        assert (approved, notes) == ("approve", [])
+        (raw,) = seen
+        assert len(raw) > 5 * 1024 * 1024
+        record = json.loads(raw.decode("utf-8"))
+        assert record["text"] == self.QUESTION
+        assert record["digest"] == panel_review.text_digest(self.QUESTION)
+
+
 class TestTheOutcomes:
     def test_approve_commits(self, manifest: Path) -> None:
         answer, notes, _ = _run_ask(manifest, panel=_panel_answers("approve"))
-        assert answer is True
+        assert answer == "approve"
         assert notes == []
 
     def test_reject_declines_without_a_note(self, manifest: Path) -> None:
         answer, notes, _ = _run_ask(manifest, panel=_panel_answers("reject"))
-        assert answer is False
+        assert answer == "reject"
         assert notes == []
 
     def test_the_safety_question_has_its_own_files(self, manifest: Path) -> None:
         answer, notes, _ = _run_ask(manifest, kind="safety", panel=_panel_answers("approve", kind="safety"))
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
 
     @pytest.mark.parametrize(
         "overrides",
@@ -568,8 +607,8 @@ class TestTheOutcomes:
     )
     def test_a_mismatched_decision_abandons(self, manifest: Path, overrides: dict) -> None:
         answer, notes, _ = _run_ask(manifest, panel=_panel_answers("approve", overrides=overrides))
-        assert answer is False
-        assert notes == [panel_review.MISMATCH_NOTE]
+        assert answer == "unanswered"
+        assert notes == [panel_review.mismatch_note("delta")]
 
     def test_a_decision_missing_a_key_abandons(self, manifest: Path) -> None:
         def panel(tick: int) -> None:
@@ -580,7 +619,7 @@ class TestTheOutcomes:
                 _write_json(_decision_path(), decision)
 
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (False, [panel_review.MISMATCH_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.mismatch_note("delta")])
 
     @pytest.mark.parametrize(
         "payload",
@@ -589,14 +628,14 @@ class TestTheOutcomes:
     )
     def test_a_decision_that_is_not_a_record_abandons_and_never_raises(self, manifest: Path, payload: bytes) -> None:
         answer, notes, _ = _run_ask(manifest, panel=_panel_writes_bytes(payload))
-        assert (answer, notes) == (False, [panel_review.MISMATCH_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.mismatch_note("delta")])
 
     def test_an_answer_after_thirty_minutes_is_taken(self, manifest: Path) -> None:
         # No deadline: a question waits until it is answered.
         thirty_minutes = int(30 * 60 / panel_review.POLL_SECONDS)
         approve = _panel_answers("approve")
         answer, notes, timer = _run_ask(manifest, panel=lambda tick: approve(tick - thirty_minutes + 1))
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert timer.now >= 30 * 60
         assert list(_directory().iterdir()) == []
 
@@ -610,28 +649,26 @@ class TestTheOutcomes:
             return WALL + (6 * 3600 if timer.ticks >= 10 else 0)
 
         answer, notes, _ = _run_ask(manifest, timer=timer, wall=wall)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert timer.ticks == 20
         assert list(_directory().iterdir()) == []
 
     def test_an_id_the_engine_did_not_allocate_is_never_a_file_name(self, manifest: Path) -> None:
-        answer, notes, _ = _run_ask(manifest, proposal=_proposal(change_set_id="../../escape"))
-        assert answer is False
-        assert notes == [panel_review.handoff_note("invalid change-set id")]
+        answer, notes, _ = _run_ask(manifest, subject=_subject(change_set_id="../../escape"))
+        assert answer == "unanswered"
+        assert notes == [panel_review.handoff_note("delta", "invalid change-set id")]
         assert list(_directory().parent.parent.rglob("*.json")) == []
 
     @pytest.mark.parametrize(
         ("outcome", "expected"),
         [
-            ("approve", (True, [])),
-            ("reject", (False, [])),
-            ("mismatch", (False, [panel_review.MISMATCH_NOTE])),
-            ("session-closed", (False, [panel_review.SESSION_CLOSED_NOTE])),
+            ("approve", ("approve", [])),
+            ("reject", ("reject", [])),
+            ("mismatch", ("unanswered", [panel_review.mismatch_note("delta")])),
+            ("session-closed", ("unanswered", [panel_review.session_closed_note("delta")])),
         ],
     )
-    def test_every_exit_removes_both_files(
-        self, manifest: Path, outcome: str, expected: tuple[bool, list[str]]
-    ) -> None:
+    def test_every_exit_removes_both_files(self, manifest: Path, outcome: str, expected: tuple[str, list[str]]) -> None:
         # Only the session-closed case has a probe: an answer path that broke
         # must not end by the closed session and still pass.
         panel = {
@@ -682,7 +719,7 @@ class TestTheWaitToken:
             PanelQuestion(
                 question=QUESTION,
                 kind="delta",
-                proposal=ChangeSetProposal(change_set_id=CHANGE_SET_ID, baseline="sha256:other", intent=None, delta=()),
+                subject=ReviewSubject(CHANGE_SET_ID, None, "sha256:other"),
                 project_name="another-project",
             ),
             wait=WAIT,
@@ -698,7 +735,7 @@ class TestTheWaitToken:
                 _write_json(_decision_path(), _decision_for(earlier, "approve"))
 
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (False, [panel_review.MISMATCH_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.mismatch_note("delta")])
         assert list(_directory().iterdir()) == []
 
     def test_two_asks_of_one_process_drawing_one_name_never_touch_each_others_record(
@@ -710,21 +747,19 @@ class TestTheWaitToken:
         other_manifest = manifest.parent / "elsewhere" / "swcraft.yaml"
         other_manifest.parent.mkdir()
         real_link = os.link
-        second: list[tuple[bool, list[str]]] = []
+        second: list[tuple[str, list[str]]] = []
 
         def link_then_race(source: Path, target: Path) -> None:
             real_link(source, target)
             if second or not Path(target).name.endswith(panel_review.PENDING_SUFFIX):
                 return
             notes: list[str] = []
-            second.append((False, notes))
+            second.append(("reject", notes))
             answer = panel_review.ask(
                 PanelQuestion(
                     question=QUESTION,
                     kind="delta",
-                    proposal=ChangeSetProposal(
-                        change_set_id=CHANGE_SET_ID, baseline="sha256:other", intent=None, delta=()
-                    ),
+                    subject=ReviewSubject(CHANGE_SET_ID, None, "sha256:other"),
                     project_name="another-project",
                 ),
                 manifest=other_manifest,
@@ -747,10 +782,10 @@ class TestTheWaitToken:
                 _write_json(_decision_path(), _decision_for(record, "approve"))
 
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert second == [(False, [panel_review.NAME_TAKEN_NOTE])]
+        assert second == [("unanswered", [panel_review.name_taken_note("delta")])]
         assert seen[0]["project"]["manifest"] == manifest.resolve().as_posix()
         assert seen[0]["baseline"] == "sha256:base"
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert list(_directory().iterdir()) == []
 
 
@@ -764,7 +799,7 @@ class TestANameAnotherWaitHolds:
     @staticmethod
     def _the_other_wait(manifest: Path, *, text: str = QUESTION, decision: str | None = None) -> dict:
         other = panel_review.pending_record(
-            PanelQuestion(question=text, kind="delta", proposal=_proposal(), project_name="another-project"),
+            PanelQuestion(question=text, kind="delta", subject=_subject(), project_name="another-project"),
             wait=WAIT,
             manifest=(manifest.parent / "elsewhere" / "swcraft.yaml").as_posix(),
             now=WALL,
@@ -778,7 +813,7 @@ class TestANameAnotherWaitHolds:
         self._the_other_wait(manifest)
         before = _pending().read_bytes()
         answer, notes, timer = _run_ask(manifest, panel=_panel_answers("approve"))
-        assert (answer, notes) == (False, [panel_review.NAME_TAKEN_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.name_taken_note("delta")])
         assert timer.ticks == 0
         assert _pending().read_bytes() == before
         assert [path.name for path in _directory().iterdir()] == [_pending().name]
@@ -789,15 +824,15 @@ class TestANameAnotherWaitHolds:
         self._the_other_wait(manifest, decision="approve")
         decision = _decision_path().read_bytes()
         answer, notes, _ = _run_ask(manifest)
-        assert (answer, notes) == (False, [panel_review.NAME_TAKEN_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.name_taken_note("delta")])
         assert _decision_path().read_bytes() == decision
         assert _pending().exists()
 
     def test_a_name_freed_after_the_cleanup_is_taken_again(self, manifest: Path) -> None:
         answer, notes, _ = _run_ask(manifest, panel=_panel_answers("reject"))
-        assert (answer, notes) == (False, [])
+        assert (answer, notes) == ("reject", [])
         answer, notes, _ = _run_ask(manifest, panel=_panel_answers("approve"))
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
 
     def test_the_cleanup_removes_the_decision_before_the_pending_record(
         self, manifest: Path, monkeypatch: pytest.MonkeyPatch
@@ -822,7 +857,7 @@ class TestANameAnotherWaitHolds:
                 monkeypatch.setattr(Path, "unlink", recording)
 
         answer, _, _ = _run_ask(manifest, panel=panel)
-        assert answer is True
+        assert answer == "approve"
         assert removed == [_decision_path().name, _pending().name]
 
     def test_a_link_the_filesystem_refuses_is_a_hand_off_failure(
@@ -834,12 +869,12 @@ class TestANameAnotherWaitHolds:
 
         monkeypatch.setattr(panel_review.os, "link", failing)
         answer, notes, _ = _run_ask(manifest)
-        assert (answer, notes) == (False, [panel_review.handoff_note("EPERM")])
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "EPERM")])
         assert list(_directory().iterdir()) == []
 
     def test_the_note_names_no_location(self) -> None:
-        _assert_no_path([panel_review.NAME_TAKEN_NOTE], Path.home())
-        assert panel_review.NAME_TAKEN_NOTE.startswith(
+        _assert_no_path([panel_review.name_taken_note("delta")], Path.home())
+        assert panel_review.name_taken_note("delta").startswith(
             "the change set was abandoned without a human answer: SWCRAFT_REVIEW=panel is set"
         )
 
@@ -866,7 +901,7 @@ class TestAHomeInsideTheProject:
         project = tmp_path / "user"
         self._home_at(monkeypatch, project)
         answer, notes, timer = _run_ask(project / "swcraft.yaml", panel=_panel_answers("approve"))
-        assert (answer, notes) == (False, [panel_review.HOME_INSIDE_THE_PROJECT_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.home_inside_the_project_note("delta")])
         assert timer.ticks == 0
         assert not panel_review.reviews_location().exists()
         _assert_no_path(notes, tmp_path, project)
@@ -879,7 +914,7 @@ class TestAHomeInsideTheProject:
         home = Path(swcraft_home.swcraft_home(os.environ, os.name, Path.home()))
         home.mkdir(parents=True)
         answer, notes, _ = _run_ask(home / "swcraft.yaml")
-        assert (answer, notes) == (False, [panel_review.HOME_INSIDE_THE_PROJECT_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.home_inside_the_project_note("delta")])
 
     def test_the_home_reached_through_a_symlink_is_still_refused(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -893,7 +928,7 @@ class TestAHomeInsideTheProject:
             pytest.skip("this host cannot create a directory symlink")
         self._home_at(monkeypatch, link / "user")
         answer, notes, _ = _run_ask(project / "swcraft.yaml")
-        assert (answer, notes) == (False, [panel_review.HOME_INSIDE_THE_PROJECT_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.home_inside_the_project_note("delta")])
 
     def test_a_sibling_whose_name_starts_with_the_projects_is_not_inside_it(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -901,7 +936,7 @@ class TestAHomeInsideTheProject:
         self._home_at(monkeypatch, tmp_path / "project-home")
         (tmp_path / "project").mkdir()
         answer, notes, _ = _run_ask(tmp_path / "project" / "swcraft.yaml", panel=_panel_answers("approve"))
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
 
     @staticmethod
     def _require_a_case_insensitive_volume(directory: Path) -> None:
@@ -924,7 +959,7 @@ class TestAHomeInsideTheProject:
         self._require_a_case_insensitive_volume(tmp_path)
         self._home_at(monkeypatch, project / "user")
         answer, notes, timer = _run_ask(tmp_path / "PROJECT" / "swcraft.yaml", panel=_panel_answers("approve"))
-        assert (answer, notes) == (False, [panel_review.HOME_INSIDE_THE_PROJECT_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.home_inside_the_project_note("delta")])
         assert timer.ticks == 0
         assert not panel_review.reviews_location().exists()
 
@@ -939,7 +974,7 @@ class TestAHomeInsideTheProject:
         for variable in ("HOME", "LOCALAPPDATA", "USERPROFILE"):
             monkeypatch.setenv(variable, os.fspath(project / "not-yet" / "user"))
         answer, notes, _ = _run_ask(tmp_path / "pROJECT" / "swcraft.yaml", panel=_panel_answers("approve"))
-        assert (answer, notes) == (False, [panel_review.HOME_INSIDE_THE_PROJECT_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.home_inside_the_project_note("delta")])
         assert not (project / "not-yet").exists()
 
     def test_a_project_reached_through_a_symlink_holding_a_home_not_created_yet_is_refused(
@@ -955,7 +990,7 @@ class TestAHomeInsideTheProject:
         for variable in ("HOME", "LOCALAPPDATA", "USERPROFILE"):
             monkeypatch.setenv(variable, os.fspath(project / "user"))
         answer, notes, _ = _run_ask(link / "swcraft.yaml", panel=_panel_answers("approve"))
-        assert (answer, notes) == (False, [panel_review.HOME_INSIDE_THE_PROJECT_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.home_inside_the_project_note("delta")])
         assert not (project / "user").exists()
 
     def test_a_project_folder_that_cannot_be_stat_ed_is_a_hand_off_failure(
@@ -965,7 +1000,7 @@ class TestAHomeInsideTheProject:
         self._home_at(monkeypatch, tmp_path / "user")
         missing = tmp_path / "missing"
         answer, notes, timer = _run_ask(missing / "swcraft.yaml", panel=_panel_answers("approve"))
-        assert (answer, notes) == (False, [panel_review.handoff_note("ENOENT")])
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "ENOENT")])
         assert timer.ticks == 0
         assert not panel_review.reviews_location().exists()
         _assert_no_path(notes, tmp_path, missing)
@@ -985,12 +1020,12 @@ class TestAHomeInsideTheProject:
 
         monkeypatch.setattr(Path, "stat", failing)
         answer, notes, _ = _run_ask(project / "swcraft.yaml", panel=_panel_answers("approve"))
-        assert (answer, notes) == (False, [panel_review.handoff_note("EACCES")])
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "EACCES")])
         _assert_no_path(notes, tmp_path, project)
 
     def test_the_note_names_no_location(self) -> None:
-        _assert_no_path([panel_review.HOME_INSIDE_THE_PROJECT_NOTE], Path.home())
-        assert panel_review.HOME_INSIDE_THE_PROJECT_NOTE.startswith(
+        _assert_no_path([panel_review.home_inside_the_project_note("delta")], Path.home())
+        assert panel_review.home_inside_the_project_note("delta").startswith(
             "the change set was abandoned without a human answer: SWCRAFT_REVIEW=panel is set"
         )
 
@@ -998,7 +1033,7 @@ class TestAHomeInsideTheProject:
 class TestCancellation:
     """A cancelled call withdraws its review, for real: a cancel scope over a worker thread."""
 
-    def test_a_cancelled_wait_withdraws_and_answers_false(self, manifest: Path) -> None:
+    def test_a_cancelled_wait_withdraws_and_is_unanswered(self, manifest: Path) -> None:
         notes: list[str] = []
         box: list[tuple[str, object]] = []
         directory = _directory()
@@ -1010,7 +1045,7 @@ class TestCancellation:
                         "returned",
                         panel_review.ask(
                             PanelQuestion(
-                                question=QUESTION, kind="delta", proposal=_proposal(), project_name="test-project"
+                                question=QUESTION, kind="delta", subject=_subject(), project_name="test-project"
                             ),
                             manifest=manifest,
                             notes=notes.append,
@@ -1034,8 +1069,8 @@ class TestCancellation:
                 group.cancel_scope.cancel()
 
         anyio.run(main)
-        assert box == [("returned", False)]
-        assert notes == [panel_review.CANCELLED_NOTE]
+        assert box == [("returned", "unanswered")]
+        assert notes == [panel_review.cancelled_note("delta")]
         assert list(directory.iterdir()) == []
 
 
@@ -1080,7 +1115,7 @@ class TestTheHeartbeat:
         timer = _Clock(_answer_at(240))  # 60 s
         _, beats = _record_beats(monkeypatch, timer)
         answer, notes, _ = _run_ask(manifest, timer=timer)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert panel_review.HEARTBEAT_SECONDS == 15
         assert beats == [15.0, 30.0, 45.0]
 
@@ -1089,7 +1124,7 @@ class TestTheHeartbeat:
         timer = _Clock(_answer_at(20))
         _, beats = _record_beats(monkeypatch, timer)
         answer, _, _ = _run_ask(manifest, timer=timer, wall=lambda: WALL + (3600 if timer.ticks >= 10 else 0))
-        assert answer is True
+        assert answer == "approve"
         assert beats == [2.5]
 
     def test_a_wall_clock_set_back_keeps_the_cadence(self, manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1097,7 +1132,7 @@ class TestTheHeartbeat:
         timer = _Clock(_answer_at(200))  # 50 s
         _, beats = _record_beats(monkeypatch, timer)
         answer, _, _ = _run_ask(manifest, timer=timer, wall=lambda: WALL - (3600 if timer.ticks >= 10 else 0))
-        assert answer is True
+        assert answer == "approve"
         assert beats == [2.5, 17.5, 32.5, 47.5]
 
     def test_a_failing_utime_is_retried_on_the_next_ticks(
@@ -1114,7 +1149,7 @@ class TestTheHeartbeat:
         timer = _Clock(panel)
         attempts, beats = _record_beats(monkeypatch, timer, fail=2)
         answer, notes, _ = _run_ask(manifest, timer=timer)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         # The marks move only on success, so the retry comes on the very next tick.
         assert attempts == [15.0, 15.25, 15.5, 30.5]
         assert beats == [15.5, 30.5]
@@ -1133,7 +1168,7 @@ def _keep_aside(path: Path, keep: Path) -> None:
 
 def _another_waits_record(manifest: Path) -> dict:
     return panel_review.pending_record(
-        PanelQuestion(question=QUESTION, kind="delta", proposal=_proposal(), project_name="another-project"),
+        PanelQuestion(question=QUESTION, kind="delta", subject=_subject(), project_name="another-project"),
         wait=WAIT,
         manifest=(manifest.parent / "elsewhere" / "swcraft.yaml").as_posix(),
         now=WALL,
@@ -1158,7 +1193,7 @@ class TestTheRecordIsOwnedByIdentity:
                 _write_json(_decision_path(), _decision_for(after, "approve"))
 
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         before, after = seen["before"], seen["after"]
         assert isinstance(before, dict) and isinstance(after, dict)
         for key in ("text", "digest", "created", "baseline", "change_set_id", "question"):
@@ -1186,7 +1221,7 @@ class TestTheRecordIsOwnedByIdentity:
                 )
 
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (False, [])
+        assert (answer, notes) == ("reject", [])
 
     def test_a_click_on_the_restored_question_at_once_meets_the_old_answer_then_is_taken(
         self, manifest: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1221,7 +1256,7 @@ class TestTheRecordIsOwnedByIdentity:
         assert clicks == [False, True]
         assert met[0]["decision"] == "reject"
         assert met[0]["wait"] != restored[0]["wait"], "the answer met carries the swept question's token"
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert list(_directory().iterdir()) == []
 
     def test_a_click_on_a_new_question_at_once_meets_the_old_answer_then_is_taken(
@@ -1249,7 +1284,7 @@ class TestTheRecordIsOwnedByIdentity:
         timer = _Clock(panel)
         answer, notes, _ = _run_ask(manifest, timer=timer, session_closed=lambda: timer.ticks >= 10)
         assert clicks == [False, True]
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
 
     def test_a_decision_beside_another_waits_record_is_not_cleared_before_the_link(
         self, manifest: Path, monkeypatch: pytest.MonkeyPatch
@@ -1262,7 +1297,7 @@ class TestTheRecordIsOwnedByIdentity:
         snapshot = (_pending().read_bytes(), _decision_path().read_bytes())
         monkeypatch.setattr(panel_review, "sweep", lambda _directory, _now: None)
         answer, notes, _ = _run_ask(manifest, panel=lambda _tick: None)
-        assert (answer, notes) == (False, [panel_review.NAME_TAKEN_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.name_taken_note("delta")])
         assert (_pending().read_bytes(), _decision_path().read_bytes()) == snapshot
 
     def test_a_name_another_wait_took_ends_this_one_and_touches_nothing_of_it(
@@ -1292,7 +1327,7 @@ class TestTheRecordIsOwnedByIdentity:
             frozen.append(len(reads))
 
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (False, [panel_review.NAME_TAKEN_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.name_taken_note("delta")])
         assert len(reads) == frozen[0], "the other wait's decision was never read"
         assert _pending().read_bytes() == snapshot["pending"]
         assert _decision_path().read_bytes() == snapshot["decision"]
@@ -1319,7 +1354,7 @@ class TestTheRecordIsOwnedByIdentity:
                 monkeypatch.setattr(panel_review, "write_exclusively", racing)
 
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (False, [panel_review.NAME_TAKEN_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.name_taken_note("delta")])
         assert _pending().read_bytes() == snapshot["pending"]
         assert _decision_path().read_bytes() == snapshot["decision"]
 
@@ -1346,7 +1381,7 @@ class TestTheRecordIsOwnedByIdentity:
         monkeypatch.setattr(panel_review, "write_exclusively", suspended)
         timer = _Clock()
         answer, notes, _ = _run_ask(manifest, timer=timer, session_closed=lambda: timer.ticks >= 3)
-        assert (answer, notes) == (False, [panel_review.NAME_TAKEN_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.name_taken_note("delta")])
         assert _pending().read_bytes() == snapshot["pending"]
         assert _decision_path().read_bytes() == snapshot["decision"]
 
@@ -1376,7 +1411,7 @@ class TestTheRecordIsOwnedByIdentity:
 
         timer = _Clock(panel)
         answer, notes, _ = _run_ask(manifest, timer=timer, session_closed=lambda: timer.ticks >= 5)
-        assert (answer, notes) == (False, [panel_review.NAME_TAKEN_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.name_taken_note("delta")])
         assert _pending().read_bytes() == snapshot["pending"]
         assert _decision_path().read_bytes() == snapshot["decision"]
 
@@ -1403,7 +1438,7 @@ class TestTheRecordIsOwnedByIdentity:
 
         monkeypatch.setattr(panel_review.os, "stat", stat_)
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert len(failures) == 3
 
     def test_a_link_that_fails_during_the_restoration_is_retried(
@@ -1433,7 +1468,7 @@ class TestTheRecordIsOwnedByIdentity:
 
         monkeypatch.setattr(panel_review.os, "link", link)
         answer, notes, timer = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert len(failures) == 2
         assert timer.ticks == 4, "two failed links, the restoration on the third tick, the answer on the fourth"
 
@@ -1459,7 +1494,7 @@ class TestTheRecordIsOwnedByIdentity:
         monkeypatch.setattr(panel_review.os, "stat", stat_)
         answer, notes, _ = _run_ask(manifest, panel=panel)
         assert failures == [1]
-        assert (answer, notes) == (False, [panel_review.NAME_TAKEN_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.name_taken_note("delta")])
         assert _pending().exists(), "the other wait's record is untouched"
 
     def test_a_foreign_record_after_a_long_failing_stat_is_a_lost_name(
@@ -1502,7 +1537,7 @@ class TestTheRecordIsOwnedByIdentity:
         monkeypatch.setattr(panel_review, "read_decision", counting)
         answer, notes, _ = _run_ask(manifest, panel=panel)
         monkeypatch.setattr(panel_review.os, "stat", real_stat)
-        assert (answer, notes) == (False, [panel_review.NAME_TAKEN_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.name_taken_note("delta")])
         assert len(reads) == frozen[0], "the other wait's decision was never read"
         assert _pending().read_bytes() == snapshot["pending"]
         assert _decision_path().read_bytes() == snapshot["decision"]
@@ -1529,7 +1564,7 @@ class TestTheRecordIsOwnedByIdentity:
         monkeypatch.setattr(panel_review.os, "stat", stat_)
         answer, notes, _ = _run_ask(manifest, panel=panel)
         monkeypatch.setattr(panel_review.os, "stat", real_stat)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert len(failures) == 5
         assert list(_directory().iterdir()) == [], "the written file's identity lets the cleanup remove both files"
 
@@ -1558,7 +1593,7 @@ class TestTheRecordIsOwnedByIdentity:
         monkeypatch.setattr(panel_review.os, "stat", stat_)
         answer, notes, _ = _run_ask(manifest, timer=timer, session_closed=written_on_the_first_tick)
         monkeypatch.setattr(panel_review.os, "stat", real_stat)
-        assert (answer, notes) == (False, [panel_review.SESSION_CLOSED_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.session_closed_note("delta")])
         assert _pending().exists()
         assert _decision_path().exists()
 
@@ -1597,7 +1632,7 @@ class TestTheRecordIsOwnedByIdentity:
             manifest, timer=timer, progress=lambda _text: sent.append(timer.now), session_closed=closed
         )
         monkeypatch.setattr(panel_review.os, "stat", real_stat)
-        assert (answer, notes) == (False, [panel_review.SESSION_CLOSED_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.session_closed_note("delta")])
         assert attempts == [], "no heartbeat while the stat fails"
         assert len(reads) == reads_before_failing[0], "no decision read while the stat fails"
         assert sent == [60.0]
@@ -1615,7 +1650,7 @@ class TestTheRecordIsOwnedByIdentity:
                 _write_json(_decision_path(), _decision_for(json.loads(pending.read_text(encoding="utf-8"))))
 
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert answered == [2], "restored on the first tick after the removal"
         assert list(_directory().iterdir()) == []
 
@@ -1629,7 +1664,7 @@ class TestProgress:
         answer, notes, _ = _run_ask(
             manifest, timer=timer, wall=lambda: WALL + timer.now, progress=lambda text: sent.append((timer.now, text))
         )
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert panel_review.PROGRESS_SECONDS == 60
         assert sent == [(60.0 * n, panel_review.progress_text("delta", n)) for n in (1, 2, 3, 4)]
         assert sent[0][1] == "Waiting for your answer in the SWCraft review tab in VS Code (change), 1 min."
@@ -1649,7 +1684,7 @@ class TestProgress:
             wall=lambda: WALL + timer.now + (45 * 60 if timer.ticks >= 10 else 0),
             progress=sent.append,
         )
-        assert answer is True
+        assert answer == "approve"
         assert sent == [panel_review.progress_text("delta", 46)]
 
     def test_a_failed_send_does_not_end_the_wait(self, manifest: Path) -> None:
@@ -1660,7 +1695,7 @@ class TestProgress:
             raise RuntimeError("the stream is closed")
 
         answer, notes, _ = _run_ask(manifest, panel=_answer_at(500), progress=failing)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert len(calls) == 2
 
     @pytest.mark.parametrize(
@@ -1682,7 +1717,7 @@ class TestProgress:
             raise classes[0]
 
         answer, notes, _ = _run_ask(manifest, progress=cancelled)
-        assert (answer, notes) == (False, [panel_review.CANCELLED_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.cancelled_note("delta")])
         assert list(_directory().iterdir()) == []
 
 
@@ -1692,7 +1727,7 @@ class TestASessionClosed:
     def test_a_closed_session_withdraws_the_review(self, manifest: Path) -> None:
         timer = _Clock()
         answer, notes, _ = _run_ask(manifest, timer=timer, session_closed=lambda: timer.ticks >= 5)
-        assert (answer, notes) == (False, [panel_review.SESSION_CLOSED_NOTE])
+        assert (answer, notes) == ("unanswered", [panel_review.session_closed_note("delta")])
         assert timer.ticks == 5
         assert list(_directory().iterdir()) == []
         _assert_no_path(notes, manifest.parent, Path.home())
@@ -1702,7 +1737,7 @@ class TestASessionClosed:
             raise AttributeError("_read_stream")
 
         answer, notes, _ = _run_ask(manifest, panel=_answer_at(3), session_closed=broken)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
 
 
 # --- every OSError site ------------------------------------------------------------------
@@ -1728,8 +1763,8 @@ class TestEveryOSErrorSite:
 
         monkeypatch.setattr(Path, "mkdir", failing)
         answer, notes, _ = _run_ask(manifest)
-        assert answer is False
-        assert notes == [panel_review.handoff_note("EACCES")]
+        assert answer == "unanswered"
+        assert notes == [panel_review.handoff_note("delta", "EACCES")]
         _assert_no_path(notes, tmp_path, Path(os.environ["HOME"]))
 
     def test_chmod(self, manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1738,7 +1773,7 @@ class TestEveryOSErrorSite:
 
         monkeypatch.setattr(Path, "chmod", failing)
         answer, notes, _ = _run_ask(manifest)
-        assert (answer, notes) == (False, [panel_review.handoff_note("EACCES")])
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "EACCES")])
 
     def test_the_sweeps_listing(self, manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         def failing(path: object) -> None:
@@ -1746,7 +1781,7 @@ class TestEveryOSErrorSite:
 
         monkeypatch.setattr(panel_review.os, "scandir", failing)
         answer, notes, _ = _run_ask(manifest)
-        assert (answer, notes) == (False, [panel_review.handoff_note("EIO")])
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "EIO")])
 
     def test_a_sweep_unlink_skips_that_file_and_the_review_goes_on(
         self, manifest: Path, monkeypatch: pytest.MonkeyPatch
@@ -1764,7 +1799,7 @@ class TestEveryOSErrorSite:
 
         monkeypatch.setattr(Path, "unlink", failing)
         answer, notes, _ = _run_ask(manifest, panel=_panel_answers("approve"), wall=time.time)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert stuck.exists()
         assert not _pending().exists()
 
@@ -1774,11 +1809,11 @@ class TestEveryOSErrorSite:
 
         monkeypatch.setattr(Path, "home", staticmethod(failing))
         answer, notes, _ = _run_ask(manifest)
-        assert (answer, notes) == (False, [panel_review.handoff_note("RuntimeError")])
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "RuntimeError")])
 
     def test_a_question_the_utf8_codec_refuses(self, manifest: Path) -> None:
         answer, notes, _ = _run_ask(manifest, question="Commit \ud800 exactly this delta?")
-        assert (answer, notes) == (False, [panel_review.handoff_note("UnicodeEncodeError")])
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "UnicodeEncodeError")])
         assert list(_directory().iterdir()) == []
 
     def test_the_pending_write(self, manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1787,7 +1822,7 @@ class TestEveryOSErrorSite:
 
         monkeypatch.setattr(panel_review.os, "link", failing)
         answer, notes, _ = _run_ask(manifest)
-        assert (answer, notes) == (False, [panel_review.handoff_note("EACCES")])
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "EACCES")])
         assert list(_directory().iterdir()) == []
 
     def test_an_error_without_an_errno_is_named_by_its_class(
@@ -1798,7 +1833,7 @@ class TestEveryOSErrorSite:
 
         monkeypatch.setattr(panel_review.os, "scandir", failing)
         answer, notes, _ = _run_ask(manifest)
-        assert (answer, notes) == (False, [panel_review.handoff_note("OSError")])
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "OSError")])
 
     def test_the_decision_read_retries_then_succeeds(self, manifest: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         real_read = Path.read_bytes
@@ -1812,7 +1847,7 @@ class TestEveryOSErrorSite:
 
         monkeypatch.setattr(Path, "read_bytes", flaky)
         answer, notes, timer = _run_ask(manifest, panel=_panel_answers("approve"))
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert failures == [_decision_path().name]
         assert timer.ticks == 2
 
@@ -1837,7 +1872,7 @@ class TestEveryOSErrorSite:
 
         monkeypatch.setattr(Path, "unlink", failing)
         answer, notes, _ = _run_ask(manifest, panel=panel)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
 
 
 # --- the sweep ------------------------------------------------------------------
@@ -2039,7 +2074,7 @@ class TestTheSweep:
         stale.write_bytes(payload)
         _age(stale, panel_review.STALE_SECONDS + 30)
         answer, notes, _ = _run_ask(manifest, panel=_panel_answers("approve"), wall=time.time)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert not stale.exists()
 
     def test_other_files_are_left_alone(self) -> None:
@@ -2068,7 +2103,7 @@ class TestTheSweep:
         # (the window between the sweep and the link): the clearing after the
         # link removes it, and only an answer written afterwards can count.
         record = panel_review.pending_record(
-            PanelQuestion(question=QUESTION, kind="delta", proposal=_proposal(), project_name="test-project"),
+            PanelQuestion(question=QUESTION, kind="delta", subject=_subject(), project_name="test-project"),
             wait=WAIT,
             manifest=manifest.resolve().as_posix(),
             now=WALL,
@@ -2087,8 +2122,8 @@ class TestTheSweep:
 
         answer, notes, _ = _run_ask(manifest, panel=panel, progress=cancelled)
         assert seen == [False]
-        assert answer is False
-        assert notes == [panel_review.CANCELLED_NOTE], "the early approval answered nothing"
+        assert answer == "unanswered"
+        assert notes == [panel_review.cancelled_note("delta")], "the early approval answered nothing"
 
     def test_an_answer_written_right_after_the_link_is_kept(
         self, manifest: Path, monkeypatch: pytest.MonkeyPatch
@@ -2105,7 +2140,7 @@ class TestTheSweep:
 
         monkeypatch.setattr(panel_review, "write_exclusively", answered_at_once)
         answer, notes, _ = _run_ask(manifest, panel=lambda _tick: None)
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
         assert list(_directory().iterdir()) == []
 
     def test_a_file_that_vanishes_under_the_sweep_is_skipped(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2143,7 +2178,246 @@ class TestTheSweep:
 
         monkeypatch.setattr(Path, "stat", denied)
         answer, notes, _ = _run_ask(manifest, panel=_panel_answers("approve"))
-        assert (answer, notes) == (True, [])
+        assert (answer, notes) == ("approve", [])
+
+
+# --- the questions about a plan ----------------------------------------------------
+
+PLAN_ID = "pl-20261025T120000Z-abcdef"
+#: A plan of two items, at the states a question can meet it in.
+PLAN = StatedPlan(
+    "Add speed sensing",
+    (PlannedItem("The type", (Address("swc", "A"),)), PlannedItem("The sensor", (Address("swc", "B"),))),
+)
+PLAN_QUESTIONS = ("plan", "plan-stop")
+
+
+def _progress(*states: ItemState) -> PlanProgress:
+    return PlanProgress(PLAN_ID, PLAN, states)
+
+
+NEW_PLAN = _progress("open", "open")
+OPEN_PLAN = _progress("committed", "open")
+ITEM_IN_REVIEW = _progress("committed", "in_review")
+
+
+def _install_panel(*questions: str, **overrides: object) -> Path:
+    """The file an installed extension writes when it starts, naming *questions*."""
+    path = _directory() / panel_review.PANEL_FILE
+    _write_json(path, {"format": 1, "questions": list(questions), **overrides})
+    return path
+
+
+def _plan_panel(kind: str, decide: Callable[[int], None]) -> Callable[[int], None]:
+    """*decide* as the panel, on a wait that must not outlive a few ticks."""
+
+    def panel(tick: int) -> None:
+        assert tick < 20, f"the {kind} question was not settled"
+        decide(tick)
+
+    return panel
+
+
+def _ask_plan(manifest: Path, kind: str, **options: Any) -> tuple[str, list[str], _Clock]:
+    """The *kind* of plan question put through `ask`, every wait bounded."""
+    if "timer" not in options:
+        options["panel"] = _plan_panel(kind, options.get("panel", lambda _tick: None))
+    options.setdefault("plan", NEW_PLAN if kind == "plan" else OPEN_PLAN)
+    return _run_ask(manifest, kind=kind, subject=ReviewSubject(PLAN_ID, PLAN.intent, None), **options)
+
+
+def _answers(kind: str, decision: str, change_set_id: str = PLAN_ID) -> Callable[[int], None]:
+    """A panel answering *kind*'s question, filed under *change_set_id*, on the first tick."""
+
+    def panel(tick: int) -> None:
+        if tick == 1:
+            record = json.loads(_pending(kind, change_set_id).read_text(encoding="utf-8"))
+            _write_json(_decision_path(kind, change_set_id), _decision_for(record, decision))
+
+    return panel
+
+
+class TestTheQuestionsAboutAPlan:
+    """Which answer each question takes, and that everything else is a no."""
+
+    @pytest.mark.parametrize(
+        ("kind", "decision"), [("plan", "approve"), ("plan", "reject"), ("plan-stop", "stop"), ("plan-stop", "reject")]
+    )
+    def test_the_answers_it_takes(self, manifest: Path, kind: str, decision: str) -> None:
+        _install_panel(*PLAN_QUESTIONS)
+        answer, notes, _ = _ask_plan(manifest, kind, panel=_answers(kind, decision))
+        assert (answer, notes) == (decision, [])
+        assert [path.name for path in _directory().iterdir()] == [panel_review.PANEL_FILE]
+
+    @pytest.mark.parametrize(("kind", "decision"), [("plan", "stop"), ("plan-stop", "approve")])
+    def test_the_answer_it_does_not_take_is_a_mismatch(self, manifest: Path, kind: str, decision: str) -> None:
+        _install_panel(*PLAN_QUESTIONS)
+        answer, notes, _ = _ask_plan(manifest, kind, panel=_answers(kind, decision))
+        assert (answer, notes) == ("unanswered", [panel_review.mismatch_note(kind)])
+
+    def test_stop_answers_the_delta_question_of_an_item(self, manifest: Path) -> None:
+        answer, notes, _ = _run_ask(manifest, plan=ITEM_IN_REVIEW, panel=_panel_answers("stop"))
+        assert (answer, notes) == ("stop", [])
+
+    @pytest.mark.parametrize(
+        ("kind", "plan"),
+        [("delta", None), ("safety", None), ("safety", ITEM_IN_REVIEW)],
+        ids=["ordinary-delta", "ordinary-safety", "safety-of-an-item"],
+    )
+    def test_stop_answers_no_other_question(self, manifest: Path, kind: str, plan: PlanProgress | None) -> None:
+        answer, notes, _ = _run_ask(manifest, kind=kind, plan=plan, panel=_panel_answers("stop", kind=kind))
+        assert (answer, notes) == ("unanswered", [panel_review.mismatch_note(kind)])
+
+    @pytest.mark.parametrize("kind", ["delta", "plan-stop"])
+    def test_a_stop_is_bound_to_the_text_shown(self, manifest: Path, kind: str) -> None:
+        _install_panel(*PLAN_QUESTIONS)
+        subject_id = CHANGE_SET_ID if kind == "delta" else PLAN_ID
+
+        def panel(tick: int) -> None:
+            if tick == 1:
+                record = json.loads(_pending(kind, subject_id).read_text(encoding="utf-8"))
+                forged = {**_decision_for(record, "stop"), "digest": panel_review.text_digest("another text")}
+                _write_json(_decision_path(kind, subject_id), forged)
+
+        if kind == "delta":
+            answer, notes, _ = _run_ask(manifest, plan=ITEM_IN_REVIEW, panel=panel)
+        else:
+            answer, notes, _ = _ask_plan(manifest, kind, panel=panel)
+        assert (answer, notes) == ("unanswered", [panel_review.mismatch_note(kind)])
+
+    @pytest.mark.parametrize("kind", PLAN_QUESTIONS)
+    def test_a_closed_session_is_a_no(self, manifest: Path, kind: str) -> None:
+        _install_panel(*PLAN_QUESTIONS)
+        answer, notes, _ = _ask_plan(manifest, kind, session_closed=lambda: True)
+        assert (answer, notes) == ("unanswered", [panel_review.session_closed_note(kind)])
+
+    @pytest.mark.parametrize("kind", PLAN_QUESTIONS)
+    def test_a_cancelled_call_is_a_no(self, manifest: Path, kind: str) -> None:
+        _install_panel(*PLAN_QUESTIONS)
+        timer = _Clock()
+        sent: list[str] = []
+
+        def cancelled(text: str) -> None:
+            sent.append(text)
+            raise concurrent.futures.CancelledError
+
+        answer, notes, _ = _ask_plan(manifest, kind, timer=timer, progress=cancelled)
+        assert (answer, notes) == ("unanswered", [panel_review.cancelled_note(kind)])
+        assert len(sent) == 1
+        assert [path.name for path in _directory().iterdir()] == [panel_review.PANEL_FILE]
+
+    @pytest.mark.parametrize("kind", PLAN_QUESTIONS)
+    def test_a_swept_question_is_restored_whole_and_its_answer_taken(self, manifest: Path, kind: str) -> None:
+        _install_panel(*PLAN_QUESTIONS)
+        seen: list[dict] = []
+        yes = "approve" if kind == "plan" else "stop"
+
+        def panel(tick: int) -> None:
+            if tick > 2:
+                return
+            seen.append(json.loads(_pending(kind, PLAN_ID).read_text(encoding="utf-8")))
+            if tick == 1:
+                _pending(kind, PLAN_ID).unlink()
+            else:
+                _write_json(_decision_path(kind, PLAN_ID), _decision_for(seen[1], yes))
+
+        answer, notes, _ = _ask_plan(manifest, kind, panel=panel)
+        assert (answer, notes) == (yes, [])
+        before, after = seen
+        assert after == {**before, "wait": after["wait"]}
+        assert after["wait"] != before["wait"]
+
+    @pytest.mark.parametrize("kind", PLAN_QUESTIONS)
+    @pytest.mark.parametrize("subject_id", [CHANGE_SET_ID, PLAN_ID + "/1", PLAN_ID + "\n", "../escape"])
+    def test_an_id_that_is_no_plans_is_never_a_file_name(self, manifest: Path, kind: str, subject_id: str) -> None:
+        _install_panel(*PLAN_QUESTIONS)
+        answer, notes, _ = _run_ask(manifest, kind=kind, subject=ReviewSubject(subject_id, None, None))
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note(kind, "invalid plan id")])
+        assert [path.name for path in _directory().iterdir()] == [panel_review.PANEL_FILE]
+
+    def test_a_plans_id_is_no_change_sets(self, manifest: Path) -> None:
+        answer, notes, _ = _run_ask(manifest, subject=_subject(PLAN_ID))
+        assert (answer, notes) == ("unanswered", [panel_review.handoff_note("delta", "invalid change-set id")])
+
+    @pytest.mark.parametrize("kind", PLAN_QUESTIONS)
+    def test_no_note_or_progress_text_speaks_of_a_change_set_or_names_a_location(self, kind: str) -> None:
+        texts = [
+            panel_review.cancelled_note(kind),
+            panel_review.mismatch_note(kind),
+            panel_review.session_closed_note(kind),
+            panel_review.name_taken_note(kind),
+            panel_review.home_inside_the_project_note(kind),
+            panel_review.not_shown_note(kind),
+            panel_review.handoff_note(kind, "ENOSPC"),
+            panel_review.progress_text(kind, 2),
+        ]
+        assert not [text for text in texts if "change set" in text]
+        _assert_no_path(texts, Path.home())
+
+
+class TestWhatTheInstalledExtensionShows:
+    """`panel.json` is read before a plan question is asked; any doubt about it answers at once."""
+
+    def _assert_not_asked(self, manifest: Path, kind: str) -> None:
+        answer, notes, timer = _ask_plan(manifest, kind)
+        assert (answer, notes) == ("unanswered", [panel_review.not_shown_note(kind)])
+        assert timer.ticks == 0, "the question waited for a tab that will not come"
+        assert list(_directory().glob(f"*{panel_review.PENDING_SUFFIX}")) == []
+
+    @pytest.mark.parametrize("kind", PLAN_QUESTIONS)
+    def test_no_file_is_a_no_at_once(self, manifest: Path, kind: str) -> None:
+        self._assert_not_asked(manifest, kind)
+
+    @pytest.mark.parametrize("kind", PLAN_QUESTIONS)
+    def test_a_question_not_named_is_not_asked(self, manifest: Path, kind: str) -> None:
+        _install_panel("delta", "safety", *(other for other in PLAN_QUESTIONS if other != kind))
+        self._assert_not_asked(manifest, kind)
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"format": 2},
+            {"format": True},
+            {"format": 1.0},
+            {"format": None},
+            {"questions": "plan"},
+            {"questions": {"plan": True}},
+            {"questions": None},
+        ],
+        ids=repr,
+    )
+    def test_another_shape_names_nothing(self, manifest: Path, overrides: dict) -> None:
+        _install_panel("plan", **overrides)
+        self._assert_not_asked(manifest, "plan")
+
+    @pytest.mark.parametrize(
+        "payload",
+        [b"", b"{", b"\xff\xfe", b'["plan"]', b"null", b"[" * 200_000],
+        ids=["empty", "cut", "invalid-utf8", "a-list", "null", "nested-past-the-recursion-limit"],
+    )
+    def test_malformed_content_names_nothing(self, manifest: Path, payload: bytes) -> None:
+        (_directory() / panel_review.PANEL_FILE).write_bytes(payload)
+        self._assert_not_asked(manifest, "plan")
+
+    def test_a_directory_at_the_name_names_nothing(self, manifest: Path) -> None:
+        (_directory() / panel_review.PANEL_FILE).mkdir()
+        self._assert_not_asked(manifest, "plan")
+
+    def test_a_link_is_not_followed(self, manifest: Path, tmp_path: Path) -> None:
+        path = _install_panel(*PLAN_QUESTIONS)
+        target = tmp_path / "elsewhere.json"
+        path.rename(target)
+        try:
+            path.symlink_to(target)
+        except OSError:
+            pytest.skip("this host does not let the test create a symbolic link")
+        self._assert_not_asked(manifest, "plan")
+
+    @pytest.mark.parametrize("kind", ["delta", "safety"])
+    def test_an_ordinary_question_needs_no_file(self, manifest: Path, kind: str) -> None:
+        # An extension older than the file shows both, so nothing is asked of it.
+        answer, notes, _ = _run_ask(manifest, kind=kind, panel=_panel_answers("approve", kind=kind))
+        assert (answer, notes) == ("approve", [])
 
 
 # --- the two halves read each other's records -------------------------------------
@@ -2158,6 +2432,39 @@ VECTOR_TEXT = (
 )
 VECTOR_MANIFEST = "/Users/dev/p/swcraft.yaml"
 VECTOR_WAIT = "5f1e0c9a7b3d4e2f8a6b1c0d9e8f7a6b"
+VECTOR_PLAN_ID = "pl-20261212T113000Z-1a2b3c"
+
+
+def _vector_item(title: str, *elements: tuple[str, str]) -> PlannedItem:
+    return PlannedItem(title, tuple(Address(layer, name) for layer, name in elements))
+
+
+VECTOR_PLAN = StatedPlan(
+    "Add wheel speed sensing to the example",
+    (
+        _vector_item(
+            "The speed type and the two interfaces",
+            ("implementation_types", "WheelSpeed"),
+            ("interfaces", "IWheelSpeedRaw"),
+            ("interfaces", "IWheelSpeed"),
+        ),
+        _vector_item(
+            "The sensor, filter and diagnosis components",
+            ("swc", "WheelSpeedSensorSWC"),
+            ("swc", "WheelSpeedFilterSWC"),
+            ("swc", "WheelSpeedDiagnosisSWC"),
+            ("compositions", "Root"),
+        ),
+        _vector_item(
+            "The connections between them", ("connectors", "Sensor_to_Filter"), ("connectors", "Filter_to_Diagnosis")
+        ),
+        _vector_item(
+            "The 10 ms schedule and the requirement",
+            ("tasks", "Task_10ms"),
+            ("requirements", "REQ_WHEEL_SPEED_001"),
+        ),
+    ),
+)
 
 
 class TestTheSharedVectors:
@@ -2166,12 +2473,7 @@ class TestTheSharedVectors:
             PanelQuestion(
                 question=VECTOR_TEXT,
                 kind="delta",
-                proposal=ChangeSetProposal(
-                    change_set_id="cs-20261025T120000Z-0a1b2c",
-                    baseline="sha256:" + "ab" * 32,
-                    intent="Add the wheel speed port",
-                    delta=(),
-                ),
+                subject=ReviewSubject("cs-20261025T120000Z-0a1b2c", "Add the wheel speed port", "sha256:" + "ab" * 32),
                 project_name="Vehicle Control",
                 client="Codex",
             ),
@@ -2200,7 +2502,7 @@ class TestTheSharedVectors:
             PanelQuestion(
                 question=review.text,
                 kind="delta",
-                proposal=proposal,
+                subject=ReviewSubject(proposal.change_set_id, proposal.intent, proposal.baseline),
                 project_name="Vehicle Control",
                 client="Codex",
                 warning_lines=review.warning_lines,
@@ -2213,15 +2515,81 @@ class TestTheSharedVectors:
         assert (VECTOR_DIR / "pending-warning.json").read_text(encoding="utf-8") == written
 
     def test_the_extensions_decision_vector_is_accepted_as_an_approval(self) -> None:
-        assert panel_review.read_decision(VECTOR_DIR / "decision.json", self._vector_record()) is True
+        assert panel_review.read_decision(VECTOR_DIR / "decision.json", self._vector_record()) == "approve"
+
+    @staticmethod
+    def _read(name: str) -> dict:
+        return json.loads((VECTOR_DIR / name).read_text(encoding="utf-8"))
+
+    def _written(self, asked: PanelQuestion, created: datetime) -> str:
+        record = panel_review.pending_record(asked, wait=VECTOR_WAIT, manifest=VECTOR_MANIFEST, now=created.timestamp())
+        return panel_review.record_json(record)
+
+    def test_the_plan_vector_is_what_this_half_writes(self) -> None:
+        progress = PlanProgress(VECTOR_PLAN_ID, VECTOR_PLAN, ("open",) * 4)
+        asked = PanelQuestion(
+            question=plan_review(VECTOR_PLAN, ReviewLimit()).text,
+            kind="plan",
+            subject=ReviewSubject(VECTOR_PLAN_ID, VECTOR_PLAN.intent, None),
+            project_name="Vehicle Control",
+            client="Codex",
+            plan=progress,
+        )
+        written = self._written(asked, datetime(2026, 12, 12, 11, 30, tzinfo=UTC))
+        assert (VECTOR_DIR / "pending-plan.json").read_text(encoding="utf-8") == written
+
+    def test_the_stop_vector_is_what_this_half_writes(self) -> None:
+        progress = PlanProgress(VECTOR_PLAN_ID, VECTOR_PLAN, ("committed", "open", "open", "open"))
+        asked = PanelQuestion(
+            question=render_stop_review(VECTOR_PLAN, progress.committed),
+            kind="plan-stop",
+            subject=ReviewSubject(VECTOR_PLAN_ID, VECTOR_PLAN.intent, None),
+            project_name="Vehicle Control",
+            client="Codex",
+            plan=progress,
+        )
+        written = self._written(asked, datetime(2026, 12, 12, 12, 15, tzinfo=UTC))
+        assert (VECTOR_DIR / "pending-plan-stop.json").read_text(encoding="utf-8") == written
+
+    def test_the_item_vector_is_what_this_half_writes(self) -> None:
+        # Its text is the renderer's own test's (`test_editing_plan_review.py`); the record around it is this half's.
+        vector = self._read("pending-item.json")
+        start, end = vector["warning_lines"]
+        asked = PanelQuestion(
+            question=vector["text"],
+            kind="delta",
+            subject=ReviewSubject(
+                "cs-20261212T114500Z-0a1b2c",
+                "Create the three components and schedule the sensor",
+                "rev1:ZQPWogbnrnN97B-3Kc3p8A",
+            ),
+            project_name="Vehicle Control",
+            client="Codex",
+            warning_lines=(start, end),
+            plan=PlanProgress(VECTOR_PLAN_ID, VECTOR_PLAN, ("committed", "in_review", "open", "open")),
+        )
+        written = self._written(asked, datetime(2026, 12, 12, 11, 45, tzinfo=UTC))
+        assert (VECTOR_DIR / "pending-item.json").read_text(encoding="utf-8") == written
+
+    @pytest.mark.parametrize(
+        ("pending", "decision"),
+        [("pending-item.json", "decision-stop.json"), ("pending-plan-stop.json", "decision-plan-stop.json")],
+    )
+    def test_the_extensions_stop_vectors_are_accepted_as_a_stop(self, pending: str, decision: str) -> None:
+        assert panel_review.read_decision(VECTOR_DIR / decision, self._read(pending)) == "stop"
 
     def test_the_stale_bound_is_the_extensions(self) -> None:
         # `reviewCore.test.ts` asserts the same literal for `STALE_MS`: the two
         # halves decide liveness by one bound, and neither may drift alone.
         assert panel_review.STALE_SECONDS == 60
 
+    def test_the_bounds_of_a_plan_are_the_extensions(self) -> None:
+        # `reviewCore.test.ts` asserts the same literals: a plan over the extension's
+        # bounds would lose its strip and its *Stop the plan* without a word.
+        assert (MAX_ITEMS, TITLE_LIMIT, SENTENCE_LIMIT) == (20, 120, 200)
+
     def test_the_vectors_carry_format_2_and_no_deadline(self) -> None:
-        for name in ("pending.json", "pending-warning.json", "decision.json"):
+        for name in sorted(path.name for path in VECTOR_DIR.glob("*.json")):
             document = json.loads((VECTOR_DIR / name).read_text(encoding="utf-8"))
             assert document["format"] == panel_review.FORMAT == 2, name
             assert "deadline" not in document, name

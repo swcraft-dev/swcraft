@@ -2,9 +2,11 @@
 
 The scripts hold **natural-language prompts and approval answers only**: no tool names,
 no addresses, nothing derived from the model schema. This module pins how many answers
-each turn writes down (:data:`_EXPECTED_APPROVALS`). ``ScriptedApprover`` **denies** once
-its list runs out, so a turn short one answer replays as "the user said no", which reads
-like an enforcement bug. ``test_scenario_replay.py`` asserts the run asks that many questions.
+each turn writes down (:data:`_EXPECTED_APPROVALS`) for the replay of ``test_scenario_replay.py``,
+whose servers ask every review through the approver (``elicit``); a ``chat --script`` run takes the
+scope alone from them. ``ScriptedApprover`` **denies** once its list runs out, so a turn short one
+answer replays as "the user said no", which reads like an enforcement bug.
+``test_scenario_replay.py`` asserts the run asks that many questions.
 
 Both turn forms must keep loading: the plain string (a turn that approves nothing) and the
 ``{user, approvals}`` mapping.

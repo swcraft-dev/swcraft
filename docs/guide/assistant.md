@@ -51,6 +51,7 @@ let one loose on a model you care about. What it says, in short:
 - **A few run something you could have run yourself**: the checks, the build, a component
   export, the planning half of a component import. They write into the generated output
   directory, never into the model.
+- **One asks you to approve a plan** for a large change. It changes nothing in the model itself.
 - **Exactly one can change the model, and it is the subject of the rest of this page.**
 
 The same tools reach every one of the model's fifteen layers, and no layer has a tool of its own.
@@ -83,7 +84,8 @@ does not reach is on [In VS Code](vscode.md#the-model-guard).
 Codex, set up as [Codex and Claude Code in VS Code](vscode.md#codex-and-claude-code-in-vs-code)
 says, has file editing and a shell of its own, and the project carries a second hook file for it,
 `.codex/hooks.json`. Codex runs it
-before each shell command and each file edit, once you have trusted it with `/hooks`, and it denies
+before each shell command and each file edit, once you have trusted it — in Codex's settings in VS Code,
+with `/hooks` in a terminal ([Once per client](vscode.md#once-per-client)) — and it denies
 an edit of a file in the model directory and a command that names the model directory, pointing
 Codex at the SWCraft tools instead. It cannot judge a command that reaches the model without naming
 it — a script, a variable, a tool run over the whole project — and Codex itself calls its hooks a
@@ -136,19 +138,29 @@ declare nothing. The same two verdicts are `swcraft resource-report --fit-bytes 
 
 ## A change is one proposal, not a series of edits { #a-change-is-one-proposal-not-a-series-of-edits }
 
-<!-- purpose: Why one requested change arrives as one proposal of many files, never as a series of edits -->
+<!-- purpose: Why a change arrives as one proposal of many files, and a large one as a plan of items -->
 
 Ask for something small — "add a diagnostics interface and wire it into the two components
 that need it" — and it is already four files: an interface, two components gaining a port,
 and a connector. Ask for something ordinary and it is a dozen.
 
-The assistant does not make those edits one at a time. It states the **whole change as one
+The assistant does not make those edits one at a time. It states the change as **one
 proposal**: every element it wants to add, alter or remove, in one submission, which SWCraft
-treats as a single unit. That is the shape everything else follows from. A model that is
-half-changed is a model whose checks fail for a reason nobody chose, and there is no moment
-in this process at which yours is half-changed.
+treats as a single unit. That is the shape everything else follows from. A proposal applied by
+halves would leave a model whose checks fail for a reason nobody chose, so SWCraft never applies
+one by halves.
 
-A proposal has exactly three possible endings:
+**A large change is several proposals, under a plan you approve first.** When the assistant would
+name more than 10 elements or state more than 30 operations in one proposal, SWCraft refuses it and
+asks for a plan: an ordered list of items. You approve the list, and then each item comes as a
+proposal of its own, which you approve or reject alone. An approved item stays in the model,
+whatever you answer to the next one; a rejected one is done again before anything later starts; and
+you can stop the plan at any item. Every item has passed the checks before you see it. Two things
+cannot be divided and come as a single larger item with the reason stated: a rename with all its
+references, and the import of a component. [In VS
+Code](vscode.md#a-large-change-comes-as-a-plan) shows the plan, its items and their buttons.
+
+A proposal, an item of a plan included, has exactly three possible endings:
 
 | Ending | What happened | Your files |
 |---|---|---|
@@ -408,6 +420,8 @@ The kinds you will meet:
 - **The proposal is internally inconsistent.** It refers to something it never creates, or
   creates something twice, or states its steps in an order where one needs a thing that comes
   later.
+- **It is too large for one review, or out of the order of the plan you approved.** The refusal says
+  what comes first: a plan, or the item that is next.
 - **It reaches outside what the task was allowed to touch**, in the mode where you agreed to
   that in advance (below).
 
@@ -423,7 +437,8 @@ ever rolled forward.
 Every proposal leaves a trace, whether it was refused, left waiting or applied: a line per
 event in `dist/audit.jsonl`, including what you were asked and what you answered. A
 proposal's record lists the assistant's changes and, apart from them, any repair, removal or
-link confirmation SWCraft added, so the record never credits the assistant with a change it did not state. It is
+link confirmation SWCraft added, so the record never credits the assistant with a change it did not state. A
+plan leaves lines of its own: that you approved or declined it, and how it ended. The log is
 generated-output territory, but the clean step that empties that directory before a build
 spares this file on purpose (and the previous ARXML it moved aside as `model_old.arxml`) — it is
 history rather than an artefact, and a build that wiped it would destroy the only record of who
@@ -444,8 +459,9 @@ not — there, the editor supplies the model. Review works identically: this hos
 before anything is applied, and the question opens in the same SWCraft review tab in VS Code, not
 in the terminal. So `swcraft agent` in a terminal needs VS Code open on the project with the
 SWCraft extension; without it nobody can answer and the proposal waits. Ctrl-C ends the agent and
-withdraws the proposal, with your files untouched. A scripted
-rehearsal is the one exception: its answers are written in the script, and nobody is asked.
+withdraws the proposal, with your files untouched. A scripted rehearsal (`--script`) is no
+exception: each change waits for you in the review tab, and the answers written in the script can
+only approve the scope that `--scoped`, below, asks about.
 
 Codex and Claude Code started in a terminal in an onboarded project read the same files as their
 VS Code chats, so their proposals wait for the same review tab too; [Codex and Claude Code in VS
@@ -461,7 +477,9 @@ swcraft agent chat --project swcraft.yaml --scoped
 `--scoped` adds an approval *before* the work starts, asked in the terminal. You agree up front
 to the boundaries of the task — which parts of the model this turn is allowed to touch — and a
 proposal that reaches outside them is refused even if you would have been happy with the change
-itself. It does not replace the per-change review in the tab; both happen.
+itself. It does not replace the per-change review in the tab; both happen. A plan for a large change
+lasts only for that one turn: if you reject an item, the next turn states a new plan for what is
+left, and the boundaries you agree to must cover every element of it.
 
 ## The standing rule { #the-standing-rule }
 

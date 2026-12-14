@@ -13,7 +13,8 @@
 // writes it (`writeDecision`). The reviews directory is computed by the extension's rule
 // (`toolchainHome` + `reviewsDir`) over the server's environment, so a drift between the two
 // copies of the home rule fails here. An approval returns `committed` with the new title in
-// the model file; a rejection returns `abandoned` with the file byte for byte unchanged.
+// the model file; a rejection returns `abandoned` with the file byte for byte unchanged. One more case
+// answers a change plan's questions the same way, after writing the `panel.json` that says they are shown.
 //
 // The process is driven as `packages/mcp/mcp_tests/test_client_stanzas.py` drives it: raw JSON-RPC
 // lines (an SDK client would own the child's lifetime), a deadline per message, and a teardown
@@ -26,7 +27,7 @@
 // computed here as `textDigest` of the page's source text), `commands.ts`'s wiring (the
 // re-read timer, the tabs' transitions, the badge), VS Code itself, a human, and an MCP client
 // in between (the test is the client). Windows paths are reached only on the Windows runner;
-// this change set raises no safety question, so only the delta question is answered.
+// no change set here raises a safety question, so none is answered.
 //
 // `npm run test` therefore needs the repository's `.venv` with `swcraft_mcp` installed: true
 // inside `dev.py test`; a bare `npm ci && npm run test` checkout FAILS (never skips), naming
@@ -59,6 +60,7 @@ import {
   textHtml,
   windowReviews,
   writeDecision,
+  writePanelRecord,
 } from "./reviewCore";
 import { toolchainHome } from "./toolchain";
 
@@ -494,7 +496,7 @@ function liveRecords(dir: string, manifest: string): PendingRecord[] {
         return recorded;
       }
     },
-  );
+  ).records;
 }
 
 /** The one live record, waited for while the server's call is outstanding. */
@@ -538,15 +540,22 @@ async function answer(
   const [row, ...others] = reviewNodes([shown], offset);
   assert.deepEqual(others, []);
   assert.equal(row.changeSetId, shown.change_set_id);
+  assert.equal(textDigest(shown.text), shown.digest, "both halves digest the text alike");
   assert.equal(row.label, intent, "the Pending Change Sets row is labelled with the intent");
 
   const page = reviewHtml(shown, { nonce: newNonce(), utcOffsetMinutes: offset });
   assert.ok(page.includes(`<h1>${REVIEW_HEADER}</h1>`), page);
   assert.ok(page.includes(`<pre id="text">\n${textHtml(shown.text, shown.warning_lines)}</pre>`));
   assert.ok(page.includes(escapeHtml(newTitle)), "the tab's page carries the new value");
+  click(started, shown, decision);
+  return shown;
+}
 
-  // The click: the record is re-read now, and the tab's script would post the
-  // digest of the text it showed, which is the record's text.
+/**
+ * Press *decision*'s button on the tab of *shown*: the record is re-read now, and the tab's
+ * script would post the digest of the text it showed, which is the record's text.
+ */
+function click(started: Started, shown: PendingRecord, decision: Decision): void {
   const entry = readReviewEntry(fs, started.reviews, pendingFileName(shown));
   assert.ok(entry !== undefined, "the question is still on disk at click time");
   const [fresh] = windowReviews(
@@ -555,12 +564,11 @@ async function answer(
     currentPlatform(),
     Date.now(),
     (recorded) => fs.realpathSync.native(recorded),
-  );
+  ).records;
   const plan = answerPlan(shown, fresh, { decision, digest: textDigest(shown.text) });
   assert.ok(plan.ok, JSON.stringify(plan));
   const written = writeDecision(fs, started.reviews, plan.record, plan.decision, plan.digest);
   assert.ok(written.ok, JSON.stringify(written));
-  return shown;
 }
 
 interface Outcome {
@@ -572,7 +580,10 @@ interface Outcome {
 }
 
 /** Start the server, propose the title change, answer it with *decision*; returns the outcome. */
-async function proposeAndAnswer(decision: Decision): Promise<Outcome> {
+async function proposeAndAnswer(
+  decision: Decision,
+  newTitle = `Panel loop ${decision} title`,
+): Promise<Outcome> {
   let outcome: Outcome | undefined;
   await withServer(async (started) => {
     const { server, project, reviews } = started;
@@ -585,7 +596,6 @@ async function proposeAndAnswer(decision: Decision): Promise<Outcome> {
 
     const file = path.join(project, ELEMENT_FILE);
     const before = fs.readFileSync(file);
-    const newTitle = `Panel loop ${decision} title`;
     const intent = `Retitle ${ELEMENT} (${decision})`;
     // Sent now, answered only after the decision: the panel wait has no deadline
     // of its own, so the deadline is the hand-off's plus one response.
@@ -625,11 +635,94 @@ test("an approval written by reviewCore commits the live server's change set", a
   assert.deepEqual(left, [], "the answered question was withdrawn");
 });
 
+test("a value of 5 MB is shown whole, and its approval commits it whole", async () => {
+  const newTitle = "Größe 日本 𝄞 ".repeat(270_000);
+  assert.ok(Buffer.byteLength(newTitle) > 5 * 1024 * 1024);
+  const { status, after } = await proposeAndAnswer("approve", `${newTitle}end`);
+  assert.equal(status, "committed");
+  assert.ok(after.length > Buffer.byteLength(newTitle));
+});
+
 test("a rejection written by reviewCore abandons it and leaves the model file untouched", async () => {
   const { status, before, after, left } = await proposeAndAnswer("reject");
   assert.equal(status, "abandoned");
   assert.deepEqual(after, before, "the model file is byte for byte unchanged");
   assert.deepEqual(left, [], "the answered question was withdrawn");
+});
+
+/** The `create` of one requirement. */
+function requirement(id: string): Message {
+  return {
+    operation: "create",
+    address: { layer: "requirements", element: id },
+    value: {
+      id,
+      title: id,
+      description: `The system shall do ${id}.`,
+      req_type: "req",
+      version: 1,
+      source: "architecture",
+    },
+  };
+}
+
+test("a plan, its item, a stop and the question to stop a plan, each answered by the tab", async () => {
+  const items = ["REQ_PLAN_A", "REQ_PLAN_B"].map((element) => ({
+    title: `Add ${element}`,
+    elements: [{ layer: "requirements", element }],
+  }));
+  await withServer(async (started) => {
+    const { server, project, reviews, manifest } = started;
+    await server.initialize();
+    const discovered = body(await server.call("discover", {}));
+
+    /** Send one call, answer its question, check the record's kind and buttons; the whole reply. */
+    const asked = async (
+      [tool, args]: [string, Message],
+      [question, decision]: [PendingRecord["question"], Decision],
+    ): Promise<Message> => {
+      const reply = server.call(tool, args, HAND_OFF_MS + RESPONSE_MS);
+      reply.catch(() => undefined);
+      const shown = await waitForQuestion(server, reviews, manifest);
+      assert.equal(shown.question, question);
+      const page = reviewHtml(shown, { nonce: newNonce(), utcOffsetMinutes: 0 });
+      assert.ok(page.includes(`data-decision="${decision}"`), page);
+      click(started, shown, decision);
+      return reply;
+    };
+    const state: [string, Message] = ["change_plan", { intent: "Add two requirements", items }];
+    const send = (id: string, planItem: string, baseline: unknown): [string, Message] => [
+      "change_set",
+      { baseline, intent: `Add ${id}`, operations: [requirement(id)], plan_item: planItem },
+    ];
+    const isWritten = (id: string): boolean =>
+      fs.existsSync(path.join(project, "model", "requirements", `${id}.yaml`));
+
+    // No extension has said that it shows these questions, so the server answers at once.
+    const unasked = body(await server.call(...state));
+    assert.equal(unasked.status, "declined");
+
+    fs.mkdirSync(reviews, { recursive: true });
+    assert.equal(writePanelRecord(fs, reviews), undefined);
+    const plan = body(await asked(state, ["plan", "approve"]));
+    assert.equal(plan.status, "approved");
+    const first = body(
+      await asked(send("REQ_PLAN_A", plan.next_item as string, discovered.baseline), [
+        "delta",
+        "approve",
+      ]),
+    );
+    assert.equal(first.status, "committed");
+    const stopped = body(
+      await asked(send("REQ_PLAN_B", `${plan.plan}/2`, first.baseline), ["delta", "stop"]),
+    );
+    assert.equal(stopped.status, "abandoned");
+    assert.deepEqual(["REQ_PLAN_A", "REQ_PLAN_B"].map(isWritten), [true, false]);
+
+    const another = body(await asked(state, ["plan", "approve"]));
+    const closing: [string, Message] = ["change_plan", { close: another.plan }];
+    assert.equal(body(await asked(closing, ["plan-stop", "stop"])).status, "closed");
+  });
 });
 
 test("an interpreter that cannot be executed fails the call, never the test runner", async () => {

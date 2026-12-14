@@ -26,7 +26,7 @@ from typing import Any
 import editing_vector_fixtures as fixtures
 from swcraft_tools.editing.audit import AUDIT_FILENAME
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.editing.staging import baseline_token
 from swcraft_tools.project import is_absolute_anywhere
 
@@ -48,7 +48,7 @@ def _change_set(project: Path, *operations: dict[str, Any], review: Any) -> dict
         "intent": "the audit-location gate",
         "operations": list(operations),
     }
-    return handle_request(request, project=project, approved_scope=None, review=review)
+    return handle_request(request, project=project, host=HostChannel(approved_scope=None, review=review))
 
 
 _UPDATE = {

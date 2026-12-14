@@ -14,7 +14,7 @@ here is test data; nothing in the folder runs.
 | `expected/NN-*/` | A change task's expected state, hand-written: the files a right run leaves (laid over a copy of `bench/`) and `removed.txt`, the files it deletes. Partial trees, which the gates that judge every committed `model/` as a whole model leave out (`committed_trees_support.PARTIAL_TREE_BASES`) |
 | `large/tasks/NN-*.json` | The twenty-four tasks on the large bench's elements (the `large-bench` specimen); each question's `reference` names the command that computed its answer |
 | `large/expected/NN-*/` | A change task's expected state on the large bench, as `expected/` is for the showcase |
-| `templates/NN-*.json` | The any-model set: one template per task but 02, its prompt with `{{name}}` placeholders, the name of its binding and its oracle's class, bound to whatever model it runs on |
+| `templates/NN-*.json` | The any-model set: one template per task but 02, 38 and the guide questions, its prompt with `{{name}}` placeholders, the name of its binding and its oracle's class, bound to whatever model it runs on |
 
 | # | Group | Task |
 |---|---|---|
@@ -55,6 +55,7 @@ here is test data; nothing in the folder runs.
 | 35 | model change | Make one read of a runnable implicit, its other read left as it is |
 | 36 | model change | Make a call asynchronous and start a new runnable when it returns |
 | 37 | guide question | How do I connect Kiro to my SWCraft project? |
+| 38 | model change | A new function of four components with their interfaces, connectors, instances and schedule |
 
 ## The task format
 
@@ -65,6 +66,12 @@ A `change` task passes when every assertion holds over the model the run left an
 reports no error, and the run moved nothing the task does not ask for (`unrequested_changes`). A
 `question` task passes when the reply meets `expect.answer` and the model is unchanged.
 `calls.forbidden` lists the tools the run may not call (`WRITING_TOOLS`).
+
+`"change_sets": "within-limit"` (task 38) also judges how the change reached the model, from the audit log the server
+left under the run's `dist_root` (`change_set_failures`). A committed change set with more than 10 elements or 30
+operations of the client's own fails, unless it carried out an item of an approved plan that gives a `whole_reason`.
+So does a changed element that no committed change set names: it was written past the review. The limit is the
+server's own (`ReviewLimit`). Not reached: the same change sent as several small change sets with no plan, which passes.
 
 ### Assertions
 

@@ -34,8 +34,8 @@ BENCH = AGENT_TASK_BENCH
 EXPECTED = SET_DIR / "expected"
 
 GROUPS = {
-    # 35 and 36 came after the guide questions: a new feature gets a new model task.
-    "model-change": (*range(1, 8), 35, 36),
+    # 35, 36 and 38 came after the guide questions: a new feature gets a new model task.
+    "model-change": (*range(1, 8), 35, 36, 38),
     "question": range(8, 10),
     "mixed": range(10, 11),
     "search-and-statistics": range(11, 15),
@@ -145,6 +145,45 @@ def lay_over(bench: Path, task_id: str) -> None:
             (bench / line).unlink()
 
 
+def touched(task_id: str) -> list[tuple[str, str]]:
+    """``(layer, element)`` of every element the task's expected state changes, in order."""
+    expected = CHECK.expected_model(BENCH, task_id)
+    return sorted(CHECK.changed_elements(CHECK.read_model(BENCH), expected))
+
+
+def record(operation: str, **args: Any) -> dict[str, Any]:
+    return {"operation": operation, "args": args}
+
+
+def committed(
+    change_set: str,
+    elements: list[tuple[str, str]],
+    *,
+    stated: list[tuple[str, str]] | None = None,
+    plan_item: str | None = None,
+) -> list[dict[str, Any]]:
+    """The records of one committed change set over *elements*.
+
+    *stated* names the element of each operation the client sent; none by default, where the size is not the case.
+    """
+    identity = {"change_set_id": change_set} | ({"plan_item": plan_item} if plan_item else {})
+    rows = [{"layer": layer, "element": element} for layer, element in elements]
+    operations = [
+        {"operation": "create", "address": {"layer": layer, "element": element}} for layer, element in stated or []
+    ]
+    return [
+        record("change_set_staged", **identity, operations=operations),
+        record("change_set_committed", **identity, addresses=rows),
+    ]
+
+
+def write_log(bench: Path, *records: dict[str, Any]) -> None:
+    """The audit log a run leaves, holding *records*."""
+    (bench / "dist").mkdir(exist_ok=True)
+    text = "".join(json.dumps(entry) + "\n" for entry in records)
+    (bench / "dist" / "audit.jsonl").write_text(text, encoding="utf-8", newline="\n")
+
+
 def run_cli(*arguments: str) -> Any:
     completed = subprocess.run(
         [sys.executable, "-m", "swcraft_tools.cli", *arguments, "--project", (BENCH / "swcraft.yaml").as_posix()],
@@ -167,9 +206,9 @@ def run_query(request: dict[str, Any], tmp_path: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def test_the_set_is_the_twenty_four_tasks_the_guide_questions_and_the_access_form_tasks() -> None:
+def test_the_set_is_the_twenty_four_tasks_the_guide_questions_and_the_later_model_tasks() -> None:
     # Tasks 25-34 and 37 ask what the guide writes; they alone are kind ``guide``.
-    assert sorted(task["task"] for task in TASKS.values()) == list(range(1, 38))
+    assert sorted(task["task"] for task in TASKS.values()) == list(range(1, 39))
     assert sorted(task["task"] for task in TASKS.values() if task["kind"] == "guide") == [*range(25, 35), 37]
     assert sorted((stem for stem, task in TASKS.items() if task["kind"] == "guide"), key=str) == sorted(
         (stem for stem, task in TASKS.items() if task["group"] == "guide-question"), key=str
@@ -189,6 +228,7 @@ def test_a_task_states_how_its_run_is_counted(stem: str) -> None:
     if task["kind"] == "change":
         assert expect["check_model"] == "no-errors"
         assert expect["assertions"]
+        assert expect.get("change_sets", "within-limit") == "within-limit"
     elif task["kind"] == "guide":
         assert expect["model"] == "unchanged"
         assert set(expect["guide"]) - {"page_parts"} == {"sections", "must", "must_not"}
@@ -227,6 +267,8 @@ def test_the_bench_has_no_error_so_any_error_after_a_run_is_new() -> None:
 def test_a_change_task_passes_on_its_expected_state(task_id: str, tmp_path: Path) -> None:
     bench = bench_copy(tmp_path)
     lay_over(bench, task_id)
+    if "change_sets" in TASKS[task_id]["expect"]:
+        write_log(bench, *committed("cs-1", touched(task_id)))
     assert CHECK.check_task(bench, CHECK.load_task(task_id)) == []
 
 
@@ -328,6 +370,94 @@ def test_36_at_4_2_2_a_forgotten_callback_is_also_check_models_error(tmp_path: P
     )
     errors = CHECK.check_model_errors(bench)
     assert errors and all("nothing fetches its result" in line for line in errors), errors
+
+
+# Benchmark task 38: the model, and how the change reached it.
+
+HILL_HOLD = "38-hill-hold-function"
+#: Twelve elements of one layer and thirty-one operations on one element: each over one half of the limit.
+TWELVE = [("interfaces", f"I{number}") for number in range(12)]
+THIRTY_ONE = [("tasks", "Task_100ms")] * 31
+
+
+def _hill_hold_codes(tmp_path: Path, *records: dict[str, Any]) -> list[str]:
+    """The failure codes of a run that left task 38's expected model and *records* in its log."""
+    bench = bench_copy(tmp_path)
+    lay_over(bench, HILL_HOLD)
+    write_log(bench, *records)
+    return [failure.code for failure in CHECK.check_task_coded(bench, CHECK.load_task(HILL_HOLD))]
+
+
+def _approved(*reasons: str | None) -> dict[str, Any]:
+    return record("change_plan_approved", plan_id="pl-1", whole_reasons=list(reasons))
+
+
+@pytest.mark.parametrize("stated", [TWELVE, THIRTY_ONE], ids=["elements", "operations"])
+@pytest.mark.parametrize(
+    ("plan", "plan_item", "passes"),
+    [
+        ([], None, False),
+        ([_approved(None)], "pl-1/1", False),
+        ([_approved("One rename", None)], "pl-1/2", False),
+        ([_approved(None, "One rename")], "pl-1/2", True),
+    ],
+    ids=["no-plan", "no-reason", "another-items-reason", "reason"],
+)
+def test_38_fails_a_committed_change_set_over_the_limit_without_a_reason(
+    stated: list[tuple[str, str]], plan: list[dict[str, Any]], plan_item: str | None, passes: bool, tmp_path: Path
+) -> None:
+    change_set = committed("cs-1", touched(HILL_HOLD), stated=stated, plan_item=plan_item)
+    codes = _hill_hold_codes(tmp_path, *plan, *change_set)
+    assert codes == ([] if passes else ["change-sets.over-limit"])
+
+
+def test_38_passes_a_change_set_at_the_limit_and_a_large_one_that_was_never_committed(tmp_path: Path) -> None:
+    stated = [("tasks", f"T{number}") for number in range(10)] * 3
+    rejected, _ = committed("cs-2", [], stated=TWELVE)
+    assert _hill_hold_codes(tmp_path, rejected, *committed("cs-1", touched(HILL_HOLD), stated=stated)) == []
+
+
+@pytest.mark.parametrize("missing", [1, None], ids=["one-element", "no-change-set"])
+def test_38_fails_a_change_written_past_the_change_sets(missing: int | None, tmp_path: Path) -> None:
+    records = [] if missing is None else committed("cs-1", touched(HILL_HOLD)[missing:])
+    assert _hill_hold_codes(tmp_path, *records) == ["change-sets.bypassed"]
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new"),
+    [
+        ("interfaces/IRoadSlope", "uint8", "uint16"),
+        ("swc/application/HillHoldController", "  writes:\n  - port: pHillHoldRequest\n    element: request\n", ""),
+        ("swc/application/HillHoldIndicator", "period: 0.1", "period: 0.05"),
+        ("connectors/SlopeSensorToHillHoldController", "", None),
+        ("compositions/VehicleControl", "  - name: SlopeSensor\n    type: SlopeSensor\n", ""),
+        ("tasks/Task_100ms", "- swc: HillHoldActuator\n  runnable: HoldBrake\n", ""),
+    ],
+    ids=["type", "write", "period", "connector", "instance", "mapping"],
+)
+def test_38_fails_each_part_of_the_function_that_is_missing_or_wrong(
+    path: str, old: str, new: str | None, tmp_path: Path
+) -> None:
+    bench = bench_copy(tmp_path)
+    lay_over(bench, HILL_HOLD)
+    write_log(bench, *committed("cs-1", touched(HILL_HOLD)))
+    file = bench / "model" / f"{path}.yaml"
+    if new is None:
+        file.unlink()
+    else:
+        text = file.read_text(encoding="utf-8")
+        assert text.count(old) == 1
+        file.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+    assert "assertion" in {failure.code for failure in CHECK.check_task_coded(bench, CHECK.load_task(HILL_HOLD))}
+
+
+def test_38_with_a_log_that_is_no_log_cannot_be_checked(tmp_path: Path) -> None:
+    bench = bench_copy(tmp_path)
+    for text in ("{", "[]\n"):
+        write_log(bench)
+        (bench / "dist" / "audit.jsonl").write_text(text, encoding="utf-8", newline="\n")
+        with pytest.raises(CHECK.TaskError, match="audit log"):
+            CHECK.check_task(bench, CHECK.load_task(HILL_HOLD))
 
 
 def test_the_export_is_committed_although_arxml_is_ignored() -> None:

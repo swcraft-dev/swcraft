@@ -150,6 +150,7 @@ ErrorCode = Literal[
     "partial-change-set",
     "consistency-violation",
     "over-budget",
+    "plan-required",
 ]
 
 FailureClass = Literal["invalid", "unauthorized", "stale", "partial"]
@@ -216,6 +217,7 @@ ERROR_CLASS_MAP: Mapping[str, str] = MappingProxyType(
         "partial-change-set": "partial",
         "consistency-violation": "invalid",
         "over-budget": "invalid",
+        "plan-required": "invalid",
     }
 )
 
@@ -227,7 +229,7 @@ ERROR_CODES: tuple[str, ...] = tuple(ERROR_CLASS_MAP)
 FAILURE_CLASSES: frozenset[str] = frozenset(ERROR_CLASS_MAP.values())
 
 #: The four request discriminators of ``$defs/request``. There is no ``commit``
-#: (commit is the host's act) and no ``rename`` (a remove plus a create), so
+#: (commit is the host's act) and no ``rename`` (a create plus a remove), so
 #: neither has a branch anywhere in this module.
 REQUEST_OPERATIONS: tuple[str, ...] = ("discover", "read", "find", "change_set")
 
@@ -412,7 +414,7 @@ class ErrorResult:
     any later pass that still ran goes in ``additional``, in the order it was
     found; ``additional`` **never repeats the primary** and is **omitted rather
     than empty** when the primary is the only violation. Both rules are enforced
-    here rather than left to each caller.
+    here rather than left to each caller; :meth:`of` builds the result of a list.
     """
 
     primary: Violation
@@ -424,6 +426,17 @@ class ErrorResult:
         if repeated:
             raise ValueError("`additional` never repeats the primary violation")
         object.__setattr__(self, "additional", extra)
+
+    @classmethod
+    def of(cls, violations: Sequence[Violation]) -> ErrorResult:
+        """The result of a non-empty list of *violations*: the first is the primary, and its repeats are left out.
+
+        Two operations at one absent address earn equal violations, and so do two
+        members of one name in one payload. A later violation found twice stays
+        twice, since the rule is about the primary alone.
+        """
+        primary, *rest = violations
+        return cls(primary=primary, additional=tuple(violation for violation in rest if violation != primary))
 
     @property
     def error(self) -> str:
@@ -562,7 +575,7 @@ def _address(data: Any, where: str = "") -> Address:
 
     *where* names the position the address was reached at. Without it, two
     operations malformed identically would produce byte-identical violations, and
-    :class:`ErrorResult`'s no-repeat rule would turn that into a bare ``ValueError``.
+    :meth:`ErrorResult.of` would report the first of them alone.
     """
     try:
         return Address.from_json(data)
@@ -1196,13 +1209,28 @@ class RemoveOperation:
 
 ChangeOperation = CreateOperation | UpdateOperation | RemoveOperation
 
+#: Beside a value to repeat or to copy: the client knows the model's, and may have changed or created it in this set.
+EARLIER_CHANGES = "what earlier operations here changed included"
+
+#: Said by every refusal after which a client sends again an ``update`` that replaces a member, an object or a list.
+#: A field the value leaves out goes back to its default with no refusal, so the text asks for all that stays.
+REST_AS_HELD = (
+    f"send the rest as it is held, every field and every entry, {EARLIER_CHANGES}: an update replaces the whole value "
+    "and clears what it leaves out"
+)
+
 #: The sentences a refused operation gains at :func:`parse_change_operation`'s
 #: own call sites: what to send instead, beside what was wrong.
-REMOVE_CARRIES_NO_VALUE = "a remove carries no value: to replace a list member, remove it and create the new one"
+REMOVE_CARRIES_NO_VALUE = (
+    "to remove what the address names, leave `value` out: a remove carries no value; to replace a list member with one "
+    "of another identity, create the new one, then remove the old one, because a list that must not be empty refuses a "
+    "remove that comes first"
+)
 CREATE_CARRIES_A_VALUE = "a create carries the new element or member in `value`"
 UPDATE_CARRIES_A_VALUE = (
-    "an update carries the field's whole new value in `value`; to confirm every link to a requirement at a new "
-    "version, update its `version` with `confirm_links: true`"
+    "an update carries the field's whole new value in `value`; where that is a member, an object or a list, "
+    f"{REST_AS_HELD}; to confirm every link to a requirement at a new version, update its `version` with "
+    "`confirm_links: true`"
 )
 
 
@@ -1221,7 +1249,8 @@ def parse_change_operation(data: Any, position: int) -> ChangeOperation:
     if name not in CHANGE_OPERATION_NAMES:
         raise EnvelopeError(
             f"{where} names '{name}', which is not one of {list(CHANGE_OPERATION_NAMES)}. "
-            "A rename is a remove, a create and the reference updates in the same change set"
+            "A rename is a create of a copy under the new name, the reference updates and a remove of the old one, in "
+            "one change set"
         )
 
     if name == "remove":
@@ -1230,7 +1259,7 @@ def parse_change_operation(data: Any, position: int) -> ChangeOperation:
         except EnvelopeError as refused:
             if "value" not in data:
                 raise
-            raise EnvelopeError(f"{refused}; {REMOVE_CARRIES_NO_VALUE}") from None
+            raise EnvelopeError(f"{where}: {REMOVE_CARRIES_NO_VALUE}; {refused}") from None
         if "with_dependents" in data and not isinstance(data["with_dependents"], bool):
             raise EnvelopeError(f"{where}: with_dependents must be a boolean")
         return RemoveOperation(

@@ -3,16 +3,17 @@
 // record with its first-answer-wins write.
 //
 // The other half is `packages/mcp/src/swcraft_mcp/panel_review.py`. The server writes
-// `<change_set_id>.<question>.pending.json` into `<SWCraft home>/reviews/` and waits; this side
-// writes `<change_set_id>.<question>.decision.json` beside it, accepted only when `format`,
+// `<id>.<question>.pending.json` into `<SWCraft home>/reviews/` and waits; this side
+// writes `<id>.<question>.decision.json` beside it, accepted only when `format`,
 // `change_set_id`, `question`, `wait` and `digest` all equal the server's record. `wait` is drawn
 // afresh for every wait, so a decision never answers another wait filed under the same name. The
 // record formats are that module's, key for key; `fixtures/review/` holds one record of each kind
-// and both halves' tests read them.
+// and both halves' tests read them. `panel.json` beside them says which questions this side draws.
 //
 // No `vscode` import: it runs under plain `node --test`; reviewTabs.ts's `ReviewTabs` drives the
 // tabs and the view's rows, reviewAdapter.ts draws the tree, and commands.ts registers the view.
-// `writeDecision` is the one function that touches a file, and it takes `fs` as a parameter.
+// `writeDecision` and `writePanelRecord` are the functions that write a file, and both take `fs` as a
+// parameter.
 //
 // What it does **not** reach: neither the digest nor the wait token is a secret, so the binding of
 // an approval to the shown text holds only against a writer that goes through this tab; a process
@@ -42,17 +43,31 @@ export const PENDING_SUFFIX = ".pending.json";
 export const DECISION_SUFFIX = ".decision.json";
 const TMP_SUFFIX = ".tmp";
 
-/** The two questions a change set can put: the delta, then (only after it) the safety one. */
-export const QUESTIONS = ["delta", "safety"] as const;
+/**
+ * The questions this side can draw: a change set's delta, then (only after it) its safety question, a
+ * new change plan, and whether to stop a plan under way. `panel.json` names them to the server
+ * (`panelRecord`).
+ */
+export const QUESTIONS = ["delta", "safety", "plan", "plan-stop"] as const;
 export type Question = (typeof QUESTIONS)[number];
 
-export type Decision = "approve" | "reject";
+/** Whether *question* is about a whole plan: its record has a plan's id and no baseline. */
+export function isPlanQuestion(question: unknown): boolean {
+  return question === "plan" || question === "plan-stop";
+}
+
+/** An answer; `canAnswer` says which question takes which. `stop` ends a change plan. */
+const DECISIONS = ["approve", "reject", "stop"] as const;
+export type Decision = (typeof DECISIONS)[number];
 
 /**
  * The change-set id, as the engine allocates it (`editing/audit.py`'s `CHANGE_SET_ID_PATTERN`). It
  * becomes a file name, so a record carrying any other id is refused first.
  */
 export const CHANGE_SET_ID_PATTERN = /^cs-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$/;
+
+/** A change plan's id, the `change_set_id` of a plan question. It becomes a file name too. */
+export const PLAN_ID_PATTERN = /^pl-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$/;
 
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 /** `panel_review.new_wait_token`'s shape: 32 lowercase hex digits. */
@@ -64,7 +79,7 @@ const UTC_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
 export const NO_LONGER_WAITING =
   "No longer waiting: answered elsewhere, or the assistant stopped waiting.";
 /** The line a tab shows when another window answered first. */
-export const ALREADY_ANSWERED = "This change set was already answered.";
+export const ALREADY_ANSWERED = "This question was already answered.";
 /**
  * The line a tab shows, its buttons left live, when the click met an answer to an earlier copy of
  * the question (put back under a fresh wait token) still at the decision name: the server clears
@@ -76,6 +91,12 @@ export const EARLIER_ANSWER_IN_PLACE =
 export const NO_INTENT = "(no intent given)";
 /** The tab's header, above the meta line. */
 export const REVIEW_HEADER = "Change set waiting for your decision";
+/** The header of a plan question's tab. */
+export const PLAN_HEADER = "Plan waiting for your decision";
+/** The header of the question whether to stop a plan. */
+export const PLAN_STOP_HEADER = "Stop this plan?";
+/** Why an answer the question does not take writes nothing. */
+export const NOT_AN_ANSWER = "This question does not take that answer.";
 
 /** The bound a project or client name is flattened to in the meta line and the tooltip. */
 const NAME_LIMIT = 80;
@@ -85,11 +106,13 @@ const NAME_LIMIT = 80;
 /** One pending question, as `panel_review.pending_record` writes it. */
 export interface PendingRecord {
   format: typeof REVIEW_FORMAT;
+  /** What the question is about: a change set's id, or the plan's on a question about a whole plan. */
   change_set_id: string;
   question: Question;
   /** The server's token for this one wait; a decision carries it back. */
   wait: string;
-  baseline: string;
+  /** The model state the change set starts from; a plan has none. */
+  baseline: string | null;
   project: { name: string; manifest: string };
   /** The MCP client's own `clientInfo.name`, for information only; nothing decides on it. */
   client: string | null;
@@ -103,9 +126,18 @@ export interface PendingRecord {
    * value costs the highlight (`warningSpan`), never the record.
    */
   warning_lines?: unknown;
+  /**
+   * The change plan this question is, or belongs to: `{title, items: [{title, state}]}`.
+   * `unknown` for the reason `warning_lines` is: `planView` reads it, and a bad value costs the strip
+   * and *Stop the plan*, never the record.
+   */
+  plan?: unknown;
 }
 
-export type ParseResult = { ok: true; record: PendingRecord } | { ok: false; reason: string };
+/** A file's record, or why it is none, with the `project.manifest` it names when it names one. */
+export type ParseResult =
+  | { ok: true; record: PendingRecord }
+  | { ok: false; reason: string; manifest?: string };
 
 const PENDING_KEYS = [
   "format",
@@ -120,8 +152,8 @@ const PENDING_KEYS = [
   "digest",
   "created",
 ] as const;
-/** Every key a record may hold; `warning_lines` is the one it may leave out. */
-const ALLOWED_KEYS: readonly string[] = [...PENDING_KEYS, "warning_lines"];
+/** Every key a record may hold; `warning_lines` and `plan` are the two it may leave out. */
+const ALLOWED_KEYS: readonly string[] = [...PENDING_KEYS, "warning_lines", "plan"];
 const PROJECT_KEYS = ["name", "manifest"] as const;
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -136,10 +168,12 @@ function sameKeys(value: Record<string, unknown>, keys: readonly string[]): bool
 /**
  * The pending record in *text*, or the reason it is not one.
  *
- * Strict, like the server's decision reader: exactly the record's keys (`warning_lines` may be
- * absent and is not checked here), each of its type, `format` the number 2 (a boolean is not a
- * format), an id the engine could have allocated, a 32-hex-digit wait token and a `sha256:<hex>`
- * digest. Whether the digest is the text's is `checkApproval`'s question, at click time.
+ * Strict, like the server's decision reader: exactly the record's keys (`warning_lines` and `plan`
+ * may be absent and are not checked here), each of its type, `format` the number 2 (a boolean is not
+ * a format), an id of the question's own kind (a plan's when `isPlanQuestion`, a change set's
+ * otherwise), a `baseline` that is `null` with a plan's id and a string otherwise, a 32-hex-digit
+ * wait token and a `sha256:<hex>` digest. Whether the digest is the text's is `checkApproval`'s
+ * question, at click time.
  */
 export function parsePending(text: string): ParseResult {
   let value: unknown;
@@ -151,30 +185,42 @@ export function parsePending(text: string): ParseResult {
   if (!isObject(value)) {
     return { ok: false, reason: "not a JSON object" };
   }
+  const reason = whyNoRecord(value);
+  if (reason === undefined) {
+    return { ok: true, record: value as unknown as PendingRecord };
+  }
+  const manifest = isObject(value.project) ? value.project.manifest : undefined;
+  return typeof manifest === "string" ? { ok: false, reason, manifest } : { ok: false, reason };
+}
+
+/** The first rule of `parsePending` that *value* breaks, or `undefined` when it is a record. */
+function whyNoRecord(value: Record<string, unknown>): string | undefined {
   for (const key of PENDING_KEYS) {
     if (!Object.hasOwn(value, key)) {
-      return { ok: false, reason: `no ${key}` };
+      return `no ${key}`;
     }
   }
   // Every key is present, so a set that is not exactly the record's has an unknown one.
   if (!Object.keys(value).every((key) => ALLOWED_KEYS.includes(key))) {
-    return { ok: false, reason: "an unknown key" };
+    return "an unknown key";
   }
   if (value.format !== REVIEW_FORMAT) {
-    return { ok: false, reason: "an unknown format" };
+    return "an unknown format";
   }
   const id = value.change_set_id;
-  if (typeof id !== "string" || !CHANGE_SET_ID_PATTERN.test(id)) {
-    return { ok: false, reason: "an invalid change_set_id" };
+  const isPlan = isPlanQuestion(value.question);
+  const idPattern = isPlan ? PLAN_ID_PATTERN : CHANGE_SET_ID_PATTERN;
+  if (typeof id !== "string" || !idPattern.test(id)) {
+    return "an invalid change_set_id";
   }
   if (
     typeof value.question !== "string" ||
     !(QUESTIONS as readonly string[]).includes(value.question)
   ) {
-    return { ok: false, reason: "an unknown question" };
+    return "an unknown question";
   }
   if (typeof value.wait !== "string" || !WAIT_PATTERN.test(value.wait)) {
-    return { ok: false, reason: "an invalid wait" };
+    return "an invalid wait";
   }
   const project = value.project;
   if (
@@ -183,26 +229,131 @@ export function parsePending(text: string): ParseResult {
     typeof project.name !== "string" ||
     typeof project.manifest !== "string"
   ) {
-    return { ok: false, reason: "an invalid project" };
+    return "an invalid project";
   }
   for (const key of ["client", "intent"] as const) {
     if (value[key] !== null && typeof value[key] !== "string") {
-      return { ok: false, reason: `an invalid ${key}` };
+      return `an invalid ${key}`;
     }
   }
-  for (const key of ["baseline", "text"] as const) {
-    if (typeof value[key] !== "string") {
-      return { ok: false, reason: `an invalid ${key}` };
-    }
+  if (isPlan ? value.baseline !== null : typeof value.baseline !== "string") {
+    return "an invalid baseline";
+  }
+  if (typeof value.text !== "string") {
+    return "an invalid text";
   }
   if (typeof value.digest !== "string" || !DIGEST_PATTERN.test(value.digest)) {
-    return { ok: false, reason: "an invalid digest" };
+    return "an invalid digest";
   }
   const stamp = value.created;
   if (typeof stamp !== "string" || !UTC_PATTERN.test(stamp) || Number.isNaN(Date.parse(stamp))) {
-    return { ok: false, reason: "an invalid created" };
+    return "an invalid created";
   }
-  return { ok: true, record: value as unknown as PendingRecord };
+  return undefined;
+}
+
+// --- The change plan a question belongs to ----------------------------------
+
+/** An item's state: in the model, the one in review, or not settled yet. */
+const PLAN_ITEM_STATES = ["committed", "in_review", "open"] as const;
+export type PlanItemState = (typeof PLAN_ITEM_STATES)[number];
+
+export interface PlanItem {
+  title: string;
+  state: PlanItemState;
+}
+
+/** A record's checked `plan` key. */
+export interface PlanView {
+  title: string;
+  items: PlanItem[];
+  /**
+   * The item the plan stands at, counted from 1: the one in review, or on the question whether to stop
+   * the next one. `null` on a plan that has not started.
+   */
+  current: number | null;
+}
+
+/** How many items a plan may have: `change_plans.MAX_ITEMS`. */
+export const PLAN_ITEMS_MAX = 20;
+/** How long an item's title may be: `plan_review.TITLE_LIMIT`. */
+export const ITEM_TITLE_LIMIT = 120;
+/** How long a plan's title, its intent, may be: `plan_review.SENTENCE_LIMIT`. */
+export const PLAN_TITLE_LIMIT = 200;
+
+function isPlanItem(value: unknown): value is PlanItem {
+  return (
+    isObject(value) &&
+    typeof value.title === "string" &&
+    (PLAN_ITEM_STATES as readonly unknown[]).includes(value.state)
+  );
+}
+
+/**
+ * The item of *items* that *question* asks about, counted from 1: the one in review for an item, the
+ * first open one for the question whether to stop, `null` for a new plan; `undefined` when the states
+ * are not the question's, since only an item's question has an item in review, and one of them.
+ */
+function currentItem(question: Question, items: readonly PlanItem[]): number | null | undefined {
+  const inReview = items.filter((item) => item.state === "in_review").length;
+  if (inReview !== (question === "delta" ? 1 : 0)) {
+    return undefined;
+  }
+  if (question === "plan") {
+    return null;
+  }
+  const state = question === "delta" ? "in_review" : "open";
+  return items.findIndex((item) => item.state === state) + 1 || undefined;
+}
+
+/**
+ * *record*'s `plan` key, or `undefined` when there is none, the question is a safety one, or the
+ * value is not a plan: a title and 1 to 20 items in states its question can have (`currentItem`).
+ * Titles come out flat and bounded; `reviewHtml` escapes them. Presentation only: what the user
+ * answers for is `text`.
+ */
+export function planView(record: PendingRecord): PlanView | undefined {
+  const value = record.plan;
+  if (record.question === "safety" || !isObject(value) || typeof value.title !== "string") {
+    return undefined;
+  }
+  const { items } = value;
+  if (!Array.isArray(items) || items.length < 1 || items.length > PLAN_ITEMS_MAX) {
+    return undefined;
+  }
+  if (!items.every(isPlanItem)) {
+    return undefined;
+  }
+  const current = currentItem(record.question, items);
+  if (current === undefined) {
+    return undefined;
+  }
+  return {
+    title: flattenLine(value.title, PLAN_TITLE_LIMIT),
+    items: items.map(({ title, state }) => ({
+      title: flattenLine(title, ITEM_TITLE_LIMIT),
+      state,
+    })),
+    current,
+  };
+}
+
+/** The plan and number of the item *record*'s delta question is about, or `undefined`. */
+function planItemOf(record: PendingRecord): { plan: PlanView; number: number } | undefined {
+  const plan = record.question === "delta" ? planView(record) : undefined;
+  return plan === undefined || plan.current === null ? undefined : { plan, number: plan.current };
+}
+
+/**
+ * Whether *decision* can answer *record*. The question whether to stop a plan takes `stop` and
+ * `reject` (keep it), so that `approve` never means *stop*; every other takes `approve` and `reject`,
+ * and a plan item's delta question `stop` too.
+ */
+function canAnswer(record: PendingRecord, decision: Decision): boolean {
+  if (record.question === "plan-stop") {
+    return decision !== "approve";
+  }
+  return decision !== "stop" || planItemOf(record) !== undefined;
 }
 
 // --- Which records a window shows -------------------------------------------
@@ -230,28 +381,20 @@ export function samePath(a: string, b: string, platform: Platform): boolean {
   return normalisedPath(a, platform) === normalisedPath(b, platform);
 }
 
-/**
- * Whether a pending record last modified at *mtimeMs* belongs to a live wait at *nowMs*: its
- * heartbeat is younger than `STALE_MS`. The record carries no deadline; its server refreshes the
- * mtime while it waits.
- */
+/** Whether a pending record last modified at *mtimeMs* belongs to a live wait at *nowMs*. */
 export function isLive(mtimeMs: number, nowMs: number): boolean {
   return nowMs - mtimeMs < STALE_MS;
 }
 
-/** The key a tab and a row are known by: `<change_set_id>.<question>`. */
+/** The key a tab and a row are known by: `<id>.<question>`, the id a change set's or a plan's. */
 export function reviewKey(record: Pick<PendingRecord, "change_set_id" | "question">): string {
   return `${record.change_set_id}.${record.question}`;
 }
 
 /**
- * The identity of one pending record: its key, wait token, manifest, baseline, digest and
- * `created`. The key alone is not one: after a wait ends, another project's server in the same
- * window can draw the same change-set id within the same second, so a tab answers, and is enabled
- * again for, only the record whose identity it rendered. The wait token alone tells two waits
- * apart; the other fields stay beside it. Fields outside the tuple (project name, client, intent)
- * do not count: the server never rewrites a record, and the heartbeat moves only the mtime. A
- * record restored after a sweep carries a fresh wait token, so its tab opens afresh.
+ * The identity of one pending record. The key alone is not one: another project's server can draw the
+ * same id in the same second, so a tab answers only the record whose identity it rendered. A record
+ * restored after a sweep carries a fresh wait token, so its tab opens afresh.
  */
 export function reviewIdentity(record: PendingRecord): string {
   return JSON.stringify([
@@ -308,10 +451,17 @@ export function localUtcOffsetMinutes(iso: string): number {
   return -new Date(Date.parse(iso)).getTimezoneOffset();
 }
 
-function questionWords(question: Question): string {
+function questionWords(record: PendingRecord): string {
+  const item = planItemOf(record);
+  if (item !== undefined) {
+    return `item ${item.number} of ${item.plan.items.length}`;
+  }
+  if (record.question === "plan-stop") {
+    return "stop the plan or keep it";
+  }
   // *Safety*, not *weakened check*: the second question can be a partition trust granted, which
   // weakens nothing (`review.py::render_safety_review`).
-  return question === "delta" ? "delta question" : "safety question";
+  return `${record.question} question`;
 }
 
 /** The record's intent as one line, or *"(no intent given)"*: a row's label and the tab's title. */
@@ -319,22 +469,30 @@ export function intentLabel(record: PendingRecord): string {
   return record.intent ? flattenLine(record.intent, Number.POSITIVE_INFINITY) : NO_INTENT;
 }
 
-/** The tab's title, unescaped: *"Review: <intent>"*, flattened, or *"Review: (no intent given)"*. */
+/**
+ * The tab's title, unescaped: *"Review: <intent>"*, flattened, or *"Review: (no intent given)"*;
+ * *"Plan: …"* on a plan question, *"Stop the plan? …"* and *"Item 2 of 4: …"* on a plan item's.
+ */
 export function reviewTabTitle(record: PendingRecord): string {
-  return `Review: ${intentLabel(record)}`;
+  const item = planItemOf(record);
+  if (item !== undefined) {
+    return `Item ${item.number} of ${item.plan.items.length}: ${intentLabel(record)}`;
+  }
+  if (record.question === "plan-stop") {
+    return `Stop the plan? ${intentLabel(record)}`;
+  }
+  return `${record.question === "plan" ? "Plan" : "Review"}: ${intentLabel(record)}`;
 }
 
 /** One item of the meta line under the header: a label and its value, unescaped. */
 export interface MetaItem {
   label: string;
   value: string;
-  /** Shown after the value, outside its emphasis. */
-  suffix?: string;
 }
 
 /**
  * The meta line under the header: the project's name, the client's name (left out when the server
- * did not know it), the change-set id and *Waiting since*. Names are flattened; `reviewHtml`
+ * did not know it), the change set's or the plan's id and *Waiting since*. Names are flattened; `reviewHtml`
  * escapes everything.
  */
 export function metaItems(record: PendingRecord, utcOffsetMinutes: number): MetaItem[] {
@@ -345,7 +503,7 @@ export function metaItems(record: PendingRecord, utcOffsetMinutes: number): Meta
     items.push({ label: "Client", value: flattenLine(record.client, NAME_LIMIT) });
   }
   items.push(
-    { label: "Change set", value: record.change_set_id },
+    { label: isPlanQuestion(record.question) ? "Plan" : "Change set", value: record.change_set_id },
     { label: "Waiting since", value: clockTime(record.created, utcOffsetMinutes) },
   );
   return items;
@@ -362,7 +520,8 @@ export const WAITING_LINE =
 export interface ReviewNode {
   key: string;
   changeSetId: string;
-  question: Question;
+  /** `undefined` on the row of a question this extension cannot read: there is no tab to open. */
+  question: Question | undefined;
   label: string;
   description: string;
   tooltip: string;
@@ -379,7 +538,7 @@ export function compareRecords(a: PendingRecord, b: PendingRecord): number {
 
 /**
  * The view's rows in `compareRecords`' order: the intent as label, the question and its time as
- * description, the change-set id and project name as tooltip. *records* comes from
+ * description (*"item 2 of 4"* for a plan's item), the id and project name as tooltip. *records* comes from
  * `windowReviews`, already live and sorted, so the view does not filter again.
  */
 export function reviewNodes(
@@ -391,8 +550,28 @@ export function reviewNodes(
     changeSetId: record.change_set_id,
     question: record.question,
     label: intentLabel(record),
-    description: `${questionWords(record.question)}, since ${clockTime(record.created, utcOffsetMinutes)}`,
+    description: `${questionWords(record)}, since ${clockTime(record.created, utcOffsetMinutes)}`,
     tooltip: `${record.change_set_id}\n${flattenLine(record.project.name, NAME_LIMIT)}`,
+  }));
+}
+
+/** The label of the row of a question this extension cannot read. */
+export const UNREADABLE_LABEL = "Question made by another SWCraft release";
+
+/**
+ * The rows of the live questions this extension cannot read, by `windowReviews`' *unreadable*: each
+ * says what to do, and none opens a tab.
+ */
+export function unreadableNodes(keys: readonly string[]): ReviewNode[] {
+  return keys.map((key) => ({
+    key,
+    changeSetId: key.slice(0, key.lastIndexOf(".")),
+    question: undefined,
+    label: UNREADABLE_LABEL,
+    description: "cannot be shown here",
+    tooltip:
+      "An assistant waits for an answer this extension cannot show. Update SWCraft and the " +
+      "SWCraft extension to the same release, then ask the assistant again.",
   }));
 }
 
@@ -422,7 +601,7 @@ export function reviewCsp(nonce: string): string {
 /**
  * The tab's one script. It computes `sha256` over the `<pre>`'s `textContent` itself and posts
  * `{ decision, digest }`; it never reads a digest from the page. The host answers a refusal with
- * `{ type: "disable", line }` (both buttons disabled, the line shown), and a click that wrote
+ * `{ type: "disable", line }` (every button disabled, the line shown), and a click that wrote
  * nothing but may be repeated with `{ type: "note", line }` (the line shown, the buttons live).
  */
 export const REVIEW_SCRIPT = `(() => {
@@ -462,6 +641,15 @@ export const REVIEW_SCRIPT = `(() => {
   });
 })();`;
 
+/** The deepest indent with a rule of its own; a deeper line wraps as this one does. */
+const DEEPEST_INDENT = 40;
+
+/** One rule per indent: a wrapped line goes on two characters deeper than it began, never at the edge. */
+const INDENT_STYLE = Array.from({ length: DEEPEST_INDENT }, (_, index) => {
+  const hang = `${index + 3}ch`;
+  return `pre .i${index + 1} { padding-left: ${hang}; text-indent: -${hang}; }`;
+}).join("\n");
+
 // Every colour is a VS Code theme variable, so the tab follows the user's
 // theme; the three operation tints are the theme's chart colours.
 const REVIEW_STYLE = `body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size);
@@ -477,6 +665,8 @@ pre { margin: 0; padding: 14px 16px; border-radius: 4px; overflow-x: auto; white
   font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size);
   line-height: 1.5; color: var(--vscode-foreground);
   background: var(--vscode-textCodeBlock-background); border: 1px solid var(--vscode-panel-border); }
+pre .ln { display: block; }
+${INDENT_STYLE}
 pre .q { font-weight: 600; }
 pre .op-create { color: var(--vscode-charts-green); }
 pre .op-update { color: var(--vscode-charts-blue); }
@@ -517,9 +707,10 @@ export function warningSpan(value: unknown, lineCount: number): [number, number]
 /**
  * *text* as the `<pre>`'s inner HTML: every line escaped, a delta entry line's operation word
  * (`  <n>. <operation> <address>`) in a tint span, the last non-empty line (the question) in an
- * emphasis span, and the *warningLines* in one warning span.
+ * emphasis span, and the *warningLines* in one warning span. An indented line is a block of its own
+ * with a hanging indent, so what wraps stays under its line and cannot pass for another one.
  *
- * Presentation only: the spans wrap already-escaped pieces and the lines are rejoined by `\n`, so
+ * Presentation only: the spans wrap already-escaped pieces and every `\n` is kept, so
  * the `textContent` the script digests is exactly *text*; the warning mark is `::before`, outside
  * `textContent`. The highlight comes from the server's *warningLines*, **never** from the words on
  * a line: the text holds the assistant's intent, which can spell `WARNING:` too.
@@ -545,22 +736,31 @@ export function textHtml(text: string, warningLines?: unknown): string {
     const [head, prefix, operation] = entry;
     return `${escapeHtml(prefix)}<span class="op-${operation}">${operation}</span>${escapeHtml(line.slice(head.length))}`;
   });
-  if (warning !== undefined) {
-    const [start, end] = warning;
-    rendered[start] = `<span class="warn">${rendered[start]}`;
-    rendered[end - 1] = `${rendered[end - 1]}</span>`;
-  }
-  return rendered.join("\n");
+  const [start, end] = warning ?? [-1, -1];
+  return rendered
+    .map((html, index) => {
+      const newline = index === lines.length - 1 ? "" : "\n";
+      const indent = index === question ? 0 : lines[index].search(/[^ ]/);
+      // A block ends its own line, so it holds the newline; the warning's box does not, and the
+      // newline after its last line stands outside.
+      const inside = index === end - 1 ? "" : newline;
+      const shown =
+        indent > 0
+          ? `<span class="ln i${Math.min(indent, DEEPEST_INDENT)}">${html}${inside}</span>`
+          : `${html}${inside}`;
+      const opened = index === start ? `<span class="warn">${shown}` : shown;
+      return index === end - 1 ? `${opened}</span>${newline}` : opened;
+    })
+    .join("");
 }
 
 /**
  * The review tab's document around *body*: the CSP allowing only the one nonce'd style and script,
  * `REVIEW_STYLE` (plus *style*, when given, in the same `<style>`), *title* escaped, *body* as
- * given (already escaped), then *script* when there is one. Without *style* the document is byte
- * for byte the review tab's.
+ * given (already escaped), then *script* when there is one.
  *
  * Both button tabs are built with it: the review tab and the imports' tab (`importTabCore.ts`),
- * which looks and behaves as this one. Sharing the page shares nothing of the review channel. A
+ * which looks as this one but has no foot (`FOOT_STYLE`). Sharing the page shares nothing of the review channel. A
  * *nonce* outside base64 throws, since it is written into two attributes.
  */
 export function reviewTabPage(options: {
@@ -594,8 +794,228 @@ export function reviewTabPage(options: {
 }
 
 /**
+ * The review pages' foot, after `REVIEW_STYLE`: it stays at the window's bottom while the document
+ * scrolls. Sticky and not fixed, so it keeps its own space after the text and the last line always
+ * scrolls clear of it. A sticky grid item cannot leave its row, hence the column. In a low or narrow
+ * window only the buttons stay and what they do scrolls with the text. `scroll-padding` is at least
+ * the foot's height, so find-in-page and Page Down leave no line under it, and the buttons take it
+ * back with their margin, so reaching one with Tab does not scroll the text.
+ */
+const FOOT_STYLE = `html { scroll-padding-bottom: calc(14 * var(--vscode-font-size)); }
+body { display: flex; flex-direction: column; padding-bottom: 0; }
+.foot { display: grid; gap: 10px; }
+.foot, .actions { background: var(--vscode-editor-background); }
+.foot button { scroll-margin-bottom: calc(-14 * var(--vscode-font-size)); }
+.foot { position: sticky; bottom: 0; margin: 0 -24px; padding: 12px 24px;
+  border-top: 1px solid var(--vscode-panel-border); }
+@media (max-height: 699px), (max-width: 899px) {
+  html { scroll-padding-bottom: calc(9 * var(--vscode-font-size)); }
+  .foot { display: contents; }
+  .actions { position: sticky; bottom: 0; margin: 0 -24px; padding: 10px 24px;
+    border-top: 1px solid var(--vscode-panel-border); }
+}`;
+
+/** The plan's parts of the page, after `REVIEW_STYLE`: theme colours only, and every state in words. */
+const PLAN_STYLE = `.note { margin: 0; padding: 8px 12px; border-left: 3px solid var(--vscode-focusBorder);
+  background: var(--vscode-textBlockQuote-background); }
+.plan { display: grid; gap: 8px; }
+.plan-title { margin: 0; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+.plan-title b { font-weight: 600; color: var(--vscode-foreground); }
+.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.steps li { border-top: 3px solid var(--vscode-descriptionForeground); padding-top: 6px;
+  display: grid; align-content: start; gap: 2px; overflow-wrap: anywhere; }
+.steps .state { font-size: 12px; color: var(--vscode-descriptionForeground); }
+.steps .committed { border-top-color: var(--vscode-charts-green); }
+.steps .in_review { border-top-color: var(--vscode-focusBorder); }
+.steps .next { border-top-color: var(--vscode-foreground); }
+.steps .in_review span, .steps .next span { font-weight: 600; color: var(--vscode-foreground); }
+.steps .open { border-top-style: dashed; }
+.answers { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
+.answers dt { font-weight: 600; }
+.answers dd { margin: 0; }
+.reject, .stop { border: 1px solid var(--vscode-descriptionForeground); }
+.stop { margin-left: 14px; color: var(--vscode-foreground); background: transparent; }
+.choice { color: var(--vscode-foreground); background: transparent;
+  border: 1px solid var(--vscode-descriptionForeground); }
+.stop:hover:not(:disabled), .choice:hover:not(:disabled) {
+  background: var(--vscode-toolbar-hoverBackground); }`;
+
+/** How an item reads in the strip, a mark and words; `next` is where a plan stands between items. */
+const STEP_WORDS: Readonly<Record<PlanItemState | "next", { mark: string; words: string }>> = {
+  committed: { mark: "✓", words: "done" },
+  in_review: { mark: "▶", words: "in review now" },
+  next: { mark: "▶", words: "next" },
+  open: { mark: "○", words: "to come" },
+};
+
+/** The plan's strip: its title and every item with its number and its state in words. */
+function planStripHtml(plan: PlanView): string[] {
+  const steps = plan.items.map(({ title, state }, index) => {
+    const isCurrent = index + 1 === plan.current;
+    const step = isCurrent && state === "open" ? "next" : state;
+    const { mark, words } = STEP_WORDS[step];
+    const current = isCurrent ? ' aria-current="step"' : "";
+    return (
+      `<li class="${step}"${current}><span class="state">${mark} Item ${index + 1}, ${words}</span>` +
+      `<span>${escapeHtml(title)}</span></li>`
+    );
+  });
+  return [
+    '<section class="plan" aria-label="The plan">',
+    `<p class="plan-title">Plan: <b>${escapeHtml(plan.title)}</b></p>`,
+    `<ol class="steps">${steps.join("")}</ol>`,
+    "</section>",
+  ];
+}
+
+/** What each button does, one line per button. */
+function answersHtml(answers: readonly (readonly [string, string])[]): string {
+  const lines = answers.map(([name, effect]) => `<dt>${name}</dt><dd>${effect}</dd>`);
+  return `<dl class="answers">${lines.join("")}</dl>`;
+}
+
+/** How many items of *plan* are in the model. */
+function doneCount(plan: PlanView): number {
+  return plan.items.filter((item) => item.state === "committed").length;
+}
+
+/** What a stop leaves in the model. */
+function keptSentence(done: number): string {
+  if (done === 0) {
+    return "Nothing of this plan is in the model yet.";
+  }
+  return done === 1
+    ? "The 1 item already done stays in the model."
+    : `The ${done} items already done stay in the model.`;
+}
+
+/** What a stop drops: the items of *total* that are not among the *done*. */
+function droppedSentence(done: number, total: number): string {
+  const left = total - done;
+  if (left === 1) {
+    return `${done === 0 ? "Its only item" : "The other item"} is dropped and will not be done.`;
+  }
+  return `${done === 0 ? `All ${left}` : `The other ${left}`} items are dropped and will not be done.`;
+}
+
+/** What each button does on item *number* of *plan*. */
+function itemAnswersHtml(plan: PlanView, number: number): string {
+  const total = plan.items.length;
+  const kept = keptSentence(doneCount(plan));
+  return answersHtml([
+    [
+      "Approve",
+      number < total
+        ? `This item goes into the model, then the assistant prepares item ${number + 1}.`
+        : `This item goes into the model. It is the ${total === 1 ? "only" : "last"} one of the plan.`,
+    ],
+    [
+      "Reject",
+      "This item does not go into the model and stays open. Tell the assistant in the chat what to change; it then proposes the item again.",
+    ],
+    ["Stop the plan", `This item does not go into the model and no other item follows. ${kept}`],
+  ]);
+}
+
+/** The page's parts that depend on the question; an ordinary change set adds none. */
+interface QuestionParts {
+  heading: string;
+  /** Between the header and the `<pre>`. */
+  above: string[];
+  /** Between the `<pre>` and the buttons. */
+  below: string[];
+  buttons: string[];
+  style?: string;
+}
+
+const APPROVE_AND_REJECT = [
+  '<button type="button" class="approve" data-decision="approve">✓ Approve</button>',
+  '<button type="button" class="reject" data-decision="reject">✕ Reject</button>',
+];
+
+/** The question whether to stop a plan: two buttons of the same look, named by what they do. */
+function planStopParts(record: PendingRecord): QuestionParts {
+  const plan = planView(record);
+  const stop =
+    plan === undefined
+      ? "What is already in the model stays there. Every item not done yet is dropped."
+      : `${keptSentence(doneCount(plan))} ${droppedSentence(doneCount(plan), plan.items.length)}`;
+  const next = plan === undefined ? "" : ` with item ${plan.current}`;
+  return {
+    heading: PLAN_STOP_HEADER,
+    above: [
+      '<p class="note"><b>Neither answer changes the model.</b> You decide whether the assistant may go on with this plan.</p>',
+      ...(plan === undefined ? [] : planStripHtml(plan)),
+    ],
+    below: [
+      answersHtml([
+        ["Stop the plan", stop],
+        ["Keep the plan", `The plan stays open and the assistant can go on${next}.`],
+      ]),
+    ],
+    buttons: [
+      '<button type="button" class="choice" data-decision="stop">■ Stop the plan</button>',
+      '<button type="button" class="choice" data-decision="reject">▶ Keep the plan</button>',
+    ],
+    style: PLAN_STYLE,
+  };
+}
+
+function questionParts(record: PendingRecord): QuestionParts {
+  const item = planItemOf(record);
+  if (item !== undefined) {
+    const { plan, number } = item;
+    return {
+      heading: `Item ${number} of ${plan.items.length} waiting for your decision`,
+      above: planStripHtml(plan),
+      below: [itemAnswersHtml(plan, number)],
+      buttons: [
+        ...APPROVE_AND_REJECT,
+        '<button type="button" class="stop" data-decision="stop">■ Stop the plan</button>',
+      ],
+      style: PLAN_STYLE,
+    };
+  }
+  if (record.question === "plan-stop") {
+    return planStopParts(record);
+  }
+  if (record.question !== "plan") {
+    return { heading: REVIEW_HEADER, above: [], below: [], buttons: APPROVE_AND_REJECT };
+  }
+  const plan = planView(record);
+  if (plan === undefined) {
+    return { heading: PLAN_HEADER, above: [], below: [], buttons: APPROVE_AND_REJECT };
+  }
+  return {
+    heading: PLAN_HEADER,
+    above: [
+      `<p class="note"><b>Approving this plan changes nothing in the model.</b> ${
+        plan.items.length === 1 ? "Its item comes" : `Each of its ${plan.items.length} items comes`
+      } back to you as a review of its own, and you approve or reject it there.</p>`,
+    ],
+    below: [
+      answersHtml([
+        ["Approve", "The assistant starts with item 1 and shows you its exact changes."],
+        [
+          "Reject",
+          "Nothing starts. Tell the assistant in the chat what to change; it can bring you a new plan.",
+        ],
+      ]),
+    ],
+    buttons: APPROVE_AND_REJECT,
+    style: PLAN_STYLE,
+  };
+}
+
+/**
  * The review tab's page: the header and its meta line, the server's `text` in the one `<pre>`, and
- * the two buttons with the waiting sentence. The document around it is `reviewTabPage`'s.
+ * its buttons with the waiting sentence in the foot that stays in view (`FOOT_STYLE`). The document around it is `reviewTabPage`'s.
+ *
+ * With a usable `plan` key (`planView`) a new plan's question adds the sentence that approving it
+ * changes nothing, a plan item's the strip and *Stop the plan*, and both a line per button. The
+ * question whether to stop a plan has *Stop the plan* and *Keep the plan* in place of the two buttons,
+ * and without the key loses only the strip and the counts.
  *
  * The `text` is HTML-escaped and never interpreted as Markdown or HTML, which keeps `review.py`'s
  * anti-forgery property over plain-text lines. The `<pre>` opens with a newline because the HTML
@@ -605,7 +1025,7 @@ export function reviewTabPage(options: {
  * such a text's approval is refused by `checkApproval`, fail-closed; the server flattens client
  * text, so no such character reaches a real record.
  *
- * Neither button has `autofocus`: the host opens the tab with `preserveFocus: true`, so a key typed
+ * No button has `autofocus`: the host opens the tab with `preserveFocus: true`, so a key typed
  * in a chat can never press Approve.
  */
 export function reviewHtml(
@@ -614,29 +1034,29 @@ export function reviewHtml(
 ): string {
   const { nonce, utcOffsetMinutes } = options;
   const meta = metaItems(record, utcOffsetMinutes)
-    .map(
-      (item) =>
-        `<span>${escapeHtml(item.label)} <b>${escapeHtml(item.value)}</b>${
-          item.suffix === undefined ? "" : ` ${escapeHtml(item.suffix)}`
-        }</span>`,
-    )
+    .map((item) => `<span>${escapeHtml(item.label)} <b>${escapeHtml(item.value)}</b></span>`)
     .join("");
+  const { heading, above, below, buttons, style } = questionParts(record);
   return reviewTabPage({
     nonce,
     title: reviewTabTitle(record),
     body: [
       "<header>",
-      `<h1>${REVIEW_HEADER}</h1>`,
+      `<h1>${heading}</h1>`,
       `<div class="meta">${meta}</div>`,
       "</header>",
+      ...above,
       `<pre id="text">\n${textHtml(record.text, record.warning_lines)}</pre>`,
+      '<div class="foot">',
+      ...below,
       '<div class="actions">',
-      '<button type="button" class="approve" data-decision="approve">✓ Approve</button>',
-      '<button type="button" class="reject" data-decision="reject">✕ Reject</button>',
+      ...buttons,
       `<span id="status" class="wait" role="status">${escapeHtml(WAITING_LINE)}</span>`,
+      "</div>",
       "</div>",
     ],
     script: REVIEW_SCRIPT,
+    style: style === undefined ? FOOT_STYLE : `${FOOT_STYLE}\n${style}`,
   });
 }
 
@@ -677,12 +1097,15 @@ export function checkApproval(
 
 /**
  * The decision record's JSON, in `panel_review`'s key order with its trailing newline: exactly the
- * six keys its reader accepts. Throws when *digest* is not the record's own, since the server
- * would only refuse it.
+ * six keys its reader accepts. Throws when *digest* is not the record's own, or for an answer the
+ * question does not take (`canAnswer`), since the server would only refuse it.
  */
 export function decisionRecord(record: PendingRecord, decision: Decision, digest: string): string {
   if (digest !== record.digest) {
     throw new Error("a decision carries the digest of its own pending record");
+  }
+  if (!canAnswer(record, decision)) {
+    throw new Error(`a ${record.question} question does not take ${decision}`);
   }
   const document = {
     format: REVIEW_FORMAT,
@@ -693,6 +1116,14 @@ export function decisionRecord(record: PendingRecord, decision: Decision, digest
     decision,
   };
   return `${JSON.stringify(document, null, 2)}\n`;
+}
+
+/**
+ * A temporary name for *name* in *dir*, unique per write. It matches neither record's suffix, and the
+ * server's sweep removes one a crash left behind.
+ */
+function temporaryPath(dir: string, name: string): string {
+  return path.join(dir, `.${name}.${process.pid}.${randomBytes(8).toString("hex")}${TMP_SUFFIX}`);
 }
 
 /** The part of `node:fs` `writeDecision` uses, so a test can hand it the real one. */
@@ -734,10 +1165,7 @@ export function writeDecision(
   const json = decisionRecord(record, decision, digest);
   const name = decisionFileName(record);
   const final = path.join(dir, name);
-  const tmp = path.join(
-    dir,
-    `.${name}.${process.pid}.${randomBytes(8).toString("hex")}${TMP_SUFFIX}`,
-  );
+  const tmp = temporaryPath(dir, name);
   try {
     fs.writeFileSync(tmp, json, { flag: "wx", mode: 0o600, encoding: "utf8" });
   } catch (error) {
@@ -789,11 +1217,51 @@ export function answersRecord(
   );
 }
 
-function removeQuietly(fs: DecisionFs, file: string): void {
+function removeQuietly(fs: Pick<DecisionFs, "unlinkSync">, file: string): void {
   try {
     fs.unlinkSync(file);
   } catch {
     // Never created, or already gone: nothing to withdraw.
+  }
+}
+
+// --- What this side tells the server ----------------------------------------
+
+/** The file in the reviews directory that says which questions the installed extension draws. */
+export const PANEL_FILE = "panel.json";
+
+/** `panel.json`'s text: the questions a server may ask this extension, in the records' JSON shape. */
+export function panelRecord(): string {
+  return `${JSON.stringify({ format: 1, questions: QUESTIONS }, null, 2)}\n`;
+}
+
+/** The part of `node:fs` `writePanelRecord` uses. */
+export type PanelFs = Pick<
+  typeof nodeFs,
+  "mkdirSync" | "writeFileSync" | "renameSync" | "unlinkSync"
+>;
+
+/**
+ * Put `panel.json` into *dir*, replacing the one there, and answer the error's code or `undefined`.
+ *
+ * Written like a decision (a `wx` temporary file, mode `0o600`), then renamed over the name, so a
+ * reader sees the old text or the new one whole. An absent *dir* is created as the server creates it,
+ * mode `0o700`. Two windows starting at once both succeed, the last one standing.
+ */
+export function writePanelRecord(fs: PanelFs, dir: string): string | undefined {
+  const tmp = temporaryPath(dir, PANEL_FILE);
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(tmp, panelRecord(), { flag: "wx", mode: 0o600, encoding: "utf8" });
+    fs.renameSync(tmp, path.join(dir, PANEL_FILE));
+    return undefined;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // `EEXIST`: the name is another write's file, never this call's to remove.
+    if (code !== "EEXIST") {
+      removeQuietly(fs, tmp);
+    }
+    return code ?? "unknown error";
   }
 }
 
@@ -824,7 +1292,7 @@ export const REVIEW_VIEW_COMMANDS: readonly string[] = [
 /** One file of the reviews directory; its mtime is the waiting server's heartbeat (`isLive`). */
 export interface ReviewEntry {
   name: string;
-  text: string;
+  parsed: ParseResult;
   mtimeMs: number;
 }
 
@@ -834,13 +1302,13 @@ export type EntryFs = Pick<typeof nodeFs, "statSync" | "readFileSync">;
 /**
  * One file of the reviews directory with its mtime, or `undefined` when it cannot be stat'ed or
  * read now (gone, or not a file); the next re-read decides. The stat comes first, so the mtime is
- * never newer than the text.
+ * never newer than the content.
  */
 export function readReviewEntry(fs: EntryFs, dir: string, name: string): ReviewEntry | undefined {
   const file = path.join(dir, name);
   try {
     const { mtimeMs } = fs.statSync(file);
-    return { name, text: fs.readFileSync(file, { encoding: "utf8" }), mtimeMs };
+    return { name, parsed: parsePending(fs.readFileSync(file, { encoding: "utf8" })), mtimeMs };
   } catch {
     return undefined;
   }
@@ -861,11 +1329,22 @@ export function listedReviewKeys(names: readonly string[]): Set<string> {
   );
 }
 
+/** What a window shows of the reviews directory. */
+export interface WindowReviews {
+  /** The questions to answer, in `compareRecords`' order. */
+  records: PendingRecord[];
+  /**
+   * The keys, sorted, of the questions `parsePending` refuses: of another SWCraft release, which an
+   * assistant waits on and this extension cannot show.
+   */
+  unreadable: string[];
+}
+
 /**
- * The records this window shows, in `compareRecords`' order: the live pending records of the
- * projects whose manifests are at *manifestRealPaths* (one per workspace folder with a root
- * manifest), each under its own file name. Unparsable files, records under another record's name
- * and temporary files are left out silently: the server's sweep owns them.
+ * The live pending records of the projects whose manifests are at *manifestRealPaths* (one per
+ * workspace folder with a root manifest). Records under another record's name and temporary files are
+ * left out silently: the server's sweep owns them. So is a file that names no manifest, which belongs
+ * to no window.
  *
  * *realPath* canonicalises the record's `manifest` first (the host passes
  * `fs.realpathSync.native`): the server's `Path.resolve()` keeps the letter case it was given on
@@ -877,25 +1356,25 @@ export function windowReviews(
   platform: Platform,
   nowMs: number,
   realPath: (manifest: string) => string = (manifest) => manifest,
-): PendingRecord[] {
+): WindowReviews {
   const records: PendingRecord[] = [];
-  for (const entry of entries) {
-    if (!isPendingFileName(entry.name)) {
+  const unreadable: string[] = [];
+  for (const { name, parsed, mtimeMs } of entries) {
+    const stated = parsed.ok ? parsed.record.project.manifest : parsed.manifest;
+    if (!isPendingFileName(name) || !isLive(mtimeMs, nowMs) || stated === undefined) {
       continue;
     }
-    const parsed = parsePending(entry.text);
-    if (!parsed.ok || pendingFileName(parsed.record) !== entry.name) {
+    const manifest = realPath(stated);
+    if (!manifestRealPaths.some((own) => samePath(manifest, own, platform))) {
       continue;
     }
-    const manifest = realPath(parsed.record.project.manifest);
-    if (
-      manifestRealPaths.some((own) => samePath(manifest, own, platform)) &&
-      isLive(entry.mtimeMs, nowMs)
-    ) {
+    if (!parsed.ok) {
+      unreadable.push(name.slice(0, -PENDING_SUFFIX.length));
+    } else if (pendingFileName(parsed.record) === name) {
       records.push(parsed.record);
     }
   }
-  return records.sort(compareRecords);
+  return { records: records.sort(compareRecords), unreadable: unreadable.sort() };
 }
 
 /** What one re-read changes about the tabs, by key. */
@@ -971,12 +1450,15 @@ export function reviewTransitions(
   return transitions;
 }
 
-/** The view's badge tooltip for *count* waiting questions; no badge at zero. */
-export function reviewBadgeTooltip(count: number): string | undefined {
+/**
+ * The view's badge tooltip for *count* waiting questions; no badge at zero. They are *change set
+ * questions* unless *mixed* says that a plan or an unreadable question is among them.
+ */
+export function reviewBadgeTooltip(count: number, mixed = false): string | undefined {
   if (count <= 0) {
     return undefined;
   }
-  return count === 1 ? "1 change set question waiting" : `${count} change set questions waiting`;
+  return `${count} ${mixed ? "" : "change set "}question${count === 1 ? "" : "s"} waiting`;
 }
 
 /** What a tab's script posted, once checked: the decision and the digest it computed. */
@@ -990,11 +1472,8 @@ export function parseTabAnswer(message: unknown): TabAnswer | undefined {
   if (!isObject(message)) {
     return undefined;
   }
-  const decision = message.decision;
-  if (decision !== "approve" && decision !== "reject") {
-    return undefined;
-  }
-  return { decision, digest: message.digest };
+  const decision = DECISIONS.find((known) => known === message.decision);
+  return decision === undefined ? undefined : { decision, digest: message.digest };
 }
 
 export type AnswerPlan =
@@ -1007,9 +1486,10 @@ export type AnswerPlan =
  * *shown* is the tab's own record; nothing of the message chooses the question. *fresh* is the
  * record at that question's file re-read now (`undefined` when gone, unparsable, another project's
  * or stale). It must be *shown* by `reviewIdentity`: another wait under the same name is refused
- * even with an equal digest, since its question was never shown. An approval then needs
- * `checkApproval`'s three equal digests; a rejection is written with the record's own digest, which
- * the server's binding check requires.
+ * even with an equal digest, since its question was never shown. An answer the question does not take
+ * is refused (`canAnswer`). The question's *yes*, an approval or the stop it asks about, then needs
+ * `checkApproval`'s three equal digests; a rejection and a stop on a plan's item commit nothing and are
+ * written with the record's own digest, which the server's binding check requires.
  */
 export function answerPlan(
   shown: PendingRecord,
@@ -1019,12 +1499,16 @@ export function answerPlan(
   if (fresh === undefined || !sameReview(fresh, shown)) {
     return { ok: false, reason: NO_LONGER_WAITING };
   }
-  if (answer.decision === "reject") {
-    return { ok: true, record: fresh, decision: "reject", digest: fresh.digest };
+  if (!canAnswer(fresh, answer.decision)) {
+    return { ok: false, reason: NOT_AN_ANSWER };
+  }
+  const isYes = answer.decision === (fresh.question === "plan-stop" ? "stop" : "approve");
+  if (!isYes) {
+    return { ok: true, record: fresh, decision: answer.decision, digest: fresh.digest };
   }
   const check = checkApproval(fresh, shown.text, answer.digest);
   if (!check.ok) {
     return check;
   }
-  return { ok: true, record: fresh, decision: "approve", digest: check.digest };
+  return { ok: true, record: fresh, decision: answer.decision, digest: check.digest };
 }

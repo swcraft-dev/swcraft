@@ -72,7 +72,7 @@ class TestTheContractDeclaresTheStubPortFields:
     def test_the_contract_version_is_the_minor_that_admits_them(self) -> None:
         """``7.6.0`` admitted the fields as a minor: one added, one optional, one ``appliesTo`` widened."""
         # The shipped contract version; every later contract bump moves it.
-        assert load_contract()["contractVersion"] == "12.11.0"
+        assert load_contract()["contractVersion"] == "12.11.1"
 
     def test_the_port_declares_its_fields_in_order(self) -> None:
         assert list(_port_fields()) == [

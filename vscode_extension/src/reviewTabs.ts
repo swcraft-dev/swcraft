@@ -4,20 +4,23 @@
 //
 // A server started with `SWCRAFT_REVIEW=panel` writes each question it waits on into
 // `<SWCraft home>/reviews/`; this window shows the live ones of its own project in the view and
-// opens one review tab per question, without taking the focus or notifying. The tab's Approve and
-// Reject buttons are the only way to answer: no command approves or rejects, and a click answers
-// the tab's own question, never the message's. Every decision of the records, the page and the
-// write is reviewCore.ts's.
+// opens one review tab per question, without taking the focus or notifying. The tab's buttons
+// (Approve, Reject, Stop the plan, Keep the plan) are the only way to answer: no command does,
+// and a click answers the tab's own question, never the message's. Every decision of the records,
+// the page and the write is reviewCore.ts's.
 
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { currentPlatform } from "./commandCore";
 import {
   answerPlan,
   isPendingFileName,
+  isPlanQuestion,
   listedReviewKeys,
   localUtcOffsetMinutes,
   NO_LONGER_WAITING,
   newNonce,
+  PANEL_FILE,
   type PendingRecord,
   parseTabAnswer,
   pendingFileName,
@@ -35,8 +38,11 @@ import {
   reviewTabTitle,
   reviewTransitions,
   sameReview,
+  unreadableNodes,
+  type WindowReviews,
   windowReviews,
   writeDecision,
+  writePanelRecord,
 } from "./reviewCore";
 import type {
   CreateTabPanel,
@@ -72,6 +78,8 @@ export interface ReviewTabsHost {
   setBadge(badge: ReviewBadge | undefined): void;
   /** The clock, in milliseconds since the epoch. */
   now(): number;
+  /** One line for the extension host's log, which no user is shown. */
+  logError(line: string): void;
 }
 
 /** One open review tab: the question it was opened for and the text the host put into it. */
@@ -85,13 +93,33 @@ interface ReviewTab {
 /** The title of a review row's click. */
 export const REVIEW_OPEN_TITLE = "Open Review";
 
-/** A row's click: opens or reveals the row's tab, by the core's open command. */
-export function reviewNodeCommand(node: ReviewNode): NodeCommand {
+/**
+ * A row's click: opens or reveals the row's tab, by the core's open command. `undefined` on the row
+ * of a question this extension cannot read, which has no tab.
+ */
+export function reviewNodeCommand(node: ReviewNode): NodeCommand | undefined {
+  if (node.question === undefined) {
+    return undefined;
+  }
   return {
     command: REVIEW_OPEN_COMMAND,
     title: REVIEW_OPEN_TITLE,
     arguments: [{ changeSetId: node.changeSetId, question: node.question }],
   };
+}
+
+/** A row's theme icon, by its question; `warning` when there is none to open. */
+export function reviewNodeIcon(node: ReviewNode): string {
+  switch (node.question) {
+    case undefined:
+      return "warning";
+    case "plan":
+      return "checklist";
+    case "plan-stop":
+      return "stop-circle";
+    default:
+      return "git-pull-request";
+  }
 }
 
 /** What each public method of {@link ReviewTabs} reaches through its host. */
@@ -112,8 +140,8 @@ function recordManifestRealPath(manifest: string): string {
 }
 
 /**
- * The reviews directory's pending records and the keys its listing named; an absent or
- * unreadable directory holds none and lists `undefined`. Only `*.pending.json` names are
+ * The reviews directory's pending records and the keys its listing named; an
+ * absent or unreadable directory holds none and lists `undefined`. Only `*.pending.json` names are
  * read: the directory is shared by every project's server.
  */
 function readReviewEntries(dir: string): {
@@ -126,14 +154,13 @@ function readReviewEntries(dir: string): {
   } catch {
     return { entries: [], listed: undefined };
   }
-  const entries: ReviewEntry[] = [];
-  for (const name of names.filter(isPendingFileName)) {
-    const entry = readReviewEntry(fs, dir, name);
-    if (entry !== undefined) {
-      entries.push(entry);
-    }
-  }
-  return { entries, listed: listedReviewKeys(names) };
+  return {
+    entries: names
+      .filter(isPendingFileName)
+      .map((name) => readReviewEntry(fs, dir, name))
+      .filter((entry) => entry !== undefined),
+    listed: listedReviewKeys(names),
+  };
 }
 
 /**
@@ -146,18 +173,20 @@ export class ReviewTabs {
    * never reopens it, and a record of another identity at the same key is new.
    */
   private readonly reviewOpened = new Map<string, string>();
-  private reviewRecords: PendingRecord[] = [];
+  /** What the last re-read found. */
+  private waiting: WindowReviews = { records: [], unreadable: [] };
+  /** Whether this window wrote its `panel.json`, which replaces one of another release. */
+  private isAnnounced = false;
+  /** Why the last write of `panel.json` failed: the same failure is logged once. */
+  private announceFailure: string | undefined;
 
   constructor(private readonly host: ReviewTabsHost) {}
 
-  /** The live records of *manifests*' projects among *entries*, as `windowReviews` decides. */
-  private liveReviews(
+  /** What this window shows of *entries*, as `windowReviews` decides. */
+  private windowReviews(
     entries: readonly ReviewEntry[],
     manifests: readonly string[],
-  ): PendingRecord[] {
-    if (manifests.length === 0) {
-      return [];
-    }
+  ): WindowReviews {
     return windowReviews(
       entries,
       manifests,
@@ -183,21 +212,45 @@ export class ReviewTabs {
   }
 
   /**
-   * Re-read the directory: redraw the view and its badge, then apply `reviewTransitions`:
+   * Keep `panel.json` in *dir*, which tells a server what this extension can ask the user: written by
+   * the first re-read and again whenever it is missing, since the user may empty the directory. A
+   * failure is tried again by the next re-read and costs change plans alone.
+   */
+  private announce(dir: string): void {
+    if (this.isAnnounced && fs.existsSync(path.join(dir, PANEL_FILE))) {
+      return;
+    }
+    const failed = writePanelRecord(fs, dir);
+    this.isAnnounced = failed === undefined;
+    if (failed !== undefined && failed !== this.announceFailure) {
+      this.host.logError(`SWCraft: panel.json could not be written (${failed}).`);
+    }
+    this.announceFailure = failed;
+  }
+
+  /**
+   * Write `panel.json` where it is needed and re-read the directory: redraw the view and its badge,
+   * then apply `reviewTransitions`:
    * dispose a tab whose key now holds another record, open a record new to this window,
    * disable the tab of one that vanished and enable one whose own record is back.
    */
   readonly rereadReviews = (manifests: readonly string[] = this.host.manifestRealPaths()): void => {
     this.host.setContext(REVIEW_AVAILABLE_KEY, manifests.length > 0);
-    // No project: the directory is not listed, so nothing is forgotten either.
-    const read = manifests.length === 0 ? undefined : readReviewEntries(this.host.reviewsDir());
-    this.reviewRecords = read === undefined ? [] : this.liveReviews(read.entries, manifests);
-    const tooltip = reviewBadgeTooltip(this.reviewRecords.length);
-    this.host.setBadge(
-      tooltip === undefined ? undefined : { value: this.reviewRecords.length, tooltip },
-    );
+    // No project: the directory is neither written nor listed, so nothing is forgotten either.
+    const dir = manifests.length === 0 ? undefined : this.host.reviewsDir();
+    if (dir !== undefined) {
+      this.announce(dir);
+    }
+    const read = dir === undefined ? undefined : readReviewEntries(dir);
+    this.waiting = this.windowReviews(read?.entries ?? [], manifests);
+    const { records, unreadable } = this.waiting;
+    const waiting = records.length + unreadable.length;
+    const mixed =
+      unreadable.length > 0 || records.some((record) => isPlanQuestion(record.question));
+    const tooltip = reviewBadgeTooltip(waiting, mixed);
+    this.host.setBadge(tooltip === undefined ? undefined : { value: waiting, tooltip });
     this.host.treeChanged();
-    const byKey = new Map(this.reviewRecords.map((record) => [reviewKey(record), record]));
+    const byKey = new Map(records.map((record) => [reviewKey(record), record]));
     const live = new Map([...byKey].map(([key, record]) => [key, reviewIdentity(record)]));
     const tabs = new Map(
       [...this.reviewTabs].map(([key, tab]) => [
@@ -295,8 +348,10 @@ export class ReviewTabs {
     }
     const dir = this.host.reviewsDir();
     const entry = readReviewEntry(fs, dir, pendingFileName(tab.record));
-    const fresh =
-      entry === undefined ? undefined : this.liveReviews([entry], this.host.manifestRealPaths())[0];
+    const [fresh] = this.windowReviews(
+      entry === undefined ? [] : [entry],
+      this.host.manifestRealPaths(),
+    ).records;
     const plan = answerPlan(tab.record, fresh, answer);
     if (!plan.ok) {
       this.disableReviewTab(tab, plan.reason);
@@ -317,15 +372,21 @@ export class ReviewTabs {
     this.rereadReviews();
   }
 
-  /** The view's rows: the records of the last re-read; a row has no children. */
+  /**
+   * The view's rows: the records of the last re-read, then the questions it could not read; a row has
+   * no children.
+   */
   readonly reviewViewChildren = (node?: ReviewNode): ReviewNode[] => {
     if (node !== undefined) {
       return [];
     }
-    return reviewNodes(
-      this.reviewRecords,
-      localUtcOffsetMinutes(new Date(this.host.now()).toISOString()),
-    );
+    return [
+      ...reviewNodes(
+        this.waiting.records,
+        localUtcOffsetMinutes(new Date(this.host.now()).toISOString()),
+      ),
+      ...unreadableNodes(this.waiting.unreadable),
+    ];
   };
 
   /**
@@ -337,7 +398,7 @@ export class ReviewTabs {
       return;
     }
     const wanted = node as { changeSetId?: unknown; question?: unknown } | undefined;
-    const record = this.reviewRecords.find(
+    const record = this.waiting.records.find(
       (candidate) =>
         candidate.change_set_id === wanted?.changeSetId && candidate.question === wanted?.question,
     );

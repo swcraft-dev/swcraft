@@ -50,7 +50,7 @@ from swcraft_tools.arxml_import import ExportDecisions, MappedInterfaces, map_da
 from swcraft_tools.arxml_reader import read_arxml
 from swcraft_tools.component_exchange.export import export_component
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import InitEvent, OperationEvent, Runnable, SWComponent, TimingEvent
@@ -280,9 +280,11 @@ def _change_set(
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "operation event edit", "operations": operations},
         project=str(project),
-        review=review or _Review(),
-        approved_scope=approved_scope,
-        scope_id=None if approved_scope is None else "turn-1",
+        host=HostChannel(
+            review=review or _Review(),
+            approved_scope=approved_scope,
+            scope_id=None if approved_scope is None else "turn-1",
+        ),
     )
 
 
@@ -516,7 +518,7 @@ class TestNoSafetyQuestionAndTheOrdinaryReview:
         response = handle_request(
             {"operation": "change_set", "baseline": token, "intent": "x", "operations": [_set_concurrent_to(True)]},
             project=str(project),
-            review=decline,
+            host=HostChannel(review=decline),
         )
 
         assert response.get("status") != "committed", response

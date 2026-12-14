@@ -64,9 +64,30 @@ The MCP surface is generic rather than one tool per model layer:
   the flag, and the refusal names the one set or the candidates. The server's rows
   are marked in the delta and in the review prompt, and the human reviews them with
   the rest.
+- `change_plan` asks the user to approve a large change item by item; it changes
+  nothing in the model. Call it first when a change needs more than 10 elements or
+  more than 30 operations, or when a `change_set` was refused `plan-required`. Put
+  the items in dependency order — types, interfaces, components, connectors, tasks —
+  each leaving a model that passes the checks. Then do what the answer's `status` and
+  `next` say:
+  - `approved`: send one `change_set` for each item, in order, with the `next_item`
+    token copied exactly into `plan_item`.
+  - `declined`, the user said no: ask what to change, then state the plan again.
+  - `declined`, nobody gave a valid answer: tell the user why, then stop.
+  - `staged`, nobody can be asked here: no plan is needed and `next_item` is null. Send
+    the whole change as one `change_set` without `plan_item`, not item by item: an item
+    staged on its own is not in the model for the next one.
 
-Everything one intent needs travels in one change set — a new SWC, its ports, its
-runnables and, when the user names a requirement it realizes, its trace link
+  After `declined`, do not send the same work as smaller change sets without a plan. If
+  the user then asks for only a small part, send that part as one change set. After the
+  rejection of an item ask the user what to change and send the same item again with the
+  same token. After a stop do nothing more; when the user says *stop* in the chat, call
+  `change_plan` with `close` alone. One rename with its references and one
+  `import_component` request cannot be divided: when one is over the limit, it is one
+  item with `whole_reason`.
+
+One change set holds one intent, or one item of an approved plan. Send a new SWC, its
+ports, its runnables and, when the user names a requirement it realizes, its trace link
 together, the link being the `satisfies` entry of the SWC's own `create` payload
 (`"satisfies": ["REQ_001@1"]`, a requirement's `id` and version) — because the staged result is validated as a
 whole: a model missing a companion operation the rules demand (a port's interface,

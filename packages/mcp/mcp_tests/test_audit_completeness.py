@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import editing_vector_fixtures as fixtures
+import engine_model
 import pytest
 import swcraft_mcp.server as server
 import swcraft_tools.session as session_mod
@@ -219,6 +220,18 @@ def _reject_at_gate_one(project: Path, monkeypatch: pytest.MonkeyPatch) -> tuple
     return structured, before
 
 
+ABSENT = {"layer": "swc", "element": "GoneA"}
+ALSO_ABSENT = {"layer": "swc", "element": "GoneB"}
+ABSENT_PORT = {**ABSENT, "path": [{"field": "ports"}, {"member": "pOut"}]}
+REMOVE_ABSENT = {"operation": "remove", "address": ABSENT}
+REMOVE_ABSENT_PORT = {"operation": "remove", "address": ABSENT_PORT}
+UPDATE_ABSENT_PORT = {
+    "operation": "update",
+    "address": ABSENT_PORT,
+    "value": {"name": "pOut", "direction": "provide", "interface": "IExample"},
+}
+
+
 class TestARejectionBeforeStagingIsRecordedToo:
     """A refused change set leaves a record too."""
 
@@ -247,6 +260,106 @@ class TestARejectionBeforeStagingIsRecordedToo:
         assert operations_of(records) == [CHANGE_SET_REJECTED]
         assert records[0]["args"]["error"] == code
         sole_change_set_id(records)
+
+    @pytest.mark.parametrize(
+        ("operations", "addresses"),
+        [
+            pytest.param([REMOVE_ABSENT, REMOVE_ABSENT], [ABSENT], id="one-remove-twice"),
+            pytest.param([REMOVE_ABSENT_PORT, UPDATE_ABSENT_PORT], [ABSENT_PORT], id="an-update-after-a-remove"),
+            pytest.param(
+                [REMOVE_ABSENT, {"operation": "remove", "address": ALSO_ABSENT}, REMOVE_ABSENT],
+                [ABSENT, ALSO_ABSENT],
+                id="another-miss-between",
+            ),
+        ],
+    )
+    def test_a_change_set_that_repeats_its_first_miss_is_refused_like_any_other(
+        self,
+        operations: list[dict[str, Any]],
+        addresses: list[dict[str, Any]],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        set_mode(monkeypatch, None)
+        before, baseline = state(project), fixtures.current_baseline_token(project)
+
+        structured, _texts = call("change_set", baseline=baseline, operations=operations)
+
+        violations = [structured, *structured.get("additional", ())]
+        assert [violation["error"] for violation in violations] == ["broken-reference"] * len(addresses)
+        assert [violation["addresses"] for violation in violations] == [[address] for address in addresses]
+        (record,) = lifecycle_records(project)
+        assert record["operation"] == CHANGE_SET_REJECTED
+        assert record["args"]["error"] == "broken-reference"
+        assert record["args"]["addresses"] == addresses
+        assert state(project) == before
+        assert fixtures.current_baseline_token(project) == baseline
+
+    def test_an_update_inside_an_absent_object_is_refused_with_the_way_on(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        plain = {"layer": "application_types", "element": "Plain_T"}
+        value = {"name": "Plain_T", "kind": "application_type"}
+        engine_model.commit(project, {"operation": "create", "address": plain, "value": value})
+        set_mode(monkeypatch, None)
+        before, baseline = state(project), fixtures.current_baseline_token(project)
+        address = {**plain, "path": [{"field": "range"}, {"field": "min"}]}
+
+        structured, _texts = call(
+            "change_set", baseline=baseline, operations=[{"operation": "update", "address": address, "value": 0}]
+        )
+
+        assert (structured["error"], structured["addresses"]) == ("schema-violation", [address])
+        assert 'update the field that holds it, [{"field": "range"}]' in structured["message"]
+        (record,) = lifecycle_records(project)
+        assert record["operation"] == CHANGE_SET_REJECTED
+        assert (record["args"]["error"], record["args"]["addresses"]) == ("schema-violation", [address])
+        assert state(project) == before
+        assert fixtures.current_baseline_token(project) == baseline
+
+    @pytest.mark.parametrize("verb", ["create", "remove"])
+    def test_a_member_inside_an_event_is_refused_with_the_way_on(
+        self, verb: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        swc = {"layer": "swc", "element": "ExampleSWC"}
+        interface = {
+            "name": "IMode",
+            "kind": "external_interface",
+            "external_ref": "/Modes",
+            "external_dest": "MODE-SWITCH-INTERFACE",
+        }
+        port = {"name": "rMode", "direction": "require", "interface": "IMode"}
+        mode = {"port": "rMode", "mode_group_ref": "/Modes/Group", "mode_ref": "/Modes/Off"}
+        event = {"type": "timing", "period": 0.05, **({"disabled_modes": [mode]} if verb == "remove" else {})}
+        path = [{"field": "runnables"}, {"member": "ExampleRun"}, {"field": "events"}, {"member": event}]
+        engine_model.commit(
+            project,
+            {"operation": "create", "address": {"layer": "interfaces", "element": "IMode"}, "value": interface},
+            {
+                "operation": "create",
+                "address": {**swc, "path": [{"field": "ports"}, {"member": "rMode"}]},
+                "value": port,
+            },
+            {"operation": "create", "address": {**swc, "path": path}, "value": event},
+        )
+        set_mode(monkeypatch, None)
+        before, baseline = state(project), fixtures.current_baseline_token(project)
+        recorded = len(lifecycle_records(project))
+        address = {**swc, "path": [*path, {"field": "disabled_modes"}, {"member": mode}]}
+        operation = {"operation": verb, "address": address, **({"value": mode} if verb == "create" else {})}
+
+        structured, _texts = call("change_set", baseline=baseline, operations=[operation])
+
+        assert (structured["error"], structured["addresses"]) == ("immutable-field", [address])
+        assert f"and remove that member, {json.dumps(path)}, each at its own address" in structured["message"]
+        (record,) = lifecycle_records(project)[recorded:]
+        assert record["operation"] == CHANGE_SET_REJECTED
+        assert (record["args"]["error"], record["args"]["addresses"]) == ("immutable-field", [address])
+        assert state(project) == before
+        assert fixtures.current_baseline_token(project) == baseline
 
     def test_the_rejected_record_names_the_code_class_and_addresses(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -589,8 +702,10 @@ class TestTheOtherRetainedToolsAreUnauditedAsBefore:
 
     def test_the_call_table_is_the_contracts_own_retained_list(self) -> None:
         # `import_component` has its own class below. Labels compare by the tool they reach; the questions
-        # added after the table have no row and are swept too.
-        assert {tool_of(label) for label in RETAINED_CALLS} | {"import_component"} == retained_tools() | ADDED_QUESTIONS
+        # added after the table have no row and are swept too, but `change_plan`, whose records are
+        # `test_change_plan_tool.py`'s.
+        swept = {tool_of(label) for label in RETAINED_CALLS} | {"import_component", "change_plan"}
+        assert swept == retained_tools() | ADDED_QUESTIONS
 
     @pytest.fixture()
     def committed_project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

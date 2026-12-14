@@ -17,6 +17,7 @@ pinned by ``test_scenario_files.py``.
   ``swcraft_tools.cli validate`` command (``build_override_command``), so nothing is
   installed inside the worktree.
 - Scenario 6 is the scoped run: a server per turn, a scope question and a safety question.
+- Two replays carry out a change plan, unscoped and scoped; their scripts are written by the test.
 """
 
 from __future__ import annotations
@@ -78,13 +79,19 @@ def build_override_command(manifest: Path, interpreter: str = sys.executable) ->
 # ---------------------------------------------------------------------------
 
 
-class _ProtocolFake(FakeLLMClient):
-    """``FakeLLMClient`` whose change sets learn their baseline from ``discover``.
+#: An item's token, wherever an answer or a note names one.
+_PLAN_ITEM = re.compile(r"pl-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}/[0-9]+")
 
-    A ``change_set`` whose ``baseline`` is the sentinel below gets the last ``discover``'s token.
+
+class _ProtocolFake(FakeLLMClient):
+    """``FakeLLMClient`` whose change sets learn their baseline and their plan item from earlier answers.
+
+    A ``change_set`` whose ``baseline`` is the sentinel below gets the last ``discover``'s token, and one whose
+    ``plan_item`` is the other sentinel the last token an answer named, from an earlier turn too.
     """
 
     BASELINE = "<from discover>"
+    PLAN_ITEM = "<from the last answer>"
 
     def complete(self, messages, tools, tool_executor):
         baseline = {"value": ""}
@@ -92,6 +99,8 @@ class _ProtocolFake(FakeLLMClient):
         def execute(name, args):
             if name == "change_set" and args.get("baseline") == self.BASELINE:
                 args = {**args, "baseline": baseline["value"]}
+            if args.get("plan_item") == self.PLAN_ITEM:
+                args = {**args, "plan_item": _PLAN_ITEM.findall("\n".join(self.results))[-1]}
             result = tool_executor(name, args)
             if name == "discover":
                 baseline["value"] = json.loads(result)["baseline"]
@@ -1213,3 +1222,110 @@ def test_scenario6_scoped_authorization(scoped_project, tmp_path, monkeypatch):
         "change_set_abandoned",
     ):
         assert expected in operations, f"missing audit record {expected}: {operations}"
+
+
+# ---------------------------------------------------------------------------
+# A change plan, carried out item by item
+# ---------------------------------------------------------------------------
+
+#: More requirements than one change set may hold without a plan, in the two items the plan divides them into.
+_PLANNED = (tuple(f"REQ_{number:02}" for number in range(6)), tuple(f"REQ_{number:02}" for number in range(6, 12)))
+
+
+def _create_requirements(names: tuple[str, ...]) -> list[dict[str, Any]]:
+    return [requirement(name, name, f"The system shall do {name}.") for name in names]
+
+
+def _plan(*items: tuple[str, ...]) -> tuple[str, dict]:
+    """The ``change_plan`` call stating one item for each of *items*, a tuple of requirement names."""
+    stated = [
+        {
+            "title": f"Requirements {names[0]} to {names[-1]}",
+            "elements": [{"layer": "requirements", "element": name} for name in names],
+        }
+        for names in items
+    ]
+    return ("change_plan", {"intent": "Add the twelve requirements", "items": stated})
+
+
+def _item(names: tuple[str, ...]) -> list[tuple[str, dict]]:
+    """The calls that carry out the plan's current item, creating *names*."""
+    tool, arguments = change_set(f"Add {names[0]} to {names[-1]}", _create_requirements(names))
+    return [("discover", {}), (tool, {**arguments, "plan_item": _ProtocolFake.PLAN_ITEM})]
+
+
+def _turns(tmp_path: Path, *approvals: list[str]) -> str:
+    """The path of a scenario file with one turn for each of *approvals*."""
+    script = tmp_path / "plan-scenario.yaml"
+    users = ["Add the twelve requirements.", "Send the rest again as it was."]
+    turns = [{"user": user, "approvals": answers} for user, answers in zip(users, approvals, strict=True)]
+    script.write_text(yaml.safe_dump(turns), encoding="utf-8", newline="\n")
+    return str(script)
+
+
+def _requirement_files(project: Path) -> list[str]:
+    return sorted(path.stem for path in (project.parent / "model" / "requirements").glob("*.yaml"))
+
+
+def test_a_large_change_is_planned_and_a_rejected_item_is_sent_again(scaffolded_project, tmp_path, monkeypatch):
+    """Too large a set is refused unasked; its plan is approved; the second item is rejected, then approved."""
+    commit_on_scaffold(scaffolded_project.parent / "model")
+    approvers = _install_recording_approver(monkeypatch)
+    first, second = _PLANNED
+    program = [
+        [
+            ("discover", {}),
+            change_set("Add the twelve requirements", _create_requirements(first + second)),
+            _plan(first, second),
+            *_item(first),
+            *_item(second),
+        ],
+        "Item 1 is in the model. You rejected item 2: what shall I change?",
+        _item(second),
+        "All twelve requirements are in the model.",
+    ]
+    scenario_path = _turns(tmp_path, ["y", "y", "n"], ["y"])
+
+    with _review_client(scaffolded_project) as mcp:
+        _transcript, _turns_read, fake = _replay(scenario_path, mcp, program, tmp_path, monkeypatch)
+
+    results = [_protocol_half(result) for result in fake.results]
+    refused, plan, committed, rejected, redone = (results[index] for index in (1, 2, 4, 6, 8))
+    assert refused["error"] == "plan-required", refused
+    assert "change_plan" in refused["message"]
+    assert plan["status"] == "approved", plan
+    assert [each["status"] for each in (committed, rejected, redone)] == ["committed", "abandoned", "committed"]
+    assert _PLAN_ITEM.findall(_note_half(fake.results[6])) == [f"{plan['plan']}/2"], "the same token is sent again"
+    assert [approver.answers_given for approver in approvers] == [["y", "y", "n"], ["y"]]
+    assert _requirement_files(scaffolded_project) == list(first + second)
+
+
+def test_a_plan_of_a_scoped_turn_is_gone_in_the_next(scoped_project, tmp_path, monkeypatch):
+    """The old token is refused in the next turn, and a new plan for what is left is carried out."""
+    from swcraft_agent.cli import run_script
+    from swcraft_agent.core import SwcraftAgent
+
+    approvers = _install_recording_approver(monkeypatch)
+    first, second = _PLANNED
+    program = [
+        [_plan(first, second), *_item(first), *_item(second)],
+        "Item 1 is in the model. You rejected item 2: what shall I change?",
+        [*_item(second), _plan(second), *_item(second)],
+        "All twelve requirements are in the model.",
+    ]
+    scope = _scope("Add the requirements", [_entry("create", "requirements", name) for name in first + second])
+    prompt_file = tmp_path / "prompt.md"
+    prompt_file.write_text("You are a test assistant.", encoding="utf-8", newline="\n")
+    monkeypatch.setenv("SWCRAFT_AGENT_SYSTEM_PROMPT", str(prompt_file))
+    fake = _ProtocolFake(program, structured=[scope, scope])
+    agent = SwcraftAgent(project_path=str(scoped_project), llm=fake, scoped=True, review="elicit")
+
+    run_script(agent, _turns(tmp_path, ["y", "y", "y", "n"], ["y", "y", "y"]))
+
+    results = [_protocol_half(result) for result in fake.results]
+    assert [results[index]["status"] for index in (0, 2, 4)] == ["approved", "committed", "abandoned"]
+    assert results[6]["error"] == "plan-required", results[6]
+    assert "change_plan" in results[6]["message"]
+    assert [results[index]["status"] for index in (7, 9)] == ["approved", "committed"]
+    assert [approver.answers_given for approver in approvers] == [["y", "y", "y", "n"], ["y", "y", "y"]]
+    assert set(first + second) <= set(_requirement_files(scoped_project))

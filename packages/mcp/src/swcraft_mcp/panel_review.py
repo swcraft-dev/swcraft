@@ -6,8 +6,8 @@ elicitation. The server writes the question as a **pending record** into
 waits for the **decision record** the extension's review tab writes beside it.
 Nothing listens on a port.
 
-``<change_set_id>.<question>.pending.json`` is written by this module only, and
-``<change_set_id>.<question>.decision.json`` by the panel only, each exclusively
+``<id>.<question>.pending.json`` (a change set's id or a plan's) is written by this
+module only, ``<id>.<question>.decision.json`` by the panel only, each exclusively
 (a temporary file linked to the final name, which refuses an existing target).
 Every ask draws a fresh 128-bit **wait token** that the panel copies into the
 decision. A decision is accepted only when its ``format``, ``change_set_id``,
@@ -19,12 +19,11 @@ cancels the call, or the server ends. The pending record's mtime is a heartbeat
 refreshed every :data:`HEARTBEAT_SECONDS`; a record older than
 :data:`STALE_SECONDS` is swept. The sweep never removes a decision.
 
-:func:`ask` fails closed and never raises: it answers ``True`` only for an
-``approve`` bound to the question. A rejection, a cancelled call, a closed
-session, a malformed or mismatched decision, a SWCraft home inside the project
-folder, a lost name and a failed hand-off are ``False``, all but the rejection
-with a note that names no path. ``BaseException`` other than the cancellation
-propagates.
+:func:`ask` fails closed and never raises: ``approve`` and ``stop`` are answers
+bound to the question, and so is the user's ``reject``. A cancelled call, a closed
+session, a mismatched decision, a home inside the project folder, an extension that
+does not show the question, a lost name and a failed hand-off are ``unanswered``,
+each with a note that names no path. Other ``BaseException`` propagates.
 
 Not reached: the decision carries no secret, so the mode needs tools confined to
 the workspace; each wait holds one of anyio's worker threads (about 40 per
@@ -47,7 +46,9 @@ import errno
 import hashlib
 import json
 import os
+import re
 import secrets
+import stat
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -57,7 +58,9 @@ from typing import Any, Literal
 
 import anyio.from_thread
 from swcraft_tools.editing.audit import CHANGE_SET_ID_PATTERN
-from swcraft_tools.editing.engine import ChangeSetProposal, NoteSink
+from swcraft_tools.editing.change_plans import PLAN_ID_PATTERN, PlanProgress
+from swcraft_tools.editing.engine import NoteSink
+from swcraft_tools.editing.plan_review import SENTENCE_LIMIT, TITLE_LIMIT
 from swcraft_tools.editing.review import flatten
 from swcraft_tools.exclusive_create import open_new
 from swcraft_tools.swcraft_home import reviews_location
@@ -93,10 +96,30 @@ PENDING_SUFFIX = ".pending.json"
 DECISION_SUFFIX = ".decision.json"
 TMP_SUFFIX = ".tmp"
 
-_DECISION_KEYS = frozenset({"format", "change_set_id", "question", "wait", "digest", "decision"})
-_DECISIONS = frozenset({"approve", "reject"})
+#: The file in which the extension names the questions it shows, and that file's own format.
+PANEL_FILE = "panel.json"
+PANEL_FILE_FORMAT = 1
 
-_ABANDONED_UNANSWERED = "the change set was abandoned without a human answer: SWCRAFT_REVIEW=panel is set, and "
+#: A change set's delta and its safety question, a new plan, and whether to stop an open plan.
+Question = Literal["delta", "safety", "plan", "plan-stop"]
+
+#: How a question ended; ``unanswered`` is a no that is not the user's. Compare it by name: every one of them is
+#: a non-empty string, so ``reject`` is true.
+ReviewAnswer = Literal["approve", "reject", "stop", "unanswered"]
+
+#: The form of the id each question is filed under. The id becomes a file name.
+ID_PATTERNS: Mapping[str, re.Pattern[str]] = {
+    "delta": CHANGE_SET_ID_PATTERN,
+    "safety": CHANGE_SET_ID_PATTERN,
+    "plan": PLAN_ID_PATTERN,
+    "plan-stop": PLAN_ID_PATTERN,
+}
+
+#: The questions an older extension cannot show, so it must have named them in :data:`PANEL_FILE`.
+_PLAN_QUESTIONS = frozenset({"plan", "plan-stop"})
+
+_DECISION_KEYS = frozenset({"format", "change_set_id", "question", "wait", "digest", "decision"})
+
 _NOTHING_APPLIED = "Nothing was applied and the model is byte-identical"
 
 
@@ -141,21 +164,46 @@ def new_wait_token() -> str:
     return secrets.token_hex(16)
 
 
+@dataclass(frozen=True)
+class ReviewSubject:
+    """What a question is about: a change set at its baseline, or a plan, which has no baseline."""
+
+    id: str
+    intent: str | None
+    baseline: str | None
+
+
 @dataclass(frozen=True, kw_only=True)
 class PanelQuestion:
-    """One question put to the human: its text, which question, the change set it is about and where it comes from.
+    """One question put to the human: its text, which question, what it is about and where it comes from.
 
-    `question` is the text shown; `kind` the question (`delta` or `safety`); `proposal` the change set;
+    `question` is the text shown; `kind` which question it is; `subject` the change set or the plan;
     `project_name` the served project's name; `client` the MCP client's ``clientInfo.name`` (``None`` when
-    unknown); `warning_lines` the warning's line range in `question`, when there is one.
+    unknown); `warning_lines` the warning's line range in `question`, when there is one; `plan` the plan
+    asked about, or the one whose item in review the change set carries out.
     """
 
     question: str
-    kind: Literal["delta", "safety"]
-    proposal: ChangeSetProposal
+    kind: Question
+    subject: ReviewSubject
     project_name: str
     client: str | None = None
     warning_lines: tuple[int, int] | None = None
+    plan: PlanProgress | None = None
+
+
+def _plan_key(asked: PanelQuestion) -> dict[str, Any] | None:
+    """The record's ``plan``: its title and each item's title and state. ``None`` without a plan and on a safety one."""
+    plan = asked.plan
+    if plan is None or asked.kind == "safety":
+        return None
+    return {
+        "title": flatten(plan.plan.intent, SENTENCE_LIMIT),
+        "items": [
+            {"title": flatten(item.title, TITLE_LIMIT), "state": state}
+            for item, state in zip(plan.plan.items, plan.states, strict=True)
+        ],
+    }
 
 
 def pending_record(
@@ -170,26 +218,29 @@ def pending_record(
     Args:
         asked: the question; its ``client`` is written flattened and bounded (``null``
             when unknown), shown for information only, nothing decides on it; its
-            ``warning_lines`` are written only when set.
+            ``warning_lines`` and ``plan`` are written only when there are any.
         manifest: the resolved POSIX spelling of the served manifest; the panel shows
             a record only in the window whose workspace manifest it names.
         wait: this ask's wait token, which a decision must carry.
     """
     record: dict[str, Any] = {
         "format": FORMAT,
-        "change_set_id": asked.proposal.change_set_id,
+        "change_set_id": asked.subject.id,
         "question": asked.kind,
         "wait": wait,
-        "baseline": asked.proposal.baseline,
+        "baseline": asked.subject.baseline,
         "project": {"name": asked.project_name, "manifest": manifest},
         "client": flatten(asked.client, CLIENT_LIMIT) if asked.client else None,
-        "intent": flatten(asked.proposal.intent, INTENT_LIMIT) if asked.proposal.intent else None,
+        "intent": flatten(asked.subject.intent, INTENT_LIMIT) if asked.subject.intent else None,
         "text": asked.question,
         "digest": text_digest(asked.question),
         "created": _utc(now),
     }
     if asked.warning_lines is not None:
         record["warning_lines"] = list(asked.warning_lines)
+    plan = _plan_key(asked)
+    if plan is not None:
+        record["plan"] = plan
     return record
 
 
@@ -252,14 +303,23 @@ class DecisionMismatch(Exception):
     """A decision file that is not an answer to the pending question."""
 
 
-def read_decision(path: Path, pending: Mapping[str, Any]) -> bool | None:
-    """The decision at *path* as ``True``/``False``, or ``None`` when there is none yet.
+def _answers_taken(pending: Mapping[str, Any]) -> tuple[ReviewAnswer, ...]:
+    """The answers the question of *pending* takes: ``approve`` never stops a plan, and only a plan is stopped."""
+    if pending["question"] == "plan-stop":
+        return ("stop", "reject")
+    if pending["question"] == "delta" and "plan" in pending:
+        return ("approve", "reject", "stop")
+    return ("approve", "reject")
+
+
+def read_decision(path: Path, pending: Mapping[str, Any]) -> ReviewAnswer | None:
+    """The answer of the decision at *path*, or ``None`` when there is none yet.
 
     Raises:
         DecisionMismatch: a file is there and is not a decision on *pending*:
             not UTF-8, not JSON (a nesting too deep for the parser included),
-            the wrong keys or types, or another change set, question, wait,
-            digest or format. The caller abandons.
+            the wrong keys or types, another id, question, wait, digest or
+            format, or an answer the question does not take. The caller abandons.
         OSError: the file could not be read (a Windows sharing violation while
             the panel renames); the caller retries on the next tick.
     """
@@ -281,9 +341,10 @@ def read_decision(path: Path, pending: Mapping[str, Any]) -> bool | None:
     for key in ("change_set_id", "question", "wait", "digest"):
         if not isinstance(decision[key], str) or decision[key] != pending[key]:
             raise DecisionMismatch
-    if not isinstance(decision["decision"], str) or decision["decision"] not in _DECISIONS:
-        raise DecisionMismatch
-    return decision["decision"] == "approve"
+    for answer in _answers_taken(pending):
+        if decision["decision"] == answer:
+            return answer
+    raise DecisionMismatch
 
 
 def _clear_a_foreign_decision(path: Path, pending: Mapping[str, Any]) -> None:
@@ -345,33 +406,99 @@ def _errno_name(error: OSError) -> str:
     return type(error).__name__
 
 
-CANCELLED_NOTE = (
-    f"{_ABANDONED_UNANSWERED}the review was withdrawn because the client cancelled the call. {_NOTHING_APPLIED}."
+@dataclass(frozen=True)
+class _Ending:
+    """How the notes say what became of a question's subject when it ended without the user's answer."""
+
+    outcome: str
+    unanswered: str
+    subject: str
+    again: str
+
+
+_CHANGE_SET_ENDING = _Ending(
+    outcome="the change set was abandoned",
+    unanswered="the change set was abandoned without a human answer",
+    subject="this change set",
+    again="propose the change set again",
 )
+_ENDINGS: Mapping[Question, _Ending] = {
+    "delta": _CHANGE_SET_ENDING,
+    "safety": _CHANGE_SET_ENDING,
+    "plan": _Ending(
+        outcome="the plan was not approved",
+        unanswered="the plan was not approved, and no human answered",
+        subject="this plan",
+        again="state the plan again",
+    ),
+    "plan-stop": _Ending(
+        outcome="the plan stays open",
+        unanswered="the plan stays open, and no human answered whether to stop it",
+        subject="this plan",
+        again="ask again whether to stop the plan",
+    ),
+}
 
-MISMATCH_NOTE = (
-    "the change set was abandoned: SWCRAFT_REVIEW=panel is set, and the decision found for this change set "
-    f"did not match the question shown, so it was not taken as an answer. {_NOTHING_APPLIED}."
-)
+
+def unanswered_outcome(kind: Question) -> str:
+    """What became of the question's subject when no human answered it."""
+    return _ENDINGS[kind].unanswered
 
 
-SESSION_CLOSED_NOTE = (
-    f"{_ABANDONED_UNANSWERED}the review was withdrawn because the client closed its session with the server. "
-    f"{_NOTHING_APPLIED}."
-)
+def _panel_unanswered(kind: Question) -> str:
+    return f"{unanswered_outcome(kind)}: SWCRAFT_REVIEW=panel is set"
 
 
-NAME_TAKEN_NOTE = (
-    f"{_ABANDONED_UNANSWERED}another review waiting in the SWCraft panel already holds this change set's "
-    f"question, so this one was not handed over. {_NOTHING_APPLIED}; propose the change set again."
-)
+def cancelled_note(kind: Question) -> str:
+    """The note for a question whose call the client cancelled."""
+    return (
+        f"{_panel_unanswered(kind)}, and the review was withdrawn because the client cancelled the call. "
+        f"{_NOTHING_APPLIED}."
+    )
 
 
-HOME_INSIDE_THE_PROJECT_NOTE = (
-    f"{_ABANDONED_UNANSWERED}the project folder contains the SWCraft home, so the review in VS Code cannot be "
-    f"kept out of the assistant's reach. {_NOTHING_APPLIED}; keep the project in a folder that does not contain "
-    "the SWCraft home to review its changes in VS Code."
-)
+def mismatch_note(kind: Question) -> str:
+    """The note for a decision file that is no answer to the question."""
+    ending = _ENDINGS[kind]
+    return (
+        f"{ending.outcome}: SWCRAFT_REVIEW=panel is set, and the decision found for {ending.subject} "
+        f"did not match the question shown, so it was not taken as an answer. {_NOTHING_APPLIED}."
+    )
+
+
+def session_closed_note(kind: Question) -> str:
+    """The note for a question whose client closed its session."""
+    return (
+        f"{_panel_unanswered(kind)}, and the review was withdrawn because the client closed its session with the "
+        f"server. {_NOTHING_APPLIED}."
+    )
+
+
+def name_taken_note(kind: Question) -> str:
+    """The note for a question whose name another wait holds."""
+    ending = _ENDINGS[kind]
+    return (
+        f"{_panel_unanswered(kind)}, and another review waiting in the SWCraft panel already holds {ending.subject}'s "
+        f"question, so this one was not handed over. {_NOTHING_APPLIED}; {ending.again}."
+    )
+
+
+def home_inside_the_project_note(kind: Question) -> str:
+    """The note for a project folder that contains the SWCraft home."""
+    return (
+        f"{_panel_unanswered(kind)}, and the project folder contains the SWCraft home, so the review in VS Code cannot "
+        f"be kept out of the assistant's reach. {_NOTHING_APPLIED}; keep the project in a folder that does not contain "
+        "the SWCraft home to review its changes in VS Code."
+    )
+
+
+def not_shown_note(kind: Question) -> str:
+    """The note for a question that no installed extension says it shows, so nobody was asked."""
+    return (
+        f"{_panel_unanswered(kind)}, but the SWCraft extension must be updated and opened on the project in VS Code, "
+        f"or its window reloaded, before it can show this question. {_NOTHING_APPLIED}; do that, then "
+        f"{_ENDINGS[kind].again}."
+    )
 
 
 def contains_the_reviews(project_dir: Path, reviews: Path) -> bool:
@@ -403,20 +530,64 @@ def contains_the_reviews(project_dir: Path, reviews: Path) -> bool:
     return False
 
 
-def handoff_note(reason: str) -> str:
+def handoff_note(kind: Question, reason: str) -> str:
     """The note for a review that could not be handed to the panel at all.
 
     *reason* is a short label naming no path: an errno or exception class name,
     or a phrase such as ``"invalid change-set id"``.
     """
     return (
-        "the change set was abandoned without a human answer: SWCRAFT_REVIEW=panel is set, but the server "
-        f"could not hand the review to the SWCraft panel ({reason}). {_NOTHING_APPLIED}."
+        f"{_panel_unanswered(kind)}, but the server could not hand the review to the SWCraft panel ({reason}). "
+        f"{_NOTHING_APPLIED}."
     )
 
 
+def shows(directory: Path, kind: Question) -> bool:
+    """Whether the extension says, in *directory*'s :data:`PANEL_FILE`, that it shows *kind*.
+
+    Every doubt answers no: no file, a link or anything else that is no regular file, unreadable or
+    malformed content, another format. What this does not reach: an older extension installed after the
+    one that wrote the file.
+    """
+    path = directory / PANEL_FILE
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return False
+        document = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    if not isinstance(document, dict) or type(document.get("format")) is not int:
+        return False
+    questions = document.get("questions")
+    return document["format"] == PANEL_FILE_FORMAT and isinstance(questions, list) and kind in questions
+
+
+def _why_not_asked(asked: PanelQuestion, manifest: Path) -> str | None:
+    """The note for a question that must not be handed over, or ``None``. *manifest* is resolved.
+
+    Raises:
+        OSError: the containment check cannot stat a folder, which is a hand-off failure.
+        RuntimeError: the home directory cannot be determined.
+    """
+    if not ID_PATTERNS[asked.kind].fullmatch(asked.subject.id):
+        # The id becomes a file name; one the engine did not allocate is never composed into a path.
+        return handoff_note(asked.kind, f"invalid {'plan' if asked.kind in _PLAN_QUESTIONS else 'change-set'} id")
+    # The decision carries no secret, so the hand-off directory must lie outside the folder an agent's
+    # file tools reach.
+    if contains_the_reviews(manifest.parent, reviews_location().resolve()):
+        return home_inside_the_project_note(asked.kind)
+    if asked.kind in _PLAN_QUESTIONS and not shows(reviews_location(), asked.kind):
+        return not_shown_note(asked.kind)
+    return None
+
+
 #: The question each kind's progress text names.
-_PROGRESS_SUBJECT = {"delta": "change", "safety": "safety question"}
+_PROGRESS_SUBJECT: Mapping[Question, str] = {
+    "delta": "change",
+    "safety": "safety question",
+    "plan": "plan",
+    "plan-stop": "whether to stop the plan",
+}
 
 #: Resolved by ``ask`` at call time, so a test can patch them.
 _monotonic = time.monotonic
@@ -424,7 +595,7 @@ _wall = time.time
 _sleep = time.sleep
 
 
-def progress_text(kind: str, minutes: int) -> str:
+def progress_text(kind: Question, minutes: int) -> str:
     """The progress text of a wait on *kind*'s question, *minutes* after it was asked; it names no path."""
     subject = _PROGRESS_SUBJECT[kind]
     return f"Waiting for your answer in the SWCraft review tab in VS Code ({subject}), {minutes} min."
@@ -564,8 +735,8 @@ def ask(
     clock: Callable[[], float] | None = None,
     wall: Callable[[], float] | None = None,
     sleep: Callable[[float], None] | None = None,
-) -> bool:
-    """Put one yes/no question, *asked*, to the human through the SWCraft panel and wait for the answer. Fails closed.
+) -> ReviewAnswer:
+    """Put one question, *asked*, to the human through the SWCraft panel and wait for the answer. Fails closed.
 
     Call it from the engine's **worker thread**: only there does ``check_cancelled()`` answer. Resolve
     *cancelled_exc* **on the event loop**: ``anyio.get_cancelled_exc_class()`` raises in a worker thread.
@@ -581,8 +752,10 @@ def ask(
     ``_sleep``, resolved at call time.
 
     Returns:
-        ``True`` only for an ``approve`` bound to the change-set id, the question, this ask's own wait token and
-        the digest of its text; ``False`` for everything else, including a hand-off that failed.
+        ``approve`` or ``stop`` only for that answer bound to the subject's id, the question, this ask's own wait
+        token and the digest of its text, where the question takes it; ``reject`` for the user's no so bound;
+        ``unanswered``, with a note, for everything else, including a hand-off that failed and, at once, a plan
+        question that no installed extension shows.
     """
     clock = clock or _monotonic
     wall = wall or _wall
@@ -594,42 +767,37 @@ def ask(
     own: os.stat_result | None = None
     try:
         try:
-            if not CHANGE_SET_ID_PATTERN.match(asked.proposal.change_set_id):
-                # The id becomes a file name; one the engine did not allocate is never composed into a path.
-                notes(handoff_note("invalid change-set id"))
-                return False
             manifest_resolved = manifest.resolve()
-            # The decision carries no secret, so the hand-off directory must lie outside the folder an agent's
-            # file tools reach; a containment check that cannot stat raises OSError, a hand-off failure.
-            if contains_the_reviews(manifest_resolved.parent, reviews_location().resolve()):
-                notes(HOME_INSIDE_THE_PROJECT_NOTE)
-                return False
+            not_asked = _why_not_asked(asked, manifest_resolved)
+            if not_asked is not None:
+                notes(not_asked)
+                return "unanswered"
             directory = reviews_dir()
             sweep(directory, wall())
-            candidate_pending = directory / pending_name(asked.proposal.change_set_id, asked.kind)
-            candidate_decision = directory / decision_name(asked.proposal.change_set_id, asked.kind)
+            candidate_pending = directory / pending_name(asked.subject.id, asked.kind)
+            candidate_decision = directory / decision_name(asked.subject.id, asked.kind)
             manifest_posix = manifest_resolved.as_posix()
             asked_at = wall()
             record = pending_record(asked, wait=new_wait_token(), manifest=manifest_posix, now=asked_at)
             linked = write_exclusively(candidate_pending, record)
             if linked is None:
                 # Another live wait holds the name; nothing here touches its files.
-                notes(NAME_TAKEN_NOTE)
-                return False
+                notes(name_taken_note(asked.kind))
+                return "unanswered"
             # Only now are the files composed for the cleanup, which removes them only while the name is `own`.
             pending_path, decision_path, own = candidate_pending, candidate_decision, linked
             # An older decision at this name answers nothing, and the sweep never removes one: the owner clears it.
             if _settle(pending_path, decision_path, record, own) == "lost":
                 pending_path = decision_path = None
-                notes(NAME_TAKEN_NOTE)
-                return False
+                notes(name_taken_note(asked.kind))
+                return "unanswered"
         except OSError as failed:
-            notes(handoff_note(_errno_name(failed)))
-            return False
+            notes(handoff_note(asked.kind, _errno_name(failed)))
+            return "unanswered"
         except (UnicodeError, RuntimeError) as failed:
             # A lone surrogate and an undeterminable home are no OSError and must not leave this function either.
-            notes(handoff_note(type(failed).__name__))
-            return False
+            notes(handoff_note(asked.kind, type(failed).__name__))
+            return "unanswered"
 
         last_mono = last_progress = clock()
         last_wall = wall()
@@ -637,25 +805,25 @@ def ask(
             try:
                 anyio.from_thread.check_cancelled()
             except cancelled_exc:
-                notes(CANCELLED_NOTE)
-                return False
+                notes(cancelled_note(asked.kind))
+                return "unanswered"
             if _closed(session_closed):
-                notes(SESSION_CLOSED_NOTE)
-                return False
+                notes(session_closed_note(asked.kind))
+                return "unanswered"
 
             state, record, own = _hold(pending_path, decision_path, record, own)
             if state == "lost":
                 pending_path = decision_path = None
-                notes(NAME_TAKEN_NOTE)
-                return False
+                notes(name_taken_note(asked.kind))
+                return "unanswered"
 
             mono_now, wall_now = clock(), wall()
             if state == "held":
                 try:
                     answer = read_decision(decision_path, record)
                 except DecisionMismatch:
-                    notes(MISMATCH_NOTE)
-                    return False
+                    notes(mismatch_note(asked.kind))
+                    return "unanswered"
                 except OSError:
                     answer = None  # a transient read failure; the next tick retries
                 if answer is not None:
@@ -670,8 +838,8 @@ def ask(
                 try:
                     progress(progress_text(asked.kind, minutes))
                 except cancellations:
-                    notes(CANCELLED_NOTE)
-                    return False
+                    notes(cancelled_note(asked.kind))
+                    return "unanswered"
                 except Exception:  # noqa: BLE001 -- protocol: the wait goes on without the notification
                     pass  # a lost progress notification, nothing more
 

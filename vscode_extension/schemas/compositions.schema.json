@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "properties": {
     "name": {
-      "description": "The composition's identity; the file is named from it (`compositions/{name}.yaml`, or a suffixed name when another file collides case-insensitively) and is never what identifies it. Unique across the layer, must not be empty, and immutable — renaming is a remove and a create. It is emitted as the `COMPOSITION-SW-COMPONENT-TYPE`'s `SHORT-NAME`, so it must be a legal AUTOSAR Identifier.",
+      "description": "The composition's identity; the file is named from it (`compositions/{name}.yaml`, or a suffixed name when another file collides case-insensitively) and is never what identifies it. Unique across the layer, must not be empty, and immutable — renaming is a create under the new name and a remove of the old one. It is emitted as the `COMPOSITION-SW-COMPONENT-TYPE`'s `SHORT-NAME`, so it must be a legal AUTOSAR Identifier.",
       "type": "string"
     },
     "title": {

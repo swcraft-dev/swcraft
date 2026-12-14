@@ -31,7 +31,7 @@ from fixed_uuids import without_uuids
 from swcraft_tools.editing.address import Address
 from swcraft_tools.editing.audit import AUDIT_FILENAME, CHANGE_SET_APPROVED, SAFETY_NOT_ASKED
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
 from swcraft_tools.editing.protocol import ERROR_CODES
 from swcraft_tools.editing.read import RESPONSE_BUDGET_WIRE_BYTES
 from swcraft_tools.editing.safety_guard import is_safety_relevant
@@ -140,10 +140,10 @@ _ALT = {
 }
 
 
-def _commit(project_root: Path, *operations: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
-    """Submit *operations* under an approving boundary and assert the commit."""
+def _commit(project_root: Path, *operations: dict[str, Any], **host: Any) -> dict[str, Any]:
+    """Submit *operations* under an approving boundary and assert the commit; *host* is the channel's rest."""
     response = handle_request(
-        _change_set(project_root, *operations), project=project_root, review=_approver(True), **kwargs
+        _change_set(project_root, *operations), project=project_root, host=HostChannel(review=_approver(True), **host)
     )
     assert response["status"] == "committed", response
     return response
@@ -296,9 +296,7 @@ class TestTheCompositionChangeSetsThatCommit:
         response = handle_request(
             _change_set(project, {"operation": "update", "address": _ALT_MEMBER_TYPE, "value": "ExampleConsumerSWC"}),
             project=project,
-            review=_approver(True, seen=seen),
-            approved_scope=scope,
-            scope_id="turn-1",
+            host=HostChannel(review=_approver(True, seen=seen), approved_scope=scope, scope_id="turn-1"),
         )
 
         assert response["status"] == "committed", response
@@ -334,11 +332,13 @@ class TestRemovingACompositionNeedsDeleteAuthority:
         response = handle_request(
             _change_set(project, {"operation": "remove", "address": {"layer": "compositions", "element": "Alt"}}),
             project=project,
-            review=_approver(True),
-            # Grants the create at the same address and not the remove: the
-            # authority is per operation, not per element.
-            approved_scope=[{"operation": "create", "address": {"layer": "compositions", "element": "Alt"}}],
-            scope_id="turn-1",
+            host=HostChannel(
+                review=_approver(True),
+                # Grants the create at the same address and not the remove: the
+                # authority is per operation, not per element.
+                approved_scope=[{"operation": "create", "address": {"layer": "compositions", "element": "Alt"}}],
+                scope_id="turn-1",
+            ),
         )
 
         assert response["response"] == "error"
@@ -354,9 +354,7 @@ class TestRemovingACompositionNeedsDeleteAuthority:
         response = handle_request(
             _change_set(project, {"operation": "remove", "address": {"layer": "compositions", "element": "Alt"}}),
             project=project,
-            review=_approver(True),
-            approved_scope=[],
-            scope_id="turn-1",
+            host=HostChannel(review=_approver(True), approved_scope=[], scope_id="turn-1"),
         )
 
         assert response["error"] == "unauthorized-delta", response
@@ -368,9 +366,11 @@ class TestRemovingACompositionNeedsDeleteAuthority:
         response = handle_request(
             _change_set(project, removal),
             project=project,
-            review=_approver(True),
-            approved_scope=[{"operation": "remove", "address": {"layer": "compositions", "element": "Alt"}}],
-            scope_id="turn-1",
+            host=HostChannel(
+                review=_approver(True),
+                approved_scope=[{"operation": "remove", "address": {"layer": "compositions", "element": "Alt"}}],
+                scope_id="turn-1",
+            ),
         )
 
         assert response["status"] == "committed", response
@@ -408,9 +408,9 @@ def wide(project: Path) -> Path:
 class TestTheOverBudgetReadOfALargeComposition:
     """A read above the budget is refused with a chain, never truncated."""
 
-    def test_the_closed_error_enum_still_has_eleven_members(self) -> None:
-        """No twelfth code: a big answer gets the code the protocol already has."""
-        assert len(ERROR_CODES) == 11
+    def test_the_closed_error_enum_still_has_twelve_members(self) -> None:
+        """No code of its own: a big answer gets the code the protocol already has."""
+        assert len(ERROR_CODES) == 12
         assert "over-budget" in ERROR_CODES
 
     def test_the_element_read_is_refused_with_measured_and_one_hint(self, wide: Path) -> None:

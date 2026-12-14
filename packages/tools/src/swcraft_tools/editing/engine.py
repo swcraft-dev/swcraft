@@ -20,6 +20,9 @@ no ``audit_ref``), ``abandoned`` (the boundary declined the delta or the safety
 change; the request's baseline) and ``committed`` (the post-commit baseline;
 ``audit_ref`` is withheld when the audit trail is incomplete).
 
+Where the host keeps change plans (:class:`HostChannel`), a change set that needs one or
+comes out of its order is refused ``plan-required``.
+
 :class:`~swcraft_tools.session.UnexplainedChangeError` and
 :class:`~swcraft_tools.session.AuditReplayError` are faults with no protocol
 code: the first fires before any write and is answered ``abandoned``, the
@@ -30,8 +33,10 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -52,12 +57,24 @@ from swcraft_tools.editing.audit import (
     claims_change_set,
     element_address_of_target,
     new_change_set_id,
+    plan_auditor_for,
+    write_plan_record,
 )
 from swcraft_tools.editing.authorization import (
     ApprovalDecision,
     gate_delta,
     gate_requested_operations,
     parse_approved_scope,
+)
+from swcraft_tools.editing.change_plans import (
+    ItemClaim,
+    ItemEnd,
+    ItemOutcome,
+    PlanBook,
+    PlanProgress,
+    PlanRequired,
+    item_note,
+    require_size,
 )
 from swcraft_tools.editing.delta import project_delta
 from swcraft_tools.editing.dependents import DependentsNotApplicable, dependent_removals
@@ -84,6 +101,7 @@ from swcraft_tools.editing.passes import (
     pass_c,
     pass_d_findings,
     placement_violation,
+    plan_required_violation,
     reserved_name_violation,
     retired_storage_violation,
     storage_directory_violation,
@@ -174,12 +192,15 @@ from swcraft_tools.validator import APPLICATION_TYPE_UNMAPPED, ConsistencyIssue,
 from swcraft_tools.writer.write_checks import ReservedNameError
 from swcraft_tools.yaml_load import clear_parse_cache
 
-__all__ = ["ChangeSetProposal", "NoteSink", "ReviewBoundary", "handle_request"]
+__all__ = ["ChangeSetProposal", "HostChannel", "NoteSink", "ReviewBoundary", "handle_request"]
 
 _MANIFEST_FILENAME = "swcraft.yaml"
 
 #: The reason recorded when the review boundary declines a change set's delta.
 _DECLINED_REASON = "the review boundary declined the change set"
+
+#: The reason recorded when the user's answer to an item of a plan is to stop the plan.
+_STOPPED_REASON = "the user stopped the change plan at this item"
 
 
 @dataclass(frozen=True)
@@ -187,24 +208,22 @@ class ChangeSetProposal:
     """What a host is asked to review: one change set's reviewed delta.
 
     It carries no model root, shadow path or session handle, so the staged
-    transaction stays unnameable. A host answers with
-    ``ApprovalDecision(proposal.change_set_id, proposal.baseline, approved=...)``,
-    which binds the answer to this change set at this baseline.
-
-    :attr:`safety` is a second, independent question, answered with
-    ``safety_approved``; empty ``changes`` means there is none. :attr:`rewritten`
-    lists the files this change set writes whole, which no delta entry can show;
-    :attr:`texts` holds every file it writes or removes, its text before and after,
-    for a boundary that judges the text itself. The review prompts do not render it.
+    transaction stays unnameable. The answer is an
+    :class:`~swcraft_tools.editing.authorization.ApprovalDecision` over this id and baseline.
     """
 
     change_set_id: str
     baseline: str
     intent: str | None
     delta: tuple[DeltaEntry, ...]
+    #: A second, independent question, answered with ``safety_approved``; empty ``changes`` means there is none.
     safety: SafetyVerdict = SafetyVerdict("change_set")
+    #: The files this change set writes whole, which no delta entry can show.
     rewritten: tuple[RewrittenFile, ...] = ()
+    #: Every file it writes or removes, before and after, for a boundary that judges text; no prompt renders it.
     texts: tuple[StagedText, ...] = ()
+    #: The plan whose item in review this carries out; the answer may then be ``stopped=True``.
+    plan: PlanProgress | None = None
 
 
 #: The host's review boundary. ``None`` means no boundary was offered, and the
@@ -218,14 +237,38 @@ ReviewBoundary = Callable[[ChangeSetProposal], ApprovalDecision]
 NoteSink = Callable[[str], None]
 
 
+@dataclass(frozen=True)
+class HostChannel:
+    """What the host brings to a request beside the request itself; without arguments nobody is asked.
+
+    Attributes:
+        approved_scope: ``None`` for an unscoped run, else a list of
+            ``{operation, address}`` entries; an empty list approves nothing.
+        scope_id: the host's correlation id, written into every lifecycle record.
+        review: the host's review boundary; ``None`` stops at ``staged``.
+        notes: where a host-level note goes.
+        plans: the change plans of this host's process, with the size a change set may
+            have without one; ``None`` means any size.
+        plan_item: the token of the plan's item this change set carries out.
+    """
+
+    approved_scope: list[dict[str, Any]] | None = None
+    scope_id: str | None = None
+    review: ReviewBoundary | None = None
+    notes: NoteSink | None = None
+    plans: PlanBook | None = None
+    plan_item: str | None = None
+
+
+#: The channel of a caller that names none.
+_NO_HOST = HostChannel()
+
+
 def handle_request(
     request: Any,
     *,
     project: str | Path | SwcraftProject,
-    approved_scope: list[dict[str, Any]] | None = None,
-    scope_id: str | None = None,
-    review: ReviewBoundary | None = None,
-    notes: NoteSink | None = None,
+    host: HostChannel = _NO_HOST,
     registry: reg.Registry | None = None,
     discover_default: DiscoverForm | None = None,
 ) -> dict[str, Any]:
@@ -233,13 +276,8 @@ def handle_request(
 
     Args:
         project: the project root, the manifest path, or a loaded project.
-        approved_scope: ``None`` for an unscoped run, else a list of
-            ``{operation, address}`` entries; an empty list approves nothing.
-            Unused by ``discover`` and ``read``.
-        scope_id: the host's correlation id for the turn scope, written into
-            every lifecycle record. No request shape carries it.
-        review: the host's review boundary; ``None`` stops at ``staged``.
-        notes: where a host-level note goes.
+        host: the host's scope, review boundary and note sink; by default
+            unscoped, with nobody asked.
         registry: the model projection to serve the request with; ``None``
             resolves the current one once.
         discover_default: the form a project-wide ``discover`` naming none is
@@ -260,7 +298,9 @@ def handle_request(
     clear_parse_cache()
     # Allocated on receipt: pass A, the staleness check and gate 1 all reject
     # before staging, and their records need the id.
-    change_set_id = new_change_set_id()
+    auditor_of = partial(
+        auditor_for, change_set_id=new_change_set_id(), scope_id=host.scope_id, plan_item=host.plan_item
+    )
     # Resolved once and threaded, so one request is served by one registry.
     registry = reg.or_current(registry)
     # Bind its kernel registry too: the snapshot loader, the differ, the
@@ -288,36 +328,107 @@ def handle_request(
                 return _answer_map(loaded, registry)
             if isinstance(parsed, (FindRequest, FindTextRequest, FindForRequirementRequest)):
                 return _answer_find(loaded, parsed, registry)
-            scope = _approved_scope(approved_scope)
-            auditor = auditor_for(loaded, change_set_id, scope_id)
-            dependents = _dependents(loaded, parsed, scope, registry)
+            scope = _approved_scope(host.approved_scope)
             run = _ChangeSetRun(
                 project=loaded,
                 manifest=manifest,
                 request=parsed,
                 scope=scope,
-                auditor=auditor,
-                review=review,
-                notes=notes,
+                auditor=auditor_of(loaded),
+                host=host,
                 registry=registry,
             )
-            try:
-                return _change_set(run, dependents=dependents)
-            except _CompletionFound as found:
-                # `complete: true` and pass D's findings are repairable: rerun with
-                # the server's repairs after the client's operations, through every
-                # gate and the review. A refusal of the completed set answers with
-                # the first run's refusal (the client is owed its own finding),
-                # except `stale-baseline`, which no completion caused.
-                try:
-                    return _change_set(run, dependents=dependents, completion=found.operations)
-                except ProtocolError as second:
-                    if second.result.error == STALE_BASELINE:
-                        raise
-                    raise found.refusal from second
+            return _answer_change_set(run)
         except ProtocolError as refusal:
-            _record_rejection(request, refusal, change_set_id, scope_id, project, loaded)
+            _record_rejection(request, refusal, auditor_of, project, loaded)
             return refusal.result.to_json()
+
+
+def _answer_change_set(run: _ChangeSetRun) -> dict[str, Any]:
+    """The answer to a change set: under the plans' rules where the host keeps plans, as it stands elsewhere."""
+    if run.host.plans is None and run.host.plan_item is None:
+        return _carry_out(run)
+    # Gate 1 before the plans: a change set outside the scope is owed that answer, not a plan.
+    unauthorized = gate_requested_operations(
+        _reduced(run.request.operations, run.registry), _reduced_scope(run.scope, run.registry)
+    )
+    if unauthorized is not None:
+        raise ProtocolError(ErrorResult(primary=unauthorized))
+    with _planned(run) as planned:
+        return _carry_out(planned)
+
+
+@contextmanager
+def _planned(run: _ChangeSetRun) -> Iterator[_ChangeSetRun]:
+    """*run* once the plans' rules allow it, holding the item its token names until it ends.
+
+    Raises:
+        ProtocolError: ``plan-required``, before anything is staged.
+    """
+    operations = run.request.operations
+    plans, token = run.host.plans, run.host.plan_item
+    try:
+        if plans is None:
+            raise PlanRequired("There are no change plans here. Send this change set again without plan_item.")
+        if token is None:
+            # A client that forgot its token is given it, not told to state a second plan.
+            plans.require_unreserved(operation.address for operation in operations)
+            require_size(operations, plans.limit)
+            yield run
+            return
+        with _held_item(run, plans, token) as claim:
+            require_size(operations, plans.limit, claim)
+            yield replace(run, claim=claim)
+    except PlanRequired as refused:
+        raise _plan_required(refused) from refused
+
+
+@contextmanager
+def _held_item(run: _ChangeSetRun, plans: PlanBook, token: str) -> Iterator[ItemClaim]:
+    """The claim of *token*'s item, and once the item is settled the note that says so.
+
+    If the item's outcome ends the plan, that is recorded.
+    """
+    claim: ItemClaim | None = None
+    end: ItemEnd = "refused"
+    try:
+        with plans.claim(token) as claim:
+            yield claim
+            end = "unshown" if claim.is_unshown else "reviewed"
+    finally:
+        if claim is not None:
+            progress, notes = claim.progress, run.host.notes
+            if notes is not None:
+                notes(item_note(claim.number, progress, end))
+            if progress.closed is not None:
+                auditor = plan_auditor_for(run.project, run.host.scope_id)
+                write_plan_record(
+                    lambda: auditor.closed(progress), notes, f"plan {progress.plan_id} is closed and its record"
+                )
+
+
+def _plan_required(refused: PlanRequired) -> ProtocolError:
+    """A refusal of the plans, as its code."""
+    return ProtocolError(ErrorResult(primary=plan_required_violation(str(refused), refused.addresses)))
+
+
+def _carry_out(run: _ChangeSetRun) -> dict[str, Any]:
+    """The lifecycle of *run*, a second time with the server's repairs where ``complete: true`` asks for them.
+
+    The rerun holds the repairs after the client's operations and passes every gate and the review.
+    A refusal of the completed set answers with the first run's refusal (the client is owed its own
+    finding), except ``stale-baseline``, which no completion caused.
+    """
+    dependents = _dependents(run.project, run.request, run.scope, run.registry)
+    try:
+        return _change_set(run, dependents=dependents)
+    except _CompletionFound as found:
+        try:
+            return _change_set(run, dependents=dependents, completion=found.operations)
+        except ProtocolError as second:
+            if second.result.error == STALE_BASELINE:
+                raise
+            raise found.refusal from second
 
 
 def _answer_discover(
@@ -793,8 +904,7 @@ def _over_budget(over_budget: OverBudget) -> ProtocolError:
 def _record_rejection(
     request: Any,
     refusal: ProtocolError,
-    change_set_id: str,
-    scope_id: str | None,
+    auditor_of: Callable[[SwcraftProject], ChangeSetAuditor],
     project: str | Path | SwcraftProject,
     loaded: SwcraftProject | None,
 ) -> None:
@@ -815,9 +925,7 @@ def _record_rejection(
         except ProtocolError:
             return
     baseline = request.get("baseline")
-    auditor_for(loaded, change_set_id, scope_id).rejected(
-        refusal.result, baseline=baseline if isinstance(baseline, str) else None
-    )
+    auditor_of(loaded).rejected(refusal.result, baseline=baseline if isinstance(baseline, str) else None)
 
 
 @dataclass(frozen=True)
@@ -825,16 +933,11 @@ class _ChangeSetRun:
     """One change set's request, project and session options, passed together through its passes.
 
     Attributes:
-        project: the loaded project.
         manifest: the manifest path the change set stages from.
-        request: the parsed change-set request; the passes read it with every operation reduced and
-            the server's operations appended.
-        scope: the approved scope, reduced against *registry* before the passes read it; ``None``
-            for an unscoped run.
-        auditor: the change set's lifecycle auditor; the passes read it bound to the real audit log.
-        review: the host's review boundary; ``None`` stops at ``staged``.
-        notes: where a host-level note goes.
-        registry: the model projection the request is served with.
+        request: the passes read it with every operation reduced and the server's appended.
+        scope: the approved scope, reduced before the passes read it; ``None`` when unscoped.
+        auditor: the lifecycle auditor; the passes read it bound to the real audit log.
+        claim: the plan's item this change set carries out, whose outcome the passes state.
     """
 
     project: SwcraftProject
@@ -842,9 +945,9 @@ class _ChangeSetRun:
     request: ChangeSetRequest
     scope: tuple[ScopeEntry, ...] | None
     auditor: ChangeSetAuditor
-    review: ReviewBoundary | None
-    notes: NoteSink | None
+    host: HostChannel
     registry: reg.Registry
+    claim: ItemClaim | None = None
 
 
 def _change_set(
@@ -911,11 +1014,11 @@ def _change_set(
             complete=run.request.complete,
             delta=delta,
         )
-        if run.review is None:
+        if run.host.review is None:
             # No `audit_ref`: there is no commit request for a client to name it in.
             return ChangeSetResponse(status="staged", baseline=run.request.baseline, delta=tuple(delta)).to_json()
 
-        decision = run.review(
+        decision = run.host.review(
             ChangeSetProposal(
                 change_set_id=run.auditor.change_set_id,
                 baseline=run.request.baseline,
@@ -924,11 +1027,19 @@ def _change_set(
                 safety=safety,
                 rewritten=staging.rewritten,
                 texts=staging.texts,
+                plan=None if run.claim is None else run.claim.progress,
             )
         )
+        stopped = decision.stopped and run.claim is not None
+        if run.claim is not None and stopped:
+            # Before the record, whose failure must not leave a plan open that the user stopped.
+            decision.require_binding(run.auditor.change_set_id, run.request.baseline)
+            run.claim.state(ItemOutcome.STOPPED)
+        if run.claim is not None:
+            run.claim.is_unshown = decision.unshown
         run.auditor.approved(decision, run.scope, baseline=run.request.baseline, weakening=bool(safety.changes))
         if not decision.approved:
-            run.auditor.abandoned(_DECLINED_REASON)
+            run.auditor.abandoned(_STOPPED_REASON if stopped else _DECLINED_REASON)
             return ChangeSetResponse(status="abandoned", baseline=run.request.baseline, delta=tuple(delta)).to_json()
 
         declined = _safety_decline_reason(safety, decision)
@@ -936,8 +1047,8 @@ def _change_set(
             # `abandoned` alone cannot say which question was answered no, so the
             # reason goes to the record and to the host.
             run.auditor.abandoned(declined)
-            if run.notes is not None:
-                run.notes(declined)
+            if run.host.notes is not None:
+                run.host.notes(declined)
             return ChangeSetResponse(status="abandoned", baseline=run.request.baseline, delta=tuple(delta)).to_json()
 
         return _commit(run, staging, model_diff, delta)
@@ -969,7 +1080,7 @@ def _refuse_a_stale_or_ambiguous_baseline(
         *ambiguous_member_violations(staging.snapshot, request.operations, registry=registry),
     )
     if ambiguous:
-        raise ProtocolError(ErrorResult(primary=ambiguous[0], additional=ambiguous[1:]))
+        raise ProtocolError(ErrorResult.of(ambiguous))
 
 
 def _apply_the_operations(
@@ -999,10 +1110,10 @@ def _apply_the_operations(
         request.operations,
     )
     if violations:
-        raise ProtocolError(ErrorResult(primary=violations[0], additional=violations[1:]))
+        raise ProtocolError(ErrorResult.of(violations))
     unsettled, touched = settle_identities(outcome.staged, request.operations, outcome.touched)
     if unsettled:
-        raise ProtocolError(ErrorResult(primary=unsettled[0], additional=unsettled[1:]))
+        raise ProtocolError(ErrorResult.of(unsettled))
 
     try:
         staging.materialize(touched, registry=registry, auditor=staging.session.shadow_audit_log)
@@ -1037,13 +1148,13 @@ def _validate_the_staged_result(
     # door check, gets the door's answer rather than a fault with no record.
     try:
         # The manifest's ARXML version, which `[constr_2006]` is judged at.
-        invalid, findings = pass_d_findings(staging.model_root, run.project.resolved_arxml_version)
+        invalid, findings = pass_d_findings(staging.model_root, run.project.resolved_arxml_version, staging.snapshot)
     except ElementParseError as unparseable:
         raise _unparseable_model(unparseable, run.registry) from unparseable
     except RetiredStorageError as retired:
         raise _retired_refusal(retired) from retired
     if invalid:
-        refusal = ProtocolError(ErrorResult(primary=invalid[0], additional=invalid[1:]))
+        refusal = ProtocolError(ErrorResult.of(invalid))
         if run.request.complete and completion is None:
             repairs = _completion_operations(findings, client_operations, staging.model_root)
             if repairs:
@@ -1069,7 +1180,7 @@ def _judge_the_delta(
         from it, and the safety verdict over that delta.
 
     Raises:
-        ProtocolError: gate 2 refused an entry of the delta.
+        ProtocolError: gate 2 refused an entry of the delta, or an open plan holds an element of it.
     """
     # Every change set leaves a lifecycle record whatever its outcome: a fault
     # here (such as `differ.build_key_map` over a duplicated identity) is recorded
@@ -1081,6 +1192,8 @@ def _judge_the_delta(
         uncovered = gate_delta(delta, run.scope)
         if uncovered is not None:
             raise ProtocolError(ErrorResult(primary=uncovered))
+        if run.host.plans is not None and run.claim is None:
+            _refuse_reserved_elements(run.host.plans, delta)
 
         # Judged on the outcome, against the baseline and the staged model, so a
         # weakening bundled with other edits is still asked and a rename asks nothing.
@@ -1096,6 +1209,14 @@ def _judge_the_delta(
         )
         raise
     return model_diff, delta, safety
+
+
+def _refuse_reserved_elements(plans: PlanBook, delta: list[DeltaEntry]) -> None:
+    """The refusal of a delta without a token that reaches an item of an open plan, by a row of the server's."""
+    try:
+        plans.require_unreserved(entry.address for entry in delta)
+    except PlanRequired as refused:
+        raise _plan_required(refused) from refused
 
 
 class _CompletionFound(Exception):
@@ -1267,7 +1388,7 @@ def _materialization_refusal(refused: ValueError, staged: Any) -> ProtocolError:
     identifiers = emitted_identifier_violations(staged)
     if not identifiers:
         raise refused
-    return ProtocolError(ErrorResult(primary=identifiers[0], additional=identifiers[1:]))
+    return ProtocolError(ErrorResult.of(identifiers))
 
 
 def _safety_decline_reason(safety: SafetyVerdict, decision: ApprovalDecision) -> str | None:
@@ -1322,24 +1443,63 @@ def _commit(
     real_model_root = staging.session.real_model_root
     with commit_lock(real_model_root):
         try:
-            applied = staging.commit(
-                model_diff, before_apply=lambda: run.auditor.commit_intent(baseline=before, delta=delta)
-            )
+            applied = _apply(run, staging, model_diff, delta)
         except StaleBaselineError as stale:
             raise ProtocolError.single(STALE_BASELINE, str(stale)) from stale
         except UnexplainedChangeError as unexplained:
-            return _abandoned_unexplained(run.request, run.auditor, delta, unexplained, run.notes)
+            return _abandoned_unexplained(run.request, run.auditor, delta, unexplained, run.host.notes)
         except CommitLogError as log_failure:
-            return _committed_without_trail(real_model_root, delta, log_failure, run.notes)
+            return _committed_without_trail(real_model_root, delta, log_failure, run.host.notes)
 
         after = baseline_token(real_model_root)
         try:
             run.auditor.committed(baseline_before=before, baseline_after=after, delta=delta, files=applied)
         except CommitLogError as log_failure:
-            return _committed_without_trail(real_model_root, delta, log_failure, run.notes, after=after)
+            return _committed_without_trail(real_model_root, delta, log_failure, run.host.notes, after=after)
     return ChangeSetResponse(
         status="committed", baseline=after, delta=tuple(delta), audit_ref=run.auditor.change_set_id
     ).to_json()
+
+
+def _apply(run: _ChangeSetRun, staging: StagedChangeSet, model_diff: ModelDiff, delta: list[DeltaEntry]) -> list[str]:
+    """The files written, and the outcome stated on the plan's item the change set carries out, if any.
+
+    The outcome is what became of the files, never how the call ended.
+    """
+    claim = run.claim
+
+    def begin() -> None:
+        run.auditor.commit_intent(baseline=run.request.baseline, delta=delta)
+        if claim is not None:
+            claim.state(ItemOutcome.PARTLY_APPLIED)
+
+    try:
+        applied = staging.commit(model_diff, before_apply=begin)
+    except CommitLogError:
+        if claim is not None:
+            claim.state(ItemOutcome.COMMITTED)
+        raise
+    except BaseException:
+        if claim is not None and claim.outcome is ItemOutcome.PARTLY_APPLIED:
+            claim.state(_outcome_on_disk(staging, run.request.baseline))
+        raise
+    if claim is not None:
+        claim.state(ItemOutcome.COMMITTED)
+    return applied
+
+
+def _outcome_on_disk(staging: StagedChangeSet, baseline: str) -> ItemOutcome:
+    """What a fault during the apply left: the whole change, none of it, or a part of it.
+
+    Read under the commit lock. A model that cannot be read counts as partly changed.
+    """
+    try:
+        found = baseline_token(staging.session.real_model_root)
+        if found == baseline_token(staging.model_root):
+            return ItemOutcome.COMMITTED
+        return ItemOutcome.NOT_APPLIED if found == baseline else ItemOutcome.PARTLY_APPLIED
+    except (OSError, ValueError):
+        return ItemOutcome.PARTLY_APPLIED
 
 
 def _abandoned_unexplained(

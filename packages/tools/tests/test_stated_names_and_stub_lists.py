@@ -161,7 +161,7 @@ class TestTheContractDeclaresTheNineFields:
         contract = load_contract()
         kinds = [kind for layer in contract["layers"] for kind in layer["kinds"]]
         # The pinned figures move with every contract bump that adds or removes a field, kind or rule.
-        assert contract["contractVersion"] == "12.11.0"
+        assert contract["contractVersion"] == "12.11.1"
         # (layers, kinds, fields).
         assert (len(contract["layers"]), len(kinds), sum(len(kind["fields"]) for kind in kinds)) == (15, 67, 403)
         assert len(contract["rules"]) == 355

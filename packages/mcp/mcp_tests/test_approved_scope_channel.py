@@ -352,7 +352,7 @@ class TestTheChannelIsOutOfTheLLMsReach:
         original = server.handle_request
 
         def spy(request: Any, **kwargs: Any) -> dict[str, Any]:
-            seen.append(kwargs)
+            seen.append(vars(kwargs["host"]))
             return original(request, **kwargs)
 
         monkeypatch.setattr(server, "handle_request", spy)
@@ -407,7 +407,7 @@ class TestDiscoverAndReadAreUnscoped:
         original = server.handle_request
 
         def spy(request: Any, **kwargs: Any) -> dict[str, Any]:
-            seen.append(kwargs)
+            seen.append(vars(kwargs["host"]))
             return original(request, **kwargs)
 
         monkeypatch.setattr(server, "handle_request", spy)

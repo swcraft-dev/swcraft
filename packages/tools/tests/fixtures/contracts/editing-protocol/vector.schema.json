@@ -131,6 +131,7 @@
           "default": "current"
         },
         "authorization": { "$ref": "#/$defs/authorizationContext" },
+        "host": { "$ref": "#/$defs/hostContext" },
         "notes": { "type": "string", "minLength": 1 }
       },
       "required": ["summary"],
@@ -148,6 +149,29 @@
         "notes": { "type": "string", "minLength": 1 }
       },
       "required": ["approved_scope"],
+      "additionalProperties": false
+    },
+
+    "hostContext": {
+      "description": "The host that keeps change plans, where the exchange depends on it: how it asks a person, and how large a change set it takes without a plan. Both stand together, because a host that asks nobody (`stage-only`) has no limit. Absent means that no limit is assumed.",
+      "type": "object",
+      "properties": {
+        "review_mode": {
+          "description": "The channel on which a person is asked about a plan and about each change set.",
+          "enum": ["elicit", "panel"]
+        },
+        "limit": {
+          "description": "The most distinct elements and the most operations a change set may state without a plan.",
+          "type": "object",
+          "properties": {
+            "elements": { "type": "integer", "minimum": 1 },
+            "operations": { "type": "integer", "minimum": 1 }
+          },
+          "required": ["elements", "operations"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["review_mode", "limit"],
       "additionalProperties": false
     },
 

@@ -66,6 +66,7 @@
     "calls": {
       "forbidden": [
         "change_set",
+        "change_plan",
         "build",
         "validate",
         "export_component",

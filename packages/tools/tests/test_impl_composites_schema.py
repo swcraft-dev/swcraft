@@ -202,7 +202,7 @@ class TestTheContractDeclaresTheKinds:
     def test_the_contract_version_is_the_minor_that_adds_them(self) -> None:
         """The kinds were added without a removal, a minor; the assertion is on the shipped version."""
         # Every contract bump moves this pin.
-        assert load_contract()["contractVersion"] == "12.11.0"
+        assert load_contract()["contractVersion"] == "12.11.1"
 
     @pytest.mark.parametrize(("kind", "model_class", "body"), NEW_KINDS)
     def test_each_kind_is_a_top_level_kind_discriminated_by_kind(

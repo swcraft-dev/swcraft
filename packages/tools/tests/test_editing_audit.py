@@ -58,7 +58,7 @@ from swcraft_tools.editing.audit import (
     written_element_addresses,
 )
 from swcraft_tools.editing.authorization import ApprovalDecision, ApprovalMismatchError
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.editing.staging import baseline_token
 from swcraft_tools.model_registry import ModelRegistryError, compose_storage_path, longest_directory_match
 from swcraft_tools.project import require_project
@@ -188,8 +188,7 @@ def _commit_through(
     response = handle_request(
         _request(project_root, *operations),
         project=project_root,
-        approved_scope=None,
-        review=review,
+        host=HostChannel(approved_scope=None, review=review),
     )
     assert response.get("status") == "committed", response
     return response["audit_ref"], response["delta"]

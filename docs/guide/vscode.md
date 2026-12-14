@@ -117,7 +117,8 @@ Two more commands are not in the tree, because they are help rather than steps: 
 which VS Code shows when the pointer is over the view or the view has focus.
 
 Below the panel, after **Trace Links**, **Resources** and **Impact**, the **Pending Change Sets**
-view lists every proposal an assistant is waiting for you to review, with their count on its badge
+view lists every proposal an assistant is waiting for you to review — a change set, a plan for a large
+change, an item of one — and the question whether to stop a plan, with their count on its badge
 ([below](#review-in-vs-code)).
 
 Most items run the matching command-line command and print its output verbatim into the
@@ -355,11 +356,16 @@ replaced where it is still SWCraft's own; a file of your own is kept, never merg
 onboarding output and its closing message name it with the guide section that says what to add by
 hand. None of them is written through a link.
 
-**Copilot with Codex or Claude Code.** Copilot reads a project's `AGENTS.md` and `CLAUDE.md` too,
-and by default attaches them to every request in its chat — instructions written for the other two
-clients, sent along with Copilot's own. So when Copilot is chosen together with Codex or Claude Code,
-onboarding also writes `.vscode/settings.json` holding two settings that turn that off,
-`"chat.useAgentsMdFile": false` and `"chat.useClaudeMdFile": false`. The file is written only where
+**Copilot with Codex or Claude Code.** Copilot reads a project's `AGENTS.md` and `CLAUDE.md` too —
+instructions written for the other two clients, sent along with Copilot's own. VS Code has two settings
+that stop it from attaching the two files, `"chat.useAgentsMdFile": false` and
+`"chat.useClaudeMdFile": false`, and when Copilot is chosen together with Codex or Claude Code,
+onboarding also writes `.vscode/settings.json` holding them. **They do not reach the Copilot that VS
+Code 1.150 carries**, which reads the files by itself: in a project with both clients' files, one
+request of the SWCraft Architect agent was read, and `.github/copilot-instructions.md`, `AGENTS.md`
+and `CLAUDE.md` were all in it, `AGENTS.md` twice, the second time evidently through the line of
+`CLAUDE.md` that names it. All of them say the same about the model, so this costs length and changes
+no rule. The settings file is written only where
 the project has none (or completed, in a folder onboarding has just set up from nothing, where the
 scaffolder wrote it a moment before); **an existing settings file is never edited**. Onboarding then
 names the file and the two settings: add them to it by hand. `swcraft init` does the same and leaves
@@ -378,6 +384,12 @@ Copilot also reads .mcp.json, so it may list the SWCraft server twice; see the g
 
 `swcraft init` prints the same line after `Warning:`. What it is about is under [Which `swcraft` the
 chats run](#which-swcraft-the-chats-run).
+
+In such a project Copilot runs Claude Code's model guard as well as its own, on every call, and the
+guard answers both the same way: Copilot reads and searches outside the model and edits files as it does
+without Claude Code's files. VS Code may show *Claude Code hooks are available for this workspace*
+and offer to enable them; there is no need to, since Copilot has its own guard ([When Copilot runs Claude
+Code's hook](model-guard.md#copilot-runs-claude-codes-hook)).
 
 ## While you type { #while-you-type }
 
@@ -751,7 +763,22 @@ second SWCraft server you configured by hand — that one carries whatever you g
 When an assistant's proposal is ready, VS Code opens a **SWCraft review tab** by itself, beside
 your editor and without taking the focus, so nothing you are typing in a chat can answer it. The
 tab shows the change exactly as the server computed it, and under it **Approve** and **Reject**.
-One click decides: there is no second dialog, and typing *approve* in the chat does nothing.
+One click decides: there is no second dialog, and typing *approve* in the chat does nothing. The
+buttons stay at the bottom of the tab while the text scrolls.
+
+Each numbered entry of the change starts with one of three words:
+
+- **create** — this is new. What will be added stands under the line.
+- **update** — this is in your model already and changes. The old value stands after `before`, the
+  new one after `after`.
+- **remove** — this will be deleted. What goes stands under the line; for a whole element it is a
+  summary, and the tab says so.
+
+A new component or interface is listed field by field, as in its YAML file. A line such as
+`(not set: asil, package)` names the fields of that one element, port or other part that are left
+empty. It is there so that you can see what nobody filled in; it is no error. A field that is not
+empty always has a line of its own, also when its value is the usual one, such as `external: false`.
+
 A proposal that would weaken a check opens a second tab, for a separate question, after you
 approve the change — approving the change does not approve the weakening, and
 [The assistant](assistant.md) lists when that second question comes.
@@ -759,22 +786,26 @@ approve the change — approving the change does not approve the weakening, and
 A change normally touches only the lines it needs. When a file cannot be edited that way and will be
 rewritten whole, a yellow **WARNING** block stands above the change in the tab, names every such file
 and says what is lost; [The assistant](assistant.md#the-review-and-the-one-guarantee-worth-knowing)
-explains when. The yellow belongs to the tab: in a terminal the same words appear with no colour.
+explains when. The yellow belongs to the tab: in a chat that asks the question itself the same words
+appear with no colour.
+
+A large change does not come as one such question. It comes as a plan, with the two warnings a plan
+can add: [A large change comes as a plan](#a-large-change-comes-as-a-plan).
 
 Every assistant that uses this project's SWCraft server is reviewed in that same tab — Copilot,
-another chat client, and `swcraft agent` in a terminal alike (a scripted rehearsal excepted: its
-answers are in its script). So keep VS Code open on the project, with the SWCraft extension, while
-any of them works. A proposal waits for as long as it takes: until you answer it, the assistant
-cancels it, or the assistant's session ends — and in those last two cases it is abandoned with
-your files untouched. With no such window open nobody can answer, so the assistant simply goes on
-waiting. SWCraft's server does not end the wait when the machine sleeps; whether an assistant
-does is its own matter, and [Codex and Claude Code in VS Code](#codex-and-claude-code-in-vs-code)
-and [Another chat client](#another-chat-client) say what each one was tried with.
+another chat client, and `swcraft agent` in a terminal alike, a scripted rehearsal included. So
+keep VS Code open on the project, with the SWCraft extension, while any of them works. A
+proposal waits for as long as it takes: until you answer it, the assistant cancels it, or the
+assistant's session ends — and in those last two cases it is abandoned with your files
+untouched. With no such window open nobody can answer, so the assistant simply goes on waiting.
+SWCraft's server does not end the wait when the machine sleeps; whether an assistant does is its
+own matter, and [Codex and Claude Code in VS Code](#codex-and-claude-code-in-vs-code) and
+[Another chat client](#another-chat-client) say what each one was tried with.
 The tab says since when the proposal has been waiting.
 
 Closed a tab without answering? The **Pending Change Sets** view in the SWCraft panel lists every
-proposal still waiting for the projects open in this window, its badge counts them, and a click on one reopens its
-tab. A proposal that was answered in another window, given up by the assistant, or whose
+proposal and every plan still waiting for the projects open in this window, its badge counts them, and a click on one
+reopens its tab. A proposal that was answered in another window, given up by the assistant, or whose
 assistant's server stopped leaves the list, and its open tab says it is no longer waiting.
 
 The tab is the only place SWCraft's tools let an answer come from, but the answer is a file the
@@ -786,6 +817,73 @@ folder**, and read a terminal command before you allow it. Keep the project in a
 your home folder itself: when the project folder contains your SWCraft folder, every proposal is
 turned down with a note saying so. A VS Code window opened on a folder wider than the project, your
 home folder for one, SWCraft cannot see, so open the window on the project folder.
+
+### A large change comes as a plan { #a-large-change-comes-as-a-plan }
+
+<!-- purpose: Reviewing a large change item by item: the plan, its items, Approve, Reject, Stop the plan -->
+
+Nobody can check three hundred new elements in one go. So a large change comes in two stages. First
+the assistant shows you a **plan**: the work divided into **items**, in the order they will be done,
+each with the names of the elements it will create, change or remove. When you have approved the
+plan, the items come one at a time, each with its exact changes, and you answer each of them.
+
+SWCraft decides when a plan is needed, not the assistant. It refuses a change in which the assistant
+names more than 10 elements (components, interfaces, connectors and so on) or states more than 30
+single operations, until you have approved a plan for it. What SWCraft adds by itself does not
+count, so removing one component with everything connected to it needs no plan.
+
+**The plan.** The tab is headed *Plan waiting for your decision*. Read the titles, the order and the
+element names; the values come later, with each item.
+
+- **Approve** changes nothing in the model. The assistant starts with item 1.
+- **Reject** means that nothing starts. Tell the assistant in the chat what to change; it can bring
+  you a new plan.
+
+**An item.** The tab is headed, for example, *Item 2 of 4 waiting for your decision*. A row at the
+top shows every item and where it stands: *done*, *in review now* or *to come*. Below it stands the
+exact change, in the form described [above](#review-in-vs-code), and three buttons:
+
+| Button | This item | What comes next |
+|---|---|---|
+| **Approve** | goes into the model | the assistant prepares the next item; after the last one the plan is finished |
+| **Reject** | does not go into the model and stays open | tell the assistant in the chat what to change; it then proposes the same item again. No later item can start before this one is done |
+| **Stop the plan** | does not go into the model | nothing: the plan is closed and the items left are dropped |
+
+Whichever you press, **the items you approved earlier stay in the model**. Neither **Reject** nor
+**Stop the plan** takes one out again. To undo one, ask for a new change or go back in git. Each
+item passes the model check before it reaches you, so a plan stopped halfway leaves a model without
+errors, but a function that is only partly there.
+
+**Stopping between two items.** Tell the assistant in the chat that you want to stop. A tab *Stop
+this plan?* opens with **Stop the plan** and **Keep the plan**. Neither changes the model: the first
+closes the plan, the second lets the assistant go on with the next item.
+
+**Two yellow warnings** belong to plans, beside the one about a file rewritten whole:
+
+- **The change set does not match the item.** The assistant changes something this item did not name,
+  or leaves out something it did. The block lists each such element and, for one that was not named
+  here, the item it belongs to. SWCraft does not refuse this: you decide. **Approve** accepts those
+  elements too. If you did not expect them, press **Reject** and say so in the chat. When everything
+  matches, a plain sentence says that the change set touches exactly the elements the item names.
+  Only the names are compared, so read the values all the same.
+- **The item is not held to the usual limit.** It may be larger than 10 elements or 30 operations,
+  and the assistant's reason stands under the warning. That is right for two things that cannot be
+  divided: renaming an element together with every reference to it, and importing a component. For
+  anything else, press **Reject** and ask for smaller items.
+
+**When the plan must change,** the assistant states a new one, and you are asked about it like the
+first. Its text says which plan it replaces and how many items of that one are done. The old plan
+goes on if you reject the new one.
+
+A plan lasts as long as the assistant's session with SWCraft. When the chat client or its SWCraft
+server is restarted, the plan is gone; the items already done stay in the model, and the assistant
+states a new plan for the rest.
+
+The limit looks at one change at a time. An assistant can still send a large piece of work as many
+small changes without a plan. Its instructions tell it not to do so after you rejected a plan or
+when SWCraft got no valid answer from you, but SWCraft does not refuse it. If you then ask for only
+a small part, the assistant may send that part as one change. Each change comes to you for review
+as always, but without the view of the whole; if you want that, ask for a plan.
 
 ### A large answer, and why the agent has `view` { #a-large-answer-and-why-the-agent-has-view }
 
@@ -983,12 +1081,13 @@ guard judges what the Copilot one leaves alone:
   again from the next command.
 
 The project is the nearest folder, from the one the Codex session runs in upwards, that holds both
-a `swcraft.yaml` and `.codex/hooks.json`. **The guard runs only when the project is a git
-repository**: Codex finds a project's `.codex/` folder from the repository's root, so in a folder
-that is no git repository it loads no project hook at all, even when started in the project folder
-itself — `/hooks` lists no *SWCraft model guard* there. `git init` in the project folder makes it
-one; **Onboard Project** says so when it onboards a folder that is none. In a repository, a session
-started in a subfolder of the project is guarded too. The guard errs towards
+a `swcraft.yaml` and `.codex/hooks.json`. **Keep the project in a git repository**: Codex finds a
+project's `.codex/` folder from the repository's root, so in a repository a session started in a
+subfolder of the project is guarded too. In a folder that is no git repository Codex looks for
+`.codex/` only in the folder the session starts in: started in the project folder itself the guard
+runs, started in a subfolder it does not, and nothing says so. An older Codex, 0.164, listed no
+project hook in such a folder at all. `git init` in the project folder makes it a repository;
+**Onboard Project** advises it when it onboards a folder that is none. The guard errs towards
 denying: a word that merely equals the model directory's name (`echo model`) is denied, and so is
 `ls *` run in the folder that directly holds the model directory, a `#` comment naming it, or a `${`
 with no closing brace, even inside quotes (`grep '${' src`). So is a `${…}` holding a blank
@@ -1009,12 +1108,17 @@ folder holding the model directory is denied even when it writes nothing — `gi
 `git diff .kiro`, `find .github -name x`, `cd .github && ls`, `chmod -R 755 .kiro`, `git add arch`.
 Codex then words the command another way.
 
-**Trust it once.** Codex runs a project's hook only after you trust the project's `.codex/` folder
-and the hook itself: in a project that is a git repository, start Codex in the project, type
-`/hooks`, find *SWCraft model guard* and trust it. A hook file that changes is skipped until you
+**Trust it once.** Codex runs a project's hook only when the project's `.codex/` folder and the
+hook itself are trusted. **Until you trust the hook the guard does not run, and Codex does not say
+so.** In a terminal, start Codex in the
+project folder, type `/hooks`, find *SWCraft model guard* and trust it. In VS Code the first chat with the
+default permissions trusts the project without asking, and you trust the hook in Codex's settings:
+[Once per client](#once-per-client) has the steps. **Onboard Project** and `swcraft init` remind you
+when they write the hook file. A hook file that changes is skipped until you
 trust it again, so do that after
 **Onboard Project** has replaced it. The extension cannot see whether Codex trusted the hook, so
-**Check Editor Tooling** reports nothing about it; `/hooks` is where to look.
+**Check Editor Tooling** reports nothing about it: look in Codex's settings in VS Code, or at `/hooks` in
+a terminal.
 
 Codex's own words for its hooks are *"a useful guardrail, not a complete enforcement boundary"*,
 and this one is no more. What it does not reach:
@@ -1063,9 +1167,11 @@ and this one is no more. What it does not reach:
   judged: the guard does not know its arguments.
 - **Input typed into a command already running**, which Codex does not show the hook again.
 - **A folder or a hook that is not trusted.** Codex then runs no hook at all, and the guard cannot
-  say it was skipped.
-- **A project that is no git repository.** Codex loads no project hook there, so nothing is
-  guarded and nothing says so; `git init` in the project folder is the remedy.
+  say it was skipped. In VS Code a read-only chat leaves a project that is not trusted yet as it is,
+  so nothing is guarded there, and SWCraft's tools are missing too.
+- **A session started in a subfolder of a project that is no git repository.** Codex finds no
+  project hook from there, so nothing is guarded and nothing says so; `git init` in the project
+  folder is the remedy. Started in the project folder itself, the guard runs.
 - **A guard that cannot run.** The hook runs the `swcraft` your login shell finds: Codex starts the
   hook through your login shell, so its path is the one your login shell's profile sets — a `fish`
   universal `fish_user_paths`, say — and not the one the terminal you started Codex from was given.
@@ -1263,15 +1369,26 @@ one with anything added, one that cannot be read — is left as it is, and the o
 it; add SWCraft's part to it by hand, from the table above (the server line is the one under
 [Another chat client](#another-chat-client), with `swcraft.yaml` relative instead of absolute).
 Nothing is written through a link, and nothing outside the project: no file under `$HOME`, and no
-trust decision, which stays yours in each client.
+trust decision. Whether a project is trusted is settled in each client, as *Once per client* below
+says.
 
 #### Once per client
 
-**Codex.** Open the project folder in VS Code (a git repository, as [the guard
-under Codex](#the-model-guard-under-codex) needs) and open the Codex chat. Trust the project when
-Codex asks. Codex then lists the project's hook as new under **Review hooks**: choose **SWCraft
-model guard** and **Allow selected**. After **Onboard Project** replaces the hook file, Codex skips
-it until you trust it again the same way.
+**Codex.** Open the project folder in VS Code (best a git repository: [the guard
+under Codex](#the-model-guard-under-codex) says why) and open the Codex chat. Codex in VS Code does not
+ask whether to trust the project: the first chat you start with the default permissions, which let
+Codex edit files in the project, trusts it, and SWCraft's server starts. A read-only chat in a
+project that is not trusted yet has no SWCraft tools and no guard, and nothing says so: start a chat
+with the default permissions. If you marked the project untrusted in Codex's own settings, such a chat
+leaves it untrusted: change it there.
+
+**Then trust the model guard's hook. Until you do, the guard does not run, and Codex does not say so.**
+Click the gear in Codex's panel, choose **Codex Settings**, then **Hooks** and the entry of your
+project; under **PreToolUse** find **1 - SWCraft model guard** and click **Trust**. Its switch is off
+until then. **Trust all**, above it, trusts every hook of the list. Codex also has **Review hooks**,
+a small icon with a yellow dot in the message box: it does not open by itself and it may be missing,
+so go through the settings. After
+**Onboard Project** replaces the hook file, Codex skips it until you trust it again the same way.
 
 **Claude Code.** Open the project folder and open the Claude Code chat. Trust the folder when Claude
 Code asks: until you do, it reads none of the project's settings — no guard, no server approval and
@@ -1339,16 +1456,15 @@ which `swcraft` comes first on your path, quit that process (or restart the comp
 Code again does not reach a Codex process that outlived the editor, and its chats go on running the
 old `swcraft` until it ends.
 
-**Copilot and Claude Code in one project — not yet checked.** VS Code always reads a `.mcp.json`
-at the root of the project folder, so when Claude Code is chosen, Copilot lists the project's
+**Copilot and Claude Code in one project.** VS Code always reads a `.mcp.json`
+at the root of the project folder, so when Claude Code is chosen, Copilot is offered the project's
 `swcraft` server beside the one SWCraft's extension registers. The two count as servers of one
 name, and with VS Code's default for that (`chat.mcp.collisionBehavior`, `"disable"`) one of them is
-turned off. By VS Code's own code (release 1.145.2) it is likely the extension's that is turned
-off, so Copilot may run the project's server instead: the bare `swcraft` from the path VS Code was
-started with, not the one SWCraft's extension uses — and whether that entry works for Copilot at
-all, VS Code perhaps not reading its `${CLAUDE_PROJECT_DIR:-.}`, has not been checked either. None
-of this has been observed yet; it is why choosing Copilot with Claude Code shows the warning under
-[Turning a folder into a project](#turning-a-folder-into-a-project). Choosing Codex instead of
+turned off. **In the one Copilot chat looked at, Copilot ran the project's server**: the bare `swcraft`
+from the path VS Code was started with, not the one SWCraft's extension uses. That was in VS Code
+1.150.0 on macOS; the question was answered rightly, after the call had been allowed once in the
+chat. Whether VS Code's list of servers showed the extension's as turned off was not recorded. Keep this release's `swcraft` first on that path, as above. This is what the warning under
+[Turning a folder into a project](#turning-a-folder-into-a-project) is about. Choosing Codex instead of
 Claude Code writes no `.mcp.json`, and in a project where Copilot is not used the collision does
 not arise.
 
@@ -1393,6 +1509,37 @@ command-line Codex, not of the 0.164 the extension runs. Where the server starts
 Claude Code 2.1.319, from the project folder and from a subfolder. What was not tried: Windows and
 Linux, a **Reject** through either client, a wait longer than a few minutes inside VS Code, other
 models and releases, and on Windows how Claude Code finds the `swcraft` that `.mcp.json` names.
+
+On 2026-12-13, on macOS, only how **Codex** trusts a project was measured, with the Codex that
+OpenAI's extension 26.1209.21055 carries (0.177.0-alpha.2.1), started the way the extension starts it
+but outside VS Code, with empty settings of its own: chats were started read-only, with write access
+to the project and with full access in a project not trusted yet, read-only in a trusted one, and with
+write access in one marked untrusted. No message was sent in any of them, so no model answered and
+no hook ran. Codex in a terminal was not measured.
+
+On 2026-12-14, on macOS, the guard **under Codex in a folder that is no git repository** was tried
+with two releases, each through `codex exec`: the command line's 0.177.3, and the 0.177.0-alpha.2.1
+that OpenAI's extension 26.1209.21055 carries, started outside VS Code. Both did the same. Started in
+the project folder, with the folder and the hook trusted, the guard denied an edit of a model file,
+the file unchanged, with a repository and without one. Started in a subfolder it denied the edit in a
+repository, and without one the edit went through. With the hook not trusted the edit went through
+too. A small program took the model's place and asked for that one edit, and the trust was written
+into settings made for the test: no real model answered, nobody trusted anything by hand, and no chat
+in VS Code was opened.
+
+The same day, on macOS, **all three chats were used in one project in VS Code 1.150.0**, set up for
+Copilot, Codex and Claude Code by a build of SWCraft made before its release. **Codex** — OpenAI's
+extension 26.1209.41427, which runs its own Codex 0.177.4, on gpt-6-luna — answered a question, proposed
+a change that was committed when approved in the review tab, and, once its hook was trusted in
+Codex's settings, was denied by the guard an edit of a model file, the file unchanged. **Claude Code** —
+2.1.346, on Claude Haiku 5.5, in its Auto mode — proposed a change that waited in the review tab and was
+committed when approved there; asked to edit a model file directly, it declined by itself and made no
+call, so its guard was not seen at work in VS Code. **Copilot** — one request to the SWCraft Architect
+agent — answered a question through SWCraft's tools and did not try to open a model file, so no denial was
+seen in its chat either. What Copilot's guard denies was seen that day only outside VS Code, with the
+Copilot that VS Code 1.150.0 carries and a small program in the model's place. The release that followed differs
+from that build: Copilot's hook file has a new form, and Claude Code's guard answers Copilot's calls. Both
+were tried outside VS Code and not in it.
 
 ### Another chat client { #another-chat-client }
 
@@ -1447,7 +1594,7 @@ Run Codex in its default sandbox, which lets it write only inside the project fo
 with full access: an assistant that may write anywhere in your home can answer the review itself.
 Inside the project folder, the model directory included, it is [the model guard under
 Codex](#the-model-guard-under-codex) that keeps Codex's own edits and commands off the model —
-trust it once with `/hooks`.
+trust its hook once, in Codex's settings in VS Code or with `/hooks` in a terminal.
 
 Claude Code takes the same server line. By default it moves a tool call that is still running
 after two minutes into the background; the answer then reaches the assistant later, as a task

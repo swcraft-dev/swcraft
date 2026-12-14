@@ -512,6 +512,12 @@ def _integration_skip_warning(skipped: list[str]) -> str | None:
     )
 
 
+def _print_hook_notices(table: ClientTable, written: list[str]) -> None:
+    """The notice of each hook file among the *written* ones, a ``Note:`` line each on stderr."""
+    for line in table.hook_notices_for(written):
+        print(f"Note: {line}", file=sys.stderr)
+
+
 def cmd_init(args: argparse.Namespace) -> None:
     """``swcraft init``: a new SWCraft project scaffolded at *args.path*.
 
@@ -524,10 +530,11 @@ def cmd_init(args: argparse.Namespace) -> None:
     ``.vscode/settings.json`` is the one derived write: rendered from the roots of the manifest in place,
     plus the client table's companion keys when they apply. With a profile, ``args.client`` (default: the
     table's ``default``) chooses which client files are written; a conflicting set prints its warnings on
-    stderr after the files. Reading the manifest checks its pin: a mismatch refuses (exit 1) before any
-    later write.
+    stderr after the files, and a written hook its notice. Reading the manifest checks its pin: a mismatch
+    refuses (exit 1) before any later write.
 
-    A filesystem refusal exits 1 with ``Error: <exc>``; files already created stay (not all-or-nothing).
+    A filesystem refusal exits 1 with ``Error: <exc>``; files already created stay (not all-or-nothing), and a
+    hook among them still prints its notice.
     """
     target = Path(args.path).resolve()
 
@@ -538,7 +545,9 @@ def cmd_init(args: argparse.Namespace) -> None:
         sys.exit(1)
 
     skipped: list[str] = []
+    written: list[str] = []
     profile = args.integration
+    table: ClientTable | None = None
 
     # One handler reports every filesystem refusal; what was created stays created.
     try:
@@ -587,20 +596,25 @@ def cmd_init(args: argparse.Namespace) -> None:
         for relative in sorted(plan):
             if relative == ".gitignore" and _add_env_to_gitignore(target):
                 continue
-            if not _write_if_absent(target, relative, plan[relative]):
+            if _write_if_absent(target, relative, plan[relative]):
+                written.append(relative)
+            else:
                 skipped.append(relative)
     except OSError as exc:
+        # A rerun keeps a hook file this run wrote and has no notice for it, so it is printed here too.
+        if table is not None:
+            _print_hook_notices(table, written)
         print(f"Error: {error_text(exc)}", file=sys.stderr)
         sys.exit(1)
 
-    if profile is not None:
+    if table is not None:
         warning = _integration_skip_warning(skipped)
         if warning is not None:
             print(warning, file=sys.stderr)
         # The choice is the confirmation: warn, ask nothing.
-
         for line in client_warnings:
             print(f"Warning: {line}", file=sys.stderr)
+        _print_hook_notices(table, written)
 
 
 def add_init_parser(subparsers: argparse._SubParsersAction) -> None:

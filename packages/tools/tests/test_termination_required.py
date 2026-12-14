@@ -48,7 +48,7 @@ from swcraft_tools.component_exchange import (
 from swcraft_tools.diagnostics import Subject, field_step
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import RULE_CODES
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.schema import SWComponent
 from swcraft_tools.validator import (
     CONSISTENCY_RULES,
@@ -161,8 +161,7 @@ def _change_set(project: Path, operations: list[dict[str, Any]], scope: list[dic
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "termination handling", "operations": operations},
         project=str(project),
-        review=_approve,
-        approved_scope=scope,
+        host=HostChannel(review=_approve, approved_scope=scope),
     )
 
 

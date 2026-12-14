@@ -531,7 +531,7 @@ test("the review view's two commands: Refresh in its title bar, both hidden from
     description: "",
     tooltip: "",
   };
-  assert.equal(reviewNodeCommand(row).command, REVIEW_OPEN_COMMAND);
+  assert.equal(reviewNodeCommand(row)?.command, REVIEW_OPEN_COMMAND);
 });
 
 test("no contributed or registered command id names a decision, and the review view's commands are exactly its two", () => {

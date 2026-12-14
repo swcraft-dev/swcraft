@@ -40,9 +40,9 @@ declared licence and its licence text as published, and with every Python packag
 
 | Part | Version | Declared licence |
 |---|---|---|
-| Node.js | 22.23.2 | MIT, with the licences of the components it bundles (its `LICENSE` file) |
-| CPython, as python-build-standalone publishes it | 3.11.16 (release 20260901) | PSF-2.0, with the licences of the libraries it bundles (its `LICENSE.txt` file) |
+| Node.js | 22.24.0 | MIT, with the licences of the components it bundles (its `LICENSE` file) |
+| CPython, as python-build-standalone publishes it | 3.11.18 (release 20261211) | PSF-2.0, with the licences of the libraries it bundles (its `LICENSE.txt` file) |
 | elkjs | 0.12.0 | EPL-2.0 (SWCraft distributes it under EPL-2.0; five of its files ride inside the `swcraft-tools` wheel) |
 | `redhat.vscode-yaml` | 2.0.0 | MIT |
-| `redhat.vscode-xml` | 0.30.0 | EPL-2.0 |
+| `redhat.vscode-xml` | 0.31.0 | EPL-2.0 |
 | The Python wheel closure | the versions each release resolves | each package's own, listed with its licence in the archive's notices |

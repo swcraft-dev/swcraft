@@ -662,7 +662,7 @@ def _approve(proposal: Any) -> Any:
 
 
 def _update_package(project: Path, layer: str, element: str, value: str) -> dict[str, Any]:
-    from swcraft_tools.editing.engine import handle_request
+    from swcraft_tools.editing.engine import HostChannel, handle_request
 
     token = handle_request({"operation": "discover"}, project=str(project))["baseline"]
     return handle_request(
@@ -679,7 +679,7 @@ def _update_package(project: Path, layer: str, element: str, value: str) -> dict
             ],
         },
         project=str(project),
-        review=_approve,
+        host=HostChannel(review=_approve),
     )
 
 

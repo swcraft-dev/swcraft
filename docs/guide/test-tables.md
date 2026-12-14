@@ -70,7 +70,7 @@ accepted, `stale`, rejected and not reviewed — and the number of orphaned anno
 Below are three sub-tabs: *Components*, *Scheduling* and *Orphaned annotations* with its row count.
 Each shows its file as a table:
 
-- **the rows are grouped** as the file groups them ([below](#the-four-files)): a component type with
+- **the rows are grouped** as the file groups them ([below](#the-five-files)): a component type with
   its runnables, a task with its entries. A group row is bold and has a control at its left that
   folds its rows away and opens them again; every group is open when the tab opens, and a gap and a
   divider stand before each group. A child row is indented under its group, and its first cell shows

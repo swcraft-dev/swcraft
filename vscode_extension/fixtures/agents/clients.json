@@ -1,5 +1,5 @@
 {
-  "$comment": "The chat clients a project can be set up for, one row each: swcraft init --client and Onboard Project read this file. Paths are relative to the vehicle-architecture template. A row's preselectInHosts names the editor hosts (vscode.env.uriScheme) in which Onboard Project pre-picks it instead of the default; swcraft init has no host and keeps the default. Read by swcraft_tools.agent_clients and by the extension's onboarding (a byte-equal copy among its assets).",
+  "$comment": "The chat clients a project can be set up for, one row each: swcraft init --client and Onboard Project read this file. Paths are relative to the vehicle-architecture template. A row's preselectInHosts names the editor hosts (vscode.env.uriScheme) in which Onboard Project pre-picks it instead of the default; swcraft init has no host and keeps the default. A row's hookNotice is the line both print when they write the row's hook. Read by swcraft_tools.agent_clients and by the extension's onboarding (a byte-equal copy among its assets).",
   "template": "vehicle-architecture",
   "default": ["copilot"],
   "clients": [
@@ -20,6 +20,7 @@
       "label": "Codex (OpenAI)",
       "files": ["AGENTS.md", ".codex/config.toml", ".codex/hooks.json"],
       "hook": ".codex/hooks.json",
+      "hookNotice": "Codex runs the model guard in .codex/hooks.json only once its hook is trusted, and does not say when it skips it. To trust it in VS Code: Codex's gear, \"Codex Settings\", \"Hooks\", this project, \"PreToolUse\", \"1 - SWCraft model guard\", \"Trust\"; in a terminal: /hooks in Codex. See the guide's \"Codex and Claude Code in VS Code\" section (Once per client).",
       "server": ".codex/config.toml",
       "guideSection": "vscode.md#codex-and-claude-code-in-vs-code"
     },

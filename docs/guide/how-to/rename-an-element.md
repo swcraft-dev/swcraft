@@ -2,13 +2,13 @@
 
 # Rename an element
 
-<!-- purpose: Renaming a component, a port or a data element: a removal and a creation in one change -->
+<!-- purpose: Renaming a component, a port or a data element: a creation and a removal in one change -->
 
 <!-- keywords: rename, new name, change name, call it, retitle, rename component, rename port, rename data element, rename signal, give it a new name, change the name, references follow -->
 
-A name is an element's identity, so it is never edited in place: a rename removes the element
-under its old name and creates it under the new one, in one change, and every reference to the old
-name moves with it. The model check sees the result whole, so nothing is left pointing nowhere.
+A name is an element's identity, so it is never edited in place: a rename creates the element
+under its new name and then removes it under the old one, in one change, and every reference to the
+old name moves with it. The model check sees the result whole, so nothing is left pointing nowhere.
 
 ## Purpose { #purpose }
 
@@ -64,7 +64,8 @@ file `impact` listed.
 *Through the assistant:* one `change_set`: the new element with the old one's values, the
 removal of the old one, an `update` of each reference field and, for an entry whose identity holds
 the name — a task entry, a sequence step — a new entry and the old one's removal. Create before
-you remove where a list must not be left empty. The `baseline` is an *example*.
+you remove: a list that must not be empty refuses a removal that comes first. The `baseline` is an
+*example*.
 
 ```json
 {"tool": "change_set", "arguments": {
@@ -81,6 +82,30 @@ you remove where a list must not be left empty. The `baseline` is an *example*.
     {"operation": "remove", "address": {"layer": "sequences", "element": "task10ms_consumer_cycle", "path": [{"field": "steps"}, {"member": {"swc": "ExampleConsumerSWC", "instance": null, "runnable": "ExampleConsumerRun"}}]}}
   ]}}
 ```
+
+**An element many others refer to.** SWCraft refuses a change of more than 10 elements or more than
+30 operations until you have approved a plan for it. A rename cannot be divided, since a reference
+left behind would point nowhere, so its plan has a single item that says why it is larger. Ask for
+it first; the item names the old name, the new one and every element with a reference to them:
+
+```json
+{"tool": "change_plan", "arguments": {
+  "intent": "Rename ExampleConsumerSWC to ExampleReceiverSWC.",
+  "items": [
+    {"title": "Rename ExampleConsumerSWC with its references", "whole_reason": "One rename with its references", "elements": [
+      {"layer": "swc", "element": "ExampleReceiverSWC"},
+      {"layer": "swc", "element": "ExampleConsumerSWC"},
+      {"layer": "compositions", "element": "Root"},
+      {"layer": "connectors", "element": "Example_to_Consumer"},
+      {"layer": "tasks", "element": "Task_10ms"},
+      {"layer": "sequences", "element": "task10ms_consumer_cycle"}
+    ]}
+  ]}}
+```
+
+The example is small enough to need none of this. After **Approve**, the answer's `next_item` goes
+into the `change_set` above as its `plan_item`, and the rename opens as *Item 1 of 1*, with a yellow
+warning that gives the reason for its size.
 
 A data element, a port or a runnable is renamed the same way, inside its element. Each runnable
 access naming the old data element — a `reads` or `writes` entry — follows the same way, a new
@@ -141,10 +166,11 @@ its `uuid` line by hand, and it has none, or clear it in a change, and it gets a
 
 | Code | What it means here | What to do |
 |---|---|---|
-| [`immutable-field`](refusals.md#immutable-field) | an `update` of `name`: a name is never edited in place | remove and create, as above |
+| [`immutable-field`](refusals.md#immutable-field) | an `update` of `name`: a name is never edited in place | create the new one, then remove the old one, as above |
 | [`broken-reference`](refusals.md#broken-reference) | a reference still names the old name; the message names where | add an operation for it to the same change |
 | [`schema-violation`](refusals.md#schema-violation) | a removal left a list empty that must not be — the last data element, the last step | put the create before the remove |
 | [`identity-conflict`](refusals.md#identity-conflict) | the new name is taken | choose another name |
 | [`identity-conflict`](refusals.md#identity-conflict) | the new element states a `uuid` another element holds | leave `uuid` out of the new element |
 | [`immutable-field`](refusals.md#immutable-field) | an `update` of an element's `uuid` | leave it: the rename carries it |
 | [`invalid-identifier`](refusals.md#invalid-identifier) | the new name is not a letter followed by letters, digits or underscores | correct it |
+| [`plan-required`](refusals.md#plan-required) | the rename reaches more than 10 elements or needs more than 30 operations | ask for a plan of one item first, with its reason, as above |

@@ -54,13 +54,15 @@ from fastmcp import Client
 from guide_support import fixture_corpus, install_corpus, install_no_site, install_site, real_corpus, write_site
 from mode_bit_support import read_denied
 from model_files import model_element_path
-from protocol_client import FAIL, ScriptedHuman, body_of, tool_names
+from protocol_client import FAIL, ScriptedHuman, body_of, call_reviewed, tool_names
 from scratch_git import quiet_maintenance
 from standalone_project import commit_into_a_damaged_repository, commit_link_out_of_the_tree
 from swcraft_mcp import panel_review
 from swcraft_tools import component_exchange, guide_search
 from swcraft_tools.auditor import AuditLog
 from swcraft_tools.editing.audit import CHANGE_SET_COMMIT_INTENT, CHANGE_SET_COMMITTED, ChangeSetAuditor
+from swcraft_tools.editing.change_plans import PlanBook
+from swcraft_tools.editing.plan_review import ReviewLimit
 from swcraft_tools.editing.read import compact_json
 from swcraft_tools.model_state import ElementParseError, ModelRootNotFoundError, RetiredStorageError
 from swcraft_tools.project import ManifestPathError
@@ -500,6 +502,11 @@ def _plain(project: Path, monkeypatch: pytest.MonkeyPatch, *, elicit: bool = Fal
 EVERY_COMPONENT = "export_component/every-component"
 
 
+#: A plan of one item with two new files, so that a write can fail between them.
+PLANNED_NAMES = ("REQ_PLAN_A", "REQ_PLAN_B")
+PLANNED_ITEMS = [{"title": "Both", "elements": [{"layer": "requirements", "element": name} for name in PLANNED_NAMES]}]
+
+
 #: The arguments of each tool's ordinary, successful call on the reference project,
 #: keyed by label (:data:`EVERY_COMPONENT`).
 SUCCESS_ARGUMENTS: dict[str, Callable[[Path], dict[str, Any]]] = {
@@ -507,6 +514,7 @@ SUCCESS_ARGUMENTS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "read": lambda _project: {"address": {"layer": "swc"}},
     "find": lambda _project: {"names": ["ExampleSWC", "example consumer"]},
     "change_set": lambda project: arguments(PLAIN, project),
+    "change_plan": lambda _project: {"intent": "Add two requirements", "items": PLANNED_ITEMS},
     "model_diff": lambda _project: {},
     "impact_of": lambda _project: {"name": "IExample"},
     "resource_report": lambda _project: {},
@@ -523,7 +531,9 @@ SUCCESS_ARGUMENTS: dict[str, Callable[[Path], dict[str, Any]]] = {
 
 TEXT_TOOLS = frozenset({"model_diff", "impact_of", "resource_report", "architecture_metrics"})
 DICT_TOOLS = frozenset({"build", "validate", "export_component", "import_component"})
-PROTOCOL_TOOLS = frozenset({"discover", "read", "find", "change_set"})
+PROTOCOL_TOOLS = frozenset({"discover", "read", "find", "change_set", "change_plan"})
+#: The tools that answer without reading the model, so no fault of a model file reaches them.
+READS_NO_MODEL = frozenset({"change_plan"})
 
 
 def _echo_of(named: dict[str, Any]) -> tuple[str, ...]:
@@ -915,6 +925,72 @@ def _change_set_modes() -> tuple[Probe, ...]:
             "panel-question-name-taken",
             panel_question_name_taken,
             _note("already holds this change set's question"),
+        ),
+    )
+
+
+def _planned_change_set(project: Path, **more: Any) -> dict[str, Any]:
+    """The change set of :data:`PLANNED_ITEMS`' one item."""
+    values = {"title": "A title", "description": "A text.", "req_type": "req", "version": 1, "source": "architecture"}
+    operations = [
+        {
+            "operation": "create",
+            "address": {"layer": "requirements", "element": name},
+            "value": {"id": name, **values},
+        }
+        for name in PLANNED_NAMES
+    ]
+    return {"baseline": fixtures.current_baseline_token(project), "operations": operations, **more}
+
+
+def _change_plan_modes() -> tuple[Probe, ...]:
+    """Every answer a plan gives, its item's refusals and the one reply a fault of an item raises."""
+    stated = {"intent": "Add two requirements", "items": PLANNED_ITEMS}
+
+    def asked(human: Any, named: dict[str, Any] = stated) -> Callable[[Path, pytest.MonkeyPatch], Setup]:
+        def prepare(_project: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
+            set_mode(monkeypatch, server.REVIEW_ELICIT)
+            monkeypatch.setattr(server, "_PLANS", PlanBook(ReviewLimit()))
+            return Setup(dict(named), human)
+
+        return prepare
+
+    def through_the_panel(_project: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
+        set_mode(monkeypatch, server.REVIEW_PANEL)
+        return Setup(dict(stated))
+
+    def without_its_token(project: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
+        asked(None)(project, monkeypatch)
+        assert call_reviewed(ScriptedHuman(True), "change_plan", **stated).structured["status"] == "approved"
+        return Setup(_planned_change_set(project), ScriptedHuman())
+
+    def faulted(project: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
+        asked(None)(project, monkeypatch)
+        plan = call_reviewed(ScriptedHuman(True), "change_plan", **stated).structured
+        replace, calls = os.replace, []
+
+        def failing(source: Any, target: Any, **more: Any) -> None:
+            calls.append(target)
+            if len(calls) == 2:
+                raise OSError(28, "No space left on device", os.fspath(target))
+            replace(source, target, **more)
+
+        monkeypatch.setattr(os, "replace", failing)
+        return Setup(_planned_change_set(project, plan_item=plan["next_item"]), ScriptedHuman(True))
+
+    return (
+        Probe("change_plan", "approved", asked(ScriptedHuman(True)), _status("approved")),
+        Probe("change_plan", "declined", asked(ScriptedHuman(False)), _status("declined")),
+        Probe("change_plan", "human-unreachable", asked(None), _note("could not be asked")),
+        Probe("change_plan", "panel-extension-missing", through_the_panel, _note("extension must be updated")),
+        Probe("change_plan", "refused", asked(None, {"intent": "No items"}), _protocol_error("schema-violation")),
+        Probe("change_plan", "unknown-plan", asked(None, {"close": "pl-1"}), _protocol_error("plan-required")),
+        Probe("change_set", "plan-item-without-its-token", without_its_token, _protocol_error("plan-required")),
+        Probe(
+            "change_set",
+            "apply-fails-midway-of-a-plan-item",
+            faulted,
+            lambda reply: reply.is_error and "inspect the model" in reply.text,
         ),
     )
 
@@ -1504,7 +1580,8 @@ def _probes() -> tuple[Probe, ...]:
     probes: list[Probe] = [_success(label) for label in SUCCESS_ARGUMENTS]
     for label in SUCCESS_ARGUMENTS:
         probes.extend(_manifest_modes(label))
-        probes.extend(_model_modes(label))
+        if label not in READS_NO_MODEL:
+            probes.extend(_model_modes(label))
     probes += [
         _success_variant("discover", "a-layer", {"layer": "swc"}),
         _with("discover", "refused", {"form": "index"}, _protocol_error("schema-violation")),
@@ -1570,6 +1647,7 @@ def _probes() -> tuple[Probe, ...]:
             ),
         ),
         *_change_set_modes(),
+        *_change_plan_modes(),
         *_model_diff_modes(),
         _with("impact_of", "unknown-name", {"name": "NoSuchElement"}, _answered_ok("impact_of")),
         _with("impact_of", "count", {"name": "IExample", "form": "count"}, _answered_ok("impact_of")),
@@ -2188,4 +2266,4 @@ class TestNoToolReplyCarriesAFilesystemPath:
 
     def test_the_panel_cancellation_note_names_no_location(self, tmp_path: Path) -> None:
         """The one panel note no reply carries (``UNREACHED_BY_THE_REPLY_GATE``), scanned as the text it is."""
-        assert locations_in(panel_review.CANCELLED_NOTE, filesystem_roots(tmp_path)) == []
+        assert locations_in(panel_review.cancelled_note("delta"), filesystem_roots(tmp_path)) == []

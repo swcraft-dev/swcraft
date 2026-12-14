@@ -44,7 +44,7 @@ from swcraft_tools.component_exchange import export_component
 from swcraft_tools.component_exchange.export import ClosureValidationError
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import RULE_CODES
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.identifier import REASON_C_IDENTIFIER
 from swcraft_tools.schema import Runnable, SWComponent
 from swcraft_tools.validator import CONSISTENCY_RULES, check_cross_layer_consistency, runnable_symbol_records
@@ -339,7 +339,7 @@ def _change_set(project: Path, operations: list[dict[str, Any]]) -> dict[str, An
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "runnable symbols", "operations": operations},
         project=str(project),
-        review=_approve,
+        host=HostChannel(review=_approve),
     )
 
 

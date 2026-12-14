@@ -436,6 +436,7 @@ def dispatch(
     approved_scope: list[dict[str, Any]] | None,
     review: Any = None,
     discover_default: str | None = None,
+    limit: Any = None,
 ) -> dict[str, Any]:
     """Send *request* to the editing engine and return its response.
 
@@ -454,14 +455,18 @@ def dispatch(
         discover_default: ``handle_request``'s channel keyword — the form a
             project-wide ``discover`` naming none is served in; ``None`` keeps
             the protocol's ``summary`` (:func:`discover_default_for`).
+        limit: how large a change set the host takes without a plan, or ``None`` for a
+            host that keeps no plans (:func:`host_limit`).
     """
-    from swcraft_tools.editing.engine import handle_request
+    from swcraft_tools.editing.change_plans import PlanBook
+    from swcraft_tools.editing.engine import HostChannel, handle_request
+
+    plans = None if limit is None else PlanBook(limit)
 
     return handle_request(
         request,
         project=project,
-        approved_scope=approved_scope,
-        review=review,
+        host=HostChannel(approved_scope=approved_scope, review=review, plans=plans),
         discover_default=discover_default,  # type: ignore[arg-type]
     )
 
@@ -469,7 +474,7 @@ def dispatch(
 def as_sent(response: dict[str, Any]) -> dict[str, Any]:
     """*response* as the MCP server sends it: a whole element's removal with its ``before`` summarised.
 
-    The projection ``swcraft_mcp.server._handle`` applies
+    The projection ``swcraft_mcp.server._run_engine`` applies
     (``editing.delta.summarize_response``), and the form the example vectors
     record; the identity for a response without a whole-element ``remove``.
     Imported lazily for :func:`dispatch`'s reason.
@@ -488,6 +493,14 @@ HOST_CHANNEL_VECTORS: Mapping[str, str] = MappingProxyType({"discover-project-ba
 def discover_default_for(vector_name: str) -> str | None:
     """The ``discover_default`` keyword *vector_name* was recorded under."""
     return HOST_CHANNEL_VECTORS.get(vector_name)
+
+
+def host_limit(vector: Mapping[str, Any]) -> Any:
+    """The limit of the host *vector* is stated behind, or ``None`` where it names no host."""
+    from swcraft_tools.editing.plan_review import ReviewLimit
+
+    host = vector["context"].get("host")
+    return None if host is None else ReviewLimit(**host["limit"])
 
 
 def host_review(vector: Mapping[str, Any]) -> Any:

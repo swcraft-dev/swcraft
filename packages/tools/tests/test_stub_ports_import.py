@@ -46,7 +46,7 @@ from swcraft_tools.arxml_import.report import ImportReport
 from swcraft_tools.arxml_reader import SkipCategory, StandardRule, read_arxml
 from swcraft_tools.cli import main
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.project import require_project
 from swcraft_tools.reader import read_compositions, read_connectors, read_interfaces, read_swc_model
 from swcraft_tools.schema import ExternalInterface
@@ -911,8 +911,13 @@ class TestAForeignStubPortName:
                 ],
             },
             project=project,
-            review=lambda proposal: ApprovalDecision(
-                change_set_id=proposal.change_set_id, baseline=proposal.baseline, approved=True, safety_approved=True
+            host=HostChannel(
+                review=lambda proposal: ApprovalDecision(
+                    change_set_id=proposal.change_set_id,
+                    baseline=proposal.baseline,
+                    approved=True,
+                    safety_approved=True,
+                )
             ),
         )
         assert response["error"] == "invalid-identifier", response

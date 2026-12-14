@@ -36,7 +36,7 @@ from swcraft_tools.differ import diff_snapshots
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.discovery import discover
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
 from swcraft_tools.editing.registry import REGISTRY
 from swcraft_tools.editor_schema import layer_schema
 from swcraft_tools.guide_reference import render
@@ -294,7 +294,7 @@ def test_the_synthetic_layer_flows_through_every_total_consumer(
         assert (model_root / LAYER / "S1.yaml").is_file(), "staged commits nothing; the shadow was dropped"
 
         # -- 9d. editing/commit: approved, applied, and the model moved --------
-        committed = handle_request(removal, project=manifest, review=_approve)
+        committed = handle_request(removal, project=manifest, host=HostChannel(review=_approve))
         assert committed["status"] == "committed"
         assert committed["delta"] == [entry]
         assert committed["baseline"] != baseline, "the commit produced a new revision token"
@@ -490,7 +490,7 @@ def test_an_explicit_projection_serves_the_whole_request_against_a_foreign_conte
     assert staged["status"] == "staged" and staged["delta"] == [entry]
     assert (project / "model" / LAYER / "S1.yaml").is_file(), "staged commits nothing"
 
-    committed = handle_request(removal, project=manifest, review=_approve, registry=projection)
+    committed = handle_request(removal, project=manifest, host=HostChannel(review=_approve), registry=projection)
     assert committed["status"] == "committed"
     assert committed["delta"] == [entry]
     assert not (project / "model" / LAYER / "S1.yaml").exists()

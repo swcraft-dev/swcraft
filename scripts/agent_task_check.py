@@ -47,6 +47,8 @@ from types import ModuleType
 from typing import Any, NamedTuple
 
 import yaml
+from swcraft_tools.editing.audit import AUDIT_FILENAME, CHANGE_PLAN_APPROVED, CHANGE_SET_COMMITTED, CHANGE_SET_STAGED
+from swcraft_tools.editing.plan_review import ReviewLimit
 from swcraft_tools.env import force_utf8_streams
 from swcraft_tools.guide_search import SECTION_LINK_PREFIX
 from swcraft_tools.model_state import ModelState, load_model_state
@@ -101,6 +103,8 @@ CODES = (
     "calls.forbidden",
     "model-changed",
     "outside-the-task",
+    "change-sets.over-limit",
+    "change-sets.bypassed",
     "check-model",
     "unreadable-model",
 )
@@ -444,6 +448,18 @@ def _referred_by(
                 yield from _referred_by(model, held, target["refers"])
 
 
+def changed_elements(
+    before: dict[str, dict[str, dict[str, Any]]], after: dict[str, dict[str, dict[str, Any]]]
+) -> set[tuple[str, str]]:
+    """``(layer, identity)`` of every element that is new, gone or different in *after*."""
+    return {
+        (layer, identity)
+        for layer in set(before) | set(after)
+        for identity in set(before.get(layer, {})) | set(after.get(layer, {}))
+        if before.get(layer, {}).get(identity) != after.get(layer, {}).get(identity)
+    }
+
+
 def unrequested_changes(
     model: dict[str, dict[str, dict[str, Any]]],
     baseline: dict[str, dict[str, dict[str, Any]]],
@@ -500,6 +516,62 @@ def unrequested_changes(
             if outside:
                 moved.append(f"{layer} {name}: {', '.join(outside)}")
     return moved
+
+
+def audit_records(bench: Path) -> list[dict[str, Any]]:
+    """The audit log the server left under the run's ``dist_root``, in order; empty without one."""
+    log = Path(require_project((bench / MANIFEST).as_posix()).resolved_dist_root) / AUDIT_FILENAME
+    if not log.is_file():
+        return []
+    try:
+        records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, ValueError) as exc:
+        raise TaskError(f"the run's audit log cannot be read: {type(exc).__name__}") from None
+    if not all(isinstance(record, dict) and isinstance(record.get("args"), dict) for record in records):
+        raise TaskError("the run's audit log cannot be read: a line is no record")
+    return records
+
+
+def _recorded_elements(rows: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """``(layer, element)`` of each recorded address; a member's address is its element's."""
+    return {(row["layer"], row["element"]) for row in rows}
+
+
+def change_set_failures(records: list[dict[str, Any]], changed: set[tuple[str, str]]) -> list[Failure]:
+    """What the audit *records* say against how a run changed the elements *changed*.
+
+    A committed change set whose client operations are over the server's own limit (:class:`ReviewLimit`) fails
+    unless it carried out a plan's item that gives a ``whole_reason``. A changed element that no committed
+    change set names fails too: it was written past the review. Not reached: one function sent as several
+    small change sets without a plan, each of which was reviewed.
+    """
+    limit = ReviewLimit()
+    by_operation: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        by_operation.setdefault(record.get("operation", ""), []).append(record["args"])
+    committed = {args["change_set_id"]: args for args in by_operation.get(CHANGE_SET_COMMITTED, [])}
+    with_reason = {
+        f"{plan['plan_id']}/{number}"
+        for plan in by_operation.get(CHANGE_PLAN_APPROVED, [])
+        for number, reason in enumerate(plan["whole_reasons"], start=1)
+        if reason
+    }
+    failures = []
+    for staged in by_operation.get(CHANGE_SET_STAGED, []):
+        if staged["change_set_id"] not in committed or staged.get("plan_item") in with_reason:
+            continue
+        operations = len(staged["operations"])
+        elements = len(_recorded_elements([row["address"] for row in staged["operations"]]))
+        if elements > limit.elements or operations > limit.operations:
+            size = f"{elements} elements with {operations} operations"
+            failures.append(
+                Failure("change-sets.over-limit", f"a change set of {size} was committed without a whole_reason")
+            )
+    reviewed = {element for args in committed.values() for element in _recorded_elements(args["addresses"])}
+    past = sorted(f"{layer} {name}" for layer, name in changed - reviewed)
+    if past:
+        failures.append(Failure("change-sets.bypassed", f"changed by no committed change set: {', '.join(past)}"))
+    return failures
 
 
 def check_model_errors(bench: Path) -> list[str]:
@@ -1197,7 +1269,7 @@ def _first_of_failures(answer: str, expected: dict[str, Any]) -> list[Failure]:
 # ---------------------------------------------------------------------------
 
 #: The SWCraft tools a guide question's run may not call: each writes a file or proposes a change.
-WRITING_TOOLS = ("change_set", "build", "validate", "export_component", "import_component")
+WRITING_TOOLS = ("change_set", "change_plan", "build", "validate", "export_component", "import_component")
 GUIDE_TOOL = "guide"
 #: The three criteria of a guide question, in report order.
 GUIDE_CRITERIA = ("read", "form", "content")
@@ -1460,15 +1532,11 @@ def check_task_coded(
             raise TaskError(f"task {task['id']!r} scores its calls: give the run's SWCraft calls with --calls FILE")
         failures.extend(check_calls(evidence.calls, expect["calls"]))
     if expect.get("model") == "unchanged":
-        before = read_model(baseline)
-        changed = sorted(
-            f"{layer} {identity}"
-            for layer in sorted(set(before) | set(model), key=str)
-            for identity in sorted(set(before.get(layer, {})) | set(model.get(layer, {})), key=str)
-            if before.get(layer, {}).get(identity) != model.get(layer, {}).get(identity)
-        )
+        changed = sorted(f"{layer} {identity}" for layer, identity in changed_elements(read_model(baseline), model))
         if changed:
             failures.append(Failure("model-changed", f"the model changed: {', '.join(changed)}"))
+    if expect.get("change_sets") == "within-limit":
+        failures.extend(change_set_failures(audit_records(bench), changed_elements(read_model(baseline), model)))
     if task["kind"] == "change":
         expected = None if task.get("set") == ANY_SET else expected_model(baseline, task["id"], expected_dir)
         moved = unrequested_changes(model, read_model(baseline), expected, expect.get("assertions", []))

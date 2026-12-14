@@ -10,6 +10,7 @@ import editing_vector_fixtures as fixtures
 import engine_model
 import pytest
 from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.protocol import REST_AS_HELD
 from swcraft_tools.editing.staging import baseline_token
 
 #: One digit past the interpreter's limit on converting an ``int`` to text, which YAML and JSON both need.
@@ -61,6 +62,69 @@ def test_a_create_holding_one_is_refused_at_its_field(project: Path) -> None:
     )
     assert response["error"] == "schema-violation"
     assert response["addresses"] == [{"layer": "tasks", "element": "Task_20ms", "path": [{"field": "priority"}]}]
+
+
+_RUNNABLES = {"layer": "swc", "element": "ExampleSWC", "path": [{"field": "runnables"}]}
+
+
+def _runnable_field(*steps: dict[str, Any]) -> dict[str, Any]:
+    return {**_RUNNABLES, "path": [*_RUNNABLES["path"], {"member": "ExampleRun"}, *steps]}
+
+
+_LONG_EVENT = {"type": "timing", "period": TOO_LONG}
+
+
+@pytest.mark.parametrize(
+    ("verb", "address", "value", "replaces_fields"),
+    [
+        pytest.param(
+            "update",
+            _runnable_field({"field": "events"}),
+            [{"type": "timing", "period": 0.01}, _LONG_EVENT],
+            True,
+            id="an-event-added-to-the-list",
+        ),
+        pytest.param("update", _RUNNABLES, [{"name": TOO_LONG}], True, id="a-member-of-another-identity"),
+        pytest.param("update", _runnable_field(), {"name": TOO_LONG}, True, id="a-member-replaced"),
+        pytest.param("update", _runnable_field({"field": "name"}), TOO_LONG, False, id="an-identity-field"),
+        pytest.param("update", _runnable_field({"field": "events"}), [{"type": TOO_LONG}], True, id="a-discriminator"),
+        pytest.param(
+            "create",
+            _runnable_field({"field": "events"}, {"member": {"type": "timing", "period": 1}}),
+            _LONG_EVENT,
+            False,
+            id="a-member-created",
+        ),
+    ],
+)
+def test_one_in_what_a_refusal_would_name_is_refused_before_it_is_bound(
+    project: Path, verb: str, address: dict[str, Any], value: Any, replaces_fields: bool
+) -> None:
+    """The refusals of the binding write the identity that was sent, which no text can hold here."""
+    before = _tree(project / "model")
+    response = _change_set(project, {"operation": verb, "address": address, "value": value})
+    assert (response["error"], response["addresses"]) == ("schema-violation", [_RUNNABLES])
+    assert (REST_AS_HELD in response["message"]) is replaces_fields
+    assert _tree(project / "model") == before
+
+
+@pytest.mark.parametrize("kind", [TOO_LONG, {"of": TOO_LONG}], ids=["is-one", "holds-one"])
+def test_a_discriminator_of_a_created_element_is_refused_at_its_field(project: Path, kind: Any) -> None:
+    address = {"layer": "interfaces", "element": "IWide"}
+    response = _change_set(
+        project, {"operation": "create", "address": address, "value": {"name": "IWide", "kind": kind}}
+    )
+    assert (response["error"], response["addresses"]) == (
+        "schema-violation",
+        [{**address, "path": [{"field": "kind"}]}],
+    )
+
+
+def test_an_init_value_of_an_updated_field_is_left_to_its_rule(project: Path) -> None:
+    steps = [{"field": "data_elements"}, {"member": "value"}, {"field": "init"}]
+    address = {"layer": "interfaces", "element": "IExample", "path": steps}
+    response = _change_set(project, {"operation": "update", "address": address, "value": TOO_LONG})
+    assert response["error"] == "consistency-violation", response
 
 
 def test_the_longest_writable_integer_is_not_refused_for_its_length(project: Path) -> None:

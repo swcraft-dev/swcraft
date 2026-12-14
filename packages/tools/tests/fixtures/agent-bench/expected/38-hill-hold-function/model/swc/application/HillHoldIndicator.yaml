@@ -1,0 +1,17 @@
+name: HillHoldIndicator
+type: application
+ports:
+- name: rHillHoldStatus
+  direction: require
+  interface: IHillHoldStatus
+runnables:
+- name: ShowHold
+  events:
+  - type: timing
+    period: 0.1
+  reads:
+  - port: rHillHoldStatus
+    element: status
+memory:
+  RAM: 512
+handle_termination_and_restart: no_support

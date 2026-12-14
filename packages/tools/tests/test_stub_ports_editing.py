@@ -45,7 +45,7 @@ from fixed_uuids import without_uuids
 from swcraft_tools.editing.apply import StagedModel
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import emitted_identifier_violations
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import SWComponent
@@ -95,7 +95,7 @@ def _change_set(project: Path, operations: list[dict[str, Any]], review: Any = _
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "stub port edit", "operations": operations},
         project=str(project),
-        review=review,
+        host=HostChannel(review=review),
     )
 
 

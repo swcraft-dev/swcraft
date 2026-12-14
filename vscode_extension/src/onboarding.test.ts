@@ -1,5 +1,5 @@
 // Unit tests for what `SWCraft: Onboard Project` writes into a target folder: asset copies and
-// nothing else (the profile, the instructions, the Copilot `PreToolUse` hook
+// nothing else (the profile, the instructions, the Copilot `preToolUse` hook
 // `.github/hooks/swcraft.json`, Codex's `.codex/hooks.json` and the chosen clients' files). No
 // `.vscode/mcp.json` is generated: the extension publishes the MCP server itself
 // (`mcpProvider.ts`, tested by `mcpProvider.test.ts`).
@@ -9,8 +9,8 @@ import nodeFs, * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { type TestContext, test } from "node:test";
-import { clientFilesFor, loadClientTable } from "./agentClients";
-import { AGENT_PROFILE_RELATIVE_PATH } from "./healthCheck";
+import { clientFilesFor, clientNamed, loadClientTable } from "./agentClients";
+import { AGENT_PROFILE_RELATIVE_PATH, HOOK_RELATIVE_PATH } from "./healthCheck";
 import {
   ADD_AGENT_PROFILE_CHOICE,
   AGENT_ASSET_NAME,
@@ -26,6 +26,7 @@ import {
   CLIENT_FILES_GUIDE_SECTION,
   CODEX_CONFIG_ASSET_NAME,
   CODEX_HOOK_ASSET_NAME,
+  CODEX_HOOK_RELATIVE_PATH,
   CONTAINED_PROJECT_MAX_DEPTH,
   CONTAINED_PROJECT_MAX_ENTRIES,
   CONTAINED_PROJECT_SKIPPED_DIRS,
@@ -195,7 +196,12 @@ test("planOnboarding: Kiro chosen alone plans its three files and nothing else",
 test("the hook asset is the bundled swcraft.hooks.json and lands at .github/hooks/swcraft.json", () => {
   assert.equal(HOOK_ASSET_NAME, "swcraft.hooks.json");
   assert.equal(hookPath("/p"), path.join("/p", ".github", "hooks", "swcraft.json"));
-  assert.ok(fs.statSync(path.join(FIXTURES_AGENTS_DIR, HOOK_ASSET_NAME)).isFile());
+  // Copilot's own form; VS Code offers to rewrite a file whose event is spelled `PreToolUse`.
+  const hook = JSON.parse(fs.readFileSync(path.join(FIXTURES_AGENTS_DIR, HOOK_ASSET_NAME), "utf8"));
+  assert.deepEqual(hook, {
+    version: 1,
+    hooks: { preToolUse: [{ type: "command", command: "swcraft guard", timeoutSec: 10 }] },
+  });
 });
 
 test("the Codex hook asset is the bundled swcraft.codex-hooks.json and lands at .codex/hooks.json", () => {
@@ -277,6 +283,27 @@ test("applyOnboardingPlan: re-running overwrites a stale asset with the shipped 
 
     const expected = fs.readFileSync(path.join(FIXTURES_AGENTS_DIR, AGENT_ASSET_NAME));
     assert.ok(fs.readFileSync(plan.fileCopies[0].destPath).equals(expected));
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("applyOnboardingPlan: an earlier release's Copilot hook file is replaced with this release's", () => {
+  const dir = mkWorkspace();
+  try {
+    const entry = { type: "command", command: "swcraft guard", timeout: 10 };
+    fs.mkdirSync(path.dirname(hookPath(dir)), { recursive: true });
+    fs.writeFileSync(
+      hookPath(dir),
+      `${JSON.stringify({ hooks: { PreToolUse: [entry] } }, null, 2)}\n`,
+      "utf8",
+    );
+
+    const plan = planOnboarding(dir, clientFilesFor(TABLE, ["copilot"]));
+    assert.deepEqual(applyOnboardingPlan(plan, FIXTURES_AGENTS_DIR), []);
+
+    const shipped = fs.readFileSync(path.join(FIXTURES_AGENTS_DIR, HOOK_ASSET_NAME));
+    assert.ok(fs.readFileSync(hookPath(dir)).equals(shipped));
   } finally {
     cleanup(dir);
   }
@@ -878,7 +905,7 @@ test("codexHookOutsideGitMessage: a folder with .git, or below one, gets no sent
   }
 });
 
-test("codexHookOutsideGitMessage: a folder in no git repository gets one sentence naming git init", () => {
+test("codexHookOutsideGitMessage: a folder in no git repository gets one sentence naming the hook, the subfolder and git init", () => {
   const asked: string[] = [];
   const target = path.join(path.sep, "some", "target");
   const message = codexHookOutsideGitMessage(target, (candidate) => {
@@ -887,8 +914,10 @@ test("codexHookOutsideGitMessage: a folder in no git repository gets one sentenc
   });
   assert.ok(message !== undefined);
   assert.equal(message.includes("\n"), false);
-  assert.match(message, /\.codex\/hooks\.json only in a git repository/);
-  assert.match(message, /`git init` makes it one/);
+  assert.ok(message.includes(CODEX_HOOK_RELATIVE_PATH), "the file the guard is in");
+  // What fails without a repository is a session in a subfolder, not the guard as a whole.
+  assert.match(message, /subfolder/);
+  assert.match(message, /`git init`/);
   // Every folder up to the filesystem root is asked, the target's own first. The walk starts from
   // the resolved folder, so the expected candidates are resolved the same way: on Windows a
   // rootless `\some\target` gains the current drive.
@@ -958,6 +987,28 @@ test("onboardedMessages: the folder and clients, what was written, then the kept
       "SWCraft: Warning: second",
     ],
   );
+});
+
+test("onboardedMessages: a written Codex hook adds one line saying it must be trusted and where; a kept one adds none", () => {
+  const target = path.join(path.sep, "some", "target");
+  const notice = clientNamed(TABLE, "codex").hookNotice;
+  assert.ok(notice !== undefined);
+  for (const part of [CODEX_HOOK_RELATIVE_PATH, "trust", "Settings", "/hooks"]) {
+    assert.ok(notice.includes(part), part);
+  }
+  const lines = (written: string[], kept: string[] = []): string[] =>
+    onboardedMessages(target, report({ written, kept }), TABLE);
+  const withCodex = lines([HOOK_RELATIVE_PATH, CODEX_HOOK_RELATIVE_PATH]);
+  assert.deepEqual(
+    withCodex.filter((line) => line.includes(notice)),
+    [`SWCraft: ${notice}`],
+  );
+  for (const other of [lines([HOOK_RELATIVE_PATH]), lines([], [codexHookPath(target)])]) {
+    assert.equal(
+      other.some((line) => line.includes(notice)),
+      false,
+    );
+  }
 });
 
 test("applyOnboardingPlan: a missing source asset throws, so the caller can report it", () => {

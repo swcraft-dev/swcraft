@@ -27,6 +27,7 @@ import {
   EARLIER_ANSWER_IN_PLACE,
   type EntryFs,
   escapeHtml,
+  ITEM_TITLE_LIMIT,
   intentLabel,
   isLive,
   isPendingFileName,
@@ -34,11 +35,20 @@ import {
   metaItems,
   NO_INTENT,
   NO_LONGER_WAITING,
+  NOT_AN_ANSWER,
   newNonce,
+  PANEL_FILE,
   type PendingRecord,
+  PLAN_HEADER,
+  PLAN_ITEMS_MAX,
+  PLAN_STOP_HEADER,
+  PLAN_TITLE_LIMIT,
+  panelRecord,
   parsePending,
   parseTabAnswer,
   pendingFileName,
+  planView,
+  QUESTIONS,
   REVIEW_HEADER,
   REVIEW_SCRIPT,
   type ReviewEntry,
@@ -57,10 +67,13 @@ import {
   sameReview,
   textDigest,
   textHtml,
+  UNREADABLE_LABEL,
+  unreadableNodes,
   WAITING_LINE,
   warningSpan,
   windowReviews,
   writeDecision,
+  writePanelRecord,
 } from "./reviewCore";
 import { toolchainHome } from "./toolchain";
 
@@ -76,6 +89,11 @@ const VECTOR_DIR = path.join(__dirname, "..", "fixtures", "review");
 const PYTHON_RECORD = fs.readFileSync(path.join(VECTOR_DIR, "pending.json"), "utf8");
 const DECISION_VECTOR = fs.readFileSync(path.join(VECTOR_DIR, "decision.json"), "utf8");
 const WARNING_RECORD = fs.readFileSync(path.join(VECTOR_DIR, "pending-warning.json"), "utf8");
+const PLAN_RECORD = fs.readFileSync(path.join(VECTOR_DIR, "pending-plan.json"), "utf8");
+const ITEM_RECORD = fs.readFileSync(path.join(VECTOR_DIR, "pending-item.json"), "utf8");
+const PLAN_STOP_RECORD = fs.readFileSync(path.join(VECTOR_DIR, "pending-plan-stop.json"), "utf8");
+const PLAN_STOP_VECTOR = fs.readFileSync(path.join(VECTOR_DIR, "decision-plan-stop.json"), "utf8");
+const STOP_VECTOR = fs.readFileSync(path.join(VECTOR_DIR, "decision-stop.json"), "utf8");
 
 /** The vector record's `created`; an entry's mtime is a heartbeat taken relative to it. */
 const CREATED_MS = Date.parse("2026-10-26T12:00:00Z");
@@ -120,6 +138,13 @@ test("parsePending: a null intent, and a null client, is a record", () => {
   assert.equal(parsed.record.client, null);
 });
 
+/** Why `parsePending` refuses *value*. */
+function refusalOf(value: unknown): string {
+  const result = parsePending(JSON.stringify(value));
+  assert.ok(!result.ok);
+  return result.reason;
+}
+
 for (const key of [
   "format",
   "change_set_id",
@@ -136,7 +161,7 @@ for (const key of [
   test(`parsePending: a record without ${key} is refused`, () => {
     const value = JSON.parse(PYTHON_RECORD);
     delete value[key];
-    assert.deepEqual(parsePending(JSON.stringify(value)), { ok: false, reason: `no ${key}` });
+    assert.equal(refusalOf(value), `no ${key}`);
   });
 }
 
@@ -144,16 +169,26 @@ for (const format of [1, 3, 0, "2", true, null]) {
   test(`parsePending: format ${JSON.stringify(format)} is an unknown format`, () => {
     const value = JSON.parse(PYTHON_RECORD);
     value.format = format;
-    assert.deepEqual(parsePending(JSON.stringify(value)), {
-      ok: false,
-      reason: "an unknown format",
-    });
+    assert.equal(refusalOf(value), "an unknown format");
   });
 }
 
+test("parsePending: a refused record names its project when it has one, so its window can say so", () => {
+  const value = { ...JSON.parse(PYTHON_RECORD), format: 3 };
+  assert.deepEqual(parsePending(JSON.stringify(value)), {
+    ok: false,
+    reason: "an unknown format",
+    manifest: record().project.manifest,
+  });
+  for (const project of [4, null, { manifest: 4 }, {}]) {
+    const nameless = parsePending(JSON.stringify({ ...value, project }));
+    assert.deepEqual(nameless, { ok: false, reason: "an unknown format" });
+  }
+});
+
 test("parsePending: a record still carrying deadline is refused", () => {
   const value = { ...JSON.parse(PYTHON_RECORD), deadline: "2026-10-26T12:10:00Z" };
-  assert.deepEqual(parsePending(JSON.stringify(value)), { ok: false, reason: "an unknown key" });
+  assert.equal(refusalOf(value), "an unknown key");
 });
 
 test("parsePending: a format 1 record, deadline and all, is refused", () => {
@@ -190,7 +225,7 @@ test("parsePending: an extra key, a bad id, question, project or digest is refus
   ];
   for (const [patch, reason] of cases) {
     const value = { ...JSON.parse(PYTHON_RECORD), ...patch };
-    assert.deepEqual(parsePending(JSON.stringify(value)), { ok: false, reason }, reason);
+    assert.equal(refusalOf(value), reason);
   }
 });
 
@@ -199,8 +234,8 @@ test("CHANGE_SET_ID_PATTERN: the engine's pattern", () => {
   assert.ok(!CHANGE_SET_ID_PATTERN.test("cs-20261025T120000Z-0a1b2c.delta"));
 });
 
-test("the shared vectors: both pending records are format 2, without deadline, and parse", () => {
-  for (const text of [PYTHON_RECORD, WARNING_RECORD]) {
+test("the shared vectors: every pending record is format 2, without deadline, and parses", () => {
+  for (const text of [PYTHON_RECORD, WARNING_RECORD, PLAN_RECORD, ITEM_RECORD, PLAN_STOP_RECORD]) {
     const value = JSON.parse(text);
     assert.equal(value.format, 2);
     assert.ok(!Object.hasOwn(value, "deadline"));
@@ -212,6 +247,15 @@ test("the shared vectors: both pending records are format 2, without deadline, a
 test("the shared vectors: STALE_MS is panel_review.STALE_SECONDS, the same literal on both sides", () => {
   // packages/mcp/mcp_tests/test_panel_review.py asserts STALE_SECONDS == 60.
   assert.equal(STALE_MS, 60_000);
+});
+
+test("the shared vectors: a plan's bounds are the server's, the same literals on both sides", () => {
+  // packages/mcp/mcp_tests/test_panel_review.py asserts MAX_ITEMS, TITLE_LIMIT and SENTENCE_LIMIT.
+  assert.deepEqual([PLAN_ITEMS_MAX, ITEM_TITLE_LIMIT, PLAN_TITLE_LIMIT], [20, 120, 200]);
+  const title = "p".repeat(PLAN_TITLE_LIMIT);
+  const item = { title: "i".repeat(ITEM_TITLE_LIMIT), state: "open" };
+  const largest = planView(parsed(PLAN_RECORD, { plan: { title, items: Array(20).fill(item) } }));
+  assert.deepEqual(largest, { title, items: Array(20).fill(item), current: null });
 });
 
 test("the shared vectors: this side's decision on the Python record is the decision file", () => {
@@ -253,7 +297,7 @@ test("isLive: a heartbeat younger than STALE_MS, never one at or past it", () =>
 
 // --- The tab's page --------------------------------------------------------
 
-/** The text the server renders for a delta (`review.py::render_delta_review`'s shape). */
+/** The text the server renders for a delta (`review.py::delta_review`'s shape). */
 const DELTA_TEXT = [
   "Review this change set before it is committed.",
   "",
@@ -261,12 +305,15 @@ const DELTA_TEXT = [
   "",
   "The exact delta (3 entries):",
   "  1. create interfaces/If_BrakeTemperature — sender-receiver, one data element",
-  "       after: {kind: sender_receiver}",
+  "       name: If_BrakeTemperature",
+  "       kind: sender_receiver",
   "  2. update swc/BrakeController — one provide port added",
-  "       before: {ports: 6}",
-  "       after: {ports: 7}",
+  "       before: 6",
+  "       after: 7",
   "  10. remove connectors/Conn_Old",
-  "       before (summary): {}",
+  "       (this is a summary, the whole value is elided: only empty collections; read the full value with 'read')",
+  "       name: Conn_Old",
+  '       "1. create": 5',
   "  created by update remove",
   "",
   "Nothing has been applied yet and the model is byte-identical. Commit exactly this delta?",
@@ -384,6 +431,8 @@ test("reviewHtml: the buttons and the waiting sentence, and nothing else", () =>
     "b",
     "pre",
     "span",
+    "span",
+    "div",
     "div",
     "button",
     "button",
@@ -402,8 +451,8 @@ test("textHtml: a tint on the operation word of a create, update and remove line
   assert.ok(inner.includes('  10. <span class="op-remove">remove</span> connectors/Conn_Old'));
   assert.equal(inner.match(/<span class="op-/g)?.length, 3, "no other line is tinted");
   assert.ok(
-    inner.includes("\n  created by update remove\n"),
-    "a line that is no entry stays plain",
+    inner.includes('<span class="ln i2">  created by update remove\n</span>'),
+    "a line that is no entry has no tint",
   );
   assert.ok(inner.includes("Intent: Add a brake temperature signal\n"));
 });
@@ -432,6 +481,38 @@ test("reviewHtml: the <pre>'s textContent is the text, byte for byte", () => {
   }
 });
 
+test("textHtml: an indented line is a block with the hang of its indent, and no other line is", () => {
+  const deep = `${" ".repeat(60)}deep`;
+  const inner = textHtml(
+    ["flat", "", "   ", "  two", `${" ".repeat(13)}uuid: a`, deep, "q"].join("\n"),
+  );
+  assert.deepEqual(
+    [...inner.matchAll(/<span class="ln i(\d+)"> *(\S+)/g)].map((match) => [match[1], match[2]]),
+    [
+      ["2", "two"],
+      ["13", "uuid:"],
+      ["40", "deep"],
+    ],
+  );
+  const html = reviewHtml(record(), { nonce: "abc123", utcOffsetMinutes: 0 });
+  for (const indent of [1, 2, 13, 40]) {
+    const hang = `${indent + 2}ch`;
+    assert.ok(html.includes(`pre .i${indent} { padding-left: ${hang}; text-indent: -${hang}; }`));
+  }
+});
+
+test("textHtml: wherever the warning lies, the textContent is the text and the spans close", () => {
+  const text = "a\n  b\n\n    - c\nd\n  1. create e\n\nq?\n";
+  const count = text.split("\n").length;
+  for (let start = 0; start < count; start++) {
+    for (let end = start + 1; end <= count; end++) {
+      const inner = textHtml(text, [start, end]);
+      assert.equal(textContentOf(inner), text, `${start}-${end}`);
+      assert.equal(inner.match(/<span/g)?.length, inner.match(/<\/span>/g)?.length);
+    }
+  }
+});
+
 // --- The warning above the delta ---------------------------------------------
 
 /** The warning vector, read through the one parser. */
@@ -454,7 +535,7 @@ test("parsePending: warning_lines is optional and still no other key is admitted
   assert.equal(record().warning_lines, undefined);
   const extended = JSON.parse(WARNING_RECORD);
   extended.extra = 1;
-  assert.deepEqual(parsePending(JSON.stringify(extended)), { ok: false, reason: "an unknown key" });
+  assert.equal(refusalOf(extended), "an unknown key");
 });
 
 test("parsePending: a malformed warning_lines breaks no record", () => {
@@ -493,7 +574,7 @@ test("textHtml: the warning's lines are one span, from the field", () => {
   const lines = warning.text.split("\n");
   assert.equal(inner.match(/<span class="warn">/g)?.length, 1);
   assert.ok(inner.includes(`\n<span class="warn">${escapeHtml(lines[start])}\n`));
-  assert.ok(inner.includes(`${escapeHtml(lines[end - 1])}</span>\n`));
+  assert.ok(inner.includes(`${escapeHtml(lines[end - 1])}</span></span>\n`));
 });
 
 test("reviewHtml: the warning leaves the <pre>'s textContent the text, byte for byte", () => {
@@ -893,6 +974,10 @@ test("writeDecision: a second write to the same name is refused and the first an
   }
 });
 
+test("the line of an answered tab is true of a plan's question too, so it names no change set", () => {
+  assert.doesNotMatch(ALREADY_ANSWERED, /change set/i);
+});
+
 test("writeDecision: an answer to an earlier copy of the question keeps the tab live", () => {
   // The server puts a swept record back under a fresh wait token and clears the old answer only
   // after that link. A click in between meets the old answer: it answers nothing of this record,
@@ -1045,7 +1130,7 @@ function entryOf(
   name = pendingFileName(value),
   mtimeMs = NOW_MS - 1_000,
 ): ReviewEntry {
-  return { name, text: `${JSON.stringify(value, null, 2)}\n`, mtimeMs };
+  return { name, parsed: parsePending(`${JSON.stringify(value, null, 2)}\n`), mtimeMs };
 }
 
 test("windowReviews: the live records of this project, under their own names, oldest first", () => {
@@ -1072,17 +1157,17 @@ test("windowReviews: the live records of this project, under their own names, ol
       entryOf(misfiled, pendingFileName(record({ change_set_id: "cs-20261026T120000Z-000005" }))),
       entryOf(older),
       { ...entryOf(older), name: `.${pendingFileName(older)}.4711.tmp` },
-      { ...entryOf(delta), name: decisionFileName(delta), text: "{}" },
+      { ...entryOf(delta), name: decisionFileName(delta), parsed: parsePending("{}") },
       {
         ...entryOf(delta),
         name: "cs-20261026T120000Z-000006.delta.pending.json",
-        text: "not json",
+        parsed: parsePending("not json"),
       },
     ],
     [manifest],
     "posix",
     now,
-  );
+  ).records;
   assert.deepEqual(
     shown.map((value) => reviewKey(value)),
     [reviewKey(older), reviewKey(delta), reviewKey(safety)],
@@ -1090,12 +1175,13 @@ test("windowReviews: the live records of this project, under their own names, ol
   // The Windows spelling of the same manifest is the same project.
   const windows = record({ project: { name: "P", manifest: "C:/Users/X/p/swcraft.yaml" } });
   assert.equal(
-    windowReviews([entryOf(windows)], ["c:\\users\\x\\p\\swcraft.yaml"], "windows", now).length,
+    windowReviews([entryOf(windows)], ["c:\\users\\x\\p\\swcraft.yaml"], "windows", now).records
+      .length,
     1,
   );
-  assert.equal(windowReviews([], [manifest], "posix", now).length, 0);
+  assert.equal(windowReviews([], [manifest], "posix", now).records.length, 0);
   assert.equal(
-    windowReviews([entryOf(delta)], [], "posix", now).length,
+    windowReviews([entryOf(delta)], [], "posix", now).records.length,
     0,
     "no project, no record",
   );
@@ -1117,7 +1203,7 @@ test("windowReviews: a multi-root window shows the questions of every folder's p
     ["/Users/dev/p/swcraft.yaml", "/Users/dev/q/swcraft.yaml"],
     "posix",
     now,
-  );
+  ).records;
   assert.deepEqual(shown.map(reviewKey), [reviewKey(first), reviewKey(second)]);
 });
 
@@ -1127,10 +1213,13 @@ test("windowReviews: the record's manifest is canonicalised before it is compare
   const now = NOW_MS;
   const spelled = record({ project: { name: "P", manifest: "/users/DEV/p/swcraft.yaml" } });
   const onDisk = "/Users/dev/p/swcraft.yaml";
-  assert.equal(windowReviews([entryOf(spelled)], [onDisk], "posix", now).length, 0);
+  assert.equal(windowReviews([entryOf(spelled)], [onDisk], "posix", now).records.length, 0);
   const canonical = (manifest: string): string =>
     manifest.toLowerCase() === onDisk.toLowerCase() ? onDisk : manifest;
-  assert.equal(windowReviews([entryOf(spelled)], [onDisk], "posix", now, canonical).length, 1);
+  assert.equal(
+    windowReviews([entryOf(spelled)], [onDisk], "posix", now, canonical).records.length,
+    1,
+  );
 });
 
 test("windowReviews: an old heartbeat hides a record, whatever its created; a fresh one shows it", () => {
@@ -1138,7 +1227,7 @@ test("windowReviews: an old heartbeat hides a record, whatever its created; a fr
   const delta = record();
   const at = (mtimeMs: number, now: number): number =>
     windowReviews([entryOf(delta, pendingFileName(delta), mtimeMs)], [manifest], "posix", now)
-      .length;
+      .records.length;
   assert.equal(at(NOW_MS - (STALE_MS - 1), NOW_MS), 1);
   assert.equal(at(NOW_MS - STALE_MS, NOW_MS), 0, "four missed heartbeats: no live wait");
   assert.equal(at(CREATED_MS, NOW_MS), 0, "a record never beaten since it was put is stale");
@@ -1302,7 +1391,7 @@ test("reviewTransitions: a stale-then-live re-read of the same identity re-enabl
         [manifest],
         "posix",
         NOW_MS,
-      ).map((value) => [reviewKey(value), reviewIdentity(value)]),
+      ).records.map((value) => [reviewKey(value), reviewIdentity(value)]),
     );
   const opened = new Map([[key, identity]]);
   const stale = reviewTransitions(
@@ -1367,9 +1456,12 @@ test("reviewBadgeTooltip: no badge at zero, the count otherwise", () => {
   assert.equal(reviewBadgeTooltip(0), undefined);
   assert.equal(reviewBadgeTooltip(1), "1 change set question waiting");
   assert.equal(reviewBadgeTooltip(3), "3 change set questions waiting");
+  assert.equal(reviewBadgeTooltip(1, true), "1 question waiting");
+  assert.equal(reviewBadgeTooltip(3, true), "3 questions waiting");
+  assert.equal(reviewBadgeTooltip(0, true), undefined);
 });
 
-test("parseTabAnswer: only an approve or a reject is an answer, and the message names no question", () => {
+test("parseTabAnswer: only an approve, a reject or a stop is an answer, and the message names no question", () => {
   assert.deepEqual(parseTabAnswer({ decision: "approve", digest: PYTHON_DIGEST }), {
     decision: "approve",
     digest: PYTHON_DIGEST,
@@ -1378,6 +1470,7 @@ test("parseTabAnswer: only an approve or a reject is an answer, and the message 
     decision: "reject",
     digest: undefined,
   });
+  assert.equal(parseTabAnswer({ decision: "stop", digest: PYTHON_DIGEST })?.decision, "stop");
   for (const message of [undefined, null, "approve", [], { decision: "yes" }, { digest: "x" }]) {
     assert.equal(parseTabAnswer(message), undefined);
   }
@@ -1473,11 +1566,11 @@ function entryFs(options: { stat?: () => number; read?: () => string }): {
   return { fs: fake as unknown as EntryFs, calls };
 }
 
-test("readReviewEntry: the entry carries the text and the stat's mtime, stat first", () => {
-  const { fs: fake, calls } = entryFs({ stat: () => 42_000, read: () => "the record" });
+test("readReviewEntry: the entry carries the record and the stat's mtime, stat first", () => {
+  const { fs: fake, calls } = entryFs({ stat: () => 42_000, read: () => PYTHON_RECORD });
   assert.deepEqual(readReviewEntry(fake, "/reviews", "a.delta.pending.json"), {
     name: "a.delta.pending.json",
-    text: "the record",
+    parsed: parsePending(PYTHON_RECORD),
     mtimeMs: 42_000,
   });
   assert.deepEqual(calls, ["stat a.delta.pending.json", "read a.delta.pending.json"]);
@@ -1502,26 +1595,449 @@ test("readReviewEntry: a read that fails after the stat is no entry", () => {
   assert.equal(readReviewEntry(fake, "/reviews", "a.delta.pending.json"), undefined);
 });
 
+/** A record of some 5 MB of lines of two, three and four UTF-8 bytes a character, its digest its own. */
+function hugeRecord(): PendingRecord {
+  const line = "       description: Größe → 42 µs 日本 𝄞 <b>&amp;</b>\n";
+  const text = line.repeat(Math.ceil((5 * 1024 * 1024) / Buffer.byteLength(line)));
+  return record({ text, digest: textDigest(text) });
+}
+
+test("a 5 MB record's page shows every line and its text is digested as the record's", () => {
+  const shown = hugeRecord();
+  const html = reviewHtml(shown, { nonce: "abc123", utcOffsetMinutes: 0 });
+  assert.equal(textDigest(textContentOf(preInner(html))), shown.digest);
+});
+
 test("reviewHtml: the review tab's page is byte for byte the one before the import tab", () => {
-  // The SHA-256 of reviewHtml() for this suite's own inputs, taken before the import tab reused the
-  // review tab's page: the import tab's rules are its own style and leave the review tab's page as
-  // it was.
+  // The SHA-256 of reviewHtml() for this suite's own inputs, taken without the import tab's rules,
+  // which are its own style. A change of the review tab's own page takes them anew.
   const digest = (html: string) => createHash("sha256").update(html, "utf8").digest("hex");
   const pages: [string, string][] = [
     [
       reviewHtml(record(), { nonce: "abc123", utcOffsetMinutes: 0 }),
-      "b1524efc63b0d142dec60b67b9a48525b781ef488a55b78fc60ad609b0868129",
+      "7d8755fef4495b73377011d21915bcdb88799b434a206dbdda13da40e190b7a9",
     ],
     [
       reviewHtml(record({ client: null }), { nonce: "abc123", utcOffsetMinutes: 90 }),
-      "98231665aeb8f0019498117383c791fed7f71ee0153946205c0307c97da1c5ef",
+      "9e4e51459e3fa86d1296cfe6b54f6aec05ac7d1e77aa14329f60acaf75c501e1",
     ],
     [
       reviewHtml(warningRecord(), { nonce: "abc123", utcOffsetMinutes: 0 }),
-      "56d3e13043eee1742320a1df9f71d25fecd8031e859766cc608817041386688d",
+      "4e5e7d1ad28e955aa1e7fa0ffe13c2fcf2e810b9e832ea000fe748349c1c93fe",
     ],
   ];
   for (const [html, expected] of pages) {
     assert.equal(digest(html), expected);
+  }
+});
+
+// --- The change plan ----------------------------------------------------------
+
+/** A vector's record, read through the one parser, with *overrides*. */
+function parsed(text: string, overrides: Record<string, unknown> = {}): PendingRecord {
+  const result = parsePending(JSON.stringify({ ...JSON.parse(text), ...overrides }));
+  assert.ok(result.ok, result.ok ? "" : result.reason);
+  return result.record;
+}
+
+/** The page of *record* without its style and script, which spell every class and answer. */
+function bodyOf(record: PendingRecord): string {
+  const html = reviewHtml(record, { nonce: "abc123", utcOffsetMinutes: 0 });
+  return html.slice(html.indexOf("<body>"), html.indexOf("<script"));
+}
+
+/** Every kind of question's record, by name. */
+function everyKind(): [string, PendingRecord][] {
+  return [
+    ["change set", record()],
+    ["safety", record({ question: "safety" })],
+    ["plan", parsed(PLAN_RECORD)],
+    ["plan without its key", parsed(PLAN_RECORD, { plan: "?" })],
+    ["item", parsed(ITEM_RECORD)],
+    ["stop", parsed(PLAN_STOP_RECORD)],
+    ["stop without its key", parsed(PLAN_STOP_RECORD, { plan: "?" })],
+  ];
+}
+
+test("reviewHtml: every page has the foot, after the text: what the buttons do, then the buttons", () => {
+  for (const [kind, shown] of everyKind()) {
+    const body = bodyOf(shown);
+    assert.equal(body.split('<div class="foot">').length, 2, kind);
+    const [before, foot] = body.split('<div class="foot">');
+    assert.ok(before.trimEnd().endsWith("</pre>"), `${kind}: the foot follows the text`);
+    assert.doesNotMatch(before, /<button|class="answers"/, kind);
+    const actions = foot.indexOf('<div class="actions">');
+    assert.ok(actions >= 0 && actions < foot.indexOf("<button"), kind);
+    assert.ok(foot.indexOf('class="answers"') < actions, `${kind}: what they do comes first`);
+    assert.ok(foot.indexOf('id="status"') > foot.lastIndexOf("<button"), kind);
+    assert.doesNotMatch(body, /tabindex|autofocus/, `${kind}: the order is the document's`);
+  }
+});
+
+test("reviewHtml: the foot is sticky, never over the text, on every page", () => {
+  for (const [kind, shown] of everyKind()) {
+    const html = reviewHtml(shown, { nonce: "abc123", utcOffsetMinutes: 0 });
+    const style = html.slice(html.indexOf("<style"), html.indexOf("</style>"));
+    assert.equal(style.match(/position: sticky; bottom: 0;/g)?.length, 2, kind);
+    assert.doesNotMatch(style, /position: (fixed|absolute)/, kind);
+    // A sticky item of a grid cannot leave its row.
+    assert.match(style, /^body \{ display: flex; flex-direction: column;/m, kind);
+    assert.match(style, /@media \(max-height: \d+px\), \(max-width: \d+px\)/, kind);
+  }
+});
+
+/** The decisions *record*'s buttons post, in page order. */
+function buttonsOf(record: PendingRecord): string[] {
+  return [...bodyOf(record).matchAll(/data-decision="([a-z]+)"/g)].map((match) => match[1]);
+}
+
+/** Values of the `plan` key that are no plan. */
+const BAD_PLANS: unknown[] = [
+  null,
+  "a plan",
+  [],
+  {},
+  { title: "P", items: [] },
+  { title: 1, items: [{ title: "a", state: "in_review" }] },
+  { title: "P" },
+  { title: "P", items: { 0: { title: "a", state: "in_review" } } },
+  { title: "P", items: Array(2).fill({ title: "a", state: "in_review" }) },
+  { title: "P", items: [{ title: "a", state: "running" }] },
+  { title: "P", items: [{ title: 1, state: "in_review" }] },
+  { title: "P", items: ["a"] },
+  { title: "P", items: Array(21).fill({ title: "a", state: "in_review" }) },
+];
+
+test("parsePending: a plan question has a plan's id and no baseline; the others keep theirs", () => {
+  const plan = parsed(PLAN_RECORD);
+  assert.equal(plan.question, "plan");
+  assert.equal(plan.baseline, null);
+  const refused: [string, Record<string, unknown>, string][] = [
+    [PLAN_RECORD, { change_set_id: "cs-20261212T113000Z-1a2b3c" }, "an invalid change_set_id"],
+    [PLAN_RECORD, { change_set_id: "pl-20261212T113000Z-1a2b3c/2" }, "an invalid change_set_id"],
+    [PLAN_RECORD, { change_set_id: "pl-../../x" }, "an invalid change_set_id"],
+    [PLAN_RECORD, { baseline: "sha256:00" }, "an invalid baseline"],
+    [PLAN_STOP_RECORD, { change_set_id: "cs-20261212T113000Z-1a2b3c" }, "an invalid change_set_id"],
+    [PLAN_STOP_RECORD, { baseline: "sha256:00" }, "an invalid baseline"],
+    [ITEM_RECORD, { change_set_id: "pl-20261212T113000Z-1a2b3c" }, "an invalid change_set_id"],
+    [ITEM_RECORD, { baseline: null }, "an invalid baseline"],
+    [ITEM_RECORD, { question: "safety", baseline: null }, "an invalid baseline"],
+  ];
+  for (const [text, patch, reason] of refused) {
+    const value = { ...JSON.parse(text), ...patch };
+    assert.equal(refusalOf(value), reason);
+  }
+});
+
+test("planView: the vectors' plans, read field for field", () => {
+  const offered = planView(parsed(PLAN_RECORD));
+  assert.equal(offered?.current, null);
+  assert.deepEqual(
+    offered?.items.map((item) => item.state),
+    ["open", "open", "open", "open"],
+  );
+  const running = planView(parsed(ITEM_RECORD));
+  assert.equal(running?.current, 2);
+  assert.equal(running?.title, offered?.title);
+  assert.deepEqual(
+    running?.items.map((item) => item.state),
+    ["committed", "in_review", "open", "open"],
+  );
+  assert.equal(planView(record()), undefined, "an ordinary change set has none");
+});
+
+test("a bad plan key costs the strip and the stop, never the record", () => {
+  const noneInReview = JSON.parse(PLAN_STOP_RECORD).plan;
+  for (const plan of [...BAD_PLANS, noneInReview]) {
+    const item = parsed(ITEM_RECORD, { plan });
+    assert.equal(planView(item), undefined, JSON.stringify(plan));
+    const { plan: _, ...without } = item;
+    assert.equal(
+      reviewHtml(item, { nonce: "abc123", utcOffsetMinutes: 0 }),
+      reviewHtml(without, { nonce: "abc123", utcOffsetMinutes: 0 }),
+      "the page is an ordinary change set's",
+    );
+    assert.deepEqual(buttonsOf(item), ["approve", "reject"]);
+    assert.equal(answerPlan(item, item, { decision: "reject", digest: undefined }).ok, true);
+  }
+  const started = JSON.parse(ITEM_RECORD).plan;
+  assert.equal(planView(parsed(PLAN_RECORD, { plan: started })), undefined, "an item in review");
+  const offered = parsed(PLAN_RECORD, { plan: 7 });
+  assert.ok(bodyOf(offered).includes(`<h1>${PLAN_HEADER}</h1>`));
+  assert.ok(!bodyOf(offered).includes('class="note"'));
+  assert.deepEqual(buttonsOf(offered), ["approve", "reject"]);
+});
+
+test("reviewHtml: the plan's page says that approving changes nothing, and names the plan", () => {
+  const plan = parsed(PLAN_RECORD);
+  const body = bodyOf(plan);
+  assert.ok(body.includes(`<h1>${PLAN_HEADER}</h1>`));
+  assert.ok(body.includes("<span>Plan <b>pl-20261212T113000Z-1a2b3c</b></span>"));
+  assert.ok(!body.includes("Change set <b>"));
+  assert.match(body, /changes nothing in the model/);
+  assert.match(body, /Each of its 4 items comes back to you/);
+  assert.deepEqual(buttonsOf(plan), ["approve", "reject"]);
+});
+
+test("reviewHtml: an item's page says which item, every state in words, and what each button does", () => {
+  const item = parsed(ITEM_RECORD);
+  const body = bodyOf(item);
+  assert.match(body, /<h1>Item 2 of 4 /);
+  assert.match(body, /<li class="committed"><span class="state">✓ Item 1, done</);
+  assert.match(
+    body,
+    /<li class="in_review" aria-current="step"><span class="state">▶ Item 2, in review now</,
+  );
+  assert.match(body, /<li class="open"><span class="state">○ Item 3, to come</);
+  assert.deepEqual(buttonsOf(item), ["approve", "reject", "stop"]);
+  assert.deepEqual(
+    [...body.matchAll(/<dt>([^<]+)<\/dt>/g)].map((match) => match[1]),
+    ["Approve", "Reject", "Stop the plan"],
+  );
+  assert.match(body, /1 item already done stays in the model/);
+  assert.ok(!/autofocus/i.test(body));
+});
+
+test("reviewHtml: the last item and the number done change the sentences", () => {
+  const items = (done: number, total: number) =>
+    Array.from({ length: total }, (_, index) => ({
+      title: `T${index + 1}`,
+      state: index < done ? "committed" : index === done ? "in_review" : "open",
+    }));
+  const page = (done: number, total: number) =>
+    bodyOf(parsed(ITEM_RECORD, { plan: { title: "P", items: items(done, total) } }));
+  assert.match(page(0, 3), /Nothing of this plan is in the model yet/);
+  assert.match(page(2, 3), /2 items already done stay in the model/);
+  assert.match(page(2, 3), /It is the last one of the plan/);
+  assert.match(page(0, 1), /It is the only one of the plan/);
+  assert.match(page(0, 3), /prepares item 2/);
+});
+
+test("reviewHtml: a hostile plan title and item title come out flat and escaped", () => {
+  const hostile = '</li></ol><script>alert(1)</script>\n"x" & <b>';
+  const item = parsed(ITEM_RECORD, {
+    plan: { title: hostile, items: [{ title: hostile, state: "in_review" }] },
+  });
+  const html = reviewHtml(item, { nonce: "abc123", utcOffsetMinutes: 0 });
+  assert.equal(scriptCount(html), 1);
+  const escaped = escapeHtml(hostile.replace("\n", " "));
+  assert.equal(html.split(escaped).length - 1, 2, "the plan's title and the item's");
+  assert.equal(html.match(/<li /g)?.length, 1);
+});
+
+test("reviewHtml: the plan's parts leave the <pre>, and so the digest, the text alone", () => {
+  for (const text of [PLAN_RECORD, ITEM_RECORD]) {
+    const shown = parsed(text);
+    const html = reviewHtml(shown, { nonce: "abc123", utcOffsetMinutes: 0 });
+    assert.equal(textContentOf(preInner(html)), shown.text);
+    assert.equal(textDigest(textContentOf(preInner(html))), shown.digest);
+    // Another strip over the same text: the same digest is still the answer's.
+    const other = parsed(text, { plan: undefined });
+    assert.equal(answerPlan(other, other, { decision: "approve", digest: shown.digest }).ok, true);
+    const style = html.slice(html.indexOf("<style"), html.indexOf("</style>"));
+    assert.ok(!/#[0-9a-f]{3,8}\b/i.test(style), "a hex colour");
+    assert.ok(!/\b(rgba?|hsla?|color)\(/i.test(style), "a colour function");
+  }
+});
+
+test("a stop answers a plan item's delta question, and no other question", () => {
+  const item = parsed(ITEM_RECORD);
+  const plan = answerPlan(item, item, { decision: "stop", digest: undefined });
+  assert.ok(plan.ok);
+  assert.equal(decisionRecord(plan.record, plan.decision, plan.digest), STOP_VECTOR);
+  const others = [
+    parsed(PLAN_RECORD),
+    parsed(ITEM_RECORD, { question: "safety" }),
+    parsed(ITEM_RECORD, { plan: undefined }),
+    record(),
+  ];
+  for (const other of others) {
+    assert.deepEqual(answerPlan(other, other, { decision: "stop", digest: other.digest }), {
+      ok: false,
+      reason: NOT_AN_ANSWER,
+    });
+    assert.throws(() => decisionRecord(other, "stop", other.digest));
+    assert.ok(!buttonsOf(other).includes("stop"));
+  }
+});
+
+test("the view and the tab name a plan and an item", () => {
+  const plan = parsed(PLAN_RECORD);
+  const item = parsed(ITEM_RECORD);
+  assert.equal(reviewTabTitle(plan), `Plan: ${plan.intent}`);
+  assert.equal(reviewTabTitle(item), `Item 2 of 4: ${item.intent}`);
+  assert.deepEqual(
+    reviewNodes([plan, item, parsed(ITEM_RECORD, { question: "safety" })], 0).map((node) => [
+      node.key,
+      node.description,
+    ]),
+    [
+      ["pl-20261212T113000Z-1a2b3c.plan", "plan question, since 11:30"],
+      ["cs-20261212T114500Z-0a1b2c.delta", "item 2 of 4, since 11:45"],
+      ["cs-20261212T114500Z-0a1b2c.safety", "safety question, since 11:45"],
+    ],
+  );
+  assert.equal(pendingFileName(plan), "pl-20261212T113000Z-1a2b3c.plan.pending.json");
+  assert.equal(decisionFileName(plan), "pl-20261212T113000Z-1a2b3c.plan.decision.json");
+});
+
+// --- The question whether to stop a plan --------------------------------------
+
+/** A stop question over a plan of *total* items, the first *done* of them committed. */
+function stopOf(done: number, total: number, title = "P"): PendingRecord {
+  const items = Array.from({ length: total }, (_, index) => ({
+    title,
+    state: index < done ? "committed" : "open",
+  }));
+  return parsed(PLAN_STOP_RECORD, { plan: { title, items } });
+}
+
+test("reviewHtml: the stop question has its own two buttons, the strip and the item to go on with", () => {
+  const body = bodyOf(parsed(PLAN_STOP_RECORD));
+  assert.ok(body.includes(`<h1>${PLAN_STOP_HEADER}</h1>`));
+  assert.match(body, /data-decision="stop">■ Stop the plan</);
+  assert.match(body, /data-decision="reject">▶ Keep the plan</);
+  assert.deepEqual(buttonsOf(parsed(PLAN_STOP_RECORD)), ["stop", "reject"]);
+  assert.equal(body.match(/<button type="button" class="choice"/g)?.length, 2, "one look for both");
+  assert.ok(!/approve|>[^<]*reject/i.test(body), "the page never says approve or reject");
+  assert.match(body, /✓ Item 1, done</);
+  assert.match(body, /<li class="next" aria-current="step"><span class="state">▶ Item 2, next</);
+  assert.match(body, /○ Item 3, to come</);
+  assert.match(body, /can go on with item 2/);
+  assert.ok(!/autofocus/i.test(body));
+});
+
+test("reviewHtml: what a stop keeps and drops, for none, one and many", () => {
+  const cases: [number, number, RegExp, RegExp][] = [
+    [0, 1, /Nothing of this plan is in the model yet/, /Its only item is dropped/],
+    [0, 3, /Nothing of this plan is in the model yet/, /All 3 items are dropped/],
+    [1, 2, /The 1 item already done stays in/, /The other item is dropped/],
+    [1, 4, /The 1 item already done stays in/, /The other 3 items are dropped/],
+    [2, 4, /The 2 items already done stay in/, /The other 2 items are dropped/],
+  ];
+  for (const [done, total, kept, dropped] of cases) {
+    const body = bodyOf(stopOf(done, total));
+    assert.match(body, kept, `${done} of ${total}`);
+    assert.match(body, dropped, `${done} of ${total}`);
+  }
+});
+
+test("a bad plan key costs the stop question its strip and counts, never its buttons", () => {
+  const allDone = { title: "P", items: [{ title: "a", state: "committed" }] };
+  const asItem = JSON.parse(ITEM_RECORD).plan;
+  for (const plan of [...BAD_PLANS, allDone, asItem]) {
+    const stop = parsed(PLAN_STOP_RECORD, { plan });
+    const body = bodyOf(stop);
+    assert.equal(planView(stop), undefined, JSON.stringify(plan));
+    assert.ok(!body.includes("<ol"));
+    assert.ok(!/\d item|item \d/.test(body.replace(/<pre[\s\S]*<\/pre>/, "")), "no count");
+    assert.deepEqual(buttonsOf(stop), ["stop", "reject"]);
+    assert.equal(answerPlan(stop, stop, { decision: "stop", digest: stop.digest }).ok, true);
+  }
+});
+
+test("reviewHtml: hostile titles on the stop question come out escaped, the digest the text's", () => {
+  const stop = stopOf(0, 2, "</ol><script>x()</script>\n<b>");
+  const html = reviewHtml(stop, { nonce: "abc123", utcOffsetMinutes: 0 });
+  assert.equal(scriptCount(html), 1);
+  assert.equal(html.split(escapeHtml("</ol><script>x()</script> <b>")).length - 1, 3);
+  assert.equal(textDigest(textContentOf(preInner(html))), stop.digest);
+});
+
+test("the stop question takes stop and keep; approve never means stop", () => {
+  const stop = parsed(PLAN_STOP_RECORD);
+  const yes = answerPlan(stop, stop, { decision: "stop", digest: stop.digest });
+  assert.ok(yes.ok);
+  assert.equal(decisionRecord(yes.record, yes.decision, yes.digest), PLAN_STOP_VECTOR);
+  // A stop is this question's yes, so it is bound to the text shown; keeping the plan needs nothing.
+  assert.equal(answerPlan(stop, stop, { decision: "stop", digest: undefined }).ok, false);
+  const keep = answerPlan(stop, stop, { decision: "reject", digest: undefined });
+  assert.ok(keep.ok);
+  assert.equal(keep.decision, "reject");
+  assert.deepEqual(answerPlan(stop, stop, { decision: "approve", digest: stop.digest }), {
+    ok: false,
+    reason: NOT_AN_ANSWER,
+  });
+  assert.throws(() => decisionRecord(stop, "approve", stop.digest));
+});
+
+test("the view, the tab and the files name the stop question", () => {
+  const stop = parsed(PLAN_STOP_RECORD);
+  assert.equal(reviewTabTitle(stop), `Stop the plan? ${stop.intent}`);
+  const [row] = reviewNodes([stop], 0);
+  assert.equal(row.description, "stop the plan or keep it, since 12:15");
+  assert.equal(row.label, stop.intent);
+  assert.equal(pendingFileName(stop), "pl-20261212T113000Z-1a2b3c.plan-stop.pending.json");
+});
+
+// --- A question of another SWCraft release -----------------------------------
+
+test("windowReviews: unreadable names the live files of this project that do not parse, and no other", () => {
+  const manifest = "/Users/dev/p/swcraft.yaml";
+  const entry = (name: string, patch: Record<string, unknown>, mtimeMs = NOW_MS - 1_000) => ({
+    name: `${name}.pending.json`,
+    parsed: parsePending(JSON.stringify({ ...JSON.parse(PYTHON_RECORD), ...patch })),
+    mtimeMs,
+  });
+  const entries: ReviewEntry[] = [
+    entry("b.delta", { format: 3 }),
+    entry("a.colour", { question: "colour" }),
+    entry("old.delta", { format: 3 }, NOW_MS - STALE_MS),
+    entry("other.delta", { format: 3, project: { name: "x", manifest: "/q/swcraft.yaml" } }),
+    entry("nameless.delta", { project: 4 }),
+    entry("fine.delta", {}),
+    { name: "junk.delta.pending.json", parsed: parsePending("{ not json"), mtimeMs: NOW_MS },
+    { ...entry("x.delta", { format: 3 }), name: PANEL_FILE },
+  ];
+  const keys = windowReviews(entries, [manifest], "posix", NOW_MS).unreadable;
+  assert.deepEqual(keys, ["a.colour", "b.delta"]);
+  assert.deepEqual(windowReviews(entries, [], "posix", NOW_MS).unreadable, []);
+  const [row] = unreadableNodes(keys);
+  assert.equal(row.label, UNREADABLE_LABEL);
+  assert.equal(row.question, undefined);
+  assert.match(row.tooltip, /same release/);
+});
+
+// --- panel.json ----------------------------------------------------------------
+
+test("writePanelRecord: the questions are in place, replaced whole, and no pending record", () => {
+  const root = tempDir();
+  try {
+    const dir = path.join(root, "home", "reviews");
+    assert.equal(writePanelRecord(fs, dir), undefined, "an absent directory is created");
+    const file = path.join(dir, PANEL_FILE);
+    const read = () => fs.readFileSync(file, "utf8");
+    assert.deepEqual(JSON.parse(read()), { format: 1, questions: [...QUESTIONS] });
+    for (const question of ["plan", "plan-stop"]) {
+      assert.ok(JSON.parse(read()).questions.includes(question), question);
+    }
+    fs.writeFileSync(file, `${"old ".repeat(100)}`, "utf8");
+    assert.equal(writePanelRecord(fs, dir), undefined);
+    assert.equal(read(), panelRecord());
+    assert.deepEqual(fs.readdirSync(dir), [PANEL_FILE], "no temporary file is left");
+    assert.ok(!isPendingFileName(PANEL_FILE));
+    assert.deepEqual([...listedReviewKeys([PANEL_FILE])], []);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("writePanelRecord: a failure is the error's code, and the temporary file goes", () => {
+  const root = tempDir();
+  try {
+    const renameSync = () => {
+      throw Object.assign(new Error("held"), { code: "EPERM" });
+    };
+    assert.equal(writePanelRecord({ ...fs, renameSync }, root), "EPERM");
+    assert.deepEqual(fs.readdirSync(root), []);
+    const file = path.join(root, "a-file");
+    fs.writeFileSync(file, "", "utf8");
+    assert.ok(writePanelRecord(fs, path.join(file, "reviews")) !== undefined);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

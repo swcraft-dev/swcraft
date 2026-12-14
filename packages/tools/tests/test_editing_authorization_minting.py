@@ -1133,7 +1133,7 @@ class TestAnAmbiguousRenamePairingAsks:
                 safety_approved=False,
             )
 
-        from swcraft_tools.editing.engine import handle_request
+        from swcraft_tools.editing.engine import HostChannel, handle_request
 
         clean_project(tmp_path, twin_rename_pairs)
         token = handle_request({"operation": "discover"}, project=str(tmp_path))["baseline"]
@@ -1145,7 +1145,7 @@ class TestAnAmbiguousRenamePairingAsks:
                 "operations": crosswise_rename_pairs(),
             },
             project=str(tmp_path),
-            review=review,
+            host=HostChannel(review=review),
         )
 
         message = captured[0]

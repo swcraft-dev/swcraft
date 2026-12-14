@@ -198,10 +198,9 @@ test("planMcpServerDefinitions: env carries PYTHONUTF8 beside the review mode", 
 
 test("planMcpServerDefinitions: env sets SWCRAFT_REVIEW=panel and exactly one key beside it", () => {
   // The review boundary: `panel` makes the server put the computed delta to the human in the
-  // SWCraft review tab, one mechanism for every client (`elicit` is used by no VS Code
-  // registration SWCraft ships, only by a `swcraft agent --script` replay); its absence is the
-  // fail-closed `stage-only` default where nothing ever commits. The whole key **set** is
-  // asserted: an extra key would reach the server's process environment silently.
+  // SWCraft review tab, one mechanism for every client (nothing SWCraft ships starts
+  // a server with `elicit`); its absence is the fail-closed `stage-only` default where nothing
+  // ever commits. The whole key **set** is asserted: an extra key would reach the server's process environment silently.
   const [definition] = planMcpServerDefinitions(planInput(), () => true);
   assert.deepEqual(definition.env, {
     [REVIEW_MODE_ENV_KEY]: REVIEW_MODE_ENV_VALUE,

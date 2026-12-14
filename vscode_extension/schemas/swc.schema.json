@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "properties": {
     "name": {
-      "description": "The component's identity; the file is named from it (`swc/{group}/{name}.yaml`, or a suffixed name when another file collides case-insensitively) and is never what identifies it. Unique across all software components, must not be empty, and immutable — renaming is a remove and a create.",
+      "description": "The component's identity; the file is named from it (`swc/{group}/{name}.yaml`, or a suffixed name when another file collides case-insensitively) and is never what identifies it. Unique across all software components, must not be empty, and immutable — renaming is a create under the new name and a remove of the old one.",
       "type": "string"
     },
     "type": {
@@ -992,7 +992,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {
-          "description": "The area's identity inside its component; unique among the component's areas, must not be blank, and immutable — renaming is a remove and a create. Written as the area's SHORT-NAME in the component's internal behaviour, a name space its runnables, events and variables share.",
+          "description": "The area's identity inside its component; unique among the component's areas, must not be blank, and immutable — renaming is a create under the new name and a remove of the old one. Written as the area's SHORT-NAME in the component's internal behaviour, a name space its runnables, events and variables share.",
           "type": "string"
         },
         "description": {

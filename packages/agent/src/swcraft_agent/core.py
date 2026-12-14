@@ -5,8 +5,8 @@ and every approval is a human interaction it cannot reach. The editing engine in
 transaction (the change set); this host stages, diffs and commits nothing.
 
 * Every server this host spawns carries ``SWCRAFT_REVIEW``, so a change set commits only after a human approves
-  the staged delta: ``panel`` for an interactive run (the SWCraft review tab in VS Code), ``elicit`` for a
-  ``--script`` replay (the scenario file's ``approvals``).
+  the staged delta: ``panel`` (the SWCraft review tab in VS Code) for every ``chat`` run; ``elicit`` for a caller of
+  this class whose approver answers the review itself.
 * A scoped run spawns the server per turn against the real manifest, adding ``SWCRAFT_APPROVED_SCOPE`` (the
   approved :class:`~swcraft_agent.scope_proposal.ScopeProposal`'s entries, as JSON) and ``SWCRAFT_SCOPE_ID``
   (the turn's correlation id), because a scope approved mid-conversation cannot reach the environment of a
@@ -87,10 +87,10 @@ APPROVED_SCOPE_ENV = "SWCRAFT_APPROVED_SCOPE"
 SCOPE_ID_ENV = "SWCRAFT_SCOPE_ID"
 
 #: The two review modes this host spawns with, never `stage-only`: there is a human behind every run, so the
-#: server's `stage-only` default would leave every change set staged and never applied. `panel` (the default,
-#: an interactive run) is answered in the SWCraft review tab of a VS Code window open on the project, and waits
-#: until the run ends if none is; `elicit` (a `--script` replay) is answered by the scenario file's `approvals`
-#: through this client's elicitation callback.
+#: server's `stage-only` default would leave every change set staged and never applied. `panel` (the default, and
+#: every `chat` run) is answered in the SWCraft review tab of a VS Code window open on the project, and waits until
+#: the run ends if none is; `elicit` is answered by the approver this class was given, through the client's
+#: elicitation callback, and no `chat` run uses it.
 REVIEW_PANEL = "panel"
 REVIEW_ELICIT = "elicit"
 REVIEW_MODES: tuple[str, ...] = (REVIEW_PANEL, REVIEW_ELICIT)

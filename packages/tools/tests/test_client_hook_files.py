@@ -1,4 +1,4 @@
-"""The hook files a project ships for Codex, Claude Code and Kiro refuse a model edit.
+"""The hook files a project ships for Copilot, Codex, Claude Code and Kiro keep each client off the model.
 
 Each client's ``PreToolUse`` entry is read out of a project ``swcraft init`` scaffolds, never restated here, and run
 from the project folder in a minimal environment (no ``SWCRAFT_*`` variable), one payload per call: Claude Code's
@@ -15,7 +15,8 @@ The Codex and Claude Code matchers are anchored ``^(...)$`` alternations listing
 judges, and never SWCraft's own MCP tools. They are applied with Python's ``re``; that the clients' engines (Rust's for
 Codex, JavaScript's for Claude Code) agree on this grammar is a reading, not a test. Kiro's matcher must be ``*``: its
 dialect judges by an allowlist, so every call must be handed over. :data:`RUN_SECONDS` is a deadline per process, not
-the hook file's own ``timeout`` (10 s). The Copilot hook file's run is ``test_copilot_guard_copilot.py``'s.
+the hook file's own ``timeout`` (10 s). Copilot's file is run with both payload shapes, from the file this release
+writes and from the one earlier releases wrote, which a project keeps until Onboard Project replaces it.
 
 What it does not reach: a live client run; whether the client runs the hook at all (a folder or hook not trusted,
 hooks turned off, a session started outside the project or, for Claude Code, in a subfolder, no or an older
@@ -115,13 +116,8 @@ def resolved_swcraft(name: str, environment: Mapping[str, str]) -> str:
 CLIENTS = ("--client", "codex", "--client", "claude", "--client", "kiro")
 
 
-@pytest.fixture(scope="module")
-def project(tmp_path_factory: pytest.TempPathFactory) -> Project:
-    """A project scaffolded with the three clients' hook files; the hooks only read it, so one serves all.
-
-    The clients are named because the default is Copilot alone, which writes none of their hook files.
-    """
-    base = tmp_path_factory.mktemp("hook-files")
+def scaffolded(base: Path, *clients: str) -> Project:
+    """A project ``swcraft init`` writes under *base* for *clients*, the ``--client`` words (none: Copilot)."""
     home = base / "home"
     home.mkdir()
     environment = environment_for(home)
@@ -133,7 +129,7 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Project:
             os.fspath(root),
             "--integration",
             "moon",
-            *CLIENTS,
+            *clients,
             "--name",
             "hooks",
         ],
@@ -147,6 +143,49 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Project:
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
     return Project(root.resolve(), environment)
+
+
+@pytest.fixture(scope="module")
+def project(tmp_path_factory: pytest.TempPathFactory) -> Project:
+    """A project scaffolded with the three clients' hook files; the hooks only read it, so one serves all.
+
+    The clients are named because the default is Copilot alone, which writes none of their hook files.
+    """
+    return scaffolded(tmp_path_factory.mktemp("hook-files"), *CLIENTS)
+
+
+@pytest.fixture(scope="module")
+def shared_project(tmp_path_factory: pytest.TempPathFactory) -> Project:
+    """A project set up for Copilot and Claude Code, so Copilot's runtime runs both hook files on every call."""
+    return scaffolded(tmp_path_factory.mktemp("shared"), "--client", "copilot", "--client", "claude")
+
+
+#: Copilot's hook file in the template.
+COPILOT_HOOK_FILE = ".github/hooks/swcraft.json"
+
+#: The Copilot hook file of the releases before 0.26.0, in the event form of VS Code's own agents.
+EARLIER_COPILOT_HOOK = {"hooks": {"PreToolUse": [{"type": "command", "command": "swcraft guard", "timeout": 10}]}}
+
+
+@pytest.fixture(scope="module", params=["this release's file", "an earlier release's file"])
+def copilot_project(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Project:
+    """A project a plain ``swcraft init --integration moon`` writes, its Copilot hook file fresh or an earlier one."""
+    project = scaffolded(tmp_path_factory.mktemp("copilot-hook"))
+    if request.param == "an earlier release's file":
+        (project.root / COPILOT_HOOK_FILE).write_text(
+            json.dumps(EARLIER_COPILOT_HOOK, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
+    return project
+
+
+def copilot_hook(project: Project) -> Hook:
+    """The one command of Copilot's hook file, whichever of the two event names it is declared under."""
+    document = json.loads((project.root / COPILOT_HOOK_FILE).read_text(encoding="utf-8"))
+    (event,) = document["hooks"]
+    assert event.casefold() == "pretooluse", document
+    (entry,) = document["hooks"][event]
+    assert entry["type"] == "command", entry
+    return Hook(COPILOT_HOOK_FILE, "", entry["command"])
 
 
 def guard_hook(project: Project, relative: str) -> Hook:
@@ -196,15 +235,19 @@ def kiro_hook(project: Project) -> Hook:
 # The run
 
 
-def run_hook(project: Project, hook: Hook, payload: Mapping[str, Any]) -> dict[str, Any]:
-    """*hook*'s command run from the project folder with *payload* on stdin: its answer, exit 0 and stderr empty."""
+def run_hook(
+    project: Project, hook: Hook, payload: Mapping[str, Any], variables: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """*hook*'s command run from the project folder with *payload* on stdin: its answer, exit 0 and stderr empty.
+
+    *variables* are added to the project's environment."""
     argv = shlex.split(hook.command)
     command = [resolved_swcraft(argv[0], project.environment), *argv[1:]]
     completed = subprocess.run(
         command,
         input=json.dumps(payload).encode("utf-8"),
         cwd=os.fspath(project.root),
-        env=dict(project.environment),
+        env={**project.environment, **(variables or {})},
         capture_output=True,
         timeout=RUN_SECONDS,
         check=False,
@@ -567,13 +610,27 @@ KIRO_CASES: dict[str, KiroCase] = {
 # The runs
 
 
+def copilot_variables(project: Project) -> dict[str, str]:
+    """The variables Copilot's runtime sets for a hook it runs, ``CLAUDE_PROJECT_DIR`` among them."""
+    root = os.fspath(project.root)
+    return {
+        "COPILOT_PROJECT_DIR": root,
+        "COPILOT_HOOK_DEPTH": "1",
+        "COPILOT_CLI": "1",
+        "COPILOT_HOME": os.fspath(project.root.parent / "home" / ".copilot"),
+        "CLAUDE_PROJECT_DIR": root,
+    }
+
+
+@pytest.mark.parametrize("from_copilot", [False, True], ids=["", "copilot-variables-inherited"])
 @pytest.mark.parametrize("case", list(CLAUDE_CASES))
-def test_the_claude_hook_file_answers(project: Project, case: str) -> None:
+def test_the_claude_hook_file_answers(project: Project, case: str, from_copilot: bool) -> None:
+    """Claude Code's calls are judged alike in a terminal of Copilot's, whose variables it inherits."""
     spec = CLAUDE_CASES[case]
     hook = claude_hook(project)
     payload = claude_payload(project, spec.capture, spec.tool_input, spec.tool_name)
     assert re.search(hook.matcher, payload["tool_name"]), f"{hook.matcher!r} does not hand {payload['tool_name']!r}"
-    answer = run_hook(project, hook, payload)
+    answer = run_hook(project, hook, payload, copilot_variables(project) if from_copilot else None)
     if spec.denied is not None:
         assert_denied(answer, spec.denied)
     else:
@@ -693,3 +750,117 @@ def test_each_hook_names_its_own_dialect(project: Project) -> None:
 def test_the_kiro_hook_hands_every_tool(project: Project) -> None:
     """Kiro's matcher is ``*``, so no call bypasses the allowlist; Kiro's own reading of ``*`` is not tested."""
     assert kiro_hook(project).matcher == "*"
+
+
+# Copilot
+
+
+def copilot_payload(project: Project, shape: str, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+    """A Copilot payload: the ``snake`` key shape, or the ``camel`` one with its arguments an object or JSON text."""
+    cwd = os.fspath(project.root)
+    if shape == "snake":
+        return {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": dict(arguments), "cwd": cwd}
+    return {"toolName": tool, "toolArgs": dict(arguments) if shape == "camel" else json.dumps(arguments), "cwd": cwd}
+
+
+#: The read and search tool names each payload shape comes with.
+COPILOT_CALLS = [
+    *(("snake", tool) for tool in ("Read", "Grep", "Glob")),
+    *((shape, tool) for shape in ("camel", "camel-text") for tool in ("view", "grep", "rg", "glob")),
+]
+
+
+@pytest.mark.parametrize(("shape", "tool"), COPILOT_CALLS)
+def test_copilot_s_hook_file_keeps_a_read_and_a_search_off_the_model(
+    copilot_project: Project, shape: str, tool: str
+) -> None:
+    """Either file guards under either payload shape, so a host and a hook file of different ages still guard."""
+    hook = copilot_hook(copilot_project)
+
+    def answer(path: str) -> dict[str, Any]:
+        arguments = {"path": path} if tool in ("Read", "view") else {"pattern": "Engine", "path": path}
+        return run_hook(copilot_project, hook, copilot_payload(copilot_project, shape, tool, arguments))
+
+    denied = answer("model/swc")
+    assert denied["permissionDecision"] == "deny", denied
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny", denied
+    assert "model" in denied["permissionDecisionReason"]
+    assert_allowed(answer("notes"))
+
+
+# Copilot running Claude Code's hook file
+
+
+#: Copilot's calls as its runtime hands them to a hook: the tool's own name, the name a hook of the ``PreToolUse`` form
+#: gets, and the arguments for a path. ``apply_patch`` hands its patch as text.
+COPILOT_TOOLS = {
+    "view": ("view", "Read", lambda path: {"path": path}),
+    "grep": ("grep", "Grep", lambda path: {"pattern": "x", "path": path}),
+    "rg": ("rg", "Grep", lambda path: {"pattern": "x", "paths": [path]}),
+    "glob": ("glob", "Glob", lambda path: {"pattern": "**/*.yaml", "path": path}),
+    "create": ("create", "Write", lambda path: {"path": path, "file_text": "x"}),
+    "edit": ("edit", "Edit", lambda path: {"path": path, "old_str": "a", "new_str": "b"}),
+    "apply_patch": ("apply_patch", "Edit", patch),
+    "bash": ("bash", "Bash", lambda path: {"command": f"cat {path}", "description": "Print"}),
+}
+
+#: The calls the Copilot rules judge: a read and the searches. An edit and a terminal command are allowed.
+COPILOT_JUDGED = frozenset({"view", "grep", "rg", "glob"})
+
+
+def copilot_runtime_payload(project: Project, call: str, path: str) -> dict[str, Any]:
+    """*call* on *path* as Copilot's runtime of VS Code 1.150 hands it to a hook file of the ``PreToolUse`` form."""
+    _, tool, arguments = COPILOT_TOOLS[call]
+    return {
+        "hook_event_name": "PreToolUse",
+        "session_id": "00000000-0000-0000-0000-000000000000",
+        "timestamp": "2026-12-14T09:00:00.000Z",
+        "cwd": os.fspath(project.root),
+        "tool_use_id": "call_1",
+        "tool_name": tool,
+        "tool_input": arguments(path),
+    }
+
+
+@pytest.mark.parametrize("path", [MODEL_FILE, "notes/x.md"], ids=["model", "outside"])
+@pytest.mark.parametrize("call", list(COPILOT_TOOLS))
+def test_both_hook_files_give_copilot_one_answer(shared_project: Project, call: str, path: str) -> None:
+    """Copilot runs its own hook file and Claude Code's on one call; one of them refusing would refuse the call."""
+    variables = copilot_variables(shared_project)
+    own_payload = {
+        "toolName": COPILOT_TOOLS[call][0],
+        "toolArgs": COPILOT_TOOLS[call][2](path),
+        "cwd": os.fspath(shared_project.root),
+    }
+    own = run_hook(shared_project, copilot_hook(shared_project), own_payload, variables)
+    payload = copilot_runtime_payload(shared_project, call, path)
+    hook = claude_hook(shared_project)
+    assert re.search(hook.matcher, payload["tool_name"])
+    answer = run_hook(shared_project, hook, payload, variables)
+    assert answer == own
+    if path == MODEL_FILE and call in COPILOT_JUDGED:
+        assert answer["hookSpecificOutput"]["permissionDecision"] == "deny", answer
+        assert MODEL in answer["permissionDecisionReason"]
+    else:
+        assert_allowed(answer)
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        pytest.param(lambda payload, variables: payload.pop("timestamp"), id="no-timestamp"),
+        pytest.param(lambda payload, variables: payload.update(timestamp=1), id="timestamp-not-text"),
+        pytest.param(lambda payload, variables: payload.update(transcript_path="/t.jsonl"), id="transcript-path"),
+        pytest.param(lambda payload, variables: payload.update(permission_mode=None), id="permission-mode"),
+        pytest.param(lambda payload, variables: variables.pop("COPILOT_PROJECT_DIR"), id="no-variable"),
+        pytest.param(lambda payload, variables: variables.update(COPILOT_PROJECT_DIR=""), id="empty-variable"),
+    ],
+)
+def test_a_call_with_one_sign_of_copilot_missing_is_judged_as_claude_code_s(shared_project: Project, spoil) -> None:
+    """The edit names no path Claude Code's rules read, so they refuse it, outside the model too."""
+    payload = copilot_runtime_payload(shared_project, "edit", "notes/x.md")
+    variables = copilot_variables(shared_project)
+    hook = claude_hook(shared_project)
+    assert_allowed(run_hook(shared_project, hook, payload, variables))
+    spoil(payload, variables)
+    assert_denied(run_hook(shared_project, hook, payload, variables), "names no path")

@@ -1,0 +1,7 @@
+name: HillHoldControllerToHillHoldActuator
+from:
+  swc: HillHoldController
+  port: pHillHoldRequest
+to:
+  swc: HillHoldActuator
+  port: rHillHoldRequest

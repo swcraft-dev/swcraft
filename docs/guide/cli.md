@@ -2234,10 +2234,11 @@ shell commands, denies its `PowerShell` tool, and needs no git repository
 Kiro reads no answer on standard output, so this one denies with exit code 2 and one line on its
 standard error, and prints nothing to allow
 ([The model guard under Kiro](kiro.md#the-model-guard-under-kiro)). Each runs the
-`swcraft` found on the path — for Codex, the path your login shell sets, and only in a project that
-is a git repository — so that has to be this release. What each one denies and what it does not
-reach is on [In VS Code](vscode.md#the-model-guard); every rule, for every assistant, is on
-[The model guard's rules](model-guard.md).
+`swcraft` found on the path — for Codex, the path your login shell sets — so that has to be this
+release. Codex runs it for a session started in a subfolder of the project only when the project is
+in a git repository ([The model guard under Codex](vscode.md#the-model-guard-under-codex)). What
+each one denies and what it does not reach is on [In VS Code](vscode.md#the-model-guard); every
+rule, for every assistant, is on [The model guard's rules](model-guard.md).
 
 ## In a build pipeline { #in-a-build-pipeline }
 

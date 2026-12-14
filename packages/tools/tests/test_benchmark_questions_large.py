@@ -33,7 +33,7 @@ from benchmark_question_support import (
 )
 from repo_scripts import AGENT_BENCH
 from swcraft_tools.editing.delta import summarize_response
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, ReviewBoundary, handle_request
 from swcraft_tools.editing.read import measure
 from swcraft_tools.resource_report import fits_answer, resource_answer, resource_report
 
@@ -298,7 +298,7 @@ def test_22_the_candidates_for_the_hub_requirement(bench: Path) -> None:
 # The benchmark's task 24: one `change_set` confirming every link at the new version
 
 
-def _confirm_rq02(project: Path, **review: Any) -> dict[str, Any]:
+def _confirm_rq02(project: Path, review: ReviewBoundary | None = None) -> dict[str, Any]:
     baseline = handle_request({"operation": "discover", "form": "baseline"}, project=project)["baseline"]
     operation = {
         "operation": "update",
@@ -307,7 +307,9 @@ def _confirm_rq02(project: Path, **review: Any) -> dict[str, Any]:
         "confirm_links": True,
     }
     return handle_request(
-        {"operation": "change_set", "baseline": baseline, "operations": [operation]}, project=project, **review
+        {"operation": "change_set", "baseline": baseline, "operations": [operation]},
+        project=project,
+        host=HostChannel(review=review),
     )
 
 

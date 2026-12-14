@@ -51,7 +51,7 @@ _VERSION = "9.9.9"
 #
 # Read from `tool-projections.json`, as `packages/mcp/mcp_tests/test_protocol_surface.py`
 # does (that suite cannot be imported from here), and pinned in the fast gate by
-# `test_the_derived_inventory_is_thirteen_and_the_removed_set_is_thirty_two`.
+# `test_the_derived_inventory_is_fourteen_and_the_removed_set_is_thirty_two`.
 # Scoped to `tools/list`: most removed names are also internal `swcraft_tools`
 # writer functions, so a broader grep would be wrong.
 
@@ -80,7 +80,7 @@ def _withdrawn_tools() -> frozenset[str]:
 REMOVED_TOOLS: frozenset[str] = frozenset(_TOOL_PROJECTIONS["replaced"]) | _withdrawn_tools()
 
 #: The tools registered after the table, each a question of its own with no row.
-ADDED_QUESTIONS: frozenset[str] = frozenset({"architecture_metrics", "guide"})
+ADDED_QUESTIONS: frozenset[str] = frozenset({"architecture_metrics", "change_plan", "guide"})
 
 #: The final surface: protocol tools, retained minus withdrawn, and the added questions.
 EXPECTED_INVENTORY: frozenset[str] = (
@@ -108,11 +108,11 @@ TEMPLATE_CARRIED_FILES = (
 )
 
 
-def test_the_derived_inventory_is_thirteen_and_the_removed_set_is_thirty_two() -> None:
+def test_the_derived_inventory_is_fourteen_and_the_removed_set_is_thirty_two() -> None:
     """The artifact tests' two sets are pinned in the fast gate, where a drifted derivation shows."""
     rows = _TOOL_PROJECTIONS["rows"]
     assert len(rows) == 39, "the decision table is the frozen 39-row disposition of the pre-19.3 surface"
-    assert len(EXPECTED_INVENTORY) == 13
+    assert len(EXPECTED_INVENTORY) == 14
     assert len(REMOVED_TOOLS) == 32
     assert len(_withdrawn_tools()) == 3
     assert EXPECTED_INVENTORY & REMOVED_TOOLS == frozenset()
@@ -1246,10 +1246,12 @@ sys.path.insert(0, PAYLOAD["scenario_root"])
 from greenfield_scenario import (  # noqa: E402
     ALLOWED_TOOLS,
     ARTIFACTS,
+    COMMITTED_STEPS,
     INVALID_CHANGE_SETS,
     NON_INVALID_REFUSALS,
     PROJECT_NAME,
     REMOVED_IDENTITIES,
+    SEED_STEPS,
     SURVIVORS,
     replay_refusals,
     run_scenario,
@@ -1263,7 +1265,7 @@ report = {
     "project_name": PROJECT_NAME,
     "statuses": {
         key: run.responses[key]["status"]
-        for key in ("seed", "pair", "elements", "values", "names", "update", "remove")
+        for key in ("plan", *COMMITTED_STEPS)
     },
     # Contract `8.0.0`'s same-name pair: the layers its step created in, and the
     # kind each of the two layers answers under the shared name.
@@ -1304,7 +1306,9 @@ report = {
     ],
     "stated_names": run.stated_names,
     "discovered_layers": [layer["layer"] for layer in run.responses["discover"]["layers"]],
-    "seed_layers": sorted({entry["address"]["layer"] for entry in run.responses["seed"]["delta"]}),
+    "seed_layers": [
+        sorted({entry["address"]["layer"] for entry in run.responses[key]["delta"]}) for key in SEED_STEPS
+    ],
     "update_delta": run.responses["update"]["delta"],
     "removed_addresses": sorted(
         entry["address"]["layer"] for entry in run.responses["remove"]["delta"] if entry["operation"] == "remove"
@@ -1355,6 +1359,11 @@ report = {
     "questions": len(run.questions),
     "audit_lifecycle": [
         record["operation"] for record in run.audit if record["operation"].startswith("change_set")
+    ],
+    "audit_plan": [
+        [record["operation"], record["result"]]
+        for record in run.audit
+        if record["operation"].startswith("change_plan")
     ],
     "model_files": sorted(run.model),
     "artifact_sizes": {name: len(run.artifacts[name]) for name in ARTIFACTS},
@@ -1477,14 +1486,14 @@ def test_the_installed_probes_ran_against_the_venv_and_not_the_checkout(
 
 
 @pytest.mark.artifact
-def test_installed_tools_list_returns_the_thirteen_names_and_no_removed_tool(installed_surface: dict) -> None:
+def test_installed_tools_list_returns_the_fourteen_names_and_no_removed_tool(installed_surface: dict) -> None:
     """The MCP surface, driven through the installed ``swcraft_mcp``."""
     registered = set(installed_surface["tools"])
 
     assert registered == set(EXPECTED_INVENTORY), (
         f"missing: {sorted(EXPECTED_INVENTORY - registered)}; unexpected: {sorted(registered - EXPECTED_INVENTORY)}"
     )
-    assert len(registered) == 13
+    assert len(registered) == 14
     # Stated separately: an equality whose expected set drifted would not say which half is wrong.
     assert registered & REMOVED_TOOLS == set(), sorted(registered & REMOVED_TOOLS)
 
@@ -1555,7 +1564,9 @@ def test_the_installed_greenfield_flow_discovers_creates_reads_updates_and_remov
 ) -> None:
     """The whole greenfield flow, from the wheel -- not only the init-and-build half."""
     assert installed_greenfield["statuses"] == {
-        "seed": "committed",
+        "plan": "approved",
+        "seed_data": "committed",
+        "seed_software": "committed",
         "pair": "committed",
         "elements": "committed",
         "values": "committed",
@@ -1646,17 +1657,11 @@ def test_the_installed_greenfield_flow_discovers_creates_reads_updates_and_remov
         "compu_methods",
         "data_constraints",
     ]
+    # One list per item of the plan the initial model is approved as.
     assert installed_greenfield["seed_layers"] == [
+        ["base_types", "implementation_types", "interfaces"],
         # Includes the scaffolded root composition, edited at a member address.
-        "base_types",
-        "compositions",
-        "connectors",
-        "implementation_types",
-        "interfaces",
-        "requirements",
-        "sequences",
-        "swc",
-        "tasks",
+        ["compositions", "connectors", "requirements", "sequences", "swc", "tasks"],
     ]
 
     assert installed_greenfield["reads"] == {
@@ -1728,8 +1733,12 @@ def test_the_installed_greenfield_flow_used_only_the_protocol_tools(installed_gr
     assert installed_greenfield["tool_calls"] == installed_greenfield["allowed_tools"]
     assert set(installed_greenfield["tool_calls"]) & REMOVED_TOOLS == set()
     # One per scenario step; this test never runs locally, so a new step must update it.
-    assert installed_greenfield["change_set_calls"] == 7
-    assert installed_greenfield["questions"] == 7, "one exact-delta question per committed change set"
+    assert installed_greenfield["change_set_calls"] == 8
+    assert installed_greenfield["questions"] == 9, "the plan's question and one exact-delta question per change set"
+    assert installed_greenfield["audit_plan"] == [
+        ["change_plan_approved", "approved"],
+        ["change_plan_closed", "finished"],
+    ]
     assert (
         installed_greenfield["audit_lifecycle"]
         == [
@@ -1738,7 +1747,7 @@ def test_the_installed_greenfield_flow_used_only_the_protocol_tools(installed_gr
             "change_set_commit_intent",
             "change_set_committed",
         ]
-        * 7
+        * 8
     )
 
 
@@ -1782,8 +1791,8 @@ def test_the_installed_refusals_answer_every_class_and_change_nothing(installed_
     assert all(code == case for case, code in codes.items()), codes
     # Compared with the installed protocol's codes, not the scenario's list (both
     # sides of that would come from the probe). `over-budget` needs a wide model, so
-    # a greenfield project cannot produce it; named, so a second unexercised code fails.
+    # a greenfield project cannot produce it; it is named, so a further unexercised code fails.
     unexercised = sorted(set(installed_greenfield["error_codes"]) - set(codes))
     assert unexercised == ["over-budget"]
-    assert sorted(codes) == sorted(set(installed_greenfield["error_codes"]) - {"over-budget"})
+    assert sorted(codes) == sorted(set(installed_greenfield["error_codes"]) - set(unexercised))
     assert installed_greenfield["model_unchanged_after_refusals"] is True

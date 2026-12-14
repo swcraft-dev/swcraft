@@ -1,14 +1,15 @@
-"""The six change-set lifecycle records, the id that correlates them, and the commit-completeness check.
+"""The lifecycle records of a change set and of a change plan, and the commit-completeness check.
 
-The id (:data:`CHANGE_SET_ID_PATTERN`) is allocated on receipt, before pass A,
-and lives in ``args.change_set_id``. All six records go to the real project's log
+A change set's id (:data:`CHANGE_SET_ID_PATTERN`) is allocated on receipt, before pass A,
+and lives in ``args.change_set_id``. Its six records go to the real project's log
 in every run, including for change sets that never land.
 
 **The commit block.** A commit appends ``change_set_commit_intent``, the rebased
 writer entries, then ``change_set_committed``; the writer entries of a change set
-are the ones between its two delimiters. Another change set's lifecycle record and
-a host record (:data:`HOST_OPERATIONS`) are excluded from the span; everything else
-stays in the block, so a foreign write stays visible.
+are the ones between its two delimiters. Another change set's lifecycle record, a
+change plan's (:data:`PLAN_OPERATIONS`) and a host record (:data:`HOST_OPERATIONS`)
+are excluded from the span; everything else stays in the block, so a foreign write
+stays visible.
 
 **Completeness** (:func:`block_is_complete`) is an equality over element-level
 ``{layer, element}`` addresses; both sides refuse an unclassifiable item rather
@@ -21,8 +22,8 @@ from __future__ import annotations
 
 import re
 import secrets
-from collections.abc import Hashable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,8 @@ from swcraft_tools.auditor import AuditLog
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import Address, AddressError, ScopeEntry
 from swcraft_tools.editing.authorization import ApprovalDecision
+from swcraft_tools.editing.change_plans import PLAN_ID_PATTERN, PlanProgress, is_item_token
+from swcraft_tools.editing.plan_review import StatedPlan
 from swcraft_tools.editing.protocol import ChangeOperation, DeltaEntry, ErrorResult
 from swcraft_tools.model_registry import longest_directory_match
 from swcraft_tools.project import SwcraftProject
@@ -39,6 +42,9 @@ from swcraft_tools.session import CommitLogError, CommitPreflightError
 
 __all__ = [
     "AUDIT_FILENAME",
+    "CHANGE_PLAN_APPROVED",
+    "CHANGE_PLAN_CLOSED",
+    "CHANGE_PLAN_DECLINED",
     "CHANGE_SET_ABANDONED",
     "CHANGE_SET_APPROVED",
     "CHANGE_SET_COMMITTED",
@@ -49,7 +55,9 @@ __all__ = [
     "ELEMENT_WRITER_OPERATIONS",
     "HOST_OPERATIONS",
     "LIFECYCLE_OPERATIONS",
+    "PLAN_OPERATIONS",
     "SAFETY_NOT_ASKED",
+    "ChangePlanAuditor",
     "ChangeSetAuditor",
     "CommitBlock",
     "auditor_for",
@@ -60,7 +68,9 @@ __all__ = [
     "element_address_of_target",
     "incomplete_commits",
     "new_change_set_id",
+    "plan_auditor_for",
     "project_audit_log",
+    "write_plan_record",
     "written_element_addresses",
 ]
 
@@ -71,7 +81,7 @@ __all__ = [
 #: Steps 1-4 completed: applied, validated, delta computed.
 CHANGE_SET_STAGED = "change_set_staged"
 
-#: Any of the ten change-set codes, at any pass, including before staging.
+#: Any of the eleven change-set codes, at any pass, including before staging.
 #: ``over-budget`` is not one: it refuses a read, which writes no record.
 CHANGE_SET_REJECTED = "change_set_rejected"
 
@@ -104,6 +114,19 @@ LIFECYCLE_OPERATIONS: tuple[str, ...] = (
     CHANGE_SET_COMMITTED,
     CHANGE_SET_ABANDONED,
 )
+
+#: The user approved a change plan. Nothing in the model changed.
+CHANGE_PLAN_APPROVED = "change_plan_approved"
+
+#: The user declined a stated plan; it was never open. A question without a valid answer leaves no record.
+CHANGE_PLAN_DECLINED = "change_plan_declined"
+
+#: A plan ended; ``args.reason`` is ``finished``, ``stopped``, ``replaced`` or ``fault``.
+CHANGE_PLAN_CLOSED = "change_plan_closed"
+
+#: A change plan's records. They carry ``args.plan_id`` and no change-set id, and another
+#: chat's can land inside a commit block, so the block excludes them, by name like the host's.
+PLAN_OPERATIONS: frozenset[str] = frozenset({CHANGE_PLAN_APPROVED, CHANGE_PLAN_DECLINED, CHANGE_PLAN_CLOSED})
 
 #: The two generic element writers: ``args.target`` is the file written or
 #: removed, ``args.layer`` / ``args.identity`` the address it was for. The only
@@ -183,9 +206,26 @@ def auditor_for(
     project: SwcraftProject,
     change_set_id: str,
     scope_id: str | None = None,
+    plan_item: str | None = None,
 ) -> ChangeSetAuditor:
     """A :class:`ChangeSetAuditor` writing *change_set_id*'s records to *project*'s real log."""
-    return ChangeSetAuditor(project_audit_log(project), change_set_id, scope_id)
+    # The client's own text: what is no token stays out of the log.
+    item = plan_item if plan_item is not None and is_item_token(plan_item) else None
+    return ChangeSetAuditor(project_audit_log(project), change_set_id, scope_id, item)
+
+
+def plan_auditor_for(project: SwcraftProject, scope_id: str | None = None) -> ChangePlanAuditor:
+    """A :class:`ChangePlanAuditor` writing to *project*'s real log."""
+    return ChangePlanAuditor(project_audit_log(project), scope_id)
+
+
+def write_plan_record(write: Callable[[], None], notes: Callable[[str], None] | None, record: str) -> None:
+    """Call *write*; its failure is a note that *record* could not be written, and the answer already given stands."""
+    try:
+        write()
+    except OSError as unwritten:
+        if notes is not None:
+            notes(f"{record} could not be written ({path_free(unwritten)})")
 
 
 # ---------------------------------------------------------------------------
@@ -198,12 +238,14 @@ class ChangeSetAuditor:
     """One change set's lifecycle records, all carrying its id.
 
     Every method appends exactly one entry, with ``scope_id`` when the run is
-    scoped. Nothing here decides: :meth:`approved` records a decision it is given.
+    scoped and ``args.plan_item`` when the change set was sent for an item of a plan.
+    Nothing here decides: :meth:`approved` records a decision it is given.
     """
 
     log: AuditLog
     change_set_id: str
     scope_id: str | None = None
+    plan_item: str | None = None
 
     def for_log(self, log: AuditLog) -> ChangeSetAuditor:
         """The same change set and the same scope, writing to *log*.
@@ -213,7 +255,7 @@ class ChangeSetAuditor:
         Rebinding the delimiters to the session's log keeps one commit block in
         one file even if ``dist_root`` was retargeted between the two reads.
         """
-        return ChangeSetAuditor(log, self.change_set_id, self.scope_id)
+        return replace(self, log=log)
 
     # -- the two records a request can reach on its own -------------------
 
@@ -256,7 +298,7 @@ class ChangeSetAuditor:
         )
 
     def rejected(self, result: ErrorResult, *, baseline: str | None) -> None:
-        """Any of the ten change-set codes, at any pass.
+        """Any of the eleven change-set codes, at any pass.
 
         Args:
             result: the error; every address it names, primary and
@@ -397,7 +439,42 @@ class ChangeSetAuditor:
 
     def _append(self, operation: str, args: dict[str, Any], result: str) -> None:
         """One entry, with ``change_set_id`` first in ``args`` and nothing added to the four keys."""
-        self.log.log_write(operation, {"change_set_id": self.change_set_id, **args}, result, self.scope_id)
+        item = {} if self.plan_item is None else {"plan_item": self.plan_item}
+        self.log.log_write(operation, {"change_set_id": self.change_set_id, **item, **args}, result, self.scope_id)
+
+
+@dataclass(frozen=True)
+class ChangePlanAuditor:
+    """The records of change plans: an answer to a stated plan, and the end of an open one.
+
+    Every method appends one entry with the plan's id, its intent, its items' titles and, in the
+    same order, the reason each item gives for not being divided (``None`` without one).
+    """
+
+    log: AuditLog
+    scope_id: str | None = None
+
+    def answered(self, plan_id: str, plan: StatedPlan, *, approved: bool) -> None:
+        """The answer to the stated *plan*, whose id exists before it."""
+        operation = CHANGE_PLAN_APPROVED if approved else CHANGE_PLAN_DECLINED
+        self._append(operation, plan_id, plan, {}, _decision_word(approved))
+
+    def closed(self, progress: PlanProgress) -> None:
+        """The end of the closed plan *progress* describes, with the reason and how many items are committed."""
+        if progress.closed is None:
+            raise ValueError(f"plan {progress.plan_id} is open; only a closed plan has this record")
+        outcome = {"reason": progress.closed, "committed": progress.committed}
+        self._append(CHANGE_PLAN_CLOSED, progress.plan_id, progress.plan, outcome, progress.closed)
+
+    def _append(self, operation: str, plan_id: str, plan: StatedPlan, more: dict[str, Any], result: str) -> None:
+        args = {
+            "plan_id": plan_id,
+            "intent": plan.intent,
+            "titles": [item.title for item in plan.items],
+            "whole_reasons": [item.whole_reason for item in plan.items],
+            **more,
+        }
+        self.log.log_write(operation, args, result, self.scope_id)
 
 
 def _decision_word(approved: bool) -> str:
@@ -446,40 +523,25 @@ def _delta_addresses(delta: Sequence[DeltaEntry]) -> list[dict[str, Any]]:
 class CommitBlock:
     """One change set's commit block: its two delimiters and the entries between them.
 
-    ``entries`` is everything in the span that no other party positively claims
-    (:func:`commit_block` drops only another change set's lifecycle records and
-    host records). For a well-formed block that is this change set's writer
-    entries exactly as replayed; anything else kept is evidence, and
-    :func:`block_is_complete` says which case holds.
-
-    Contiguity is a claim about writer entries only, delivered by
-    :func:`~swcraft_tools.session.commit_lock`: every writer entry in the span is
-    this change set's, and all of them are there.
+    :func:`~swcraft_tools.session.commit_lock` makes every writer entry in the span this change set's.
     """
 
     change_set_id: str
     intent: Mapping[str, Any]
     committed: Mapping[str, Any]
+    #: What no other party positively claims; :func:`block_is_complete` judges it.
     entries: tuple[Mapping[str, Any], ...]
 
 
 def commit_block(entries: Sequence[Mapping[str, Any]], change_set_id: str) -> CommitBlock | None:
-    """The commit block of *change_set_id* in *entries*, or ``None`` if there is none.
+    """The commit block of *change_set_id* in *entries*, the log in insertion order.
 
-    Args:
-        entries: the log, in insertion order —
-            :meth:`~swcraft_tools.auditor.AuditLog.get_entries`'s output.
-        change_set_id: the id the two delimiters carry in ``args.change_set_id``.
+    What other parties wrote into the span is left out (:func:`_is_another_partys_record`). The first
+    intent and the first completion record are paired: a repeated id is not defended against.
 
     Returns:
-        The block, or ``None`` when the log holds no intent record for that id or
-        an intent record with no completion record (the crash signature,
-        reported by :func:`incomplete_commits`).
-
-    Only two foreign shapes inside the span are skipped: another change set's
-    lifecycle record (by id) and a host record (:data:`HOST_OPERATIONS`).
-    A repeated ``change_set_id`` is not defended against: the first intent and the
-    first completion record are paired.
+        The block, or ``None`` without both records. An intent record alone is the
+        crash signature, which :func:`incomplete_commits` reports.
     """
     start = _index_of(entries, CHANGE_SET_COMMIT_INTENT, change_set_id)
     end = _index_of(entries, CHANGE_SET_COMMITTED, change_set_id)
@@ -498,12 +560,16 @@ def commit_block(entries: Sequence[Mapping[str, Any]], change_set_id: str) -> Co
 def _is_another_partys_record(entry: Mapping[str, Any], change_set_id: str) -> bool:
     """An entry in the span that positively identifies itself as somebody else's.
 
+    Three shapes do: another change set's lifecycle record (by its id), a change plan's
+    (:data:`PLAN_OPERATIONS`, with a plan's id) and a host's (:data:`HOST_OPERATIONS`).
     Tested by declared name, never "not a writer, therefore foreign", which would
     drop the entry that must break the block. An unreadable entry stays.
     """
     operation = _operation_of(entry)
     if operation in HOST_OPERATIONS:
         return True
+    if operation in PLAN_OPERATIONS:
+        return _has_plan_id(entry)
     identifier = _change_set_id(entry)
     return operation in LIFECYCLE_OPERATIONS and identifier is not None and identifier != change_set_id
 
@@ -556,7 +622,7 @@ def block_is_complete(block: CommitBlock, *, registry: reg.Registry | None = Non
 
     Complete when every entry and every committed address classifies, no element
     is written twice, and the elements written equal the elements committed.
-    ``True`` does not mean nothing else touched the log: the two foreign shapes
+    ``True`` does not mean nothing else touched the log: the three foreign shapes
     :func:`commit_block` skips are not seen here.
     """
     registry = reg.or_current(registry)
@@ -737,6 +803,12 @@ def _change_set_id(entry: Any) -> str | None:
         return None
     identifier = args.get("change_set_id")
     return identifier if isinstance(identifier, str) else None
+
+
+def _has_plan_id(entry: Mapping[str, Any]) -> bool:
+    args = entry.get("args")
+    plan_id = args.get("plan_id") if isinstance(args, Mapping) else None
+    return isinstance(plan_id, str) and PLAN_ID_PATTERN.fullmatch(plan_id) is not None
 
 
 def _index_of(entries: Sequence[Mapping[str, Any]], operation: str, change_set_id: str) -> int | None:

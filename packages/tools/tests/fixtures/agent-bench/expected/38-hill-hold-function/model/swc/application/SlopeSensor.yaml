@@ -1,0 +1,17 @@
+name: SlopeSensor
+type: application
+ports:
+- name: pRoadSlope
+  direction: provide
+  interface: IRoadSlope
+runnables:
+- name: SenseSlope
+  events:
+  - type: timing
+    period: 0.1
+  writes:
+  - port: pRoadSlope
+    element: slope
+memory:
+  RAM: 512
+handle_termination_and_restart: no_support

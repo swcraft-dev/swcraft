@@ -1524,6 +1524,9 @@ SEEDS: dict[str, Seed] = {
     "stale-baseline-change-set": Seed(
         reason="Task_10ms is in the base; the staleness is produced by `make_stale` after the token is read.",
     ),
+    "plan-required-change-set-over-the-limit": Seed(
+        reason="The base declares no unit, so only the number of the eleven units created stands against them.",
+    ),
     "unauthorized-delta-empty-approved-scope": Seed(
         reason="ExampleConsumerSWC and its connector are in the base.",
     ),

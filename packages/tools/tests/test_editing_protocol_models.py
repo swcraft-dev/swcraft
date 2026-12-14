@@ -43,6 +43,7 @@ from swcraft_tools.editing.protocol import (
     OVER_BUDGET,
     REQUEST_OPERATIONS,
     RESERVED_JOIN_ALIASES,
+    REST_AS_HELD,
     ChangeSetRequest,
     ChangeSetResponse,
     CreateOperation,
@@ -429,7 +430,8 @@ class TestPassAReportsEveryMalformedOperation:
 class TestTheRefusalsNameTheAcceptedShape:
     """At ``parse_change_operation``'s call sites a missing or extra ``value`` says what to send.
 
-    The closed-keys message every envelope object shares is unchanged, and so is every other refusal.
+    The closed-keys message every envelope object shares is unchanged, and so is every other refusal. The sentence
+    stands before it where a ``remove`` carries a value, and after it where a value is missing.
     """
 
     @staticmethod
@@ -443,8 +445,10 @@ class TestTheRefusalsNameTheAcceptedShape:
     def test_a_remove_carrying_a_value(self) -> None:
         message = self._message({"operation": "remove", "address": _VALID_ADDRESS, "value": "x"})
         assert message == (
-            "operation 0 carries no ['value'] (additionalProperties: false); a remove carries no value: to replace "
-            "a list member, remove it and create the new one"
+            "operation 0: to remove what the address names, leave `value` out: a remove carries no value; to replace "
+            "a list member with one of another identity, create the new one, then remove the old one, because a list "
+            "that must not be empty refuses a remove that comes first; operation 0 carries no ['value'] "
+            "(additionalProperties: false)"
         )
 
     def test_a_create_missing_its_value(self) -> None:
@@ -453,10 +457,8 @@ class TestTheRefusalsNameTheAcceptedShape:
 
     def test_an_update_missing_its_value(self) -> None:
         message = self._message({"operation": "update", "address": _VALID_FIELD_ADDRESS})
-        assert message == (
-            "operation 0 requires ['value']; an update carries the field's whole new value in `value`; to confirm "
-            "every link to a requirement at a new version, update its `version` with `confirm_links: true`"
-        )
+        assert message.startswith("operation 0 requires ['value']; an update carries the field's whole new value")
+        assert message.index(REST_AS_HELD) < message.index("update its `version` with `confirm_links: true`")
 
     @pytest.mark.parametrize(
         ("operation", "expected"),
@@ -577,6 +579,13 @@ class TestTheErrorResultShape:
     def test_additional_never_repeats_the_primary(self) -> None:
         with pytest.raises(ValueError, match="never repeats the primary"):
             ErrorResult(primary=self.PRIMARY, additional=(self.PRIMARY,))
+
+    def test_a_list_gives_its_first_as_the_primary_without_the_repeats_of_it(self) -> None:
+        """A later violation found twice stays twice: the rule is about the primary alone."""
+        found = (self.PRIMARY, self.SECOND, self.PRIMARY, self.THIRD, self.SECOND)
+        result = ErrorResult.of(found)
+        assert (result.primary, result.additional) == (self.PRIMARY, (self.SECOND, self.THIRD, self.SECOND))
+        assert "additional" not in ErrorResult.of((self.PRIMARY, self.PRIMARY)).to_json()
 
     def test_the_primary_is_hoisted_to_the_top_level(self) -> None:
         body = ErrorResult(primary=self.PRIMARY, additional=(self.SECOND,)).to_json()

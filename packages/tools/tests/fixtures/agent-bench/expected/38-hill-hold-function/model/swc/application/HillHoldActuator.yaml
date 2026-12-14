@@ -1,0 +1,23 @@
+name: HillHoldActuator
+type: application
+ports:
+- name: rHillHoldRequest
+  direction: require
+  interface: IHillHoldRequest
+- name: pHillHoldStatus
+  direction: provide
+  interface: IHillHoldStatus
+runnables:
+- name: HoldBrake
+  events:
+  - type: timing
+    period: 0.1
+  reads:
+  - port: rHillHoldRequest
+    element: request
+  writes:
+  - port: pHillHoldStatus
+    element: status
+memory:
+  RAM: 512
+handle_termination_and_restart: no_support

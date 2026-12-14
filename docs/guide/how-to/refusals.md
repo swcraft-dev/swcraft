@@ -10,7 +10,7 @@ When SWCraft refuses a change, nothing was applied: the model is byte-identical,
 carries a **code**, a message naming the element and the reason, and the addresses involved. A
 change is all or nothing, so there is never half a change to undo. Every violation found is
 reported, not just the first. The code says what kind of problem it is; this page says what each
-one means and what to do. The code is one of eleven.
+one means and what to do. The code is one of twelve.
 
 ## schema-violation { #schema-violation }
 
@@ -20,12 +20,14 @@ one means and what to do. The code is one of eleven.
 
 **What it means.** The request does not have the shape the model needs: a required value is
 missing (a new component's `group`), a value has the wrong kind (a word where a number belongs),
-a `form` is not one of `summary`, `full`, `index` or `count`, or an `update` sends a whole list
-back with one more entry instead of adding the entry. A rule within one element is refused this
-way too: a runnable's `wcet` without its `wcet_type`.
+a `form` is not one of `summary`, `full`, `index` or `count`, an `update` sends a whole list
+back with one more entry instead of adding the entry, or a `create` or a `remove` addresses a field.
+A rule within one element is refused this way too: a runnable's `wcet` without its `wcet_type`.
 
 **What to do.** Correct the operation the message names. To add one entry to a list, `create` it
-at its member address — `{"field": "ports"}, {"member": "pStatus"}` — never `update` the list.
+at its member address — `{"field": "ports"}, {"member": "pStatus"}` — never `update` the list; `remove`
+it there to drop it. A field that is no list or map gets its value, or is cleared, by an `update`,
+unless it is one that never changes in place: see [`immutable-field`](#immutable-field).
 
 ## unknown-field { #unknown-field }
 
@@ -77,11 +79,13 @@ change removes an element, remove or repoint everything that names it in the sam
 **What it means.** A `create` names an element, member or entry that already exists, or one
 change removes and creates the same name. A `create` never quietly overwrites. The same code
 refuses a change that states a `uuid` another element or member already holds; the message names
-that holder.
+that holder and says what to do instead.
 
 **What to do.** To change an element that exists, `update` it; to add a new one, choose a free
-name. A rename removes the old name and creates the new one, so it never takes a name twice. Leave
-`uuid` out of a new element: SWCraft gives it one, and a renamed element keeps its own.
+name. A rename creates the new name, then removes the old one, so it never takes a name twice. Leave
+`uuid` out of a new element: SWCraft gives it one, and a renamed element keeps its own. An element
+that has none gets one when it is renamed; while it keeps its name, it stays without until you give
+it a value nothing else holds.
 
 ## immutable-field { #immutable-field }
 
@@ -89,15 +93,19 @@ name. A rename removes the old name and creates the new one, so it never takes a
 
 <!-- explains: immutable-field -->
 
-**What it means.** The `update` targets a field that never changes in place: an element's or a
+**What it means.** An `update` targets a field that never changes in place: an element's or a
 member's name, a component's `group`, the `kind` of a hardware element, a field that is part of a
-list entry's identity, or an element's or a member's `uuid` once it holds one.
+list entry's identity, or an element's or a member's `uuid` once it holds one. A `create` or a
+`remove` of something inside an entry that is wholly its own identity, such as one disabled mode of
+an event, is refused the same way.
 
-**What to do.** A new name is a `remove` of the old element and a `create` of the new one in one
+**What to do.** A new name is a `create` of the new element and a `remove` of the old one in one
 change, with every reference repointed in the same change. A changed identity field of a list entry
-is the same: that entry removed and one created at the new identity, in one change. A `uuid`
-changes only to repair one that two elements share: clear it (`null`) on all but one of them, and
-the change gives each a new one.
+is the same: one entry created at the new identity, then the old one removed, in one change. Create
+first: some lists may not be empty, even between two steps of a change. An entry that is wholly its
+own identity, such as a runnable's event or a `satisfies` link, is replaced this way whatever changes
+in it. A `uuid` changes only to repair one that two elements share: clear it (`null`) on all but one
+of them, and the change gives each a new one.
 
 **What it means, for one entry of a list.** The `update` is at one entry of a list — a runnable's
 `read`, a port — and sends only the field that changes. An `update` at an entry's address replaces
@@ -182,3 +190,20 @@ requests, in narrowing order.
 
 **What to do.** Send the first hint as it stands, and the next only if that one is refused too.
 No `hints` means nothing narrower exists: report the count and what could not be read.
+
+## plan-required { #plan-required }
+
+<!-- purpose: A change too large to review at once, or one sent out of the order of an approved plan -->
+
+<!-- explains: plan-required -->
+
+**What it means.** The change names more elements or operations than one review can hold, so it
+needs a change plan: an ordered list of items that you approve first, each then reviewed on its
+own. Or a plan is open and the change does not fit it: an earlier item is not committed yet, an
+item is still in review, the change or a second plan touches an element the plan has yet to
+change, or the plan is closed.
+
+**What to do.** Follow the message: it says what to send next. Usually that is a plan whose items
+are small enough, or the open plan's current item. A change that cannot be divided, such as one
+rename with all its references, stays one item and says why. If the message says that a question
+is open, answer it in the review tab or the chat; if you see none, restart the assistant's session.

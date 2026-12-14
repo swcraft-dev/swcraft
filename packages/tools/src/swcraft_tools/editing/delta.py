@@ -42,7 +42,7 @@ from swcraft_tools.editing.read import placement_of, publish_element, summarize_
 from swcraft_tools.rendering import render_model_scalar
 from swcraft_tools.snapshot import ModelSnapshot
 
-__all__ = ["elided_fields", "project_delta", "summarize_removed_elements", "summarize_response"]
+__all__ = ["elided_fields", "mechanical_summary", "project_delta", "summarize_removed_elements", "summarize_response"]
 
 #: How long a value may be in a ``summary`` before it is elided. The summary is
 #: a sentence, not a payload — the payload is ``before``/``after``.
@@ -320,7 +320,7 @@ def _entry(operation: str, address: Address, *, before: Any = ABSENT, after: Any
         address=address,
         before=before,
         after=after,
-        summary=_summary(operation, address, before, after),
+        summary=mechanical_summary(operation, address, before, after),
     )
 
 
@@ -329,8 +329,11 @@ def _entry(operation: str, address: Address, *, before: Any = ABSENT, after: Any
 _VERBS = {"create": "+", "remove": "-", "update": "~"}
 
 
-def _summary(operation: str, address: Address, before: Any, after: Any) -> str:
-    """A bounded, mechanical one-line description. Prose: never parsed, never contract."""
+def mechanical_summary(operation: str, address: Address, before: Any, after: Any) -> str:
+    """A bounded, mechanical one-line description. Prose: never parsed, never contract.
+
+    It holds nothing the operation, the address and the two values do not, so the review text leaves it out.
+    """
     subject = f"{address.layer}/{address.element}" if address.path else address.layer
     detail = _render_path(address)
     values = ""

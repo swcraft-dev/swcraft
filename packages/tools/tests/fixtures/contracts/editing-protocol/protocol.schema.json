@@ -15,7 +15,8 @@
     "unauthorized-delta": "unauthorized",
     "partial-change-set": "partial",
     "consistency-violation": "invalid",
-    "over-budget": "invalid"
+    "over-budget": "invalid",
+    "plan-required": "invalid"
   },
   "$defs": {
     "operationName": {
@@ -1148,7 +1149,7 @@
     },
 
     "errorCode": {
-      "description": "The closed error-code enum. Codes are contract; messages are not. The source of truth is the decision record's `## Error codes` block, which the closed consistency test parses. `consistency-violation` is the tenth member: every element and every reference is individually admissible, but the assembled staged result violates a deterministic inter-element rule of the model — a uniqueness rule over emitted SHORT-NAMEs, a compatibility rule over endpoints that both resolve, budget or ordering arithmetic, or a second composition declaring itself the root. `over-budget` is the eleventh member: the response the request asks for would exceed the server's response budget, so it is REFUSED rather than truncated, and the refusal carries `hints` (the narrower reads the address admits) and `measured` (how big, against what, over how many elements). It is a `read` refusal alone — no change-set pass can produce it.",
+      "description": "The closed error-code enum. Codes are contract; messages are not. The source of truth is the decision record's `## Error codes` block, which the closed consistency test parses. `consistency-violation` is the tenth member: every element and every reference is individually admissible, but the assembled staged result violates a deterministic inter-element rule of the model — a uniqueness rule over emitted SHORT-NAMEs, a compatibility rule over endpoints that both resolve, budget or ordering arithmetic, or a second composition declaring itself the root. `over-budget` is the eleventh member: the response the request asks for would exceed the server's response budget, so it is REFUSED rather than truncated, and the refusal carries `hints` (the narrower reads the address admits) and `measured` (how big, against what, over how many elements). It is a `read` refusal alone — no change-set pass can produce it. `plan-required` is the twelfth member: the change set needs a change plan that the user approved, or the plan item it was sent for cannot start now. The message says what to send next. It is refused before anything is staged, or over the delta where a row the server added reaches an element of an open plan.",
       "enum": [
         "schema-violation",
         "unknown-field",
@@ -1160,7 +1161,8 @@
         "unauthorized-delta",
         "partial-change-set",
         "consistency-violation",
-        "over-budget"
+        "over-budget",
+        "plan-required"
       ]
     },
 
@@ -1231,7 +1233,8 @@
                   "identity-conflict",
                   "immutable-field",
                   "consistency-violation",
-                  "over-budget"
+                  "over-budget",
+                  "plan-required"
                 ]
               }
             },
@@ -1306,7 +1309,8 @@
                   "identity-conflict",
                   "immutable-field",
                   "consistency-violation",
-                  "over-budget"
+                  "over-budget",
+                  "plan-required"
                 ]
               }
             },

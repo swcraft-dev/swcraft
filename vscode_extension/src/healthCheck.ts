@@ -579,7 +579,7 @@ export function copilotNotUsed(label: string, client: string): ResourceHealth {
 // --- The Copilot model guard ---------------------------------------------------
 
 /**
- * Where a SWCraft project keeps the Copilot `PreToolUse` hook that runs
+ * Where a SWCraft project keeps the Copilot `preToolUse` hook that runs
  * `swcraft guard`, relative to its manifest's folder: the one spelling, which
  * `onboarding.ts` builds its destination from.
  */
@@ -605,7 +605,7 @@ export interface ModelGuardInput {
 
 /**
  * Whether the window's SWCraft project has the Copilot model guard (the
- * `PreToolUse` hook keeping Copilot's file tools off the model directory), and
+ * `preToolUse` hook keeping Copilot's file tools off the model directory), and
  * whether the hook can run.
  *
  * - The file missing or differing from this release's: a `warning` (a project

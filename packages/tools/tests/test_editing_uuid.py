@@ -28,8 +28,9 @@ from engine_refusal import refused
 from fixed_uuids import without_uuids
 from swcraft_tools.differ import diff_snapshots, format_diff
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
-from swcraft_tools.editing.review import render_delta_review
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
+from swcraft_tools.editing.protocol import REST_AS_HELD
+from swcraft_tools.editing.review import delta_review
 from swcraft_tools.model_state import load_model_state
 from swcraft_tools.query import slice_layer
 from swcraft_tools.snapshot import load_snapshot
@@ -284,14 +285,46 @@ class TestRefusals:
         assert _error(response) == "immutable-field"
         assert response["addresses"] == [{"layer": "swc", "element": "Ctl", "path": [{"field": "uuid"}]}]
 
-    def test_a_create_stating_a_surviving_uuid_is_identity_conflict_and_says_to_omit_it(self, project: Path) -> None:
+    @pytest.mark.parametrize(
+        ("path", "stated"),
+        [
+            pytest.param([*RUNNABLE], "DCE:new", id="a-member-stating-another"),
+            pytest.param([*RUNNABLE], None, id="a-member-clearing-it"),
+            pytest.param(EVENTS, "DCE:new", id="an-event-stating-another"),
+        ],
+    )
+    def test_the_refusal_opens_with_leaving_the_uuid_out_and_doing_so_keeps_it(
+        self, project: Path, path: list[dict[str, Any]], stated: str | None
+    ) -> None:
+        runnable = _ctl(project)["runnables"][0]
+        held = runnable["events"][0]["uuid"] if path == EVENTS else runnable["uuid"]
+        with_it: Any = {"name": "Run", "wcet": "5us", "wcet_type": "gross", "events": [dict(TIMING)], "uuid": stated}
+        without_it: Any = {key: value for key, value in with_it.items() if key != "uuid"}
+        if path == EVENTS:
+            with_it, without_it = [{**TIMING, "uuid": stated}], [dict(TIMING)]
+
+        message = refused(project, update("swc", "Ctl", path, with_it))["message"]
+
+        assert message.startswith(f"leave 'uuid' out of the change to keep '{held}'")
+        assert message.index("leave") < message.index("immutable")
+        commit(project, update("swc", "Ctl", path, without_it), update("swc", "Ctl", [{"field": "description"}], "x"))
+        kept = _ctl(project)["runnables"][0]
+        assert (kept["events"][0]["uuid"] if path == EVENTS else kept["uuid"]) == held
+
+    def test_a_create_stating_a_surviving_uuid_is_identity_conflict_and_says_to_omit_it(
+        self, project: Path, fixed_uuids: list[str]
+    ) -> None:
         held = _ctl(project)["uuid"]
 
         response = refused(project, create("swc", "Other", {**application_component("Other"), "uuid": held}))
 
         assert _error(response) == "identity-conflict"
-        assert "omit the field" in response["message"]
+        assert response["message"].startswith(
+            "leave 'uuid' out of the change, and this one gets a value nothing else holds; "
+        )
         assert "'Ctl'" in response["message"]
+        commit(project, create("swc", "Other", application_component("Other")))
+        assert read(project, "swc", "Other")["uuid"] in fixed_uuids
 
     def test_a_create_stating_another_spelling_of_a_surviving_uuid_is_identity_conflict(self, project: Path) -> None:
         held = _ctl(project)["uuid"]
@@ -335,6 +368,37 @@ class TestRefusals:
         assert _error(response) == "identity-conflict"
         assert response["addresses"][0]["element"] == "Other"
         assert "'Ctl2'" in response["message"]
+        assert "this one gets a value nothing else holds" in response["message"]
+
+    def test_a_renamed_element_stating_a_taken_uuid_is_told_what_it_gets_without_one(self, project: Path) -> None:
+        held = _ctl(project)
+        value = {**without_uuids(held), "name": "Ctl2"}
+        taken = read(project, "interfaces", "ISpeed")["uuid"]
+
+        response = refused(project, create("swc", "Ctl2", {**value, "uuid": taken}), remove("swc", "Ctl"))
+
+        assert _error(response) == "identity-conflict"
+        assert response["message"].startswith(
+            f"leave 'uuid' out of the change, and the renamed one keeps '{held['uuid']}'; "
+        )
+        commit(project, create("swc", "Ctl2", value), remove("swc", "Ctl"))
+        assert read(project, "swc", "Ctl2")["uuid"] == held["uuid"]
+
+    def test_a_renamed_element_that_held_no_uuid_is_told_one_is_minted(
+        self, project: Path, fixed_uuids: list[str]
+    ) -> None:
+        _edit(project, "swc", "Ctl", _strip, **GROUP)
+        value = {**without_uuids(_ctl(project)), "name": "Ctl2"}
+        taken = read(project, "interfaces", "ISpeed")["uuid"]
+
+        response = refused(project, create("swc", "Ctl2", {**value, "uuid": taken}), remove("swc", "Ctl"))
+
+        assert _error(response) == "identity-conflict"
+        assert response["message"].startswith(
+            "leave 'uuid' out of the change, and this one gets a value nothing else holds; "
+        )
+        commit(project, create("swc", "Ctl2", value), remove("swc", "Ctl"))
+        assert read(project, "swc", "Ctl2")["uuid"] in fixed_uuids
 
     def test_two_members_of_one_element_stating_one_uuid_name_each_other(self, project: Path) -> None:
         _edit(project, "swc", "Ctl", _strip, **GROUP)
@@ -445,12 +509,49 @@ class TestTheDuplicateAndItsRepair:
     def test_a_repair_stating_a_value_another_address_holds_is_identity_conflict(
         self, duplicated: tuple[Path, str]
     ) -> None:
-        project, _held = duplicated
+        project, held = duplicated
         port = _ctl(project)["ports"][0]["uuid"]
 
         response = refused(project, update("swc", "Twin", [{"field": "uuid"}], port))
 
         assert _error(response) == "identity-conflict"
+        # Left out, the duplicate would stand and refuse the change set; a clear is what repairs it.
+        assert response["message"].startswith("clear 'uuid' with an update that states it null, and a fresh one ")
+        commit(project, update("swc", "Twin", [{"field": "uuid"}], None))
+        assert read(project, "swc", "Twin")["uuid"] not in (None, held, port)
+
+    @pytest.mark.parametrize("verb", ["create", "remove"])
+    def test_a_verb_at_the_uuid_of_a_holder_names_the_clear_that_repairs_it(
+        self, duplicated: tuple[Path, str], verb: str
+    ) -> None:
+        project, held = duplicated
+        at = ("swc", "Twin", [{"field": "uuid"}])
+
+        response = refused(project, remove(*at) if verb == "remove" else create("swc", "Twin", "DCE:x", at[2]))
+
+        assert _error(response) == "schema-violation"
+        assert response["message"].startswith(
+            f"leave this operation out to keep '{held}', or, where another element or member holds it too, update it "
+            "at this address to null"
+        )
+        commit(project, update(*at, None))
+        assert read(project, "swc", "Twin")["uuid"] not in (None, held)
+
+    def test_a_renamed_holder_of_a_duplicate_is_promised_no_value_it_does_not_get(
+        self, duplicated: tuple[Path, str]
+    ) -> None:
+        project, held = duplicated
+        value = {**without_uuids(read(project, "swc", "Twin")), "name": "Twin2"}
+        port = _ctl(project)["ports"][0]["uuid"]
+
+        response = refused(project, create("swc", "Twin2", {**value, "uuid": port}), remove("swc", "Twin"))
+
+        assert _error(response) == "identity-conflict"
+        assert response["message"].startswith(
+            "leave 'uuid' out of the change, and this one gets a value nothing else holds; "
+        )
+        commit(project, create("swc", "Twin2", value), remove("swc", "Twin"))
+        assert read(project, "swc", "Twin2")["uuid"] not in (None, held, port)
 
     @pytest.fixture
     def respelled(self, project: Path) -> tuple[Path, str]:
@@ -721,6 +822,43 @@ class TestSettingWhereNoneIsHeld:
         response = refused(bare, update("swc", "Ctl", [{"field": "uuid"}], held))
 
         assert _error(response) == "identity-conflict"
+        assert response["message"].startswith(
+            "leave 'uuid' out of the change, and this one stays without, or state a value nothing else holds; "
+        )
+        commit(bare, update("swc", "Ctl", [{"field": "description"}], "x"))
+        assert _ctl(bare)["uuid"] is None
+        commit(bare, update("swc", "Ctl", [{"field": "uuid"}], "DCE:free"))
+        assert _ctl(bare)["uuid"] == "DCE:free"
+
+    def test_a_member_sent_again_without_the_taken_value_keeps_its_other_fields(self, bare: Path) -> None:
+        """An update replaces the whole port, so the text asks for the rest; a create and an element have none."""
+        held = read(bare, "interfaces", "ISpeed")["uuid"]
+        commit(bare, update("swc", "Ctl", [*PORTS, {"member": "pOut"}, {"field": "description"}], "Kept."))
+        _edit(bare, "swc", "Ctl", _strip, **GROUP)
+        port = _ctl(bare)["ports"][0]
+        short = {name: port[name] for name in ("name", "direction", "interface")}
+        new = {**short, "name": "pNew", "uuid": held}
+
+        message = refused(bare, update("swc", "Ctl", [*PORTS, {"member": "pOut"}], {**short, "uuid": held}))["message"]
+
+        assert message.index("leave 'uuid' out") < message.index(REST_AS_HELD) < message.index("is held by")
+        for other in (
+            update("swc", "Ctl", [{"field": "uuid"}], held),
+            create("swc", "Ctl", new, [*PORTS, {"member": "pNew"}]),
+        ):
+            assert REST_AS_HELD not in refused(bare, other)["message"]
+
+    def test_an_event_stating_a_taken_value_is_told_the_same(self, bare: Path) -> None:
+        held = read(bare, "interfaces", "ISpeed")["uuid"]
+
+        response = refused(bare, update("swc", "Ctl", EVENTS, [{**TIMING, "uuid": held}]))
+
+        assert _error(response) == "identity-conflict"
+        assert response["message"].startswith("leave 'uuid' out of the change, and this one stays without, ")
+        commit(
+            bare, update("swc", "Ctl", EVENTS, [dict(TIMING)]), update("swc", "Ctl", [{"field": "description"}], "x")
+        )
+        assert _ctl(bare)["runnables"][0]["events"][0]["uuid"] is None
 
     def test_a_whole_events_update_restating_two_equal_events_gives_each_its_own(self, bare: Path) -> None:
         commit(bare, create("swc", "Ctl", dict(TIMING), [*EVENTS, {"member": TIMING}]))
@@ -779,8 +917,8 @@ class TestBounds:
             proposals.append(proposal)
             return ApprovalDecision(change_set_id=proposal.change_set_id, baseline=proposal.baseline, approved=False)
 
-        assert handle_request(request, project=project, review=review)["status"] == "abandoned"
-        assert fixed_uuids[-1] in render_delta_review(proposals[0])
+        assert handle_request(request, project=project, host=HostChannel(review=review))["status"] == "abandoned"
+        assert fixed_uuids[-1] in delta_review(proposals[0]).text
 
     def test_diff_and_query_match_an_event_with_and_without_its_uuid_alike(self, project: Path) -> None:
         model_root = project / "model"

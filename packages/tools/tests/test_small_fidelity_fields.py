@@ -73,7 +73,7 @@ class TestTheContractDeclaresTheFields:
         kinds = [kind for layer in contract["layers"] for kind in layer["kinds"]]
         fields = [field for kind in kinds for field in kind["fields"]]
         # The shipped contract's version: every contract change moves it.
-        assert contract["contractVersion"] == "12.11.0"
+        assert contract["contractVersion"] == "12.11.1"
         # (layers, kinds, fields) of the shipped contract: a layer, kind or field added or removed moves it.
         assert (len(contract["layers"]), len(kinds), len(fields)) == (15, 67, 403)
 

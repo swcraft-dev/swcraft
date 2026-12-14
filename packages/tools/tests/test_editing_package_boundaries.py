@@ -161,7 +161,7 @@ class TestTheEditingArrowPointsOneWay:
 
     #: Every name the exception may take, by the module it takes it from.
     EXCEPTION_NAMES = {
-        "swcraft_tools.editing.engine": {"ChangeSetProposal", "handle_request"},
+        "swcraft_tools.editing.engine": {"ChangeSetProposal", "HostChannel", "handle_request"},
         "swcraft_tools.editing.authorization": {"ApprovalDecision"},
         "swcraft_tools.editing.address": {"declared_field_at"},
         "swcraft_tools.editing.staging": {"baseline_token"},

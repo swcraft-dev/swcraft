@@ -28,8 +28,6 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -55,8 +53,10 @@ from protocol_client import (
     call_reviewed,
     lifecycle_records,
 )
+from scripted_panel import GARBAGE, SILENT, Panel, pending_files, reviews_path, write_answer
 from swcraft_mcp import panel_review
-from swcraft_mcp.panel_review import PanelQuestion
+from swcraft_mcp.panel_review import PanelQuestion, ReviewSubject
+from swcraft_tools.editing.address import Address
 from swcraft_tools.editing.audit import (
     CHANGE_SET_COMMIT_INTENT,
     ELEMENT_WRITER_OPERATIONS,
@@ -64,9 +64,11 @@ from swcraft_tools.editing.audit import (
     commit_block,
     written_element_addresses,
 )
+from swcraft_tools.editing.change_plans import PlanBook, PlanProgress
 from swcraft_tools.editing.engine import ChangeSetProposal
+from swcraft_tools.editing.plan_review import PlannedItem, ReviewLimit, StatedPlan
 from swcraft_tools.editing.protocol import DeltaEntry
-from swcraft_tools.editing.review import flatten, render_delta_review
+from swcraft_tools.editing.review import delta_review, flatten
 from swcraft_tools.swcraft_home import swcraft_home
 from swcraft_tools.yaml_load import load_yaml_document
 from text_oracle_support import FLOW_OVER_LINES
@@ -291,7 +293,7 @@ class TestElicitCommitsOnAnAffirmativeAnswerAndOnNothingElse:
 class TestTheQuestionIsTheRenderedDelta:
     """One rendering, composed in `editing/review.py`, shown unchanged."""
 
-    def test_the_delta_question_is_render_delta_review_verbatim(
+    def test_the_delta_question_is_the_delta_review_verbatim(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         project = use_project(WEAKENING, tmp_path, monkeypatch)
@@ -301,7 +303,7 @@ class TestTheQuestionIsTheRenderedDelta:
 
         structured, _texts = call_reviewed(human, "change_set", **named)
 
-        assert human.questions[0] == render_delta_review(proposal_of(structured, named.get("intent")))
+        assert human.questions[0] == delta_review(proposal_of(structured, named.get("intent"))).text
 
     def test_a_removed_element_is_shown_summarised_and_the_safety_question_is_still_asked(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -318,8 +320,7 @@ class TestTheQuestionIsTheRenderedDelta:
         structured, _texts = call_reviewed(human, "change_set", **arguments(WEAKENING, project))
 
         assert len(human.questions) == 2
-        assert "before (summary): " in human.questions[0]
-        assert "the whole value is elided: " in human.questions[0]
+        assert "(this is a summary, the whole value is elided: " in human.questions[0]
         assert human.questions[1].startswith(WEAKENS)
         assert structured["status"] == "abandoned"
 
@@ -652,7 +653,7 @@ class TestEveryWayOfFailingToAskIsTheSameAnswer:
     """
 
     @staticmethod
-    def _ask_with(failure: BaseException) -> tuple[bool, list[str]]:
+    def _ask_with(failure: BaseException) -> tuple[str, list[str]]:
         """Drive `_ask` on a worker thread, exactly as the engine does."""
 
         class _Context:
@@ -661,7 +662,7 @@ class TestEveryWayOfFailingToAskIsTheSameAnswer:
 
         notes: list[str] = []
 
-        async def exercise() -> bool:
+        async def exercise() -> str:
             return await anyio.to_thread.run_sync(lambda: server._ask(_Context(), "Commit?", notes.append))
 
         return anyio.run(exercise), notes
@@ -678,7 +679,7 @@ class TestEveryWayOfFailingToAskIsTheSameAnswer:
     def test_a_failure_that_is_not_an_mcp_error_still_abandons_with_the_note(self, failure: Exception) -> None:
         answered, notes = self._ask_with(failure)
 
-        assert answered is False
+        assert answered == "unanswered"
         assert len(notes) == 1
         assert "could not be asked" in notes[0]
         assert "byte-identical" in notes[0]
@@ -1018,111 +1019,6 @@ class TestTwoConcurrentCommitsAreSerialized:
 # `panel`: the SWCraft panel, played by a thread
 # ---------------------------------------------------------------------------
 
-#: The panel's answers beside `approve`/`reject`: a decision file that is not JSON,
-#: and no answer at all (the client then closes its session, :class:`Panel`).
-GARBAGE = "garbage"
-SILENT = None
-
-PanelAnswer = str | None
-
-
-def write_answer(directory: Path, record: dict[str, Any], answer: str) -> None:
-    """Answer *record* with *answer* by its decision record beside it, as the review tab does."""
-    decision = directory / panel_review.decision_name(record["change_set_id"], record["question"])
-    if answer == GARBAGE:
-        decision.write_text("not a decision\n", encoding="utf-8", newline="\n")
-        return
-    panel_review.write_exclusively(
-        decision,
-        {
-            "format": record["format"],
-            "change_set_id": record["change_set_id"],
-            "question": record["question"],
-            "wait": record["wait"],
-            "digest": panel_review.text_digest(record["text"]),
-            "decision": answer,
-        },
-    )
-
-
-class Panel:
-    """The extension's review tab, scripted: one answer per pending record, in the order they appear.
-
-    A thread polls `<SWCraft home>/reviews/` and answers each new pending record by
-    its decision record; every record seen is kept in :attr:`records`. A record
-    unscripted or :data:`SILENT` is left unanswered, and while :meth:`running` the
-    server's session-closed probe answers from this panel, so a wait with no
-    deadline ends in-process.
-
-    A :data:`GARBAGE` answer is written again while its record is still pending and
-    its decision is gone: ``panel_review._settle`` clears a garbage answer landing
-    right after the link, and a panel answering once would leave the wait hanging.
-    The re-write can leave one garbage file behind in the per-test home.
-    """
-
-    def __init__(self, *answers: PanelAnswer) -> None:
-        self._answers = list(answers)
-        self.records: list[dict[str, Any]] = []
-        self._seen: set[str] = set()
-        #: The pending records answered :data:`GARBAGE`, by path, re-answered while still pending.
-        self._garbage: dict[Path, dict[str, Any]] = {}
-        self._stop = threading.Event()
-        self._closed = threading.Event()
-        #: Set once an answer has been written in full (after :func:`write_answer` returns),
-        #: never on the record being seen: the forced-interleaving regression waits on it.
-        self.answered = threading.Event()
-        self._thread = threading.Thread(target=self._run, daemon=True)
-
-    @property
-    def kinds(self) -> list[str]:
-        return [record["question"] for record in self.records]
-
-    def _run(self) -> None:
-        directory = panel_review.reviews_dir()
-        while not self._stop.is_set():
-            for entry in sorted(directory.glob(f"*{panel_review.PENDING_SUFFIX}"), key=lambda path: path.as_posix()):
-                if entry.name in self._seen:
-                    continue
-                try:
-                    record = json.loads(entry.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    continue
-                self._seen.add(entry.name)
-                self.records.append(record)
-                answer = self._answers.pop(0) if self._answers else SILENT
-                if answer is SILENT:
-                    self._closed.set()
-                else:
-                    write_answer(directory, record, answer)
-                    self.answered.set()
-                    if answer == GARBAGE:
-                        self._garbage[entry] = record
-            self._answer_the_cleared_garbage_again(directory)
-            self._stop.wait(0.01)
-
-    def _answer_the_cleared_garbage_again(self, directory: Path) -> None:
-        for entry, record in self._garbage.items():
-            decision = directory / panel_review.decision_name(record["change_set_id"], record["question"])
-            if self._stop.is_set() or not entry.exists() or decision.exists():
-                continue
-            try:
-                write_answer(directory, record, GARBAGE)
-            except OSError:
-                continue  # a Windows sharing violation while the server reads or removes; the next tick retries
-
-    @contextmanager
-    def running(self) -> Iterator[Panel]:
-        probe = server._session_closed
-        server._session_closed = lambda _ctx: self._closed.is_set
-        self._thread.start()
-        try:
-            yield self
-        finally:
-            self._stop.set()
-            self._thread.join(timeout=10)
-            server._session_closed = probe
-
-
 #: The change-set id :func:`take_the_question_name` makes the engine draw.
 TAKEN_CHANGE_SET_ID = "cs-20261025T120000Z-c0ffee"
 
@@ -1137,9 +1033,7 @@ def take_the_question_name(monkeypatch: pytest.MonkeyPatch) -> Path:
         PanelQuestion(
             question="another server's question",
             kind="delta",
-            proposal=ChangeSetProposal(
-                change_set_id=TAKEN_CHANGE_SET_ID, baseline="sha256:other", intent=None, delta=()
-            ),
+            subject=ReviewSubject(TAKEN_CHANGE_SET_ID, None, "sha256:other"),
             project_name="another-project",
         ),
         wait=panel_review.new_wait_token(),
@@ -1151,21 +1045,32 @@ def take_the_question_name(monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-def reviews_path() -> Path:
-    """`<SWCraft home>/reviews` as the server resolves it, without creating it."""
-    return Path(swcraft_home(os.environ, os.name, Path.home())) / "reviews"
-
-
-def pending_files() -> list[Path]:
-    directory = reviews_path()
-    return sorted(directory.glob("*.json"), key=lambda path: path.as_posix()) if directory.is_dir() else []
-
-
-def panel_call(panel: Panel, project: Path, vector: str = PLAIN) -> tuple[dict[str, Any], tuple[str, ...]]:
-    """`change_set` with *vector* in `panel` mode, the thread playing the panel."""
+def panel_call(panel: Panel, project: Path, vector: str = PLAIN, **more: Any) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """`change_set` with *vector* and *more* in `panel` mode, the thread playing the panel."""
     with panel.running():
-        structured, texts = call("change_set", **arguments(vector, project))
+        structured, texts = call("change_set", **arguments(vector, project), **more)
     return structured, texts
+
+
+def open_a_plan(monkeypatch: pytest.MonkeyPatch) -> tuple[PlanBook, str]:
+    """The server's plans, holding an approved one of two items, and the first item's token."""
+    book = PlanBook(ReviewLimit())
+    items = (
+        PlannedItem("The alias", (Address("implementation_types", "First"),)),
+        PlannedItem("Its use", (Address("implementation_types", "Second"),)),
+    )
+    with book.stating(StatedPlan("Add an alias and use it", items)) as question:
+        question.is_approved = True
+    token = question.progress.next_item
+    assert token is not None
+    monkeypatch.setattr(server, "_PLANS", book)
+    return book, token
+
+
+def progress_of(book: PlanBook, token: str) -> PlanProgress:
+    progress = book.progress(token)
+    assert progress is not None
+    return progress
 
 
 def last_lifecycle(project: Path) -> dict[str, Any]:
@@ -1298,6 +1203,131 @@ class TestAFlowListOverSeveralLinesIsWarnedOfInEveryChannel:
         assert f"  - swc/Ctl: {FLOW_OVER_LINES}" in lines
 
 
+class TestAValueOverTheElicitationBudget:
+    """The panel shows it whole; ``elicit`` asks about a cut ``before`` and never about a cut ``after``."""
+
+    #: Longer than every value one elicitation may show.
+    LONG = "Vehicle speed. " * 4_000
+
+    @staticmethod
+    def _description(project: Path, operation: str, text: str) -> dict[str, Any]:
+        """A change set giving the vector's data type *text* as its description, by ``create`` or by ``update``."""
+        named = arguments(PLAIN, project)
+        (create,) = named["operations"]
+        if operation == "create":
+            return {**named, "operations": [{**create, "value": {**create["value"], "description": text}}]}
+        address = {**create["address"], "path": [{"field": "description"}]}
+        return {**named, "operations": [{"operation": "update", "address": address, "value": text}]}
+
+    def _commit_in_the_panel(self, project: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> dict[str, Any]:
+        """The data type committed through the panel with *text*; returns the question's record."""
+        set_mode(monkeypatch, server.REVIEW_PANEL)
+        panel = Panel("approve")
+        with panel.running():
+            structured, _texts = call("change_set", **self._description(project, "create", text))
+        assert structured["status"] == "committed", structured
+        (record,) = panel.records
+        return record
+
+    def test_the_panel_shows_it_whole(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+
+        record = self._commit_in_the_panel(project, monkeypatch, self.LONG)
+
+        assert self.LONG in record["text"]
+        assert "characters elided" not in record["text"]
+
+    def test_elicit_abandons_a_cut_after_without_a_question(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        set_mode(monkeypatch, server.REVIEW_ELICIT)
+        before = state(project)
+        human = ScriptedHuman(True, True)
+
+        structured, texts = call_reviewed(human, "change_set", **self._description(project, "create", self.LONG))
+
+        assert structured["status"] == "abandoned"
+        assert human.questions == []
+        assert state(project) == before
+        assert texts[1:] == (server._TOO_LONG_TO_ELICIT,)
+        assert last_lifecycle(project)["operation"] == "change_set_abandoned"
+
+    def test_the_panel_shows_an_item_of_a_plan_whole(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        set_mode(monkeypatch, server.REVIEW_PANEL)
+        book, token = open_a_plan(monkeypatch)
+        panel = Panel("approve")
+
+        with panel.running():
+            structured, _texts = call("change_set", **self._description(project, "create", self.LONG), plan_item=token)
+
+        assert structured["status"] == "committed", structured
+        (record,) = panel.records
+        assert "Item 1 of 2: The alias" in record["text"] and self.LONG in record["text"]
+        assert progress_of(book, token).states == ("committed", "open")
+
+    def test_elicit_leaves_an_item_it_cannot_show_open_and_says_to_divide_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        set_mode(monkeypatch, server.REVIEW_ELICIT)
+        book, token = open_a_plan(monkeypatch)
+        human = ScriptedHuman(True)
+
+        structured, texts = call_reviewed(
+            human, "change_set", **self._description(project, "create", self.LONG), plan_item=token
+        )
+
+        assert structured["status"] == "abandoned"
+        assert human.questions == []
+        progress = progress_of(book, token)
+        assert (progress.states, progress.closed) == (("open", "open"), None)
+        reason, way_on = texts[1:]
+        assert reason == server._TOO_LONG_ITEM_TO_ELICIT and "ivide" not in reason
+        assert f'replaces: "{progress.plan_id}"' in way_on and "plan_item" not in way_on and "rejected" not in way_on
+
+    def test_elicit_still_asks_about_a_cut_before(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        self._commit_in_the_panel(project, monkeypatch, self.LONG)
+        set_mode(monkeypatch, server.REVIEW_ELICIT)
+        human = ScriptedHuman(True)
+
+        structured, _texts = call_reviewed(human, "change_set", **self._description(project, "update", "Short."))
+
+        assert structured["status"] == "committed", structured
+        (question,) = human.questions
+        assert "characters elided; read the full value with 'read'" in question
+
+    def test_elicit_asks_about_a_long_update_of_an_equally_long_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        self._commit_in_the_panel(project, monkeypatch, "Old text. " * 1_500)
+        set_mode(monkeypatch, server.REVIEW_ELICIT)
+        human = ScriptedHuman(True)
+        new = "New text. " * 1_500
+
+        structured, _texts = call_reviewed(human, "change_set", **self._description(project, "update", new))
+
+        assert structured["status"] == "committed", structured
+        (question,) = human.questions
+        assert new in question
+        assert "characters elided; read the full value with 'read'" in question
+
+    def test_a_value_spelling_the_elision_is_asked_about(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The refusal comes from the cut itself and not from the text."""
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        set_mode(monkeypatch, server.REVIEW_ELICIT)
+        human = ScriptedHuman(True)
+        forged = "… (9 characters elided; not retrievable)"
+
+        structured, _texts = call_reviewed(human, "change_set", **self._description(project, "create", forged))
+
+        assert structured["status"] == "committed", structured
+        assert len(human.questions) == 1
+
+
 class TestThePanelModeCommitsOnAnApprovalAndOnNothingElse:
     """`SWCRAFT_REVIEW=panel` end to end over the in-process MCP client."""
 
@@ -1319,7 +1349,7 @@ class TestThePanelModeCommitsOnAnApprovalAndOnNothingElse:
         assert state(project) != before
         assert panel.kinds == ["delta"], "a change set with no weakening has exactly one question"
         (record,) = panel.records
-        assert record["text"] == render_delta_review(proposal_of(structured, record["intent"]))
+        assert record["text"] == delta_review(proposal_of(structured, record["intent"])).text
         assert record["project"] == {
             "name": server._get_project().name,
             "manifest": (project / "swcraft.yaml").resolve().as_posix(),
@@ -1357,7 +1387,7 @@ class TestThePanelModeCommitsOnAnApprovalAndOnNothingElse:
         structured, texts = panel_call(panel, project)
 
         assert structured["status"] == "abandoned"
-        assert texts[1:] == (panel_review.SESSION_CLOSED_NOTE,)
+        assert texts[1:] == (panel_review.session_closed_note("delta"),)
         assert panel.kinds == ["delta"]
         assert state(project) == before
         assert pending_files() == []
@@ -1373,7 +1403,7 @@ class TestThePanelModeCommitsOnAnApprovalAndOnNothingElse:
         structured, texts = panel_call(Panel(GARBAGE), project)
 
         assert structured["status"] == "abandoned"
-        assert texts[1:] == (panel_review.MISMATCH_NOTE,)
+        assert texts[1:] == (panel_review.mismatch_note("delta"),)
         assert state(project) == before
 
     def test_a_garbage_answer_inside_the_settle_window_still_ends_the_wait(
@@ -1401,7 +1431,7 @@ class TestThePanelModeCommitsOnAnApprovalAndOnNothingElse:
 
         assert panel.answered.is_set(), "the panel never answered"
         assert structured["status"] == "abandoned"
-        assert texts[1:] == (panel_review.MISMATCH_NOTE,)
+        assert texts[1:] == (panel_review.mismatch_note("delta"),)
         assert panel.kinds == ["delta"]
 
     def test_a_weakening_asks_the_safety_question_second_and_both_approvals_commit(
@@ -1442,6 +1472,59 @@ class TestThePanelModeCommitsOnAnApprovalAndOnNothingElse:
 
         assert structured["status"] == "abandoned"
         assert panel.kinds == ["delta"]
+
+    def test_an_item_of_a_plan_is_shown_as_one_and_its_approval_commits_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        set_mode(monkeypatch, server.REVIEW_PANEL)
+        book, token = open_a_plan(monkeypatch)
+        panel = Panel("approve")
+
+        structured, _texts = panel_call(panel, project, plan_item=token)
+
+        assert structured["status"] == "committed", structured
+        (record,) = panel.records
+        assert "Item 1 of 2: The alias" in record["text"].split("\n")
+        assert record["plan"] == {
+            "title": "Add an alias and use it",
+            "items": [{"title": "The alias", "state": "in_review"}, {"title": "Its use", "state": "open"}],
+        }
+        assert progress_of(book, token).states == ("committed", "open")
+
+    @pytest.mark.parametrize(("answer", "closed"), [("stop", "stopped"), ("reject", None)])
+    def test_a_stop_closes_the_plan_a_rejection_keeps_it_and_neither_commits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str, closed: str | None
+    ) -> None:
+        project = use_project(PLAIN, tmp_path, monkeypatch)
+        set_mode(monkeypatch, server.REVIEW_PANEL)
+        before = state(project)
+        book, token = open_a_plan(monkeypatch)
+
+        structured, _texts = panel_call(Panel(answer), project, plan_item=token)
+
+        assert structured["status"] == "abandoned", structured
+        assert state(project) == before
+        assert approved_record(project)["args"]["decision"] == "declined"
+        progress = progress_of(book, token)
+        assert (progress.states, progress.closed) == (("open", "open"), closed)
+
+    def test_the_safety_question_of_an_item_shows_no_plan_and_a_no_keeps_the_item_open(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = use_project(WEAKENING, tmp_path, monkeypatch)
+        set_mode(monkeypatch, server.REVIEW_PANEL)
+        before = state(project)
+        book, token = open_a_plan(monkeypatch)
+        panel = Panel("approve", "reject")
+
+        structured, _texts = panel_call(panel, project, WEAKENING, plan_item=token)
+
+        assert structured["status"] == "abandoned", structured
+        assert state(project) == before
+        assert ["plan" in record for record in panel.records] == [True, False]
+        progress = progress_of(book, token)
+        assert (progress.states, progress.closed) == (("open", "open"), None)
 
     def test_elicit_records_its_own_channel(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         project = use_project(PLAIN, tmp_path, monkeypatch)
@@ -1697,7 +1780,7 @@ class TestAFailedHandOffIsRecoverable:
         structured, texts = call("change_set", **arguments(PLAIN, project))
 
         assert structured["status"] == "abandoned"
-        assert list(texts[1:]) == [panel_review.NAME_TAKEN_NOTE]
+        assert list(texts[1:]) == [panel_review.name_taken_note("delta")]
         assert taken.read_bytes() == held
         assert state(project) == before
         records = lifecycle_records(project)
@@ -1719,7 +1802,7 @@ class TestAFailedHandOffIsRecoverable:
         structured, texts = call("change_set", **arguments(PLAIN, project))
 
         assert structured["status"] == "abandoned"
-        assert list(texts[1:]) == [panel_review.HOME_INSIDE_THE_PROJECT_NOTE]
+        assert list(texts[1:]) == [panel_review.home_inside_the_project_note("delta")]
         assert not panel_review.reviews_location().exists()
         assert state(project) == before
         records = lifecycle_records(project)
@@ -1935,7 +2018,7 @@ class TestThePanelWaitSendsProgress:
         assert send_ended_by == ["CancelledError"], send_ended_by
         (raised,) = raised_by_the_bridge
         assert issubclass(raised, (concurrent.futures.CancelledError, asyncio.CancelledError)), raised
-        assert [notes for notes, _returned in asks] == [[panel_review.CANCELLED_NOTE]]
+        assert [notes for notes, _returned in asks] == [[panel_review.cancelled_note("delta")]]
         assert abandoned(), lifecycle_records(project)
         assert pending_files() == []
         assert state(project) == before

@@ -38,7 +38,7 @@ from swcraft_tools.component_exchange import export_component
 from swcraft_tools.component_exchange.closure import ComponentExchangeError
 from swcraft_tools.component_exchange.export import ClosureValidationError
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.validator import CONSISTENCY_RULES, check_cross_layer_consistency, check_init_conformance
 from swcraft_tools.writer.arxml_generation import generate_arxml
 
@@ -520,7 +520,7 @@ def _create_entry(project: Path, entry: dict[str, Any]) -> dict[str, Any]:
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "a port's own init", "operations": [operation]},
         project=str(project),
-        review=_approve,
+        host=HostChannel(review=_approve),
     )
 
 
@@ -597,7 +597,7 @@ def test_pass_d_refuses_an_update_of_the_init_on_an_existing_entry(tmp_path: Pat
     response = handle_request(
         {"operation": "change_set", "baseline": token, "intent": "a port's own init", "operations": [operation]},
         project=str(project),
-        review=_approve,
+        host=HostChannel(review=_approve),
     )
 
     _assert_refused(project, response, _port_message("interface.init-shape-mismatch"), before)

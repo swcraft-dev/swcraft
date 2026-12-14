@@ -1,0 +1,8 @@
+{
+  "format": 2,
+  "change_set_id": "cs-20261212T114500Z-0a1b2c",
+  "question": "delta",
+  "wait": "5f1e0c9a7b3d4e2f8a6b1c0d9e8f7a6b",
+  "digest": "sha256:9815d6851b1c0fa4bbfa7473818b48615b921c6d9476200ceec9d34dbd44ccac",
+  "decision": "stop"
+}

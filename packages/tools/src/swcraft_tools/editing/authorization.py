@@ -242,8 +242,13 @@ class ApprovalDecision:
     ``approved`` fails closed (the host yields ``False`` for an empty line or EOF).
     ``safety_approved`` approves a weakened check inside the delta; it defaults to
     ``False`` so a host that never renders the safety verdict cannot let a
-    weakening through. ``channel`` (``elicit``, ``panel``, ``cli-uuid`` or ``None``) is
+    weakening through. ``stopped`` is the other way to say no to an item of a change
+    plan: the plan ends with it. ``unshown`` is the no of a host that asked nobody, because
+    the question was too long to show. ``channel`` (``elicit``, ``panel``, ``cli-uuid`` or ``None``) is
     recorded, never interpreted.
+
+    Raises:
+        ValueError: ``stopped`` or ``unshown`` stands beside ``approved``.
     """
 
     change_set_id: str
@@ -251,6 +256,14 @@ class ApprovalDecision:
     approved: bool
     safety_approved: bool = False
     channel: str | None = None
+    stopped: bool = False
+    unshown: bool = False
+
+    def __post_init__(self) -> None:
+        if self.stopped and self.approved:
+            raise ValueError("an approval cannot stop the plan: `stopped` is an answer of its own")
+        if self.unshown and self.approved:
+            raise ValueError("what was never shown cannot be approved: `unshown` is a no")
 
     def binds_to(self, change_set_id: str, baseline: str) -> bool:
         """Whether this decision was taken over exactly this change set at this baseline."""

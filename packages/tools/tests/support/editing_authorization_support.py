@@ -616,7 +616,7 @@ def through_the_engine(
     Returns the response, the safety changes the host was shown at each review
     call in rendered order, and each call's change-set-level notes.
     """
-    from swcraft_tools.editing.engine import handle_request
+    from swcraft_tools.editing.engine import HostChannel, handle_request
 
     questions: list[list[tuple[str, str, str, Any, Any]]] = []
     notes: list[tuple[str, ...]] = []
@@ -637,7 +637,7 @@ def through_the_engine(
     response = handle_request(
         {"operation": "change_set", "baseline": token, "intent": "measured", "operations": operations},
         project=str(project),
-        review=review,
+        host=HostChannel(review=review),
     )
     return response, questions, notes
 

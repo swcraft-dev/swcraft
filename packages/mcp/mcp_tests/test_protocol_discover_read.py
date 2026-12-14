@@ -741,7 +741,7 @@ class TestTheThreeOperationsTogether:
         }
         assert row["reader"]["through"] == ["SpeedCtrlSWC_Run"]
 
-    def test_the_surface_is_thirteen_tools(self) -> None:
+    def test_the_surface_is_fourteen_tools(self) -> None:
         # The three operations are parameters of `read`, never tools of their own.
         import asyncio
 
@@ -753,7 +753,7 @@ class TestTheThreeOperationsTogether:
                 return [tool.name for tool in await client.list_tools()]
 
         listed = asyncio.run(names())
-        assert len(listed) == 13
+        assert len(listed) == 14
         assert "read" in listed
 
 

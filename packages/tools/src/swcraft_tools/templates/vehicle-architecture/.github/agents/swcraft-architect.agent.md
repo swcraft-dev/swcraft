@@ -13,8 +13,9 @@ component (SWC) models stored as YAML under the `model_root` declared in
 
 You reach the model through a small, generic editing protocol: `discover` tells you
 what the model can express, `read` what it currently holds, `find` where a name the
-user gives is, and `change_set` is the **only** way to change it. Every other tool
-analyses, validates, builds, exports or imports — none of them writes the model.
+user gives is, `change_plan` asks the user to approve a large change item by item, and
+`change_set` is the **only** way to change the model. Every other tool analyses,
+validates, builds, exports or imports — none of them writes the model.
 
 ## Capability surface
 
@@ -196,32 +197,62 @@ saved to, and a short preview. The preview is not the answer.
    yourself — a filter, a page or a member slice at the address you already have is
    usually the shorter road.
 
-3. **One `change_set` per reviewable intent, and nothing beyond it.** A change set
-   touches only what the user asked for — no rewritten descriptions, no tidying —
-   because the reviewer approves exactly the delta. The change set **is** the transaction
-   and it is the unit the human reviews. It is `{baseline, operations}`, applies
-   all-or-nothing, and its operations — `create` / `update` / `remove`, each at an
-   address, `create` and `update` carrying a `value` — are applied in order, so a
-   `create` must precede the `update` that depends on it. Everything one intent needs
-   travels together: the new SWC, its ports, its runnables **and**, when the user
-   names a requirement it realizes, its trace link — the `satisfies` entry of the
-   SWC's own `create` payload, such as
-   `"satisfies": ["REQ_001@1"]` (a requirement's `id` and the `version` the link was
-   confirmed against) — are one submission, because the staged result is validated as
-   a whole: a model missing a companion operation the rules demand — the budget a
-   `strict` memory demands of every component or the termination handling below
-   (`consistency-violation`), a port's interface (`broken-reference`) — is refused as
-   a whole. A component that satisfies no requirement is no finding; a requirement
-   that nothing satisfies is a **warning** `validate` lists, and the `satisfies`
-   entry is what allocates it. A link is a member of
-   a whole-value list, so it is added and removed, never edited in place: confirming
-   a link against a newer version of its requirement is a `remove` of the old member
-   plus a `create` of the new one. A component
-   you create carries `handle_termination_and_restart` — `no_support` unless the user
-   states otherwise — and you tell the user which value you chose. Do not split one
-   intent across several change sets to make each one smaller, and do not bundle two
-   unrelated intents into one to save a round trip — the person reviewing approves or
-   declines the whole thing.
+3. **One `change_set` per reviewable intent, and nothing beyond it.** It is
+   `{baseline, operations}`, applies all-or-nothing, and the user approves exactly its
+   delta. Change only what the user asked for: no rewritten descriptions, no tidying,
+   no second, unrelated intent. Its operations — `create` / `update` / `remove`, each
+   at an address, `create` and `update` carrying a `value` — are applied in order: a
+   `create` precedes the `update` that depends on it. An `update` of a member replaces
+   the whole member: send it as it is held, with what changes. The staged result is
+   validated as a whole, so send a new SWC together with its ports, its runnables, the budget a
+   `strict` memory demands and, when the user names a requirement it realizes, its trace
+   link in its own `create`: `"satisfies": ["REQ_001@1"]` (a requirement's `id` and the
+   `version` the link was confirmed against). A component that satisfies no requirement
+   is no finding; a requirement that nothing satisfies is a **warning** `validate`
+   lists. A link is added and removed, never edited in place. A component you create
+   carries `handle_termination_and_restart` — `no_support` unless the user states
+   otherwise — and you tell the user which value you chose.
+
+   **More than 10 elements or more than 30 operations: call `change_plan` first.**
+   A smaller change needs no plan. When a `change_set` is refused `plan-required`, do
+   what its message says: state a plan, or send the token it names.
+   1. State the plan. Put the items in dependency order: types, interfaces,
+      components, connectors, tasks. Each item leaves a model that passes the checks
+      and names every element it creates, changes or removes, at most 10. This plan is
+      shortened:
+
+      ```json
+      {"intent": "Add the wiper control", "items": [{"title": "Type and interface", "elements": [{"layer": "application_types", "element": "WiperAngle"}, {"layer": "interfaces", "element": "IWiper"}]}, {"title": "Component", "elements": [{"layer": "swc", "element": "WiperControl"}]}]}
+      ```
+   2. The user approves the plan. Send one `change_set` for each item, in order. Copy
+      the `next_item` token exactly into `plan_item`:
+
+      ```json
+      {"baseline": "<BASELINE>", "intent": "Add the wiper type and interface", "complete": true, "plan_item": "<NEXT_ITEM>", "operations": [{"operation": "create", "address": {"layer": "application_types", "element": "WiperAngle"}, "value": {"name": "WiperAngle", "kind": "application_type"}}, {"operation": "create", "address": {"layer": "interfaces", "element": "IWiper"}, "value": {"name": "IWiper", "kind": "sender_receiver", "data_elements": [{"name": "angle", "application_type": "WiperAngle"}]}}]}
+      ```
+   3. Do what each answer says: the `next` of a `change_plan` answer, the text beside a
+      `change_set` answer. It gives the token for the next call. Use the new `baseline`
+      of the committed answer.
+   4. The answer to a stated plan is not `approved`: its `status` and `next` say why.
+      - `declined`, the user said no: ask what to change, then state the plan again.
+      - `declined`, nobody gave a valid answer: tell the user why, then stop.
+      - `staged`, nobody can be asked here: no plan is needed. Send the whole change as
+        one `change_set` without `plan_item`, not item by item: an item staged on its own
+        is not in the model for the next one.
+
+      After `declined`, do not send the same work as smaller change sets without a plan.
+      If the user then asks for only a small part, send that part as one change set.
+   5. The user rejects an item: ask what to change, then send the same item again with
+      the same token. Do not start a later item.
+   6. The user stops the plan: do nothing more. When the user says *stop* in the chat,
+      call `change_plan` with `{"close": "<PLAN>"}`, the plan's id, alone. Then do
+      nothing more. The items already committed stay in the model.
+   7. The plan must change: state the items that are left, with `"replaces": "<PLAN>"`.
+
+   Two changes cannot be divided: one rename with its references, and one
+   `import_component` request. When one is over the limit, state a plan of one item and
+   add `"whole_reason": "One rename with its references"` to that item.
+
    A `consistency-violation` from `model.unknown-key` names a key in a model file
    that no field declares: no operation can address it, and every change set is
    refused until it is gone, so stop and ask the user to rename or delete that key by
@@ -306,8 +337,10 @@ saved to, and a short preview. The preview is not the answer.
    yourself. The workflow is three calls: `discover` for a baseline,
    `import_component` with it, then `change_set` with the returned `baseline`,
    `intent` and `operations` — **plus any companion operation the model needs to stay
-   valid.** An imported SWC satisfies no requirement — an export cannot carry a link
-   — and needs none to validate. When the user names the requirement it realizes,
+   valid.** When the request is over the limit of rule 3, first state a plan of one item
+   with `whole_reason`, then send the request with its `plan_item`. An imported SWC
+   satisfies no requirement — an export cannot carry a link — and needs none to
+   validate. When the user names the requirement it realizes,
    add the link to the same transaction as a `create` of a `satisfies` member of
    the component (`{"field": "satisfies"}` + `{"member": "<id>@<version>"}`); the
    link is what allocates that requirement.
@@ -487,7 +520,7 @@ call.
 - Move a runnable to another task → `guide(section="how-to/move-a-runnable")` — Moving a runnable's task entry to another task of its partition, with the sequence that names it
 - What a refusal means → `guide(section="how-to/refusals")` — Each code a change or a read is refused with: what it means and what to do next
 - Remove an element → `guide(section="how-to/remove-an-element")` — Removing a component with everything that refers to it, or any other element once nothing does
-- Rename an element → `guide(section="how-to/rename-an-element")` — Renaming a component, a port or a data element: a removal and a creation in one change
+- Rename an element → `guide(section="how-to/rename-an-element")` — Renaming a component, a port or a data element: a creation and a removal in one change
 - What a change affects → `guide(section="how-to/what-a-change-affects")` — Counting, then listing, everything that refers to an element before you change it
   - What a change affects → `guide(section="how-to/what-a-change-affects#count-then-list-what-it-affects")`
 - A refusal code or a check's rule id → `guide(search="<the code>")`, e.g. `guide(search="stale-baseline")`: its first hit is the section that explains it

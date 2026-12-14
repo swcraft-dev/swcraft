@@ -1506,7 +1506,7 @@ class TestTheRetrievalPairs:
     def test_every_protocol_code_is_found_first_by_exact_lookup(self, real_index: SearchIndex) -> None:
         """A refusal code typed as the query lands on its *Refusals* section, first, at its part."""
         explained = {key: entry for key, entry in real_index.guide.corpus["explains"].items() if ":" not in key}
-        assert len(explained) == 11
+        assert len(explained) == 12
         for code, entry in explained.items():
             assert rank(real_index, code)[0] == (entry["section"], entry["part"]), code
             assert entry["section"] == f"how-to/refusals#{code}", code

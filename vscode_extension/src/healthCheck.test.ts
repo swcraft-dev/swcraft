@@ -13,6 +13,7 @@
 //     module contains a member id as a literal.
 
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
@@ -812,8 +813,9 @@ test("buildHealthReport: no SWCraft project, no agent profile row", () => {
 
 // --- The Copilot model guard ---------------------------------------------------
 
-const BUNDLED_HOOK = new TextEncoder().encode(
-  '{ "hooks": { "PreToolUse": [ { "type": "command", "command": "swcraft guard" } ] } }\n',
+/** The hook asset as *Onboard Project* copies it. */
+const BUNDLED_HOOK = Uint8Array.from(
+  fs.readFileSync(path.join(__dirname, "..", "fixtures", "agents", "swcraft.hooks.json")),
 );
 const ON_PATH = "/home/u/.swcraft/current/bin/swcraft";
 
@@ -851,6 +853,14 @@ test("checkModelGuard: no hook is a warning saying the model is unprotected, nam
 test("checkModelGuard: a hook different from the bundled one is a warning naming Onboard Project", () => {
   const edited = new TextEncoder().encode('{ "hooks": {} }\n');
   const health = checkModelGuard(guardInput({ hook: edited }));
+  assert.equal(health.status, "warning");
+  assert.match(health.message, /differs from this release's; Onboard Project replaces it/);
+});
+
+test("checkModelGuard: an earlier release's hook file, in the other event form, is a warning naming Onboard Project", () => {
+  const entry = { type: "command", command: "swcraft guard", timeout: 10 };
+  const earlier = `${JSON.stringify({ hooks: { PreToolUse: [entry] } }, null, 2)}\n`;
+  const health = checkModelGuard(guardInput({ hook: new TextEncoder().encode(earlier) }));
   assert.equal(health.status, "warning");
   assert.match(health.message, /differs from this release's; Onboard Project replaces it/);
 });

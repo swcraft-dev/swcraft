@@ -159,14 +159,17 @@ asks whether to trust the folder before it loads the project's server, hook and 
 scripted run looks like this:
 
 ```sh
-kiro-cli chat --v3 --no-interactive --trust-workspace --require-mcp-startup --trust-tools=mcp_swcraft_read,mcp_swcraft_change_set "Which components are on CORE0?"
+kiro-cli chat --v3 --no-interactive --trust-workspace --require-mcp-startup --trust-tools=mcp_swcraft_read,mcp_swcraft_change_set,mcp_swcraft_change_plan "Which components are on CORE0?"
 ```
 
 - `--require-mcp-startup` waits for SWCraft's server before the first answer, and ends the run with
   exit code 3 when the server cannot start. Without it the first answer came before the server was
   connected, and the assistant said it had no SWCraft tools.
 - `--trust-tools` approves the SWCraft tools you name, each as `mcp_swcraft_<tool>`; naming the
-  server as a whole (`@swcraft`) did not approve them.
+  server as a whole (`@swcraft`) did not approve them. A question needs only `read`; `change_set` is
+  for a change, and `change_plan` for a change so large that [a
+  plan](vscode.md#a-large-change-comes-as-a-plan) comes first. Trusting a tool lets it run and
+  approves no change: the plan and each of its items still wait for you in the review tab.
 - `--v3` names Kiro's current engine. A scripted run that names none runs the older one, whose file
   tools the guard denies whatever they do.
 - `--trust-workspace` trusts the folder for that one run.
@@ -363,11 +366,13 @@ outside the project, and a folder an earlier `cd` in the same command moves into
   agent extension 1.1.939), and it mirrors how those releases, and `kiro-cli` 3.3.0, whose handling of
   paths was read again and found the same, turn a written path into a file: the home folder for a
   leading tilde, the read tried again without its first folder, the files handed to a sub-agent, and
-  the names of a window's folders. `kiro-cli` 3.5.0's handling was read too: it tries fewer paths
-  again (none whose shortened form is rooted at the home folder — a tilde alone, or one followed by
-  a slash or a backslash — or at a drive, a letter, a colon and then a slash or a backslash,
+  the names of a window's folders. How `kiro-cli` 3.5.0 and 3.10.2 and Kiro 1.7.25 (its agent
+  extension 1.1.1442) do it was read too, and for the last two only read, not tried in a running
+  Kiro: they try fewer paths again (none whose shortened form is rooted at the home folder — a
+  tilde alone, or one followed by a slash or a backslash — or at a drive, a letter, a colon and then
+  a slash or a backslash,
   and a sub-agent's file under the same rule as a read; a shortened form such as `~alice/x`, or
-  `C:x` relative to a drive, is still tried), and every path it tries is one the
+  `C:x` relative to a drive, is still tried), and every path they try is one the
   guard judges already. `kiro-cli` updates
   itself without asking, and
   a later Kiro may turn paths into files differently; the guard then needs checking again against
@@ -417,10 +422,15 @@ guard judges, captured from Kiro and replayed against the guard; a hook past its
 which the tool ran; a wait of 20 minutes for the review; `elicit` answered *cancel*; the server's
 start race; `AGENTS.md` cut at 50 000 characters and the instructions file read whole.
 
-**The release's own check with `kiro-cli`:** on 2026-11-10, `kiro-cli` 3.1.0 with Claude Haiku 4.5,
-on a project set up for Kiro by this release, answered a question from the model through SWCraft's
+**The releases' own checks with `kiro-cli`:** on 2026-11-10, `kiro-cli` 3.1.0 with Claude Haiku 4.5,
+on a project set up for Kiro by 0.23.0, answered a question from the model through SWCraft's
 tools, committed a change approved through the review, and was refused a direct edit of a model file
-by the guard, the file unchanged.
+by the guard, the file unchanged. With the same model, on macOS, **`kiro-cli` 3.5.0** did the same on
+2026-12-11, on a project set up by a build of 0.25.0, and **`kiro-cli` 3.10.2** did it twice on 2026-12-14,
+on projects set up by two builds of the release after it; all three builds were made before their
+release. In the last of these runs the guard also refused to let the assistant read the model file. Each
+is one run of three prompts, and in the checks of 3.5.0 and 3.10.2 a script approved the change through
+the review, not a person.
 
 What was not tried: Windows and Linux; `autoApprove`; `elicit` in Kiro's editor chat; a **Reject**
 through Kiro; a wait longer than 20 minutes; other models and releases; the editor's write tools

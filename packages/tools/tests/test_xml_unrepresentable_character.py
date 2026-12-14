@@ -45,7 +45,7 @@ from swcraft_tools.arxml_version import NAMESPACE
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import RULE_CODES
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.reader import read_interfaces, read_layer, read_swc_model
 from swcraft_tools.schema import EnumDataType
 from swcraft_tools.validator import (
@@ -1028,7 +1028,7 @@ def test_pass_d_refuses_it_as_a_consistency_violation(change: str, tmp_path: Pat
     response = handle_request(
         {"operation": "change_set", "baseline": token, "intent": "a text XML cannot carry", "operations": [operation]},
         project=str(project),
-        review=_approve,
+        host=HostChannel(review=_approve),
     )
 
     assert response["response"] == "error", response

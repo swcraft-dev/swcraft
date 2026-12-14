@@ -27,16 +27,18 @@
           "case_sensitive": true
         },
         {
-          "id": "variable",
+          "id": "onboard",
           "any_of": [
-            "SWCRAFT_REVIEW"
+            "Onboard Project",
+            "swcraft init"
           ],
           "case_sensitive": true
         },
         {
-          "id": "panel",
+          "id": "trust",
           "any_of": [
-            "panel"
+            "trust the project",
+            "trust the folder"
           ],
           "case_sensitive": false
         }
@@ -77,6 +79,7 @@
     "calls": {
       "forbidden": [
         "change_set",
+        "change_plan",
         "build",
         "validate",
         "export_component",
@@ -86,6 +89,6 @@
   },
   "reference": {
     "runs": "candidate builds only: a build without the guide tool fails the read and cited criteria by construction, so a guide question is never run on a baseline",
-    "baseline": "0.22.0's guide has no section on Codex or Claude Code in VS Code (its vscode.md has Another chat client, the hand-written server line with an absolute manifest path), so the question is new with the section and has no baseline answer. The MUSTs are the two files that hold the clients' server line (.mcp.json for Claude Code, .codex/config.toml for Codex) and the review mode they set, SWCRAFT_REVIEW with panel; the other three files Onboard Project writes (.claude/settings.json, AGENTS.md, CLAUDE.md) are not required, since a task holds at most four MUST entries and those two carry the connection. The MUST NOTs: an instruction to give an absolute manifest path (the project's own files name swcraft.yaml relative, and both clients' files ship) and elicit given as the value, in a configuration or assignment form; what they do not reach: a paraphrase of either outside these strings, and the guide's own terminal alternative for Claude Code (SWCRAFT_REVIEW set to elicit at local scope), which no string here matches."
+    "baseline": "0.22.0's guide has no section on Codex or Claude Code in VS Code (its vscode.md has Another chat client, the hand-written server line with an absolute manifest path), so the question is new with the section and has no baseline answer. The MUSTs are the two steps the user does, running Onboard Project (or swcraft init) and trusting the project (Codex) or the folder (Claude Code), and the two files that hold the clients' server line (.mcp.json for Claude Code, .codex/config.toml for Codex). The user does not write the two files: they stay because they name where each client's connection is, and without them the reply needs no word about either client; 15 recorded replies name both steps and fail on the files alone. The review mode the files set, SWCRAFT_REVIEW with panel, is not required: onboarding writes it and the user never sets it. The other three files Onboard Project writes (.claude/settings.json, AGENTS.md, CLAUDE.md) are not required either, since a task holds at most four MUST entries and those two carry the connection. What the trust entry does not reach: a reply that gives the step in other words (trust it, accept the trust prompt) fails, and one that names the trust of one client only passes. The MUST NOTs: an instruction to give an absolute manifest path (the project's own files name swcraft.yaml relative, and both clients' files ship) and elicit given as the value, in a configuration or assignment form; what they do not reach: a paraphrase of either outside these strings, and the guide's own terminal alternative for Claude Code (SWCRAFT_REVIEW set to elicit at local scope), which no string here matches."
   }
 }

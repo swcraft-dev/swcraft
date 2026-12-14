@@ -27,7 +27,7 @@ from model_files import element_path, layer_for_path, write_project_manifest
 from swcraft_tools.cli import dispatch, uuid_command
 from swcraft_tools.editing.audit import AUDIT_FILENAME
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
 from swcraft_tools.model_registry import production_registry
 from swcraft_tools.project import require_project
 from swcraft_tools.yaml_load import load_yaml_document
@@ -194,7 +194,7 @@ def send(project: Path, *operations: Mapping[str, Any]) -> dict[str, Any]:
         "intent": FIXTURE_INTENT,
         "operations": [dict(operation) for operation in operations],
     }
-    return handle_request(request, project=project, review=approve_both)
+    return handle_request(request, project=project, host=HostChannel(review=approve_both))
 
 
 def _commit(project: Path, operations: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

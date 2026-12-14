@@ -1,6 +1,6 @@
 {
-  "contractVersion": "12.11.0",
-  "swcraftVersion": "0.25.0",
+  "contractVersion": "12.11.1",
+  "swcraftVersion": "0.26.0",
   "layers": [
     {
       "id": "layer:swc",
@@ -18,7 +18,7 @@
         "kind": "swc",
         "field": "group",
         "type": "string",
-        "description": "Placement metadata: the value is the element's directory rather than a key in its file. Validated as a single path segment, never as an AUTOSAR identifier, and immutable — nothing moves an element between groups, so a change of group is a remove and a create."
+        "description": "Placement metadata: the value is the element's directory rather than a key in its file. Validated as a single path segment, never as an AUTOSAR identifier, and immutable — no change set changes it: the component's file is moved to the other group's directory."
       },
       "description": "Software components, one file each under `swc/{group}/`; the group is the file's directory, not a key inside the file.",
       "label": "SWCs",
@@ -37,7 +37,7 @@
               "type": "string",
               "required": true,
               "immutable": true,
-              "description": "The component's identity; the file is named from it (`swc/{group}/{name}.yaml`, or a suffixed name when another file collides case-insensitively) and is never what identifies it. Unique across all software components, must not be empty, and immutable — renaming is a remove and a create."
+              "description": "The component's identity; the file is named from it (`swc/{group}/{name}.yaml`, or a suffixed name when another file collides case-insensitively) and is never what identifies it. Unique across all software components, must not be empty, and immutable — renaming is a create under the new name and a remove of the old one."
             },
             {
               "id": "field:swc.swc.group",
@@ -46,7 +46,7 @@
               "required": true,
               "immutable": true,
               "placement": true,
-              "description": "Placement metadata: the value is the element's directory rather than a key in its file. Validated as a single path segment, never as an AUTOSAR identifier, and immutable — nothing moves an element between groups, so a change of group is a remove and a create."
+              "description": "Placement metadata: the value is the element's directory rather than a key in its file. Validated as a single path segment, never as an AUTOSAR identifier, and immutable — no change set changes it: the component's file is moved to the other group's directory."
             },
             {
               "id": "field:swc.swc.type",
@@ -1655,7 +1655,7 @@
               "type": "string",
               "required": true,
               "immutable": true,
-              "description": "The area's identity inside its component; unique among the component's areas, must not be blank, and immutable — renaming is a remove and a create. Written as the area's SHORT-NAME in the component's internal behaviour, a name space its runnables, events and variables share."
+              "description": "The area's identity inside its component; unique among the component's areas, must not be blank, and immutable — renaming is a create under the new name and a remove of the old one. Written as the area's SHORT-NAME in the component's internal behaviour, a name space its runnables, events and variables share."
             },
             {
               "id": "field:swc.exclusive_area.description",
@@ -3913,7 +3913,7 @@
               "type": "string",
               "required": true,
               "immutable": true,
-              "description": "The composition's identity; the file is named from it (`compositions/{name}.yaml`, or a suffixed name when another file collides case-insensitively) and is never what identifies it. Unique across the layer, must not be empty, and immutable — renaming is a remove and a create. It is emitted as the `COMPOSITION-SW-COMPONENT-TYPE`'s `SHORT-NAME`, so it must be a legal AUTOSAR Identifier."
+              "description": "The composition's identity; the file is named from it (`compositions/{name}.yaml`, or a suffixed name when another file collides case-insensitively) and is never what identifies it. Unique across the layer, must not be empty, and immutable — renaming is a create under the new name and a remove of the old one. It is emitted as the `COMPOSITION-SW-COMPONENT-TYPE`'s `SHORT-NAME`, so it must be a legal AUTOSAR Identifier."
             },
             {
               "id": "field:compositions.composition.title",

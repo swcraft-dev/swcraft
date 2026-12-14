@@ -1,0 +1,5 @@
+name: IHillHoldStatus
+kind: sender_receiver
+data_elements:
+- name: status
+  implementation_type: uint8

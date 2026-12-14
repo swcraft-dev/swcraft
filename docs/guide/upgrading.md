@@ -517,7 +517,8 @@ which build anyway; a pipeline that wants them to stop the build runs it with
 
 <!-- purpose: Upgrading from before 0.20.0: Codex's hook and review, the fit verdicts, the build report task -->
 
-1. **If you use Codex**, trust the model guard's hook once with `/hooks`, and set
+1. **If you use Codex**, trust the model guard's hook once — in Codex's settings in VS Code, with
+   `/hooks` in a terminal ([Once per client](vscode.md#once-per-client)) — and set
    `SWCRAFT_REVIEW=panel` on the server you register for it, so its change sets reach the review tab
    ([The assistant](assistant.md) has the configuration). Make the edits of `swcraft.yaml` an upgrade
    asks for yourself: the guard does not let Codex edit it.
@@ -613,10 +614,11 @@ carries their files, and all three are guarded.
    model guard, and the opening lines of `AGENTS.md` name Kiro's guarded folders. A file of that name you wrote yourself is kept and named in the onboarding
    output: add SWCraft's part to it by hand, as [Codex and Claude Code in VS
    Code](vscode.md#codex-and-claude-code-in-vs-code) says. With Copilot and one of the other two,
-   the project's `.vscode/settings.json` needs `"chat.useAgentsMdFile": false` and
+   the project's `.vscode/settings.json` takes `"chat.useAgentsMdFile": false` and
    `"chat.useClaudeMdFile": false`; an existing settings file is never edited, so the onboarding
    output names the two — add them by hand ([Turning a folder into a
-   project](vscode.md#turning-a-folder-into-a-project) says why). Commit the new files with the
+   project](vscode.md#turning-a-folder-into-a-project) says what they do and what they do not reach).
+   Commit the new files with the
    project.
 2. **Your `.codex/hooks.json` stays.** A project from 0.22.x has Codex's model guard,
    `.codex/hooks.json`, whether you use Codex or not; nothing removes it, and choosing the clients
@@ -626,8 +628,10 @@ carries their files, and all three are guarded.
    `[mcp_servers.swcraft]` table in `$HOME/.codex/config.toml`, for Claude Code a `swcraft` server
    you added at its local scope, which would win over the project's file. A user-scope one does not,
    but it is left over all the same.
-4. **Trust the project once in each client** you use: Claude Code asks to trust the folder; Codex
-   asks for the project and lists the hook under **Review hooks**; in Kiro choose **Trust**, then
+4. **Trust the project once in each client** you use: Claude Code asks to trust the folder; Codex in
+   VS Code does not ask, the first chat with the default permissions trusts the project, and you
+   trust the model guard's hook in Codex's settings, without which the guard does not run
+   ([Once per client](vscode.md#once-per-client)); in Kiro choose **Trust**, then
    run **Developer: Reload Window** once ([In
    Kiro](kiro.md#trust-the-folder-then-reload-the-window-once)).
 5. **Put this release's `swcraft` first on your path**, then quit VS Code and start it again from
@@ -690,9 +694,9 @@ ignores `.env`.
 
 *History:* [its release note](release-notes/0.24.0.md).
 
-### From 0.24.x — UUIDs, a bool in a number field and the scripts { #upgrading-from-0-24-x }
+### 0.25.0 — UUIDs, a bool in a number field and the scripts { #upgrading-from-0-24-x }
 
-<!-- purpose: Upgrading from 0.24.x: a bool in a number field, UUIDs, test tables 3.0.0, need ids, scripts -->
+<!-- purpose: Upgrading from before 0.25.0: a bool in a number field, UUIDs, test tables, need ids -->
 
 **Before:** a number field of the model took `true` or `false` as `1` or `0`, and a row of the test
 tables and a need of `needs.json` were named by the element's names alone, so a rename orphaned the
@@ -761,6 +765,40 @@ need's `uuid` field and its id — so a rename keeps them, for every element tha
 
 *History:* [its release note](release-notes/0.25.0.md).
 
+### From 0.25.x — plans for large changes, script runs and refusals { #upgrading-from-0-25-x }
+
+<!-- purpose: Upgrading from 0.25.x: the extension, agent files, kiro-cli, agent scripts, refusal codes -->
+
+**Before:** an assistant could propose a change of any size at once, a scripted `swcraft agent chat`
+run took the answer to each change from the script, and a refusal's text opened with the reason.
+**Now:** a change of more than 10 elements or 30 operations needs [a plan you approve
+first](vscode.md#a-large-change-comes-as-a-plan), a scripted run waits for a person in the review tab,
+and a refusal opens with what to do next. The model itself needs no change.
+
+1. **Install SWCraft and the VS Code extension together, then reload the window.** An older extension
+   cannot show a plan: the assistant is then told at once that the extension must be updated, while
+   smaller changes are reviewed as before. The installer hands the extension to VS Code by itself; a
+   `.vsix` you install by hand comes from the same release.
+2. **Run SWCraft: Onboard Project** in each project and commit the rewritten files, so that the
+   assistant's instructions know the plan. With the older ones the assistant learns of it only when a
+   large change is refused. The command also replaces Copilot's hook file, `.github/hooks/swcraft.json`,
+   whose form VS Code 1.150 calls old: do not accept VS Code's offer to rewrite the file. The old file
+   keeps guarding until then.
+3. **If a script runs `kiro-cli` and names the tools it trusts**, add `mcp_swcraft_change_plan` to
+   `--trust-tools` when the run may make a large change ([`kiro-cli` in a
+   terminal](kiro.md#kiro-cli-in-a-terminal)).
+4. **If you run `swcraft agent chat --script`**, keep VS Code open on the project, with the SWCraft
+   extension, and answer each change in the review tab. The `approvals` in the script now answer only
+   the scope question of `--scoped`. Without an open window the run waits until you stop it with Ctrl-C
+   ([Outside the editor](assistant.md#outside-the-editor)).
+5. **Scripts:** one that matched the sentence of a refused change matches its code instead, since the
+   sentences changed; the codes did not, except in the two cases named here. A client of SWCraft's
+   server that asks a person (`SWCRAFT_REVIEW` is `panel` or `elicit`) handles one more code,
+   [`plan-required`](how-to/refusals.md#plan-required); and one that created or removed a single
+   disabled mode of an event creates the changed event and removes the old one, in one change set. A
+   Python script that calls `swcraft_tools.editing.engine.handle_request` passes the scope, the review
+   and the notes as `host=HostChannel(...)`.
+
 ## The procedure { #the-procedure }
 
 <!-- purpose: Upgrading step by step: steps by version, installer, the toolchain_version pin, editor assets, check -->
@@ -795,7 +833,9 @@ need's `uuid` field and its id — so a rename keeps them, for every element tha
    `.codex/hooks.json`, which a project set up earlier does not have: running this command is how
    it gets one. A `.codex/hooks.json` you already have that is not SWCraft's is left as it is, and
    the command says so — add the SWCraft guard's entry to it by hand. If you use Codex, trust the
-   new hook once with `/hooks`, and make the edits of `swcraft.yaml` this upgrade asks for yourself:
+   hook whenever the file is new or replaced — in Codex's settings in VS Code, with `/hooks` in a
+   terminal ([Once per client](vscode.md#once-per-client)); until then the guard does not run and
+   Codex does not say so. Make the edits of `swcraft.yaml` this upgrade asks for yourself:
    the guard does not let Codex edit it
    ([The model guard under Codex](vscode.md#the-model-guard-under-codex)). The chat configuration itself needs nothing — the extension registers SWCraft's
    server with the editor rather than writing a file into your project. If an assistant

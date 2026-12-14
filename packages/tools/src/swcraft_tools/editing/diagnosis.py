@@ -496,8 +496,8 @@ def diagnose(
             Only its error ``records`` are read, for ``rule``, ``subjects`` and
             ``target``; a ``message`` is carried, never branched on.
         suggest: ``(group, target, roles) -> sentence`` naming the nearest names for
-            a ``broken-reference`` target, *roles* the ``(rule, field, element)`` of
-            each finding. ``None`` appends nothing.
+            a ``broken-reference`` target, *roles* one
+            :class:`~swcraft_tools.editing.resolve.Role` per finding. ``None`` appends nothing.
 
     Returns:
         The violations in :data:`RULE_CODES` order, one per (group, target) and one
@@ -520,10 +520,12 @@ def diagnose(
 
 
 def _role(record: ConsistencyIssue) -> Role:
-    """*record*'s rule, its first subject's last field step (naming the target), and that subject's element."""
-    path = record.subjects[0].path if record.subjects else ()
-    fields = [step.value for step in path if step.kind == diagnostics.FIELD]
-    return (record.rule, str(fields[-1]) if fields else None, record.subjects[0].element if record.subjects else None)
+    """*record*'s rule, its first subject's last field step (naming the target), that subject's element and itself."""
+    if not record.subjects:
+        return Role(record.rule)
+    subject = record.subjects[0]
+    fields = [step.value for step in subject.path if step.kind == diagnostics.FIELD]
+    return Role(record.rule, str(fields[-1]) if fields else None, subject.element, subject_address(subject))
 
 
 def _violation(

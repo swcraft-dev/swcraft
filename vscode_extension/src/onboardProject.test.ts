@@ -65,7 +65,7 @@ const DIALOG_OPTIONS = JSON.stringify({
 const FIXTURES_AGENTS_DIR = path.join(__dirname, "..", "fixtures", "agents");
 const TABLE: ClientTable = loadClientTable(FIXTURES_AGENTS_DIR);
 const COMPANION = TABLE.copilotCompanionSettings;
-/** The table's Codex hook, the file only a git repository runs. */
+/** The table's Codex hook, the file the no-repository line is about. */
 const CODEX_HOOK = TABLE.clients.find((client) => client.name === "codex")?.hook ?? undefined;
 
 /** A fresh temporary directory, removed after the file's tests. */

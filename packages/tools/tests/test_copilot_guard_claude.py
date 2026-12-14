@@ -839,6 +839,17 @@ class TestClaudeCapturedPayloads:
         payload = captured_payload(name, claude_dir)
         assert decide_claude(payload, claude_dir).allow is allowed
 
+    @pytest.mark.parametrize("name", sorted(path.stem for path in CLAUDE_FIXTURES.glob("*.json")))
+    def test_no_captured_payload_is_taken_for_copilot_s(
+        self, claude_dir: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        """Claude Code started from a terminal of Copilot's inherits its variables; that alone decides nothing."""
+        monkeypatch.setenv(copilot_guard.COPILOT_RUNTIME_VARIABLE, str(claude_dir))
+        payload = captured_payload(name, claude_dir)
+        assert {"transcript_path", "permission_mode"} <= set(payload) and "timestamp" not in payload
+        assert not copilot_guard.is_copilot_call(payload)
+        assert not copilot_guard.is_copilot_call({**payload, "timestamp": "2026-12-14T09:00:00.000Z"})
+
     def test_every_captured_payload_is_named_here(self) -> None:
         names = {path.stem for path in CLAUDE_FIXTURES.glob("*.json")}
         marks = next(mark for mark in self.test_each_captured_payload.pytestmark if mark.name == "parametrize")

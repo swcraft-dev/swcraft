@@ -30,7 +30,7 @@ import yaml
 from engine_refusal import refused
 from fixed_uuids import without_uuids
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.reader import read_data_types
 from swcraft_tools.schema import ImplementationArrayDataType, ImplementationRecordDataType, PointerDataType
 from swcraft_tools.validator import check_cross_layer_consistency
@@ -96,7 +96,7 @@ def _change_set(project: Path, operations: list[dict[str, Any]]) -> dict[str, An
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "implementation composites", "operations": operations},
         project=str(project),
-        review=_approve,
+        host=HostChannel(review=_approve),
     )
 
 

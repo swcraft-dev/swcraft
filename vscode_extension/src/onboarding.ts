@@ -23,7 +23,12 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { type ClientTable, type CompanionSettings, clientNamed } from "./agentClients";
+import {
+  type ClientTable,
+  type CompanionSettings,
+  clientNamed,
+  hookNoticesFor,
+} from "./agentClients";
 import { writeFileExclusive } from "./exclusiveCreate";
 import { AGENT_PROFILE_RELATIVE_PATH, HOOK_RELATIVE_PATH } from "./healthCheck";
 import { compareCodeUnits } from "./navigationCore";
@@ -803,7 +808,8 @@ export function keptMessage(targetDir: string, kept: string, table: ClientTable)
  * The sentence added when *projectDir* is in no git repository (no `.git` entry
  * in it or above it), else `undefined`. Codex finds a project's `.codex/` layer
  * from the repository root (`project_root_markers`, `.git` by default), so
- * outside one it runs no project hook. *exists* is a test seam. What this does not reach: other root markers.
+ * outside one it runs the project's hook only for a session started in the project folder itself.
+ * *exists* is a test seam. What this does not reach: other root markers.
  */
 export function codexHookOutsideGitMessage(
   projectDir: string,
@@ -821,8 +827,9 @@ export function codexHookOutsideGitMessage(
     dir = parent;
   }
   return (
-    `SWCraft: Codex runs the model guard in ${CODEX_HOOK_RELATIVE_PATH} only in a git repository, ` +
-    "and this folder is none; `git init` makes it one."
+    "SWCraft: this folder is in no git repository, so Codex does not run the model guard in " +
+    `${CODEX_HOOK_RELATIVE_PATH} for a session started in a subfolder; after \`git init\` in the ` +
+    "project folder it runs there too."
   );
 }
 
@@ -923,7 +930,7 @@ export function keptCompanionMessage(
       ? `kept the existing ${relative}; add ${keys} to it`
       : `kept the existing ${relative}, which is a symbolic link or not a folder, and wrote nothing ` +
         `into it; add ${keys} to ${rule.file}`;
-  return `SWCraft: ${what} by hand, so Copilot does not read the Codex and Claude Code files, ${CLIENT_FILES_GUIDE_POINTER}.`;
+  return `SWCraft: ${what} by hand, so VS Code does not attach the Codex and Claude Code files to Copilot's requests, ${CLIENT_FILES_GUIDE_POINTER}.`;
 }
 
 /** What *Onboard Project*'s closing lines report. */
@@ -945,8 +952,8 @@ export interface OnboardingReport {
 /**
  * *Onboard Project*'s closing lines, the first the notification's opening: the
  * folder and clients, what was written, each kept entry, the kept companion file,
- * each conflict's warning (no question: the choice is the confirmation) and the
- * no-repository sentence.
+ * each conflict's warning (no question: the choice is the confirmation), the notice
+ * of each written hook (`hookNoticesFor()`) and the no-repository sentence.
  */
 export function onboardedMessages(
   targetDir: string,
@@ -965,6 +972,9 @@ export function onboardedMessages(
   }
   for (const warning of report.warnings) {
     lines.push(`SWCraft: Warning: ${warning}`);
+  }
+  for (const notice of hookNoticesFor(table, report.written)) {
+    lines.push(`SWCraft: ${notice}`);
   }
   if (report.outsideGit !== undefined) {
     lines.push(report.outsideGit);

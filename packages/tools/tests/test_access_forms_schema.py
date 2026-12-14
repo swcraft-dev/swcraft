@@ -181,7 +181,7 @@ def _callback() -> dict[str, Any]:
 class TestTheContractDeclaresTheForms:
     def test_the_contract_version_is_the_minor_that_admits_them(self) -> None:
         """Nothing is removed or renamed, so the bump is a minor on ``12.6.0``."""
-        assert load_contract()["contractVersion"] == "12.11.0"
+        assert load_contract()["contractVersion"] == "12.11.1"
 
     def test_the_read_s_by_widens_by_implicit(self) -> None:
         by = _fields("kind:swc.data_read")["by"]

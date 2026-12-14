@@ -18,6 +18,7 @@ They are listed in the order the server offers them, each with the arguments the
 | [`read`](#read) | Read the model map, a layer, elements or a field — use when asked what exists or what the model holds. |
 | [`find`](#find) | Find addresses by name, requirements by topic, or a requirement's candidates — use when unsure of a name. |
 | [`change_set`](#change_set) | Create, update or remove model elements — use when the user asks to add, change, connect, move, delete or link. |
+| [`change_plan`](#change_plan) | Ask the user to approve a plan for a large change, item by item — use when a change needs over 10 elements. |
 | [`model_diff`](#model_diff) | Summarise, then show, what changed between two model revisions — use when the user asks what changed. |
 | [`impact_of`](#impact_of) | Count, then list, what an element affects or depends on — use when the user asks what a change would touch. |
 | [`resource_report`](#resource_report) | Report core and memory load, one resource's consumers, or whether an amount fits — use when asked about room. |
@@ -82,6 +83,20 @@ Create, update or remove model elements — use when the user asks to add, chang
 | `operations` | a list, each entry a structured value | required |
 | `intent` | text | optional |
 | `complete` | `true` or `false` | optional — `false` when you leave it out |
+| `plan_item` | text | optional |
+
+## `change_plan` { #change_plan }
+
+<!-- purpose: What the `change_plan` tool does, and the arguments the assistant fills in to call it -->
+
+Ask the user to approve a plan for a large change, item by item — use when a change needs over 10 elements.
+
+| Argument | Accepted value | Required |
+|---|---|---|
+| `intent` | text | optional |
+| `items` | a list, each entry a structured value | optional |
+| `replaces` | text | optional |
+| `close` | text | optional |
 
 ## `model_diff` { #model_diff }
 

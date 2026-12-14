@@ -900,7 +900,7 @@ def test_the_contract_declares_the_major_the_layer_retirement_arrives_in() -> No
     values of `[TPS_SAFEX_00201]`.
     """
     # The SHIPPED version: moves with every bump, not only with a major.
-    assert load_contract()["contractVersion"] == "12.11.0"
+    assert load_contract()["contractVersion"] == "12.11.1"
     assert SUPPORTED_CONTRACT_MAJORS == frozenset({12})
 
 

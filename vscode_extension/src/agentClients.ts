@@ -36,6 +36,8 @@ export interface AgentClient {
    * instead of the table's `default`; empty when the row names none.
    */
   preselectInHosts: string[];
+  /** The line shown whenever the row's hook file was written, when the row has one. */
+  hookNotice: string | undefined;
 }
 
 /** A combination that works but clashes: its warning is shown when every one of `clients` is chosen. */
@@ -73,7 +75,7 @@ function fail(what: string): never {
 /** The keys `swcraft_tools.agent_clients` requires, each set exactly (the table also allows `$comment`). */
 const TABLE_KEYS = ["template", "default", "clients", "conflicts", "copilotCompanionSettings"];
 const ROW_KEYS = ["name", "label", "files", "hook", "server", "guideSection"];
-const OPTIONAL_ROW_KEYS = ["preselectInHosts"];
+const OPTIONAL_ROW_KEYS = ["preselectInHosts", "hookNotice"];
 const CONFLICT_KEYS = ["clients", "warning", "guideSection"];
 const COMPANION_KEYS = ["file", "with", "anyOf", "settings"];
 
@@ -95,6 +97,15 @@ function nonEmptyString(value: unknown, where: string): string {
     fail(`${where} must be a non-empty string`);
   }
   return value;
+}
+
+/** A non-empty string with no line break. */
+function oneLine(value: unknown, where: string): string {
+  const line = nonEmptyString(value, where);
+  if (line.includes("\n")) {
+    fail(`${where} must be one line`);
+  }
+  return line;
 }
 
 /** A non-empty list of non-empty strings, none twice. */
@@ -152,17 +163,24 @@ function parseRow(row: unknown, index: number): AgentClient {
   const files = stringList(row.files, `${where} files`).map((file) =>
     relativePath(file, `${where} files`),
   );
+  const hook = memberOrNull(row.hook, files, `${where} hook`);
+  const hookNotice =
+    "hookNotice" in row ? oneLine(row.hookNotice, `${where} hookNotice`) : undefined;
+  if (hookNotice !== undefined && hook === null) {
+    fail(`${where} hookNotice needs a hook`);
+  }
   return {
     name: nonEmptyString(row.name, `${where} name`),
     label: nonEmptyString(row.label, `${where} label`),
     files,
-    hook: memberOrNull(row.hook, files, `${where} hook`),
+    hook,
     server: memberOrNull(row.server, files, `${where} server`),
     guideSection: guideSection(row.guideSection, `${where} guide section`),
     preselectInHosts:
       "preselectInHosts" in row
         ? stringList(row.preselectInHosts, `${where} preselectInHosts`)
         : [],
+    hookNotice,
   };
 }
 
@@ -175,13 +193,9 @@ function parseConflict(row: unknown, index: number): ClientConflict {
   if (clients.length < 2) {
     fail(`${where} must name at least two clients`);
   }
-  const warning = nonEmptyString(row.warning, `${where} warning`);
-  if (warning.includes("\n")) {
-    fail(`${where} warning must be one line`);
-  }
   return {
     clients,
-    warning,
+    warning: oneLine(row.warning, `${where} warning`),
     guideSection: guideSection(row.guideSection, `${where} guide section`),
   };
 }
@@ -191,7 +205,7 @@ function parseConflict(row: unknown, index: number): ClientConflict {
  * exact keys; non-empty strings and lists with no entry twice; template-relative POSIX
  * paths; a hook or server `null` or one of the row's files; a guide section
  * `<page>.md#<anchor>`; no host in two rows' `preselectInHosts`; a conflict of two clients
- * or more with a one-line warning; non-empty companion settings; every name the default, a
+ * or more with a one-line warning; a one-line `hookNotice` only beside a hook; non-empty companion settings; every name the default, a
  * conflict or the companion rule gives a client of the table. Anything else throws, naming
  * what is wrong, so a damaged copy fails loudly instead of onboarding with half a table.
  */
@@ -350,6 +364,15 @@ export function conflictWarnings(table: ClientTable, chosen: readonly string[]):
         .map((conflict) => conflict.warning),
     ),
   ];
+}
+
+/** The notice of every row whose hook is among the *written* files, in the table's order. */
+export function hookNoticesFor(table: ClientTable, written: readonly string[]): string[] {
+  return table.clients.flatMap((client) =>
+    client.hook !== null && client.hookNotice !== undefined && written.includes(client.hook)
+      ? [client.hookNotice]
+      : [],
+  );
 }
 
 /** Whether the *chosen* set meets the companion settings rule (`with` and any of `anyOf`). */

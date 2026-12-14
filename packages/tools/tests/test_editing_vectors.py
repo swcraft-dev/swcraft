@@ -65,6 +65,7 @@ class TestVectors:
             # `None` for every vector but the one recorded on the MCP server's
             # channel (`fixtures.HOST_CHANNEL_VECTORS`): the others record `summary`.
             discover_default=fixtures.discover_default_for(vector_name),
+            limit=fixtures.host_limit(vector),
         )
 
         if vector["kind"] == "example":

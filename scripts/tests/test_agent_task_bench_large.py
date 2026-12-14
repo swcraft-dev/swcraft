@@ -137,9 +137,10 @@ def test_the_import_task_reads_an_export_the_large_bench_carries(large: Path) ->
 # ---------------------------------------------------------------------------
 
 
-#: The showcase's access-form tasks the large set does not carry: no runnable of the large bench
-#: calls an operation, so 36 has no target there; the any-model set reaches both on any model.
-SHOWCASE_ONLY = frozenset({"35-make-a-read-implicit", "36-call-asynchronously"})
+#: The showcase's later model tasks, which the large set does not carry: no runnable of the large bench
+#: calls an operation, so 36 has no target there; the any-model set reaches 35 and 36 on any model. 38, a
+#: change over the review limit, has its large counterpart in 06, whose rename is over it on this bench.
+SHOWCASE_ONLY = frozenset({"35-make-a-read-implicit", "36-call-asynchronously", "38-hill-hold-function"})
 
 
 def test_the_large_set_is_the_showcase_sets_tasks() -> None:

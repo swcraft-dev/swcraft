@@ -135,7 +135,7 @@ requirements tool come in through `swcraft import requirements`
 SWCraft: it has no file editing and no shell, and its one read-only file tool is kept off the model
 by the project's model guard while the guard runs — the guard's limits are listed on
 [In VS Code](vscode.md#the-model-guard). Every change it proposes is one reviewable set that is applied whole
-or refused whole, under the same checks you run yourself. [The assistant](assistant.md) is about what that means in practice.
+or refused whole, a large one a plan of such sets, under the same checks you run yourself. [The assistant](assistant.md) is about what that means in practice.
 
 Whichever way in, the loop is the same. You change files — in the editor, by hand, by an
 assistant's proposal. `swcraft check-model` reads the whole model and says what no longer holds

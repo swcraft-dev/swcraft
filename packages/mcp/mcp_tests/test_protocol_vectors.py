@@ -138,7 +138,7 @@ def comparable(response: dict[str, Any]) -> dict[str, Any]:
 class TestTheVectorInventoryIsPartitioned:
     def test_every_vector_is_in_exactly_one_group(self) -> None:
         # Written by hand when a vector is added or removed; the groups are derived.
-        assert len(fixtures.VECTORS) == 170
+        assert len(fixtures.VECTORS) == 171
         assert set(ROUTABLE).isdisjoint(UNROUTABLE)
         assert set(ROUTABLE) | set(UNROUTABLE) == set(fixtures.VECTORS)
 
@@ -149,6 +149,10 @@ class TestTheVectorInventoryIsPartitioned:
 
 
 class TestTheRoutableVectorsAnswerExactlyAsTheEngineDoes:
+    def test_a_vector_that_names_a_limit_names_the_servers(self) -> None:
+        limits = [fixtures.host_limit(vector) for vector in fixtures.VECTORS.values()]
+        assert {limit for limit in limits if limit is not None} == {server._PLANS.limit}
+
     @pytest.mark.parametrize("vector_name", ROUTABLE)
     def test_the_wire_answer_is_the_engine_answer(
         self, vector_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fixed_uuids: list[str]
@@ -179,6 +183,7 @@ class TestTheRoutableVectorsAnswerExactlyAsTheEngineDoes:
             approved_scope=scope,
             review=fixtures.host_review(vector),
             discover_default=server.HOST_DISCOVER_DEFAULT,
+            limit=fixtures.host_limit(vector),
         )
 
         status = expected_status(vector)
@@ -197,7 +202,8 @@ class TestTheRoutableVectorsAnswerExactlyAsTheEngineDoes:
             set_mode(monkeypatch, server.REVIEW_ELICIT)
             human = ScriptedHuman(DECLINE)
         else:
-            set_mode(monkeypatch, None)
+            # A host that asks a person is the one with a limit; every other rejection is the same in any mode.
+            set_mode(monkeypatch, vector["context"].get("host", {}).get("review_mode"))
 
         if name == "change_set":
             named = {**named, "baseline": request["baseline"]}

@@ -59,7 +59,7 @@ and it says so in the vocabulary you wrote rather than as a line number in a gen
 **An assistant that cannot go behind your back.** SWCraft exposes the model to a chat
 assistant in your editor, and the assistant reaches the model through SWCraft or not at all
 — it has no file editing and no terminal. Every change it proposes arrives as one reviewable
-set that is applied whole or not at all, and it is refused outright when it would break a
+set that is applied whole or not at all, a large one as a plan of such sets, and it is refused outright when it would break a
 check that is an error; a check that is a warning holds nothing back, and `swcraft validate`
 lists the warning afterwards.
 [The assistant](assistant.md) is about what that means in practice.

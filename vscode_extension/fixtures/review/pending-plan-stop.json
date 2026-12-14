@@ -1,0 +1,37 @@
+{
+  "format": 2,
+  "change_set_id": "pl-20261212T113000Z-1a2b3c",
+  "question": "plan-stop",
+  "wait": "5f1e0c9a7b3d4e2f8a6b1c0d9e8f7a6b",
+  "baseline": null,
+  "project": {
+    "name": "Vehicle Control",
+    "manifest": "/Users/dev/p/swcraft.yaml"
+  },
+  "client": "Codex",
+  "intent": "Add wheel speed sensing to the example",
+  "text": "The assistant asks whether to stop this plan.\n\nPlan: Add wheel speed sensing to the example\n\nDone, in the model (1 of 4 items):\n  Item 1: The speed type and the two interfaces\n\nNot done, dropped if you stop (3 of 4 items):\n  Item 2: The sensor, filter and diagnosis components\n  Item 3: The connections between them\n  Item 4: The 10 ms schedule and the requirement\n\nStopping takes nothing out of the model: what is committed stays.\nIf you keep the plan, it stays open and the assistant can go on with item 2.\n\nThe model is not changed by either answer. Stop this plan?",
+  "digest": "sha256:b1dec96dd223cbbf2da724dc94d1bfe86d70e18e9f1aaf3d59a64e199c8c25f0",
+  "created": "2026-12-12T12:15:00Z",
+  "plan": {
+    "title": "Add wheel speed sensing to the example",
+    "items": [
+      {
+        "title": "The speed type and the two interfaces",
+        "state": "committed"
+      },
+      {
+        "title": "The sensor, filter and diagnosis components",
+        "state": "open"
+      },
+      {
+        "title": "The connections between them",
+        "state": "open"
+      },
+      {
+        "title": "The 10 ms schedule and the requirement",
+        "state": "open"
+      }
+    ]
+  }
+}

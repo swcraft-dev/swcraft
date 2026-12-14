@@ -36,7 +36,7 @@ from lxml import etree
 from model_contract_fixtures import load_contract
 from model_files import make_empty_model_root, model_element_storage_name
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.schema import (
     ExternalDataType,
     ImplementationArrayDataType,
@@ -981,8 +981,13 @@ class TestAModelTheProtocolCommitsGenerates:
                 ],
             },
             project=str(project),
-            review=lambda proposal: ApprovalDecision(
-                change_set_id=proposal.change_set_id, baseline=proposal.baseline, approved=True, safety_approved=False
+            host=HostChannel(
+                review=lambda proposal: ApprovalDecision(
+                    change_set_id=proposal.change_set_id,
+                    baseline=proposal.baseline,
+                    approved=True,
+                    safety_approved=False,
+                )
             ),
         )
         assert response["status"] == "committed", response

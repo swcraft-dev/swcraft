@@ -1186,6 +1186,7 @@ function createReviewTabsHost(): ReviewTabsHost {
       }
     },
     now: () => Date.now(),
+    logError: (line) => console.error(line),
   };
 }
 
@@ -1193,10 +1194,11 @@ function createReviewTabsHost(): ReviewTabsHost {
 let reviewTabs: ReviewTabs;
 
 /**
- * Set up the panel review: the Pending Change Sets view and its badge, the watcher over the
- * reviews directory, the re-reads (when the view becomes visible, when the window regains
- * focus, and every three seconds while a project is detected). Its two commands are
- * registered with the others, by `registerCommands()`.
+ * Set up the panel review: the Pending Change Sets view and its badge, the first re-read (which
+ * writes `panel.json` and so creates the reviews directory before it is watched), the watcher over
+ * that directory, the re-reads (when the view becomes visible, when the window regains focus, and
+ * every three seconds while a project is detected). Its two commands are registered with the
+ * others, by `registerCommands()`.
  * `workspaceContains:swcraft.yaml` activates the extension, so a waiting question's tab
  * opens without the SWCraft view being shown.
  */
@@ -1204,6 +1206,7 @@ export function registerReviewView(context: vscode.ExtensionContext): void {
   reviewView = vscode.window.createTreeView(REVIEW_VIEW_ID, {
     treeDataProvider: new ReviewTreeDataProvider(reviewTabs, reviewTreeChanged.event),
   });
+  reviewTabs.rereadReviews();
   const watcher = vscode.workspace.createFileSystemWatcher(
     new vscode.RelativePattern(vscode.Uri.file(currentReviewsDir()), `*${PENDING_SUFFIX}`),
   );
@@ -1236,7 +1239,6 @@ export function registerReviewView(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => reviewTabs.rereadReviews()),
   );
-  reviewTabs.rereadReviews();
 }
 
 // --- The Resources view ------------------------------------------------------------

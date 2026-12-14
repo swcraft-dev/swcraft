@@ -1,0 +1,5 @@
+name: IHillHoldRequest
+kind: sender_receiver
+data_elements:
+- name: request
+  implementation_type: uint8

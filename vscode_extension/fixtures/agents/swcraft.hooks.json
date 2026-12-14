@@ -1,10 +1,11 @@
 {
+  "version": 1,
   "hooks": {
-    "PreToolUse": [
+    "preToolUse": [
       {
         "type": "command",
         "command": "swcraft guard",
-        "timeout": 10
+        "timeoutSec": 10
       }
     ]
   }

@@ -1,0 +1,5 @@
+name: IRoadSlope
+kind: sender_receiver
+data_elements:
+- name: slope
+  implementation_type: uint8

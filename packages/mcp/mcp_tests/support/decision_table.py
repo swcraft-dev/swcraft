@@ -23,8 +23,9 @@ PROJECTIONS_PATH = (
     / "tool-projections.json"
 )
 
-#: Tools with no row: each answers a question no existing tool's parameter reaches.
-ADDED_QUESTIONS: frozenset[str] = frozenset({"architecture_metrics", "guide"})
+#: Tools with no row: each answers a question no existing tool's parameter reaches. ``change_plan`` has a
+#: person approve how a large change is divided, before any change set of it exists.
+ADDED_QUESTIONS: frozenset[str] = frozenset({"architecture_metrics", "change_plan", "guide"})
 
 
 def load_projections() -> dict[str, list[str]]:

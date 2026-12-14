@@ -26,7 +26,7 @@ from swcraft_tools.editing.audit import AUDIT_FILENAME, CHANGE_SET_STAGED
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.delta import summarize_response
 from swcraft_tools.editing.diagnosis import BROKEN_REFERENCE, RULE_CODES
-from swcraft_tools.editing.engine import ChangeSetProposal, _mark_server_entries, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, _mark_server_entries, handle_request
 from swcraft_tools.editing.protocol import (
     FIND_CANDIDATES_DEFAULT,
     FIND_CANDIDATES_MAX,
@@ -999,17 +999,18 @@ class TestBrokenReferenceNamesTheNearest:
         assert "implementation_types holds no" not in answer["message"]
 
     def test_a_data_element_type_is_searched_in_the_layer_of_its_field(self, bench: Path) -> None:
+        """``uint9`` is near a name of the implementation types alone, which this field does not read."""
         path = [{"field": "data_elements"}, {"member": "temperature"}, {"field": "application_type"}]
         update = {
             "operation": "update",
             "address": {"layer": "interfaces", "element": "IBrakeTemperature", "path": path},
-            "value": "uint8",
+            "value": "uint9",
         }
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [update]}, project=bench
         )
         assert answer["error"] == "broken-reference"
-        assert "application_types holds no 'uint8'" in answer["message"]
+        assert "application_types holds no 'uint9'" in answer["message"]
         assert "implementation_types holds no" not in answer["message"]
 
     def test_the_nearest_names_carry_no_storage_name(self, bench: Path) -> None:
@@ -1338,7 +1339,7 @@ class TestRemoveWithDependents:
         committed = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [operation]},
             project=bench,
-            review=_approve_with_safety,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert committed["status"] == "committed"
 
@@ -1347,7 +1348,7 @@ class TestRemoveWithDependents:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [operation]},
             project=bench,
-            review=_approve_with_safety,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert answer["status"] == "committed"
         delegations = [
@@ -1394,7 +1395,7 @@ class TestRemoveWithDependents:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [_REMOVE_CLUSTER]},
             project=bench,
-            review=_approve,
+            host=HostChannel(review=_approve),
         )
         assert answer["status"] == "committed"
         check = agent_task_check_module()
@@ -1458,7 +1459,7 @@ class TestRemoveWithDependents:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [manager, _REMOVE_CLUSTER]},
             project=bench,
-            review=_approve_with_safety,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert answer["status"] == "committed"
         sequences = [row for row in _rows(answer) if row[1]["layer"] == "sequences"]
@@ -1470,7 +1471,7 @@ class TestRemoveWithDependents:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [own, _REMOVE_CLUSTER]},
             project=bench,
-            review=_approve,
+            host=HostChannel(review=_approve),
         )
         assert answer["status"] == "committed"
         sequences = [row for row in _rows(answer) if row[1]["layer"] == "sequences"]
@@ -1491,7 +1492,7 @@ class TestRemoveWithDependents:
                 "operations": [{**create, "value": step}, manager, _REMOVE_CLUSTER],
             },
             project=bench,
-            review=_approve_with_safety,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert answer["status"] == "committed"
         full = {**step, "instance": None}
@@ -1562,7 +1563,7 @@ class TestRemoveWithDependents:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": operations},
             project=bench,
-            review=_approve_with_safety,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert answer["status"] == "committed"
         rows = _rows(answer)
@@ -1611,7 +1612,7 @@ class TestRemoveWithDependents:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": operations},
             project=bench,
-            review=_approve_with_safety,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert answer["status"] == "committed"
         server = [row[1] for row in _rows(answer) if row[2] == "server"]
@@ -1666,7 +1667,7 @@ class TestRemoveWithDependents:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [own, flagged]},
             project=bench,
-            review=_approve_with_safety,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert answer["status"] == "committed"
         rows = _rows(answer)
@@ -1688,7 +1689,7 @@ class TestRemoveWithDependents:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [own, flagged]},
             project=bench,
-            review=_approve_with_safety,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert answer["status"] == "committed"
         delegations = [
@@ -1736,7 +1737,7 @@ class TestRemoveWithDependents:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [*own, *flagged]},
             project=bench,
-            review=_approve_with_safety,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert answer["status"] == "committed"
         rows = _rows(answer)
@@ -2038,7 +2039,7 @@ class TestTheServersRows:
         answer = handle_request(
             {"operation": "change_set", "baseline": baseline, "operations": [_REMOVE_CLUSTER]},
             project=bench,
-            approved_scope=[],
+            host=HostChannel(approved_scope=[]),
         )
         assert answer["error"] == "unauthorized-delta"
 
@@ -2047,7 +2048,7 @@ class TestTheServersRows:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [_REMOVE_CLUSTER]},
             project=bench,
-            approved_scope=scope,
+            host=HostChannel(approved_scope=scope),
         )
         assert answer["error"] == "unauthorized-delta"
         assert _records(bench, CHANGE_SET_STAGED) == []
@@ -2069,7 +2070,7 @@ class TestTheServersRows:
         answer = handle_request(
             {"operation": "change_set", "baseline": _baseline(bench), "operations": [_REMOVE_CLUSTER]},
             project=bench,
-            approved_scope=scope,
+            host=HostChannel(approved_scope=scope),
         )
         assert answer["status"] == "staged"
 
@@ -2231,7 +2232,9 @@ def planted(bench: Path) -> Path:
         "path": [{"field": "derived_from"}, {"member": "REQ_BTP_CORE_LOAD@1"}],
     }
     operations.append({"operation": "create", "address": derived, "value": "REQ_BTP_CORE_LOAD@1"})
-    answer = handle_request(_change_set(bench, *operations), project=bench, review=_approve_with_safety)
+    answer = handle_request(
+        _change_set(bench, *operations), project=bench, host=HostChannel(review=_approve_with_safety)
+    )
     assert answer["status"] == "committed", answer
     interface, member = _HAND_PLANTED
     [path] = [path for path in (bench / "model" / "interfaces").rglob(f"{interface}.yaml")]
@@ -2273,14 +2276,18 @@ class TestConfirmLinks:
 
         assert len(confirming()) == 3
         answer = handle_request(
-            _change_set(bench, _confirm("REQ_BTP_TEMPERATURE_RANGE", 2)), project=bench, review=_approve
+            _change_set(bench, _confirm("REQ_BTP_TEMPERATURE_RANGE", 2)),
+            project=bench,
+            host=HostChannel(review=_approve),
         )
         assert answer["status"] == "committed"
         assert confirming() == []
 
     def test_committed_it_passes_the_benchmarks_task_24(self, bench: Path) -> None:
         """The checker's nothing-else-moved rule over the committed set: the version and the six links, nothing else."""
-        answer = handle_request(_change_set(bench, _confirm("REQ_BTP_CORE_LOAD", 2)), project=bench, review=_approve)
+        answer = handle_request(
+            _change_set(bench, _confirm("REQ_BTP_CORE_LOAD", 2)), project=bench, host=HostChannel(review=_approve)
+        )
         assert answer["status"] == "committed"
         check = agent_task_check_module()
         task = check.load_task("24-confirm-links-at-a-new-version")
@@ -2313,7 +2320,9 @@ class TestConfirmLinks:
 
     def test_committed_the_links_are_at_the_new_version_and_derived_from_is_untouched(self, planted: Path) -> None:
         answer = handle_request(
-            _change_set(planted, _confirm("REQ_BTP_CORE_LOAD", 2)), project=planted, review=_approve_with_safety
+            _change_set(planted, _confirm("REQ_BTP_CORE_LOAD", 2)),
+            project=planted,
+            host=HostChannel(review=_approve_with_safety),
         )
         assert answer["status"] == "committed", answer
         state = load_model_state(planted / "model")
@@ -2336,7 +2345,9 @@ class TestConfirmLinks:
             seen.append(proposal)
             return _approve(proposal)
 
-        answer = handle_request(_change_set(bench, _confirm("REQ_BTP_DECOMP_MAIN", 2)), project=bench, review=review)
+        answer = handle_request(
+            _change_set(bench, _confirm("REQ_BTP_DECOMP_MAIN", 2)), project=bench, host=HostChannel(review=review)
+        )
         assert answer["status"] == "committed", answer
         (proposal,) = seen
         assert proposal.safety.changes == ()
@@ -2492,7 +2503,7 @@ class TestConfirmLinks:
         )
         own = {"operation": "remove", "address": _link("tasks", "Task_50ms", "REQ_BTP_CORE_LOAD@1")}
         answer = handle_request(
-            _change_set(bench, own, _confirm("REQ_BTP_CORE_LOAD", 2)), project=bench, review=_approve
+            _change_set(bench, own, _confirm("REQ_BTP_CORE_LOAD", 2)), project=bench, host=HostChannel(review=_approve)
         )
         assert answer["status"] == "committed", answer
         rows = [

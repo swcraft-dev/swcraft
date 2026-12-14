@@ -19,14 +19,16 @@ does not resolve at that point is an :class:`InapplicableOperation` for pass C.
    every depth, omitted collections included.
 4. **Every client value is bound against the registry**, at every depth and under
    every verb.
+
+What a refusal advises is worded in :mod:`~swcraft_tools.editing.refusal_advice`; this module decides what is refused.
 """
 
 from __future__ import annotations
 
-import json
 import sys
 from collections import Counter
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import Iterator, Mapping, MutableMapping, Sequence
+from contextlib import contextmanager
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from typing import Any
@@ -45,7 +47,17 @@ from swcraft_tools.editing.address import (
     member_indices,
     member_matches,
 )
+from swcraft_tools.editing.apply_state import (
+    ApplyRun,
+    Cursor,
+    IdentityHistory,
+    MembershipChange,
+    element_address,
+    prefix_address,
+    step_below,
+)
 from swcraft_tools.editing.protocol import (
+    REST_AS_HELD,
     ChangeOperation,
     CreateOperation,
     RemoveOperation,
@@ -53,6 +65,23 @@ from swcraft_tools.editing.protocol import (
     Violation,
 )
 from swcraft_tools.editing.read import publish_element
+from swcraft_tools.editing.refusal_advice import (
+    SAME_IDENTITY_TEXT,
+    absent_object_text,
+    create_field_advice,
+    has_an_updatable_field,
+    identity_fields,
+    immutable_field_text,
+    left_out_of_a_member,
+    membership_text,
+    omitted_collection_text,
+    other_form_text,
+    remove_field_advice,
+    replacement_text,
+    taken_text,
+    tied_field_text,
+    whole_value_text,
+)
 from swcraft_tools.element_identity import UUID_FIELD
 from swcraft_tools.snapshot import ModelSnapshot
 
@@ -241,62 +270,6 @@ class StagedModel:
 
 
 # ---------------------------------------------------------------------------
-# The same-identity replacement ban
-# ---------------------------------------------------------------------------
-
-
-class _IdentityHistory:
-    """What this change set has already created and removed, by address.
-
-    Keyed by the whole address; :class:`~swcraft_tools.editing.address.MemberStep`
-    hashes on the canonical identity, so the ban is about identity, not about JSON
-    spelling (key order).
-    """
-
-    def __init__(self) -> None:
-        self._created: set[tuple[str, str | None, tuple[PathStep, ...]]] = set()
-        self._removed: set[tuple[str, str | None, tuple[PathStep, ...]]] = set()
-
-    @staticmethod
-    def _key(address: Address) -> tuple[str, str | None, tuple[PathStep, ...]]:
-        return (address.layer, address.element, address.path)
-
-    def check(self, operation: str, address: Address, *, exempt: bool) -> None:
-        """The refusal of the second half of a same-identity replacement.
-
-        Args:
-            operation: ``create`` or ``remove``. ``update`` never participates:
-                it is a change *of* a thing, not a replacement of one.
-            address: the address the operation names.
-            exempt: the address names a member of a ``whole_value`` **list**,
-                whose pair is one occurrence out and one in, not a replacement.
-
-        Raises:
-            Refusal: ``identity-conflict``.
-        """
-        if exempt:
-            return
-        opposite = self._removed if operation == "create" else self._created
-        if self._key(address) in opposite:
-            other = "removed" if operation == "create" else "created"
-            raise Refusal(
-                IDENTITY_CONFLICT,
-                f"this change set already {other} the same identity, and a remove plus a create at the SAME "
-                "identity is banned globally: the semantic differ has no delta entry "
-                "meaning 'the same thing, elsewhere or differently identified', so the pair would reach the "
-                "review boundary as something other than what was asked for. A change OF identity is a remove "
-                "and a create at DIFFERENT identities plus the reference updates",
-                address,
-            )
-
-    def record(self, operation: str, address: Address, *, exempt: bool) -> None:
-        if exempt:
-            return
-        target = self._created if operation == "create" else self._removed
-        target.add(self._key(address))
-
-
-# ---------------------------------------------------------------------------
 # The result
 # ---------------------------------------------------------------------------
 
@@ -330,7 +303,7 @@ def apply_operations(
     """
     registry = reg.or_current(registry)
     staged = StagedModel.from_snapshot(snapshot, registry=registry)
-    history = _IdentityHistory()
+    history = IdentityHistory()
     violations: list[Violation] = []
     inapplicable: list[InapplicableOperation] = []
 
@@ -355,22 +328,10 @@ def apply_operations(
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class _Cursor:
-    """Where the walk stands: the value, and what the registry says it is."""
-
-    value: Any
-    kind: reg.ElementKindDescriptor | None = None
-    collection: reg.CollectionDescriptor | None = None
-    #: The list collection the value is a member of, after a member step: lets
-    #: a field step tell an identity field from any other immutable field.
-    member_of: reg.CollectionDescriptor | None = None
-
-
 def _apply_one(
     staged: StagedModel,
     operation: ChangeOperation,
-    history: _IdentityHistory,
+    history: IdentityHistory,
     registry: reg.Registry,
 ) -> None:
     address = operation.address
@@ -388,23 +349,20 @@ def _apply_to_element(
     staged: StagedModel,
     layer: reg.LayerDescriptor,
     operation: ChangeOperation,
-    history: _IdentityHistory,
+    history: IdentityHistory,
     registry: reg.Registry,
 ) -> None:
     address = operation.address
     position = staged.index_of(layer, address.element)
 
     if isinstance(operation, CreateOperation):
+        run = ApplyRun(address=address, history=history, registry=registry)
         if position is not None:
-            raise Refusal(
-                IDENTITY_CONFLICT,
-                f"'{address.element}' already exists in layer '{layer.name}'; a create never silently becomes "
-                "an overwrite, and changing an existing element is an update",
-                address,
-            )
-        history.check("create", address, exempt=False)
-        element = _element_payload(layer, operation.value, address, registry)
-        history.record("create", address, exempt=False)
+            another = f"create this one under another '{layer.identity_field}'"
+            raise Refusal(IDENTITY_CONFLICT, taken_text(f"'{address.element}'", another, run), address)
+        _refuse_same_identity(history, "create", address, exempt=False)
+        element = _element_payload(layer, operation.value, run)
+        history.record("create", address)
         staged.elements[layer.name].append(element)
         return
 
@@ -414,10 +372,10 @@ def _apply_to_element(
                 "no_such_element",
                 f"layer '{layer.name}' holds no element '{address.element}'",
                 address,
-                _element_address(address),
+                element_address(address),
             )
-        history.check("remove", address, exempt=False)
-        history.record("remove", address, exempt=False)
+        _refuse_same_identity(history, "remove", address, exempt=False)
+        history.record("remove", address)
         del staged.elements[layer.name][position]
         return
 
@@ -430,13 +388,30 @@ def _apply_to_element(
     )
 
 
-def _element_payload(
-    layer: reg.LayerDescriptor,
-    value: Any,
-    address: Address,
-    registry: reg.Registry,
-) -> dict[str, Any]:
+def _refuse_same_identity(history: IdentityHistory, operation: str, address: Address, *, exempt: bool) -> None:
+    """The refusal of the second half of a same-identity replacement.
+
+    Args:
+        history: what the change set has created and removed so far.
+        operation: ``create`` or ``remove``. ``update`` never participates:
+            it is a change *of* a thing, not a replacement of one.
+        address: the address the operation names.
+        exempt: the address names a member of a ``whole_value`` **list**,
+            whose pair is one occurrence out and one in, not a replacement.
+
+    Raises:
+        Refusal: ``identity-conflict``.
+    """
+    if exempt:
+        return
+    opposite = history.times_removed if operation == "create" else history.times_created
+    if opposite(address) > 0:
+        raise Refusal(IDENTITY_CONFLICT, SAME_IDENTITY_TEXT[operation], address)
+
+
+def _element_payload(layer: reg.LayerDescriptor, value: Any, run: ApplyRun) -> dict[str, Any]:
     """The complete declared payload of a created element, checked and validated."""
+    address = run.address
     if not isinstance(value, Mapping):
         raise Refusal(
             SCHEMA_VIOLATION,
@@ -444,8 +419,9 @@ def _element_payload(
             f"not {type(value).__name__}",
             address,
         )
+    _check_integer_lengths(value, address)
     kind = _kind_for_payload(layer.top_level_kinds, layer.discriminator, value, address, layer.name)
-    _bind_payload(kind, value, address, registry)
+    _bind_payload(kind, value, address, run)
 
     declared = value.get(layer.identity_field)
     if declared != address.element:
@@ -455,7 +431,7 @@ def _element_payload(
             f"'{address.element}'; a create states one identity, in both places",
             address,
         )
-    return _validated_element(kind, dict(value), address, registry)
+    return _validated_element(kind, dict(value), address, run.registry)
 
 
 # --- everything inside an element ------------------------------------------
@@ -465,7 +441,7 @@ def _apply_inside_element(
     staged: StagedModel,
     layer: reg.LayerDescriptor,
     operation: ChangeOperation,
-    history: _IdentityHistory,
+    history: IdentityHistory,
     registry: reg.Registry,
 ) -> None:
     address = operation.address
@@ -475,7 +451,7 @@ def _apply_inside_element(
             "no_such_element",
             f"layer '{layer.name}' holds no element '{address.element}'",
             address,
-            _element_address(address),
+            element_address(address),
         )
 
     # The element and each container the path descends through are copied, the rest shared: an operation changes
@@ -483,36 +459,89 @@ def _apply_inside_element(
     # the validated element installed is published afresh and shares nothing with it.
     element = copy(staged.elements[layer.name][position])
     kind = _kind_for_payload(layer.top_level_kinds, layer.discriminator, element, address, layer.name)
-    cursor = _Cursor(value=element, kind=kind)
+    cursor = Cursor(value=element, kind=kind)
     for index, step in enumerate(address.path[:-1]):
         cursor = _descend(cursor, step, address, index, registry)
 
     last = address.path[-1]
+    run = ApplyRun(address=address, history=history, registry=registry)
+    replaced: tuple[Any, ...] = ()
+    if not isinstance(operation, RemoveOperation):
+        _check_sent_value(operation)
     if isinstance(operation, UpdateOperation):
-        _update_at(cursor, last, operation.value, address, registry)
+        replaced = _update_at(cursor, last, operation.value, run)
     elif isinstance(operation, CreateOperation):
-        _create_at(cursor, last, operation.value, _ApplyRun(address=address, history=history, registry=registry))
+        _create_at(cursor, last, operation.value, run)
     else:
-        _remove_at(cursor, last, address, history)
+        _remove_at(cursor, last, run)
 
-    staged.elements[layer.name][position] = _validated_element(kind, element, address, registry)
+    with _sent_again(*replaced):
+        try:
+            staged.elements[layer.name][position] = _validated_element(kind, element, address, registry)
+        except Refusal as refusal:
+            tied = tied_field_text(address.path) if isinstance(operation, UpdateOperation) and not replaced else ""
+            if not tied or not _is_a_rule_between_fields(refusal, last):
+                raise
+            raise Refusal(refusal.error, f"{refusal}; {tied}", refusal.address) from refusal
+
+
+@contextmanager
+def _sent_again(*replaced: Any) -> Iterator[None]:
+    """Binds or validates the value an ``update`` sent in place of the values *replaced*.
+
+    After a refusal of it the client corrects that one thing and sends the value again. Where a value replaced has
+    fields, those the client did not state would be cleared then, so the refusal asks for them.
+    """
+    try:
+        yield
+    except Refusal as refusal:
+        if REST_AS_HELD in str(refusal) or not any(isinstance(value, Mapping) for value in replaced):
+            raise
+        raise Refusal(refusal.error, f"{refusal}; {REST_AS_HELD}", refusal.address) from refusal
+
+
+def _check_sent_value(operation: CreateOperation | UpdateOperation) -> None:
+    """Refuse a value no text can carry before it is bound, since the refusals of the binding name what was sent.
+
+    Answered at the element's field the path starts with, as for a whole element. An ``init`` is left to its rule.
+    """
+    address, value = operation.address, operation.value
+    first = address.path[0]
+    if not isinstance(first, FieldStep) or FieldStep("init") in address.path:
+        return
+    sent = value if isinstance(value, list) else [value]
+    with _sent_again(*(sent if isinstance(operation, UpdateOperation) else ())):
+        _check_integer_lengths({first.field: value}, address)
+
+
+def _is_a_rule_between_fields(refusal: Refusal, step: PathStep) -> bool:
+    """Whether a class refused the field at *step* not for its own value but beside another's, in its own words."""
+    error = refusal.__cause__
+    return (
+        isinstance(error, ValidationError)
+        and isinstance(step, FieldStep)
+        and step.field not in error.errors()[0].get("loc", ())
+    )
 
 
 def _descend(
-    cursor: _Cursor,
+    cursor: Cursor,
     step: PathStep,
     address: Address,
     index: int,
     registry: reg.Registry,
-) -> _Cursor:
+) -> Cursor:
     """One intermediate step of the path, or the reason it cannot be taken."""
     if isinstance(step, FieldStep):
         descriptor = _field_descriptor(cursor, step, address)
         value = _owned(cursor.value, descriptor.name) if isinstance(cursor.value, Mapping) else None
-        return _Cursor(
+        absent_at = index if value is None and cursor.absent_at is None else cursor.absent_at
+        return Cursor(
             value=value,
             kind=_kind_after_field(descriptor, registry),
             collection=descriptor.collection,
+            whole_value_at=cursor.whole_value_at,
+            absent_at=absent_at,
         )
 
     if isinstance(step, MemberStep):
@@ -523,10 +552,18 @@ def _descend(
                 "no_such_member",
                 f"path step {index} names a collection member that is not there",
                 address,
-                _prefix_address(address, index),
+                prefix_address(address, index),
             )
         member = _owned(cursor.value, matches[0])
-        return _Cursor(value=member, kind=_member_kind(collection, member, address, registry), member_of=collection)
+        whole_value_at = cursor.whole_value_at
+        if whole_value_at is None and collection.member_identity == "whole_value":
+            whole_value_at = index
+        return Cursor(
+            value=member,
+            kind=_member_kind(collection, member, address, registry),
+            member_of=collection,
+            whole_value_at=whole_value_at,
+        )
 
     _require_map_collection(cursor, address, index)
     if not isinstance(cursor.value, Mapping) or step.key not in cursor.value:
@@ -534,9 +571,9 @@ def _descend(
             "no_such_key",
             f"the map holds no key '{step.key}'",
             address,
-            _prefix_address(address, index),
+            prefix_address(address, index),
         )
-    return _Cursor(value=_owned(cursor.value, step.key))
+    return Cursor(value=_owned(cursor.value, step.key))
 
 
 def _owned(container: Any, key: Any) -> Any:
@@ -556,37 +593,45 @@ def _owned(container: Any, key: Any) -> Any:
 # --- the last step, per verb ----------------------------------------------
 
 
-def _update_at(cursor: _Cursor, step: PathStep, value: Any, address: Address, registry: reg.Registry) -> None:
+def _update_at(cursor: Cursor, step: PathStep, value: Any, run: ApplyRun) -> tuple[Any, ...]:
     """The replacement of the value at the last step, the replacement bound first.
+
+    Returns the member or the object replaced, or each entry of the collection; nothing for a plain field.
 
     An ``update``'s replacement is a client payload like a ``create``'s, so it is
     bound too; which check applies is the registry's answer at the addressed
-    position, never the verb. An update of the immutable ``uuid`` is applied and
+    position, never the verb. A field inside an optional object the element does
+    not hold is refused: the object has to be given first. An update of the immutable ``uuid`` is applied and
     judged by the identity pass, which alone sees whether a held value is shared.
     """
+    address, registry = run.address, run.registry
     if isinstance(step, FieldStep):
         descriptor = _field_descriptor(cursor, step, address)
-        if descriptor.immutable and descriptor.name != UUID_FIELD:
-            if cursor.member_of is not None and descriptor.name in _identity_fields(cursor.member_of):
-                raise Refusal(
-                    IMMUTABLE_FIELD,
-                    f"'{descriptor.name}' is part of the member's identity: a changed value is that member removed "
-                    "and one created at the new identity, in one change set",
-                    address,
-                )
-            raise Refusal(
-                IMMUTABLE_FIELD,
-                f"'{descriptor.name}' is declared immutable, and an approved scope can never make an immutable "
-                "field writable",
-                address,
+        if cursor.absent_at is not None:
+            text = (
+                f"leave this update out: '{descriptor.name}' holds nothing here"
+                if value is None
+                else absent_object_text(descriptor.name, address.path, cursor.absent_at)
             )
+            raise Refusal(SCHEMA_VIOLATION, text, address)
+        if descriptor.immutable and descriptor.name != UUID_FIELD:
+            raise Refusal(IMMUTABLE_FIELD, immutable_field_text(cursor, descriptor.name, run), address)
         before = cursor.value.get(descriptor.name) if isinstance(cursor.value, Mapping) else None
+        replaced: tuple[Any, ...] = ()
         if descriptor.collection is not None:
-            _bind_collection(descriptor.collection, value, address, registry, before=before)
+            replaced = tuple(before.values() if isinstance(before, Mapping) else before or ())
+            exchange = other_form_text(cursor, descriptor.name, run) if before is None and value else ""
+            if exchange and isinstance(value, list):
+                _bind_collection(descriptor.collection, value, address, run)
+                raise Refusal(SCHEMA_VIOLATION, exchange, address)
+            with _sent_again(*replaced):
+                _bind_collection(descriptor.collection, value, address, run, before=before)
         elif descriptor.element_kind is not None:
-            _bind_payload(registry.element_kind(descriptor.element_kind), value, address, registry, before=before)
+            replaced = (before,)
+            with _sent_again(*replaced):
+                _bind_payload(registry.element_kind(descriptor.element_kind), value, address, run, before=before)
         cursor.value[descriptor.name] = deepcopy(value)
-        return
+        return replaced
 
     if isinstance(step, MemberStep):
         collection = _list_collection(cursor, address, len(address.path) - 1)
@@ -594,41 +639,18 @@ def _update_at(cursor: _Cursor, step: PathStep, value: Any, address: Address, re
         if not matches:
             raise Inapplicable("no_such_member", "the collection holds no such member", address, address)
         if collection.member_identity == "whole_value":
-            raise Refusal(
-                IMMUTABLE_FIELD,
-                "a member of a `whole_value` collection IS its own identity, so it has no addressable interior "
-                "and every field of it is immutable: a changed value is one member removed and one added",
-                address,
-            )
-        missing = _missing_identity_fields(collection, value)
-        if missing:
-            # Name the field when the payload holds exactly one changeable field.
-            only = next(iter(value)) if isinstance(value, Mapping) and len(value) == 1 else None
-            field_step = (
-                json.dumps(FieldStep(only).to_json(), ensure_ascii=False)
-                if isinstance(only, str) and only not in _identity_fields(collection)
-                else '{"field": <name>}'
-            )
-            raise Refusal(
-                IMMUTABLE_FIELD,
-                "an update at a member's address replaces the whole member, and this replacement does not carry "
-                f"the member's identity ({', '.join(missing)}); to change one field, update it at its own address, "
-                f"{_path_text(address, field_step)}; to replace the member, send it whole, its identity included",
-                address,
-            )
+            outermost = len(address.path) - 1 if cursor.whole_value_at is None else cursor.whole_value_at
+            raise Refusal(IMMUTABLE_FIELD, whole_value_text("change this member", address, outermost), address)
+        held = cursor.value[matches[0]]
         if not member_matches(value, collection, step.member):
-            raise Refusal(
-                IMMUTABLE_FIELD,
-                "a collection member's identity is immutable, and the replacement carries a different one; "
-                "changing an identity is a remove and a create at the new identity, in one change set, at two "
-                "different identities (a remove and a create at the same identity is identity-conflict)",
-                address,
-            )
+            kind = _member_kind(collection, held, address, registry)
+            raise Refusal(IMMUTABLE_FIELD, replacement_text(collection, kind, held, value, run), address)
         # The replaced member is the baseline for everything inside it, so the
         # membership rule reaches `[runnables, {member: R}, events]` too.
-        _refuse_unknown_member_keys(collection, value, address, registry, before=cursor.value[matches[0]])
+        with _sent_again(held):
+            _refuse_unknown_member_keys(collection, value, address, run, before=held)
         cursor.value[matches[0]] = deepcopy(value)
-        return
+        return (held,)
 
     _require_map_collection(cursor, address, len(address.path) - 1)
     if not isinstance(cursor.value, MutableMapping) or step.key not in cursor.value:
@@ -636,72 +658,44 @@ def _update_at(cursor: _Cursor, step: PathStep, value: Any, address: Address, re
         # `broken-reference`, never a silent create.
         raise Inapplicable("no_such_key", f"the map holds no key '{step.key}'", address, address)
     assert cursor.collection is not None
-    _refuse_unknown_member_keys(cursor.collection, value, address, registry, before=cursor.value[step.key])
+    held = cursor.value[step.key]
+    with _sent_again(held):
+        _refuse_unknown_member_keys(cursor.collection, value, address, run, before=held)
     cursor.value[step.key] = deepcopy(value)
+    return (held,)
 
 
-def _identity_fields(collection: reg.CollectionDescriptor) -> tuple[str, ...]:
-    """The fields that make up one member's identity: the one field, the composite tuple, or none."""
-    if collection.member_identity == "field":
-        return (collection.identity_field,) if collection.identity_field else ()
-    if collection.member_identity == "composite":
-        return collection.identity_fields
-    return ()
+def _field_verb_text(cursor: Cursor, step: FieldStep, run: ApplyRun, verb: str) -> str:
+    """The refusal of a ``create`` or a ``remove`` whose last step is a field: what reaches the field, then the rule."""
+    rule = f"a {verb} names an element, a collection member or a map entry, never a field"
+    try:
+        descriptor = _field_descriptor(cursor, step, run.address)
+    except Refusal as undeclared:
+        return f"correct the address: {undeclared}; {rule}"
+    advice = create_field_advice if verb == "create" else remove_field_advice
+    return f"{advice(cursor, descriptor, run)}; {rule}"
 
 
-def _missing_identity_fields(collection: reg.CollectionDescriptor, value: Any) -> tuple[str, ...]:
-    """The required identity fields a member replacement leaves out.
-
-    A declared-optional identity field (``optional_identity_fields``) left out
-    reads as ``None``, as a member address that leaves it out does, so it is
-    never missing.
-    """
-    carried = value if isinstance(value, Mapping) else {}
-    return tuple(
-        name
-        for name in _identity_fields(collection)
-        if name not in carried and name not in collection.optional_identity_fields
-    )
-
-
-def _path_text(address: Address, last: str) -> str:
-    """*address*'s path in the protocol's own JSON step syntax, with one step appended as written."""
-    steps = [json.dumps(step.to_json(), ensure_ascii=False) for step in address.path]
-    return "[" + ", ".join([*steps, last]) + "]"
-
-
-@dataclass(frozen=True)
-class _ApplyRun:
-    """What a create inside one element reads: its address, the change set's identity history, the registry."""
-
-    address: Address
-    history: _IdentityHistory
-    registry: reg.Registry
-
-
-def _create_at(cursor: _Cursor, step: PathStep, value: Any, run: _ApplyRun) -> None:
-    address, history, registry = run.address, run.history, run.registry
+def _create_at(cursor: Cursor, step: PathStep, value: Any, run: ApplyRun) -> None:
+    address, history = run.address, run.history
     if isinstance(step, FieldStep):
-        raise Refusal(
-            SCHEMA_VIOLATION,
-            "a create names an element, a nested collection member or a map entry; a "
-            "declared field always exists, and giving it a value is an update",
-            address,
-        )
+        raise Refusal(SCHEMA_VIOLATION, _field_verb_text(cursor, step, run, "create"), address)
 
     if isinstance(step, MemberStep):
         collection = _list_collection(cursor, address, len(address.path) - 1)
         if not isinstance(cursor.value, list):
             raise Refusal(SCHEMA_VIOLATION, "the addressed collection is not a list", address)
+        if cursor.whole_value_at is not None:
+            text = whole_value_text("add this member", address, cursor.whole_value_at)
+            raise Refusal(IMMUTABLE_FIELD, text, address)
         multiset = collection.member_identity == "whole_value"
-        if not multiset and member_indices(cursor.value, collection, step.member):
-            raise Refusal(
-                IDENTITY_CONFLICT,
-                "the collection already holds a member with that identity; a create never silently becomes an "
-                "overwrite",
-                address,
-            )
-        history.check("create", address, exempt=multiset)
+        matches = [] if multiset else member_indices(cursor.value, collection, step.member)
+        if matches:
+            kind = _member_kind(collection, cursor.value[matches[0]], address, run.registry)
+            updatable = has_an_updatable_field(kind, identity_fields(collection))
+            text = taken_text("this member", "create another one at its own identity", run, updatable=updatable)
+            raise Refusal(IDENTITY_CONFLICT, text, address)
+        _refuse_same_identity(history, "create", address, exempt=multiset)
         if not member_matches(value, collection, step.member):
             raise Refusal(
                 SCHEMA_VIOLATION,
@@ -709,8 +703,8 @@ def _create_at(cursor: _Cursor, step: PathStep, value: Any, run: _ApplyRun) -> N
                 "both places",
                 address,
             )
-        _refuse_unknown_member_keys(collection, value, address, registry)
-        history.record("create", address, exempt=multiset)
+        _refuse_unknown_member_keys(collection, value, address, run)
+        history.record("create", address)
         # Appended: an address has no position. Where order carries meaning, pass
         # D checks it over the staged result.
         cursor.value.append(deepcopy(value))
@@ -720,36 +714,31 @@ def _create_at(cursor: _Cursor, step: PathStep, value: Any, run: _ApplyRun) -> N
     if not isinstance(cursor.value, MutableMapping):
         raise Refusal(SCHEMA_VIOLATION, "the addressed collection is not a map", address)
     if step.key in cursor.value:
-        raise Refusal(
-            IDENTITY_CONFLICT,
-            f"the map already holds the key '{step.key}'; a create is for a key the baseline does NOT hold and "
-            "an update for one it does",
-            address,
-        )
-    history.check("create", address, exempt=False)
+        text = taken_text(f"the value at the key '{step.key}'", "create this one at another key", run)
+        raise Refusal(IDENTITY_CONFLICT, text, address)
+    _refuse_same_identity(history, "create", address, exempt=False)
     assert cursor.collection is not None  # `_require_map_collection` established it
-    _refuse_unknown_member_keys(cursor.collection, value, address, registry)
-    history.record("create", address, exempt=False)
+    _refuse_unknown_member_keys(cursor.collection, value, address, run)
+    history.record("create", address)
     cursor.value[step.key] = deepcopy(value)
 
 
-def _remove_at(cursor: _Cursor, step: PathStep, address: Address, history: _IdentityHistory) -> None:
+def _remove_at(cursor: Cursor, step: PathStep, run: ApplyRun) -> None:
+    address, history = run.address, run.history
     if isinstance(step, FieldStep):
-        raise Refusal(
-            SCHEMA_VIOLATION,
-            "a remove names an element, a nested collection member or a map entry; a "
-            "declared field is cleared with an update",
-            address,
-        )
+        raise Refusal(SCHEMA_VIOLATION, _field_verb_text(cursor, step, run, "remove"), address)
 
     if isinstance(step, MemberStep):
         collection = _list_collection(cursor, address, len(address.path) - 1)
         matches = member_indices(cursor.value, collection, step.member)
         if not matches:
             raise Inapplicable("no_such_member", "the collection holds no such member", address, address)
+        if cursor.whole_value_at is not None:
+            text = whole_value_text("drop this member", address, cursor.whole_value_at)
+            raise Refusal(IMMUTABLE_FIELD, text, address)
         multiset = collection.member_identity == "whole_value"
-        history.check("remove", address, exempt=multiset)
-        history.record("remove", address, exempt=multiset)
+        _refuse_same_identity(history, "remove", address, exempt=multiset)
+        history.record("remove", address)
         # One occurrence, never all of them: a `whole_value` list is a multiset,
         # so clearing a value recorded twice takes two removes.
         del cursor.value[matches[0]]
@@ -758,28 +747,9 @@ def _remove_at(cursor: _Cursor, step: PathStep, address: Address, history: _Iden
     _require_map_collection(cursor, address, len(address.path) - 1)
     if not isinstance(cursor.value, MutableMapping) or step.key not in cursor.value:
         raise Inapplicable("no_such_key", f"the map holds no key '{step.key}'", address, address)
-    history.check("remove", address, exempt=False)
-    history.record("remove", address, exempt=False)
+    _refuse_same_identity(history, "remove", address, exempt=False)
+    history.record("remove", address)
     del cursor.value[step.key]
-
-
-# ---------------------------------------------------------------------------
-# The missing target of an inapplicable operation
-# ---------------------------------------------------------------------------
-
-
-def _element_address(address: Address) -> Address:
-    """The element half of *address* — the target a miss on the element names."""
-    return Address(layer=address.layer, element=address.element)
-
-
-def _prefix_address(address: Address, index: int) -> Address:
-    """*address* truncated after the step at *index* — the target that is absent.
-
-    The step that missed is included: a ``create`` at exactly this address is
-    what would supply it.
-    """
-    return Address(layer=address.layer, element=address.element, path=address.path[: index + 1])
 
 
 # ---------------------------------------------------------------------------
@@ -787,7 +757,7 @@ def _prefix_address(address: Address, index: int) -> Address:
 # ---------------------------------------------------------------------------
 
 
-def _field_descriptor(cursor: _Cursor, step: FieldStep, address: Address) -> reg.FieldDescriptor:
+def _field_descriptor(cursor: Cursor, step: FieldStep, address: Address) -> reg.FieldDescriptor:
     if cursor.kind is None:
         raise Refusal(
             UNKNOWN_FIELD,
@@ -829,7 +799,7 @@ def _member_kind(
     return _kind_for_payload(kinds, collection.discriminator_field, member, address, "the collection member")
 
 
-def _list_collection(cursor: _Cursor, address: Address, index: int) -> reg.CollectionDescriptor:
+def _list_collection(cursor: Cursor, address: Address, index: int) -> reg.CollectionDescriptor:
     if cursor.collection is None or cursor.collection.kind != "list":
         raise Refusal(
             SCHEMA_VIOLATION,
@@ -840,7 +810,7 @@ def _list_collection(cursor: _Cursor, address: Address, index: int) -> reg.Colle
     return cursor.collection
 
 
-def _require_map_collection(cursor: _Cursor, address: Address, index: int) -> None:
+def _require_map_collection(cursor: Cursor, address: Address, index: int) -> None:
     if cursor.collection is None or cursor.collection.kind != "map":
         raise Refusal(
             SCHEMA_VIOLATION,
@@ -941,7 +911,7 @@ def _refuse_unknown_member_keys(
     collection: reg.CollectionDescriptor,
     value: Any,
     address: Address,
-    registry: reg.Registry,
+    run: ApplyRun,
     *,
     before: Any = _UNTRACKED,
 ) -> None:
@@ -952,16 +922,16 @@ def _refuse_unknown_member_keys(
     """
     if not collection.member_kinds or not isinstance(value, Mapping):
         return
-    kind = _member_kind(collection, value, address, registry)
+    kind = _member_kind(collection, value, address, run.registry)
     if kind is not None:
-        _bind_payload(kind, value, address, registry, before=before)
+        _bind_payload(kind, value, address, run, before=before)
 
 
 def _bind_payload(
     kind: reg.ElementKindDescriptor,
     payload: Any,
     at: Address,
-    registry: reg.Registry,
+    run: ApplyRun,
     *,
     before: Any = _UNTRACKED,
 ) -> None:
@@ -979,34 +949,34 @@ def _bind_payload(
     """
     if not isinstance(payload, Mapping):
         return
-    _refuse_unknown_keys(kind, payload, at, registry)
+    _refuse_unknown_keys(kind, payload, at, run.registry)
     for descriptor in kind.fields:
         field_at = Address(layer=at.layer, element=at.element, path=(*at.path, FieldStep(descriptor.name)))
         field_before = _field_before(before, descriptor.name)
         if descriptor.name not in payload:
-            _bind_omitted_collection(kind, descriptor, field_at, registry, before=field_before)
+            _bind_omitted_collection(kind, descriptor, field_at, run, before=field_before)
             continue
         value = payload[descriptor.name]
         if descriptor.collection is not None:
-            _bind_collection(descriptor.collection, value, field_at, registry, before=field_before)
+            _bind_collection(descriptor.collection, value, field_at, run, before=field_before)
         elif descriptor.element_kind is not None:
-            _bind_payload(
-                registry.element_kind(descriptor.element_kind), value, field_at, registry, before=field_before
-            )
+            nested = run.registry.element_kind(descriptor.element_kind)
+            _bind_payload(nested, value, field_at, run, before=field_before)
 
 
 def _bind_omitted_collection(
     kind: reg.ElementKindDescriptor,
     descriptor: reg.FieldDescriptor,
     field_at: Address,
-    registry: reg.Registry,
+    run: ApplyRun,
     *,
     before: Any,
 ) -> None:
     """The membership rule held over a collection the replacement simply **omits**.
 
     Re-validation installs an omitted field's **declared default** (``[]`` for
-    ``Runnable.events``), so omitting it is held like writing that default.
+    ``Runnable.events``), so omitting it is held like writing that default. The way on
+    is another: who leaves a field out asked for no change of it, so no remove is advised.
     """
     if descriptor.collection is None or before is _UNTRACKED:
         return
@@ -1014,7 +984,10 @@ def _bind_omitted_collection(
     if info is None or info.is_required():
         return
     installed = _as_published(info.get_default(call_default_factory=True))
-    _bind_collection(descriptor.collection, installed, field_at, registry, before=before)
+    try:
+        _bind_collection(descriptor.collection, installed, field_at, run, before=before)
+    except Refusal as change:
+        raise Refusal(change.error, omitted_collection_text(field_at, descriptor.name), field_at) from change
 
 
 def _as_published(value: Any) -> Any:
@@ -1047,7 +1020,7 @@ def _bind_collection(
     collection: reg.CollectionDescriptor,
     value: Any,
     at: Address,
-    registry: reg.Registry,
+    run: ApplyRun,
     *,
     before: Any = _UNTRACKED,
 ) -> None:
@@ -1056,16 +1029,16 @@ def _bind_collection(
     *at* is the collection field's address. A replacement that is both malformed
     and a membership change is reported as malformed.
     """
-    _bind_collection_members(collection, value, at, registry, before)
+    _bind_collection_members(collection, value, at, run, before)
     if before is not _UNTRACKED:
-        _refuse_membership_change(collection, before, value, at)
+        _refuse_membership_change(collection, before, value, at, run)
 
 
 def _bind_collection_members(
     collection: reg.CollectionDescriptor,
     value: Any,
     at: Address,
-    registry: reg.Registry,
+    run: ApplyRun,
     before: Any,
 ) -> None:
     """The binding of each member of a collection payload against the member it replaces."""
@@ -1079,10 +1052,10 @@ def _bind_collection_members(
             if not isinstance(member, Mapping):
                 continue
             identity = member_identity_of(member, collection)
-            member_at = at if identity is None else _step_below(at, MemberStep(identity))
-            kind = _member_kind(collection, member, member_at, registry)
+            member_at = at if identity is None else step_below(at, MemberStep(identity))
+            kind = _member_kind(collection, member, member_at, run.registry)
             if kind is not None:
-                _bind_payload(kind, member, member_at, registry, before=paired.get(identity_key(identity), _UNTRACKED))
+                _bind_payload(kind, member, member_at, run, before=paired.get(identity_key(identity), _UNTRACKED))
         return
     if not isinstance(value, Mapping):
         return
@@ -1090,10 +1063,10 @@ def _bind_collection_members(
     for key, member in value.items():
         if not isinstance(member, Mapping):
             continue
-        entry_at = _step_below(at, KeyStep(key)) if isinstance(key, str) else at
-        kind = _member_kind(collection, member, entry_at, registry)
+        entry_at = step_below(at, KeyStep(key)) if isinstance(key, str) else at
+        kind = _member_kind(collection, member, entry_at, run.registry)
         if kind is not None:
-            _bind_payload(kind, member, entry_at, registry, before=entries.get(key, _UNTRACKED))
+            _bind_payload(kind, member, entry_at, run, before=entries.get(key, _UNTRACKED))
 
 
 def _members_by_identity(before: Any, collection: reg.CollectionDescriptor) -> dict[Any, Any]:
@@ -1110,70 +1083,83 @@ def _members_by_identity(before: Any, collection: reg.CollectionDescriptor) -> d
     return paired
 
 
-def _step_below(at: Address, step: PathStep) -> Address:
-    return Address(layer=at.layer, element=at.element, path=(*at.path, step))
+def _membership_change(collection: reg.CollectionDescriptor, before: Any, after: Any) -> MembershipChange | None:
+    """How *after* changes which entries *before* holds, or ``None`` where it does not or is no such collection.
+
+    **A list is compared as a multiset, a map by its keys alone**: comparing a map's values would refuse
+    ``{"RAM": 2048} -> {"RAM": 4096}``, a change of content.
+    """
+    if not isinstance(after, list if collection.kind == "list" else Mapping):
+        return None
+    gone, arrived = Counter(_entry_keys(collection, before)), Counter(_entry_keys(collection, after))
+    arriving, leaving = arrived - gone, gone - arrived
+    if not arriving and not leaving:
+        return None
+    twice_is_two = _holds_equal_members(collection)
+    return MembershipChange(
+        added=_entry_steps(
+            collection, after, arriving if twice_is_two else Counter(key for key in arriving if key not in gone)
+        ),
+        removed=_entry_steps(collection, before, leaving),
+        repeated=not twice_is_two and any(arrived[key] > 1 for key in arriving),
+        code=IMMUTABLE_FIELD if arriving and leaving else SCHEMA_VIOLATION,
+    )
+
+
+def _entry_keys(collection: reg.CollectionDescriptor, value: Any) -> list[Any]:
+    """What tells the entries of *value* apart: a list member's canonical identity, a map's key."""
+    if collection.kind == "map":
+        return list(value) if isinstance(value, Mapping) else []
+    members = value if isinstance(value, list) else []
+    return [identity_key(member_identity_of(member, collection)) for member in members]
+
+
+def _entry_steps(collection: reg.CollectionDescriptor, value: Any, counts: Counter[Any]) -> list[PathStep]:
+    """The path step of each entry of *value* whose key *counts* holds, as often as it says."""
+    if not counts:
+        return []
+    if collection.kind == "map":
+        return [KeyStep(key) for key in sorted(counts)]
+    steps: list[PathStep] = []
+    left = Counter(counts)
+    for key, member in zip(_entry_keys(collection, value), value, strict=True):
+        if left[key] > 0:
+            left[key] -= 1
+            steps.append(MemberStep(member_identity_of(member, collection)))
+    return steps
 
 
 def _refuse_membership_change(
     collection: reg.CollectionDescriptor,
     before: Any,
     after: Any,
-    address: Address,
+    at: Address,
+    run: ApplyRun,
 ) -> None:
     """An ``update`` of a whole collection preserves its member identities.
 
     The whole-collection ``update`` is the reordering primitive (an address has
     no position), and a member's identity is immutable with no rename path, so
     only a reorder and per-member content changes are allowed. Otherwise
-    it would be a second, unchecked membership channel:
+    it would be a second, unchecked membership channel beside the ``create`` and the ``remove`` at the member's own
+    address, where the ``identity-conflict``, multiset and same-identity checks live.
 
-    * identities both **gone and arrived** (rewritten in place): ``immutable-field``;
-    * only **arrived** (added) or only **gone** (dropped): ``schema-violation``
-      naming the ``create``/``remove`` at the member's own address, where the
-      ``identity-conflict``, multiset and same-identity checks live.
-
-    **A list is compared as a multiset, a map as a set of keys.** Not
-    ``Counter(mapping)``: that compares the values, refusing ``{"RAM": 2048} ->
-    {"RAM": 4096}`` and, since ``Counter`` drops non-positive counts, missing a
-    rename between two zero-valued keys. A non-list/non-map replacement is left
-    to :func:`_validated_element`.
+    A non-list/non-map replacement is left to :func:`_validated_element`.
     """
-    added: Any
-    removed: Any
-    if collection.kind == "list":
-        if not isinstance(after, list):
-            return
-        before_members = before if isinstance(before, list) else []
-        gone = Counter(identity_key(member_identity_of(member, collection)) for member in before_members)
-        arrived = Counter(identity_key(member_identity_of(member, collection)) for member in after)
-        added = arrived - gone
-        removed = gone - arrived
-    else:
-        if not isinstance(after, Mapping):
-            return
-        before_keys = set(before) if isinstance(before, Mapping) else set()
-        after_keys = set(after)
-        added = after_keys - before_keys
-        removed = before_keys - after_keys
-    if not added and not removed:
+    change = _membership_change(collection, before, after)
+    if change is None:
         return
-    what = "key" if collection.kind == "map" else "member"
-    if added and removed:
-        raise Refusal(
-            IMMUTABLE_FIELD,
-            f"a collection {what}'s identity is immutable and this replacement rewrites one "
-            "in place: renaming a member has no protocol path at all, and a change OF identity is a remove and a "
-            "create at DIFFERENT identities plus the reference updates",
-            address,
-        )
-    verb, direction = ("create", "adding") if added else ("remove", "dropping")
-    raise Refusal(
-        SCHEMA_VIOLATION,
-        f"an update of a whole collection is the REORDERING primitive, and this replacement "
-        f"changes which {what}s are there; {direction} one is a {verb} at that {what}'s own address, which is "
-        "where the identity-conflict, multiset and same-identity checks are made",
-        address,
-    )
+    left_out = left_out_of_a_member(collection, before, after) if change.code == IMMUTABLE_FIELD else []
+    raise Refusal(change.code, membership_text(collection, change, left_out, at, run), at)
+
+
+def _holds_equal_members(collection: reg.CollectionDescriptor) -> bool:
+    """Whether the list may hold two equal members: a ``whole_value`` list of objects, such as a runnable's events.
+
+    A ``whole_value`` list of plain strings may not, although this pass accepts a repeat in some of them: the
+    element's own validation or a model rule refuses it.
+    """
+    return collection.member_identity == "whole_value" and bool(collection.member_kinds)
 
 
 def _validated_element(

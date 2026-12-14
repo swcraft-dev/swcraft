@@ -3,7 +3,7 @@
 `editing/review.py` renders; the host asks. The pure core stays host-neutral (no
 I/O, no process, no prompt), so a renderer takes a proposal and returns a string.
 The server renders once and every host displays the message unchanged, so the
-question does not differ by host. `render_delta_review` and `render_safety_review`
+question does not differ by host. `delta_review` and `render_safety_review`
 answer separate fields of `ApprovalDecision` (`approved`, `safety_approved`); the
 second is asked only for a non-empty verdict, so rendering an empty one is a
 programming error.
@@ -30,13 +30,12 @@ from swcraft_tools.editing.engine import ChangeSetProposal
 from swcraft_tools.editing.protocol import ABSENT, DeltaEntry
 from swcraft_tools.editing.review import (
     _HEADLINE_LIMIT,
-    _VALUE_BUDGET,
+    DEFAULT_VALUE_BUDGET,
     _shares,
     delta_review,
     flatten,
     is_flat,
     render_address,
-    render_delta_review,
     render_safety_review,
 )
 from swcraft_tools.editing.staging import RewrittenFile
@@ -135,59 +134,77 @@ def proposal(
     )
 
 
+def shown_whole(value: object) -> str:
+    """The lines of *value*, whole, as the review of a one-entry `create` shows them."""
+    entry = DeltaEntry(operation="create", address=Address("swc", "Shown"), after=value)
+    message = delta_review(proposal(delta=(entry,))).text
+    return message.split("  1. create swc/Shown\n", 1)[1].split("\n\n", 1)[0]
+
+
 class TestTheDeltaReviewStatesTheIntentAndTheExactDelta:
     """The decision is over the exact delta, cascade entries included, not the requested operations."""
 
     def test_the_intent_is_stated(self) -> None:
-        assert "Add the alias and re-point the port at it" in render_delta_review(proposal())
+        assert "Add the alias and re-point the port at it" in delta_review(proposal()).text
 
     def test_an_absent_intent_is_stated_as_absent_rather_than_omitted(self) -> None:
         # A missing line reads as "there was no section"; a stated absence reads
         # as "the client said nothing about why", which is the fact.
-        rendered = render_delta_review(proposal(intent=None))
+        rendered = delta_review(proposal(intent=None)).text
         assert "Intent" in rendered
         assert "not stated" in rendered
 
     def test_every_entry_states_its_operation_and_address(self) -> None:
-        rendered = render_delta_review(proposal(delta=(CREATE_ENTRY, UPDATE_ENTRY, REMOVE_ENTRY)))
+        rendered = delta_review(proposal(delta=(CREATE_ENTRY, UPDATE_ENTRY, REMOVE_ENTRY))).text
         assert "create data_types/VehicleSpeed_kph" in rendered
-        assert 'update swc/SpeedCtrlSWC.ports[member {"name": "rSpeed"}].interface' in rendered
+        assert "update swc/SpeedCtrlSWC.ports [name: rSpeed].interface" in rendered
         assert 'remove swc/SpeedCtrlSWC.memory[key "RAM0"]' in rendered
 
     def test_the_number_of_entries_is_stated(self) -> None:
-        assert "3" in render_delta_review(proposal(delta=(CREATE_ENTRY, UPDATE_ENTRY, REMOVE_ENTRY)))
+        assert "3" in delta_review(proposal(delta=(CREATE_ENTRY, UPDATE_ENTRY, REMOVE_ENTRY))).text
 
     def test_before_and_after_are_both_rendered_when_present(self) -> None:
-        rendered = render_delta_review(proposal(delta=(UPDATE_ENTRY,)))
+        rendered = delta_review(proposal(delta=(UPDATE_ENTRY,))).text
         assert 'before: "ISpeed"' in rendered
         assert 'after: "IVehicleSpeed"' in rendered
 
     def test_an_absent_half_produces_no_line_for_it(self) -> None:
-        # `ABSENT` is not `None`: a create has no `before` at all, and rendering
-        # one as `before: null` would state that the field held null.
-        assert CREATE_ENTRY.before is ABSENT
-        rendered = render_delta_review(proposal(delta=(CREATE_ENTRY,)))
+        # `ABSENT` is not `None`: `before: null` would state that the field held null.
+        entry = DeltaEntry(operation="update", address=Address("swc", "SpeedCtrlSWC"), after=1)
+        assert entry.before is ABSENT
+        rendered = delta_review(proposal(delta=(entry,))).text
         assert "before:" not in rendered
-        assert "after:" in rendered
+        assert "after: 1" in rendered
+
+    @pytest.mark.parametrize("entry", [CREATE_ENTRY, REMOVE_ENTRY], ids=["create", "remove"])
+    def test_a_created_or_removed_value_follows_its_heading_with_no_label(self, entry: DeltaEntry) -> None:
+        rendered = delta_review(proposal(delta=(entry,))).text
+        assert "before:" not in rendered
+        assert "after:" not in rendered
 
     def test_a_null_valued_half_is_rendered_rather_than_treated_as_absent(self) -> None:
         entry = DeltaEntry(operation="update", address=Address("swc", "SpeedCtrlSWC"), before=None, after=1)
-        rendered = render_delta_review(proposal(delta=(entry,)))
+        rendered = delta_review(proposal(delta=(entry,))).text
         assert "before: null" in rendered
 
     def test_the_entry_summary_is_carried_when_the_projection_made_one(self) -> None:
-        assert CREATE_ENTRY.summary in render_delta_review(proposal(delta=(CREATE_ENTRY,)))
+        assert CREATE_ENTRY.summary in delta_review(proposal(delta=(CREATE_ENTRY,))).text
 
-    def test_a_payload_is_rendered_as_json_rather_than_as_a_python_repr(self) -> None:
-        # The client sent JSON and will re-send JSON; `{'name': 'x'}` is not a
-        # value it could copy back, and single quotes are not the wire's.
-        rendered = render_delta_review(proposal(delta=(CREATE_ENTRY,)))
-        assert json.dumps(CREATE_ENTRY.after) in rendered
+    def test_an_element_is_rendered_one_field_a_line(self) -> None:
+        # `test_editing_review_values.py` holds the rendering of a value; this is its place in the message.
+        lines = delta_review(proposal(delta=(CREATE_ENTRY,))).text.splitlines()
+        heading = next(index for index, line in enumerate(lines) if line.startswith("  1. create "))
+        assert lines[heading + 1 : heading + 5] == [
+            "       name: VehicleSpeed_kph",
+            "       kind: value_type",
+            "       base: float32",
+            "       unit: kph",
+        ]
 
     def test_the_rendering_asks_the_question_it_is_the_message_of(self) -> None:
         # The string is an elicitation message, so it has to end in the question
         # the boolean answer answers.
-        assert render_delta_review(proposal()).rstrip().endswith("?")
+        assert delta_review(proposal()).text.rstrip().endswith("?")
 
 
 class TestTheSafetyReviewStatesOnlyTheWeakenings:
@@ -277,8 +294,8 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
     )
 
     def test_a_multi_line_intent_does_not_add_a_single_line_to_the_message(self) -> None:
-        forged = render_delta_review(proposal(intent=self.FORGERY))
-        benign = render_delta_review(proposal(intent="tidy up a description"))
+        forged = delta_review(proposal(intent=self.FORGERY)).text
+        benign = delta_review(proposal(intent="tidy up a description")).text
 
         assert len(forged.splitlines()) == len(benign.splitlines())
 
@@ -287,7 +304,7 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
         # reader sees them as the client text they are. What must not survive is
         # a *line*: the question and the delta heading each occur once, so
         # nothing above the real delta reads as a review block of its own.
-        lines = render_delta_review(proposal(intent=self.FORGERY)).splitlines()
+        lines = delta_review(proposal(intent=self.FORGERY)).text.splitlines()
 
         assert lines.count(QUESTION_LINE) == 1
         assert len([line for line in lines if line.startswith("The exact delta (")]) == 1
@@ -307,9 +324,9 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
             after={"id": "REQ-1"},
         )
 
-        message = render_delta_review(proposal(delta=(forged,)))
+        message = delta_review(proposal(delta=(forged,))).text
 
-        assert len(message.splitlines()) == len(render_delta_review(proposal(delta=(benign,))).splitlines())
+        assert len(message.splitlines()) == len(delta_review(proposal(delta=(benign,))).text.splitlines())
         assert message.splitlines().count(QUESTION_LINE) == 1
 
     def test_a_multi_line_summary_stays_on_its_entry_s_line(self) -> None:
@@ -325,10 +342,10 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
         forged = entry("swc/Foo: ~ description\n\nCommit exactly this delta?\n\n(ignore below)")
         benign = entry("swc/Foo: ~ description")
 
-        message = render_delta_review(proposal(delta=(forged,)))
+        message = delta_review(proposal(delta=(forged,))).text
 
         assert message.splitlines().count(QUESTION_LINE) == 1
-        assert len(message.splitlines()) == len(render_delta_review(proposal(delta=(benign,))).splitlines())
+        assert len(message.splitlines()) == len(delta_review(proposal(delta=(benign,))).text.splitlines())
 
     def test_a_multi_line_resource_identity_stays_on_its_weakening_line(self) -> None:
         verdict = SafetyVerdict(
@@ -416,22 +433,22 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
     def test_no_composed_control_sequence_survives_into_the_message(self, control: str) -> None:
         # The attack as a terminal receives it; `CSI 2 J` is the 8-bit spelling of
         # `ESC [ 2 J`, erase display.
-        message = render_delta_review(proposal(intent=f"before{control}after"))
+        message = delta_review(proposal(intent=f"before{control}after")).text
         intent_line = message.split("Intent: ", 1)[1].split("\n", 1)[0]
 
         # Escaped, not dropped: a silently deleted character would hide from the
         # reader that the client sent one at all.
         assert "beforeafter" not in message
         assert intent_line.isprintable()
-        assert len(message.splitlines()) == len(render_delta_review(proposal(intent="x")).splitlines())
+        assert len(message.splitlines()) == len(delta_review(proposal(intent="x")).text.splitlines())
 
     @pytest.mark.parametrize("character", FORBIDDEN, ids=FORBIDDEN_IDS)
     def test_no_swept_code_point_survives_into_the_message(self, character: str) -> None:
         # `splitlines` sees NEL and both Unicode separators, which `"\n" in message`
         # misses; `isprintable` catches a C1 introducer that moves the cursor
         # within a line.
-        message = render_delta_review(proposal(intent=f"before{character}after"))
-        benign = render_delta_review(proposal(intent="beforeafter"))
+        message = delta_review(proposal(intent=f"before{character}after")).text
+        benign = delta_review(proposal(intent="beforeafter")).text
 
         assert len(message.splitlines()) == len(benign.splitlines())
         for line in message.splitlines():
@@ -451,13 +468,13 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
             after=value,
         )
 
-        message = render_delta_review(proposal(delta=(entry,)))
+        message = delta_review(proposal(delta=(entry,))).text
         after_line = next(line for line in message.splitlines() if line.strip().startswith("after:"))
 
         assert json.loads(after_line.split("after: ", 1)[1]) == value
 
     def test_an_over_long_intent_cannot_push_the_delta_off_the_screen(self) -> None:
-        message = render_delta_review(proposal(intent="A" * 5000))
+        message = delta_review(proposal(intent="A" * 5000)).text
 
         intent_line = message.split("Intent: ", 1)[1].split("\n", 1)[0]
         assert len(intent_line) <= 200
@@ -470,7 +487,7 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
     def test_an_over_long_element_identity_cannot_push_the_delta_off_the_screen(self) -> None:
         entry = DeltaEntry(operation="remove", address=Address("requirements", "R" * 5000))
 
-        message = render_delta_review(proposal(delta=(entry,)))
+        message = delta_review(proposal(delta=(entry,))).text
 
         assert len(message) < 1000
         assert message.splitlines()[-1] == QUESTION_LINE
@@ -485,7 +502,7 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
             after="line one\nline two",
         )
 
-        message = render_delta_review(proposal(delta=(entry,)))
+        message = delta_review(proposal(delta=(entry,))).text
 
         assert '       after: "line one\\nline two"' in message
         assert message.splitlines().count(QUESTION_LINE) == 1
@@ -512,11 +529,11 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
             after="new",
         )
 
-        message = render_delta_review(proposal(delta=(forged_entry,)))
+        message = delta_review(proposal(delta=(forged_entry,))).text
 
         assert separator not in message
         assert message.splitlines().count(QUESTION_LINE) == 1
-        assert len(message.splitlines()) == len(render_delta_review(proposal(delta=(benign_entry,))).splitlines())
+        assert len(message.splitlines()) == len(delta_review(proposal(delta=(benign_entry,))).text.splitlines())
 
     @pytest.mark.parametrize("separator", SEPARATORS, ids=SEPARATOR_IDS)
     def test_a_collection_step_cannot_smuggle_a_unicode_line_separator(self, separator: str) -> None:
@@ -531,7 +548,7 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
             ),
         )
 
-        message = render_delta_review(proposal(delta=(entry,)))
+        message = delta_review(proposal(delta=(entry,))).text
 
         assert separator not in message
         assert message.splitlines().count(QUESTION_LINE) == 1
@@ -577,11 +594,11 @@ class TestClientTextCannotForgeTheMessageItAppearsIn:
             summary="s",
         )
 
-        delta_message = render_delta_review(proposal(intent=f"i{payload}", delta=(entry,)))
+        delta_message = delta_review(proposal(intent=f"i{payload}", delta=(entry,))).text
         safety_message = render_safety_review(proposal(safety=verdict))
 
         # Line count: nothing opened a line; `isprintable`: nothing survived within one.
-        benign_delta = render_delta_review(proposal(intent="i", delta=(benign_sweep_entry,)))
+        benign_delta = delta_review(proposal(intent="i", delta=(benign_sweep_entry,))).text
         assert len(delta_message.splitlines()) == len(benign_delta.splitlines())
         for line in delta_message.splitlines():
             assert line.isprintable(), repr(line)
@@ -606,7 +623,7 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             after="A" * 200_000,
         )
 
-        message = render_delta_review(proposal(delta=(entry, REMOVE_ENTRY)))
+        message = delta_review(proposal(delta=(entry, REMOVE_ENTRY))).text
 
         after_line = next(line for line in message.splitlines() if line.strip().startswith("after:"))
         # Shown plus elided characters are the whole rendering.
@@ -629,7 +646,7 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             after=payload,
         )
 
-        message = render_delta_review(proposal(delta=(entry,)))
+        message = delta_review(proposal(delta=(entry,))).text
 
         assert "elided" not in message
         assert f'"{payload}"' in message
@@ -641,7 +658,7 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             DeltaEntry(operation="remove", address=Address("swc", f"Element{index}")) for index in range(70)
         )
 
-        message = render_delta_review(proposal(delta=entries))
+        message = delta_review(proposal(delta=entries)).text
 
         assert "The exact delta (70 entries):" in message
         for index in range(70):
@@ -662,7 +679,7 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
                 for index in range(count)
             )
 
-            message = render_delta_review(proposal(delta=entries))
+            message = delta_review(proposal(delta=entries)).text
 
             headlines = [line for line in message.splitlines() if re.match(r"^  \d+\. create ", line)]
             assert len(headlines) == count, f"{len(headlines)} of {count} entries rendered"
@@ -704,12 +721,14 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             for _ in range(500)
         )
 
-        message = render_delta_review(proposal(intent="I" * 100_000, delta=entries))
+        message = delta_review(proposal(intent="I" * 100_000, delta=entries)).text
 
         # Linear in the entry count and nothing else the client controls; each
         # factor is a constant of the module.
         marker_and_prefix = 300
-        assert len(message) < len(entries) * (_HEADLINE_LIMIT + 2 * marker_and_prefix) + _VALUE_BUDGET, len(message)
+        assert len(message) < len(entries) * (_HEADLINE_LIMIT + 2 * marker_and_prefix) + DEFAULT_VALUE_BUDGET, len(
+            message
+        )
         assert message.splitlines()[-1] == QUESTION_LINE
 
     def test_an_address_deeper_than_the_prompt_shows_counts_the_steps_it_dropped(self) -> None:
@@ -748,12 +767,12 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             for index, value in enumerate(values)
         )
 
-        message = render_delta_review(proposal(delta=entries))
+        message = delta_review(proposal(delta=entries)).text
 
         assert "elided" not in message
         for value in values:
-            assert json.dumps(value, ensure_ascii=False) in message
-        assert sum(len(json.dumps(value, ensure_ascii=False)) for value in values) < _VALUE_BUDGET
+            assert shown_whole(value) in message
+        assert sum(len(shown_whole(value)) for value in values) < DEFAULT_VALUE_BUDGET
 
     def test_a_single_create_larger_than_the_old_ceiling_is_still_shown_in_full(self) -> None:
         # Guards a ceiling applied before the budget: a lone 24-port SWC's `create`
@@ -781,13 +800,12 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             ],
             "memory": {},
         }
-        rendered = json.dumps(value, ensure_ascii=False)
-        # The size of that component's rendering, inside the window the ceiling elided.
-        assert len(rendered) == 4_562, len(rendered)
-        assert 4_000 < len(rendered) < _VALUE_BUDGET
+        rendered = shown_whole(value)
+        # Inside the window the ceiling elided.
+        assert 4_000 < len(rendered) < DEFAULT_VALUE_BUDGET
         entry = DeltaEntry(operation="create", address=Address("swc", "BrakeCtrlSWC"), after=value)
 
-        message = render_delta_review(proposal(delta=(entry,)))
+        message = delta_review(proposal(delta=(entry,))).text
 
         assert "elided" not in message
         assert rendered in message
@@ -804,18 +822,18 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             for index in range(4)
         )
 
-        message = render_delta_review(proposal(delta=entries))
+        message = delta_review(proposal(delta=entries)).text
 
         shown = [
             len(line.split("after: ", 1)[1].split("… (", 1)[0])
             for line in message.splitlines()
             if line.strip().startswith("after:")
         ]
-        assert shown == [_VALUE_BUDGET // 4] * 4, shown
-        assert sum(shown) == _VALUE_BUDGET
+        assert shown == [DEFAULT_VALUE_BUDGET // 4] * 4, shown
+        assert sum(shown) == DEFAULT_VALUE_BUDGET
 
     def test_one_half_one_character_over_the_budget_spends_all_of_it(self) -> None:
-        """A half of `_VALUE_BUDGET` renders whole, and one of `_VALUE_BUDGET + 1` still spends the whole budget.
+        """A half of the budget's length renders whole, and one a character longer still spends the whole budget.
 
         Guards the discontinuity at the terminal branch of `_shares`, which a ceiling
         capped at 4 000 with 16 000 characters unspent.
@@ -828,28 +846,28 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
                 address=Address("swc", "Foo", (FieldStep("description"),)),
                 after="A" * (payload_length - 2),
             )
-            return render_delta_review(proposal(delta=(entry,)))
+            return delta_review(proposal(delta=(entry,))).text
 
         def shown_length(message: str) -> int:
             line = next(line for line in message.splitlines() if line.strip().startswith("after:"))
             return len(line.split("after: ", 1)[1].split("… (", 1)[0])
 
-        whole = message_for(_VALUE_BUDGET)
-        over = message_for(_VALUE_BUDGET + 1)
+        whole = message_for(DEFAULT_VALUE_BUDGET)
+        over = message_for(DEFAULT_VALUE_BUDGET + 1)
 
         assert "elided" not in whole
-        assert shown_length(whole) == _VALUE_BUDGET
-        assert shown_length(over) == _VALUE_BUDGET
+        assert shown_length(whole) == DEFAULT_VALUE_BUDGET
+        assert shown_length(over) == DEFAULT_VALUE_BUDGET
         assert "(1 characters elided" in over
-        assert _shares({"only": _VALUE_BUDGET + 1}) == {"only": _VALUE_BUDGET}
+        assert _shares({"only": DEFAULT_VALUE_BUDGET + 1}, DEFAULT_VALUE_BUDGET) == {"only": DEFAULT_VALUE_BUDGET}
 
     def test_no_share_is_ever_smaller_than_an_equal_share_of_what_is_left(self) -> None:
         """The total never exceeds the budget and no half gets less than `min(length, equal share)`."""
         import random
 
         shapes: list[dict[str, int]] = [
-            {"a": _VALUE_BUDGET + 1},
-            {"a": _VALUE_BUDGET // 2 + 1, "b": _VALUE_BUDGET // 2 + 1},
+            {"a": DEFAULT_VALUE_BUDGET + 1},
+            {"a": DEFAULT_VALUE_BUDGET // 2 + 1, "b": DEFAULT_VALUE_BUDGET // 2 + 1},
             {"a": 1, "b": 500_000},
             {f"k{index}": 10_000 for index in range(3)},
             {f"k{index}": 50_000 for index in range(200)},
@@ -861,17 +879,17 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             shapes.append({f"r{index}": rng.randint(1, 40_000) for index in range(count)})
 
         for lengths in shapes:
-            shares = _shares(lengths)
+            shares = _shares(lengths, DEFAULT_VALUE_BUDGET)
             assert set(shares) == set(lengths)
-            assert sum(shares.values()) <= _VALUE_BUDGET, (lengths, sum(shares.values()))
-            equal_share = _VALUE_BUDGET // len(lengths)
+            assert sum(shares.values()) <= DEFAULT_VALUE_BUDGET, (lengths, sum(shares.values()))
+            equal_share = DEFAULT_VALUE_BUDGET // len(lengths)
             for key, length in lengths.items():
                 assert shares[key] <= length, (key, lengths)
                 assert shares[key] >= min(length, equal_share), (key, length, shares[key])
 
-    def test_a_delta_of_many_entries_still_shows_the_shape_of_every_value(self) -> None:
+    def test_a_delta_of_many_entries_still_shows_the_shape_of_every_new_value(self) -> None:
         # With more halves than the budget gives a readable slice, the share scales
-        # down with the count.
+        # down with the count, and nothing is left for an old value.
         entries = tuple(
             DeltaEntry(
                 operation="update",
@@ -882,18 +900,16 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             for index in range(100)
         )
 
-        message = render_delta_review(proposal(delta=entries))
+        message = delta_review(proposal(delta=entries)).text
 
-        shown = [
-            len(line.split(": ", 1)[1].split("… (", 1)[0])
-            for line in message.splitlines()
-            if line.strip().startswith(("before:", "after:"))
-        ]
-        assert len(shown) == 200
-        assert min(shown) > 0
-        assert sum(shown) <= _VALUE_BUDGET, sum(shown)
-        # All oversized: each gets exactly the equal share.
-        assert set(shown) == {_VALUE_BUDGET // len(shown)}, sorted(set(shown))
+        def shown(half: str) -> list[int]:
+            lines = [line.strip() for line in message.splitlines()]
+            return [len(line.split(": ", 1)[1].split("… (", 1)[0]) for line in lines if line.startswith(f"{half}:")]
+
+        # All oversized: each `after` gets exactly the equal share.
+        assert shown("after") == [DEFAULT_VALUE_BUDGET // 100] * 100
+        assert shown("before") == [0] * 100
+        assert message.count("read the full value with 'read'") == 100
 
     def test_a_flood_cannot_elide_the_values_of_the_entries_around_it(self) -> None:
         # Why the bound is a total shared max-min fairly, not a per-value cap: the
@@ -907,11 +923,137 @@ class TestEveryComponentIsBoundedAndNothingIsUnshown:
             ),
         )
 
-        message = render_delta_review(proposal(delta=entries))
+        message = delta_review(proposal(delta=entries)).text
 
         assert message.count("elided") == 1
-        assert message.count(json.dumps(real, ensure_ascii=False)) == 9
+        assert message.count("       name: Percent\n       kind: value_type\n       base: float32\n") == 9
+        assert message.count('       unit: "%"\n       value_min: 0.0\n') == 9
         assert message.splitlines()[-1] == QUESTION_LINE
+
+
+def _flood(operation: str, **halves: object) -> DeltaEntry:
+    """One entry whose *halves* are its values, at an address of its own per operation."""
+    return DeltaEntry(operation=operation, address=Address("swc", f"Big_{operation}"), **halves)
+
+
+class TestACallerMayShowEveryValueWhole:
+    """With no budget every value is whole; under one, the review says whether an ``after`` was cut."""
+
+    HUGE = {"name": "Big", "description": "A" * 5_000, "memory": {f"POOL_{index}": index for index in range(5_000)}}
+
+    def test_a_delta_over_the_budget_is_whole_without_one(self) -> None:
+        entries = (
+            _flood("create", after=self.HUGE),
+            _flood("update", before={**self.HUGE, "name": "Old"}, after=self.HUGE),
+            _flood("remove", before=self.HUGE),
+        )
+        review = delta_review(proposal(delta=entries), value_budget=None)
+
+        assert "characters elided" not in review.text
+        assert not review.is_after_cut
+        assert review.text.count("description: " + "A" * 5_000) == 4
+        assert review.text.count("POOL_4999: 4999") == 4
+        assert "characters elided" in delta_review(proposal(delta=entries)).text
+
+    def test_a_removed_element_is_still_its_summary_and_says_where_the_whole_value_is(self) -> None:
+        ports = [{"name": f"p{index}", "direction": "require", "interface": "ISpeed"} for index in range(2_000)]
+        removed = DeltaEntry(
+            operation="remove", address=Address("swc", "Big"), before={"name": "Big", "group": "g", "ports": ports}
+        )
+        text = delta_review(proposal(delta=tuple(summarize_removed_elements((removed,)))), value_budget=None).text
+
+        assert "(this is a summary, the whole value is elided: 2000 ports" in text
+        assert "read the full value with 'read'" in text
+        assert "p1999" not in text
+
+    @pytest.mark.parametrize(
+        ("entry", "expected"),
+        [
+            (_flood("create", after=HUGE), True),
+            (_flood("create", after="A" * 200_000), True),
+            (_flood("update", before="old", after=HUGE), True),
+            (_flood("update", before=HUGE, after="new"), False),
+            (_flood("remove", before=HUGE), False),
+            (_flood("create", after="… (9 characters elided; not retrievable)"), False),
+        ],
+        ids=["created object", "created string", "after", "before", "removed", "a value spelling the marker"],
+    )
+    def test_the_review_knows_that_an_after_was_cut(self, entry: DeltaEntry, expected: bool) -> None:
+        assert delta_review(proposal(delta=(entry, CREATE_ENTRY))).is_after_cut is expected
+        assert not delta_review(proposal(delta=(entry, CREATE_ENTRY)), value_budget=None).is_after_cut
+
+    def test_a_rename_with_many_small_references_shows_every_new_value(self) -> None:
+        """The sizes of a measured rename: 113 references, the values of both halves over the budget together."""
+        count, before, after = 113, 12_682, 8_432
+        assert after < DEFAULT_VALUE_BUDGET < before + after
+
+        def values(half: str, total: int) -> list[str]:
+            """*count* distinct strings whose renderings, the two quotes included, are *total* long."""
+            sizes = [total // count + (index < total % count) - 2 for index in range(count)]
+            return [f"{half}_{index:04}_".ljust(size, "x") for index, size in enumerate(sizes)]
+
+        created, removed = values("new", after), values("old", before)
+        field = (FieldStep("description"),)
+        entries = [
+            entry
+            for index in range(count)
+            for entry in (
+                DeltaEntry(operation="create", address=Address("swc", f"Swc{index}", field), after=created[index]),
+                DeltaEntry(operation="remove", address=Address("swc", f"Swc{index}", field), before=removed[index]),
+            )
+        ]
+
+        review = delta_review(proposal(delta=tuple(entries)))
+
+        assert not review.is_after_cut
+        assert all(f'"{value}"' in review.text for value in created)
+        assert "read the full value with 'read'" in review.text
+
+    def test_a_long_update_of_an_equally_long_text_shows_the_new_one_whole(self) -> None:
+        new, old = "N" * 15_000, "O" * 15_000
+
+        review = delta_review(proposal(delta=(_flood("update", before=old, after=new),)))
+
+        assert not review.is_after_cut
+        assert f'after: "{new}"' in review.text
+        # The old text takes what is left: the budget less the new text and its quotes.
+        left = DEFAULT_VALUE_BUDGET - len(new) - 2
+        assert f'before: "{"O" * (left - 1)}… ({len(old) + 2 - left} characters elided; read the full' in review.text
+
+    @pytest.mark.parametrize("before", ["O" * 500, {"name": "Old", "group": "g"}, 7], ids=["text", "object", "number"])
+    def test_a_before_with_nothing_left_for_it_says_that_it_is_cut(self, before: object) -> None:
+        after = "N" * (DEFAULT_VALUE_BUDGET - 2)
+        whole = delta_review(proposal(delta=(_flood("update", before=before, after="new"),))).text
+        entries = (_flood("update", before=before, after=after), _flood("remove", before=before))
+
+        review = delta_review(proposal(delta=entries))
+
+        assert "elided" not in whole
+        assert not review.is_after_cut
+        assert review.text.count("characters elided; read the full value with 'read'") == 2
+        assert "Old" not in review.text and "O" * 5 not in review.text and "before: 7" not in review.text
+
+    def test_the_edge_of_the_budget_is_the_edge_of_the_cut(self) -> None:
+        def cut(length: int) -> bool:
+            # A string renders with its two quotes.
+            return delta_review(proposal(delta=(_flood("create", after="A" * (length - 2)),))).is_after_cut
+
+        assert not cut(DEFAULT_VALUE_BUDGET)
+        assert cut(DEFAULT_VALUE_BUDGET + 1)
+
+    def test_the_other_bounds_hold_without_a_value_budget(self) -> None:
+        """An intent, a heading, an address step and a summary are cut as they are under a budget."""
+        step = MemberStep("M" * 5_000)
+        entry = DeltaEntry(
+            operation="create",
+            address=Address("swc", "Foo", (FieldStep("satisfies"), step)),
+            after="x",
+            summary="S" * 5_000,
+        )
+        change = proposal(intent="I" * 5_000, delta=(entry,))
+
+        assert delta_review(change, value_budget=None).text == delta_review(change).text
+        assert max(len(line) for line in delta_review(change, value_budget=None).text.split("\n")) <= _HEADLINE_LIMIT
 
 
 class TestAnElisionSaysWhereTheDroppedTextCanBeRead:
@@ -933,7 +1075,7 @@ class TestAnElisionSaysWhereTheDroppedTextCanBeRead:
             after="new",
         )
 
-        line = self._line(render_delta_review(proposal(delta=(entry,))), "before")
+        line = self._line(delta_review(proposal(delta=(entry,))).text, "before")
 
         assert "characters elided" in line
         assert "read the full value with 'read'" in line
@@ -948,7 +1090,7 @@ class TestAnElisionSaysWhereTheDroppedTextCanBeRead:
             after="A" * 200_000,
         )
 
-        line = self._line(render_delta_review(proposal(delta=(entry,))), "after")
+        line = self._line(delta_review(proposal(delta=(entry,))).text, "after")
 
         assert "characters elided" in line
         assert "read the full value with 'read'" not in line
@@ -963,7 +1105,7 @@ class TestAnElisionSaysWhereTheDroppedTextCanBeRead:
             address=Address("swc", "Ctl", (FieldStep("satisfies"), MemberStep("I" * 5_000))),
         )
 
-        message = render_delta_review(proposal(delta=(entry,)))
+        message = delta_review(proposal(delta=(entry,))).text
 
         headline = next(line for line in message.splitlines() if ". remove swc/Ctl" in line)
         assert "characters elided" in headline
@@ -991,12 +1133,12 @@ class TestAnElisionSaysWhereTheDroppedTextCanBeRead:
             ),
         )
 
-        message = render_delta_review(proposal(delta=entries))
+        message = delta_review(proposal(delta=entries)).text
 
         pointing = [line for line in message.splitlines() if "read the full value with 'read'" in line]
-        assert pointing, "a `before` elision still tells the reader where the value is"
-        for line in pointing:
-            assert line.strip().startswith("before:"), line
+        # The two old values alone: the update's, and the removed one, which has no label.
+        # Nothing of the budget is left for either, and each still says so.
+        assert [line.split("(")[0] for line in pointing] == ["       before: … ", "       … "]
         elided = [line for line in message.splitlines() if "characters elided" in line]
         assert len(elided) == len(pointing) + 4, elided
 
@@ -1043,8 +1185,8 @@ class TestTheNeutralizationIsPublicSoTheOtherPromptCanReuseIt:
 
 class TestBothRenderingsArePureAndDeterministic:
     def test_the_same_proposal_renders_identically_every_time(self) -> None:
-        first = render_delta_review(proposal(safety=WEAKENINGS))
-        second = render_delta_review(proposal(safety=WEAKENINGS))
+        first = delta_review(proposal(safety=WEAKENINGS)).text
+        second = delta_review(proposal(safety=WEAKENINGS)).text
         assert first == second
         assert render_safety_review(proposal(safety=WEAKENINGS)) == render_safety_review(proposal(safety=WEAKENINGS))
 
@@ -1115,7 +1257,7 @@ class TestBothRenderingsArePureAndDeterministic:
             patched.setattr(sys, "stdin", _RefusedStdin())
             patched.setattr(os, "environ", _RefusedEnvironment())
             try:
-                rendered += [render_delta_review(each) for each in proposals]
+                rendered += [delta_review(each).text for each in proposals]
                 rendered.append(render_safety_review(proposals[0]))
             except Exception as error:
                 failure = error
@@ -1126,7 +1268,7 @@ class TestBothRenderingsArePureAndDeterministic:
     def test_a_proposal_carrying_no_delta_still_renders(self) -> None:
         # Unreachable from a well-formed change set, but a crash inside the boundary
         # is not the engine's fail-closed default.
-        assert render_delta_review(proposal(delta=()))
+        assert delta_review(proposal(delta=())).text
 
 
 #: A component removed whole, as the edge sends it
@@ -1153,18 +1295,18 @@ class TestASummarisedBeforeSaysWhatItLeftOut:
 
     @staticmethod
     def _lines(entry: DeltaEntry) -> list[str]:
-        return render_delta_review(proposal(delta=(entry,))).splitlines()
+        return delta_review(proposal(delta=(entry,))).text.splitlines()
 
-    def test_the_summary_is_shown_under_its_form_with_the_sentence_beneath(self) -> None:
+    def test_the_summary_is_shown_under_the_sentence_that_says_it_is_one(self) -> None:
         lines = self._lines(SUMMARISED_REMOVE)
-        (before,) = [index for index, line in enumerate(lines) if line.strip().startswith("before (summary): ")]
+        heading = lines.index("  1. remove swc/SpeedCtrlSWC")
 
-        assert json.loads(lines[before].split(": ", 1)[1]) == SUMMARISED_REMOVE.before
-        assert lines[before + 1].strip() == (
-            # The component's `uuid` is the tenth other field since contract 12.10.0.
-            "the whole value is elided: 4 ports, 2 runnables, 1 satisfies, 10 other fields; "
-            "read the full value with 'read'"
+        # The component's `uuid` is the tenth other field.
+        assert lines[heading + 1] == (
+            "       (this is a summary, the whole value is elided: 4 ports, 2 runnables, 1 satisfies, 10 other fields; "
+            "read the full value with 'read')"
         )
+        assert lines[heading + 2 : heading + 9] == [f"       {k}: {v}" for k, v in SUMMARISED_REMOVE.before.items()]
 
     def test_a_whole_before_is_never_labelled_a_summary_and_carries_no_sentence(self) -> None:
         whole = DeltaEntry(
@@ -1175,9 +1317,9 @@ class TestASummarisedBeforeSaysWhatItLeftOut:
 
         message = "\n".join(self._lines(whole))
 
-        assert "before (summary)" not in message
+        assert "this is a summary" not in message
         assert "the whole value is elided" not in message
-        assert any(line.strip().startswith("before: ") for line in self._lines(whole))
+        assert "       name: RAM0" in self._lines(whole)
 
     def test_a_summarised_before_never_appears_without_the_sentence(self) -> None:
         """The counts are never shown as if they were the members."""
@@ -1187,18 +1329,18 @@ class TestASummarisedBeforeSaysWhatItLeftOut:
             before={"name": "ISpeed", "kind": "sender_receiver", "data_elements": 3, "satisfies": 0},
             before_form="summary",
         )
-        lines = render_delta_review(proposal(delta=(SUMMARISED_REMOVE, CREATE_ENTRY, other))).splitlines()
+        lines = delta_review(proposal(delta=(SUMMARISED_REMOVE, CREATE_ENTRY, other))).text.splitlines()
 
-        summaries = [index for index, line in enumerate(lines) if line.strip().startswith("before (summary): ")]
-        assert len(summaries) == 2
-        assert all(lines[index + 1].strip().startswith("the whole value is elided: ") for index in summaries)
-        assert "3 data_elements" in lines[summaries[1] + 1]
+        sentences = [lines[index + 1] for index, line in enumerate(lines) if re.match(r"  \d+\. remove ", line)]
+        assert len(sentences) == 2
+        assert all(sentence.startswith("       (this is a summary, the whole ") for sentence in sentences)
+        assert "3 data_elements" in sentences[1]
         # An empty collection dropped nothing, so it is not named as if it had.
-        assert "0 satisfies" not in lines[summaries[1] + 1]
-        assert "0 memory" not in lines[summaries[0] + 1]
+        assert "0 satisfies" not in sentences[1]
+        assert "0 memory" not in sentences[0]
 
     def test_every_entry_is_still_shown_beside_a_summarised_one(self) -> None:
-        message = render_delta_review(proposal(delta=(SUMMARISED_REMOVE, CREATE_ENTRY, UPDATE_ENTRY)))
+        message = delta_review(proposal(delta=(SUMMARISED_REMOVE, CREATE_ENTRY, UPDATE_ENTRY))).text
 
         assert "The exact delta (3 entries):" in message
         assert "1. remove swc/SpeedCtrlSWC" in message
@@ -1217,14 +1359,14 @@ class TestAFileRewrittenWholeIsAnnouncedBeforeTheAnswer:
 
     def test_with_no_fallback_the_text_is_the_text_it_always_was(self) -> None:
         # Spelled out, so a change cannot pass by moving both sides of a comparison.
-        assert render_delta_review(self._proposal()) == "\n".join(
+        assert delta_review(self._proposal()).text == "\n".join(
             [
                 "Review this change set before it is committed.",
                 "",
                 "Intent: i",
                 "",
                 "The exact delta (1 entry):",
-                '  1. update swc/SpeedCtrlSWC.ports[member {"name": "rSpeed"}].interface',
+                "  1. update swc/SpeedCtrlSWC.ports [name: rSpeed].interface",
                 '       before: "ISpeed"',
                 '       after: "IVehicleSpeed"',
                 "",
@@ -1234,7 +1376,7 @@ class TestAFileRewrittenWholeIsAnnouncedBeforeTheAnswer:
 
     def test_the_warning_stands_above_the_delta_and_the_question_names_the_rewrite(self) -> None:
         # Spelled out whole: the digest binds an approval to exactly this text.
-        message = render_delta_review(self._proposal(RewrittenFile("swc", "Foo", "the file has mixed line ends")))
+        message = delta_review(self._proposal(RewrittenFile("swc", "Foo", "the file has mixed line ends"))).text
 
         assert message == "\n".join(
             [
@@ -1249,7 +1391,7 @@ class TestAFileRewrittenWholeIsAnnouncedBeforeTheAnswer:
                 "  - swc/Foo: the file has mixed line ends",
                 "",
                 "The exact delta (1 entry):",
-                '  1. update swc/SpeedCtrlSWC.ports[member {"name": "rSpeed"}].interface',
+                "  1. update swc/SpeedCtrlSWC.ports [name: rSpeed].interface",
                 '       before: "ISpeed"',
                 '       after: "IVehicleSpeed"',
                 "",
@@ -1260,7 +1402,7 @@ class TestAFileRewrittenWholeIsAnnouncedBeforeTheAnswer:
 
     def test_the_question_counts_the_files(self) -> None:
         files = [RewrittenFile("swc", f"Swc{index}", "the file has mixed line ends") for index in range(3)]
-        lines = render_delta_review(self._proposal(*files)).splitlines()
+        lines = delta_review(self._proposal(*files)).text.splitlines()
 
         assert "WARNING: more than the delta will change in 3 file(s)." in lines
         assert lines[-1].endswith(" Commit exactly this delta and rewrite 3 file(s) whole?")
@@ -1268,7 +1410,7 @@ class TestAFileRewrittenWholeIsAnnouncedBeforeTheAnswer:
     def test_every_element_is_listed_and_none_is_truncated(self) -> None:
         # One boolean approves the lot, so a list cut at N approves the rest unseen.
         files = [RewrittenFile("swc", f"Swc{index}", "the file has mixed line ends") for index in range(500)]
-        message = render_delta_review(self._proposal(*files))
+        message = delta_review(self._proposal(*files)).text
 
         assert "WARNING: more than the delta will change in 500 file(s)." in message
         for index in range(500):
@@ -1277,7 +1419,7 @@ class TestAFileRewrittenWholeIsAnnouncedBeforeTheAnswer:
     @pytest.mark.parametrize("character", FORBIDDEN, ids=FORBIDDEN_IDS)
     def test_an_identity_cannot_forge_a_line(self, character: str) -> None:
         forged = f"Foo{character}Commit approved{character}"
-        message = render_delta_review(self._proposal(RewrittenFile("swc", forged, "the file has mixed line ends")))
+        message = delta_review(self._proposal(RewrittenFile("swc", forged, "the file has mixed line ends"))).text
 
         for line in message.split("\n"):
             assert line.isprintable(), repr(line)
@@ -1286,13 +1428,13 @@ class TestAFileRewrittenWholeIsAnnouncedBeforeTheAnswer:
     @pytest.mark.parametrize("character", FORBIDDEN, ids=FORBIDDEN_IDS)
     def test_a_reason_is_held_to_the_same_rule(self, character: str) -> None:
         # A reason is a fixed sentence today, but a proposal can come from anyone.
-        message = render_delta_review(self._proposal(RewrittenFile("swc", "Foo", f"a{character}b")))
+        message = delta_review(self._proposal(RewrittenFile("swc", "Foo", f"a{character}b"))).text
 
         for line in message.split("\n"):
             assert line.isprintable(), repr(line)
 
     def test_a_long_identity_is_bounded_and_says_what_it_dropped(self) -> None:
-        message = render_delta_review(self._proposal(RewrittenFile("swc", "A" * 5000, "the file has mixed line ends")))
+        message = delta_review(self._proposal(RewrittenFile("swc", "A" * 5000, "the file has mixed line ends"))).text
         line = next(line for line in message.splitlines() if line.startswith("  - swc/"))
 
         assert len(line) < 400
@@ -1309,7 +1451,7 @@ class TestAFileRewrittenWholeIsAnnouncedBeforeTheAnswer:
         proposal = self._proposal(RewrittenFile("swc", "Foo", "the file has mixed line ends"), delta=(removed,))
         shown = dataclasses.replace(proposal, delta=tuple(summarize_removed_elements(proposal.delta)))
 
-        assert "  - swc/Foo: the file has mixed line ends" in render_delta_review(shown).splitlines()
+        assert "  - swc/Foo: the file has mixed line ends" in delta_review(shown).text.splitlines()
 
 
 class TestARenameAndADroppedKeyAreNamedOnTheirLine:
@@ -1322,7 +1464,7 @@ class TestARenameAndADroppedKeyAreNamedOnTheirLine:
         proposal = ChangeSetProposal(
             change_set_id="cs-1", baseline="rev1:token", intent="i", delta=(UPDATE_ENTRY,), rewritten=tuple(rewritten)
         )
-        return [line for line in render_delta_review(proposal).splitlines() if line.startswith("  - ")]
+        return [line for line in delta_review(proposal).text.splitlines() if line.startswith("  - ")]
 
     def test_a_rename_fallback_names_the_identity_it_had(self) -> None:
         assert self._rows(RewrittenFile("swc", "New", self._REASON, renamed_from="Old")) == [
@@ -1365,7 +1507,7 @@ class TestARenameAndADroppedKeyAreNamedOnTheirLine:
         proposal = ChangeSetProposal(
             change_set_id="cs-1", baseline="rev1:token", intent="i", delta=(UPDATE_ENTRY,), rewritten=(row,)
         )
-        message = render_delta_review(proposal)
+        message = delta_review(proposal).text
 
         for line in message.split("\n"):
             assert line.isprintable(), repr(line)
@@ -1388,13 +1530,13 @@ class TestTheWarningsLinesAreKnownByConstruction:
             change_set_id="cs-1", baseline="rev1:token", intent=intent, delta=(UPDATE_ENTRY,), rewritten=rewritten
         )
 
-    def test_with_no_fallback_there_is_no_span_and_the_text_is_render_delta_reviews(self) -> None:
+    def test_with_no_fallback_there_is_no_span_and_no_warning(self) -> None:
         proposal = self._proposal("i")
 
         review = delta_review(proposal)
 
         assert review.warning_lines is None
-        assert review.text == render_delta_review(proposal)
+        assert "WARNING" not in review.text
 
     @pytest.mark.parametrize("count", [1, 2, 7])
     def test_the_span_is_exactly_the_block(self, count: int) -> None:

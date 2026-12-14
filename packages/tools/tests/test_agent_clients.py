@@ -105,6 +105,9 @@ class TestTheReader:
             pytest.param(
                 lambda d: d["clients"][0].update(preselectInHosts=["kiro"]), "'kiro' in two rows", id="host-two-rows"
             ),
+            pytest.param(lambda d: d["clients"][1].update(hookNotice="a\nb"), "one line", id="two-line-notice"),
+            pytest.param(lambda d: d["clients"][1].update(hookNotice=""), "non-empty string", id="empty-notice"),
+            pytest.param(lambda d: d["clients"][1].update(hook=None), "needs a hook", id="notice-without-hook"),
         ],
     )
     def test_a_malformed_table_is_refused(self, mutate, fragment: str) -> None:
@@ -258,6 +261,54 @@ class TestTheCommandLine:
         lines = {"copilot": load_client_table().conflicts[0].warning, "kiro": KIRO_WARNING}
         expected = [f"Warning: {lines[key]}" for key in warnings]
         assert [line for line in err.splitlines() if line.startswith("Warning:")] == expected
+
+    def test_a_written_codex_hook_prints_once_that_it_must_be_trusted(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Codex skips an untrusted hook without a word, so the run that writes the file says what to do."""
+        notice = load_client_table().client("codex").hook_notice
+        assert notice is not None
+        for part in (".codex/hooks.json", "trust", "Settings", "/hooks"):
+            assert part in notice
+
+        def notes(target: Path, *clients: str) -> list[str]:
+            words = [word for name in clients for word in ("--client", name)]
+            _init(monkeypatch, target, "--integration", "moon", *words)
+            return [line for line in capsys.readouterr().err.splitlines() if line.startswith("Note:")]
+
+        assert notes(tmp_path / "codex", "copilot", "codex", "claude") == [f"Note: {notice}"]
+        assert notes(tmp_path / "codex", "codex") == [], "a kept hook file was not written"
+        assert notes(tmp_path / "others", "copilot", "claude", "kiro") == []
+
+    def test_a_run_that_fails_after_writing_the_codex_hook_still_prints_its_notice(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """The rerun keeps the hook file and prints nothing, so the failing run is the one that has to say it."""
+        target = tmp_path / "project"
+        target.mkdir()
+        (target / ".moon").write_text("a file where the template has a folder\n", encoding="utf-8", newline="\n")
+        note = f"Note: {load_client_table().client('codex').hook_notice}"
+
+        with pytest.raises(SystemExit) as raised:
+            _init(monkeypatch, target, "--integration", "moon", "--client", "codex")
+
+        assert raised.value.code == 1
+        assert (target / ".codex" / "hooks.json").is_file()
+        lines = capsys.readouterr().err.splitlines()
+        assert lines[:-1] == [note]
+        assert lines[-1].startswith("Error: ") and ".moon" in lines[-1]
+
+    def test_a_run_that_fails_before_writing_the_codex_hook_prints_its_error_alone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        target = tmp_path / "project"
+        target.mkdir()
+        (target / ".codex").write_text("a file where the template has a folder\n", encoding="utf-8", newline="\n")
+        with pytest.raises(SystemExit) as raised:
+            _init(monkeypatch, target, "--integration", "moon", "--client", "codex")
+        assert raised.value.code == 1
+        (line,) = capsys.readouterr().err.splitlines()
+        assert line.startswith("Error: ")
 
     def test_an_existing_client_file_is_kept_and_nothing_is_removed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

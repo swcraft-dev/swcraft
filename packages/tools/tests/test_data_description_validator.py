@@ -46,7 +46,7 @@ from repo_paths import REPO_ROOT
 from swcraft_tools.data_description import DataDescription
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import RULE_CODES
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.schema import (
     ApplicationDataType,
     Conversion,
@@ -803,7 +803,7 @@ def _change_set(project: Path, operations: list[dict[str, Any]]) -> dict[str, An
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "data description elements", "operations": operations},
         project=str(project),
-        review=_approve,
+        host=HostChannel(review=_approve),
     )
 
 

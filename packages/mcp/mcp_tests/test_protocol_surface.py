@@ -187,11 +187,11 @@ def pass_through_violations(name: str) -> list[str]:
 
 
 class TestTheInventory:
-    """Thirteen tools, derived from protocol capabilities and questions, not from layers."""
+    """Fourteen tools, derived from protocol capabilities and questions, not from layers."""
 
-    def test_tools_list_returns_exactly_the_thirteen_names(self) -> None:
+    def test_tools_list_returns_exactly_the_fourteen_names(self) -> None:
         registered = tool_names()
-        assert len(EXPECTED_INVENTORY) == 13
+        assert len(EXPECTED_INVENTORY) == 14
         assert registered == EXPECTED_INVENTORY, (
             f"missing: {sorted(EXPECTED_INVENTORY - registered)}; unexpected: {sorted(registered - EXPECTED_INVENTORY)}"
         )
@@ -399,7 +399,7 @@ class TestTheSharedVectorScaffolding:
         import editing_vector_fixtures as fixtures
 
         # Written by hand when a vector is added or removed.
-        assert len(fixtures.VECTORS) == 170
+        assert len(fixtures.VECTORS) == 171
         assert callable(fixtures.build_fixture)
         assert callable(fixtures.dispatch)
 

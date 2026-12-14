@@ -2,7 +2,8 @@
 
 Copilot, Codex and Claude Code run ``swcraft guard [--host codex|claude]`` before every tool call, hand it one JSON
 payload on stdin and read its decision from stdout; Kiro runs ``swcraft guard --host kiro`` and reads a denial from
-the exit code and stderr. The hook file names the host (:data:`HOSTS`); the payload is never sniffed.
+the exit code and stderr. The hook file names the host (:data:`HOSTS`), with one exception: Copilot runs Claude Code's
+hook file too, and :func:`is_copilot_call` tells its calls apart, which are then answered as Copilot's.
 
 The decision is pure functions over the payload: :func:`decide` answers a :class:`Decision` for one project,
 :func:`decide_all` for every project :func:`guarded_projects` finds, and :func:`render` spells it as the host
@@ -24,7 +25,14 @@ from swcraft_tools.copilot_guard.claude import (
     CLAUDE_WRITE_PATH_KEYS,
     CLAUDE_WRITE_TOOLS,
 )
-from swcraft_tools.copilot_guard.hook import decide, decide_all, render, run_hook
+from swcraft_tools.copilot_guard.hook import (
+    COPILOT_RUNTIME_VARIABLE,
+    decide,
+    decide_all,
+    is_copilot_call,
+    render,
+    run_hook,
+)
 from swcraft_tools.copilot_guard.kiro import (
     KIRO_ALLOWED_TOOLS,
     KIRO_CODE_OPERATIONS,
@@ -78,6 +86,7 @@ __all__ = [
     "CODEX_PATCH_TOOLS",
     "CODEX_SHELL_TOOLS",
     "COPILOT",
+    "COPILOT_RUNTIME_VARIABLE",
     "Decision",
     "GLOB_PATH_KEYS",
     "GuardedProject",
@@ -103,6 +112,7 @@ __all__ = [
     "distinct_directories",
     "guarded_project",
     "guarded_projects",
+    "is_copilot_call",
     "is_saved_answer",
     "kiro_project_directory",
     "kiro_reason_line",

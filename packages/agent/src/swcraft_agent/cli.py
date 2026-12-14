@@ -8,12 +8,11 @@ Subcommands:
 turn; once the user approves it, the turn's own MCP server carries it as ``SWCRAFT_APPROVED_SCOPE`` and the
 editing engine refuses every operation outside it, before anything is staged.
 
-With or without the flag, every server runs in a reviewing ``SWCRAFT_REVIEW`` mode: a change set is applied only
-after the user approves the staged delta; the scope never substitutes for that review. A REPL run uses ``panel``
-(answered in the SWCraft review tab of a VS Code window open on the project; Ctrl-C ends the agent and withdraws
-the question; a scope proposal is still answered in the terminal); a ``--script`` run uses ``elicit`` and answers
-from each turn's ``approvals`` list, so a replay never blocks on stdin and approves only what the scenario file
-wrote down.
+With or without the flags, every server runs with ``SWCRAFT_REVIEW=panel``: a change set is applied only after a
+person approves the staged delta in the SWCraft review tab of a VS Code window open on the project; the scope never
+substitutes for that review. The question waits until it is answered; Ctrl-C ends the agent and withdraws it. This
+host itself asks one question, the scope of a ``--scoped`` turn: a REPL run asks it in the terminal, a ``--script``
+run takes the answer from the turn's ``approvals``, so a script never reads stdin. No script can approve a change.
 """
 
 from __future__ import annotations
@@ -38,9 +37,9 @@ SCRIPT_TURN_KEYS = frozenset({"user", "approvals"})
 class ScriptTurn:
     """One turn of a scenario script.
 
-    ``approvals`` are consumed in order by that turn's prompts (in a scoped mutation turn: the scope, then each
-    change set's exact delta, then the safety question where the delta weakens a check) and never carry into
-    the next turn.
+    ``approvals`` are consumed in order by what the agent's approver is asked in that turn and never carry into the
+    next one. In a ``chat`` run that is the scope of a ``--scoped`` turn alone, because a change is reviewed in VS
+    Code. An agent built with the ``elicit`` review mode asks its change reviews through the same approver.
     """
 
     user: str
@@ -113,7 +112,8 @@ def run_script(agent, script_path: str) -> list[tuple[str, str]]:
     """Load a YAML scenario script and feed each turn to the agent.
 
     Each turn gets a fresh :class:`~swcraft_agent.approval.ScriptedApprover` holding its ``approvals``, so a
-    replay never reads stdin and a turn approves only what its own entry wrote down.
+    script never reads stdin and no answer is left over for the next turn. Who reviews a change is the review mode
+    of *agent*: under ``panel`` a turn that proposes one waits here until a person answers in VS Code.
 
     Returns:
         The ``(user_turn, agent_reply)`` pairs in order.
@@ -143,16 +143,14 @@ PANEL_REVIEW_HINT = (
     "and withdraws it."
 )
 
-
-def review_mode(script: str | None) -> str:
-    """The ``SWCRAFT_REVIEW`` value this run's servers carry: ``elicit`` for a ``--script`` replay, else ``panel``."""
-    from swcraft_agent.core import REVIEW_ELICIT, REVIEW_PANEL
-
-    return REVIEW_ELICIT if script else REVIEW_PANEL
+SCRIPT_REVIEW_HINT = (
+    f"{PANEL_REVIEW_HINT} The script's approvals answer only the scope question of a --scoped turn, never the "
+    "review of a change."
+)
 
 
 def make_approver(script: str | None) -> Approver:
-    """The approval channel for this run.
+    """Who answers this host's own question, the scope of a ``--scoped`` turn.
 
     A ``--script`` run's approver starts empty (``run_script`` installs each turn's answers), so anything asked
     before the first turn is denied; a REPL run asks the terminal user.
@@ -165,16 +163,17 @@ def _cmd_chat(args: argparse.Namespace) -> None:
 
     Unscoped, one long-lived client serves the session (``review_server_env()``). Scoped, each turn spawns its
     own server, because a scope approved mid-conversation cannot reach the environment of a process spawned
-    before it. The approver is shared by the client (review elicitations) and the agent (scope proposals).
+    before it. Every server reviews with ``panel``, a script's too: a file must not approve a change.
     """
     from swcraft_agent.core import REVIEW_PANEL, SwcraftAgent, review_server_env
     from swcraft_agent.mcp_client import SwcraftMcpClient
 
     approver = make_approver(args.script)
-    review = review_mode(args.script)
 
     def run(agent: SwcraftAgent) -> None:
         if args.script:
+            # On stderr: stdout is the transcript.
+            print(SCRIPT_REVIEW_HINT, file=sys.stderr, flush=True)
             transcript = run_script(agent, args.script)
             for user_turn, reply in transcript:
                 print(f"User: {user_turn}")
@@ -182,9 +181,8 @@ def _cmd_chat(args: argparse.Namespace) -> None:
                 print()
             return
         print("SWCraft Agent ready. Type your request or Ctrl-D to exit.")
-        if review == REVIEW_PANEL:
-            # A change set waits silently in the review tab: say where the question is asked.
-            print(PANEL_REVIEW_HINT)
+        # A change set waits silently in the review tab: say where the question is asked.
+        print(PANEL_REVIEW_HINT)
         try:
             for line in sys.stdin:
                 line = line.rstrip("\n")
@@ -210,19 +208,19 @@ def _cmd_chat(args: argparse.Namespace) -> None:
                 project_path=args.project,
                 scoped=True,
                 approver=approver,
-                review=review,
+                review=REVIEW_PANEL,
             )
         )
         return
 
-    with SwcraftMcpClient(args.project, env=review_server_env(review=review), approver=approver) as mcp:
+    with SwcraftMcpClient(args.project, env=review_server_env(review=REVIEW_PANEL)) as mcp:
         run(
             SwcraftAgent(
                 project_path=args.project,
                 mcp=mcp,
                 scoped=False,
                 approver=approver,
-                review=review,
+                review=REVIEW_PANEL,
             )
         )
 
@@ -250,7 +248,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--script",
         default=None,
         metavar="FILE",
-        help="Path to a YAML scenario script (user turns, optionally with approvals)",
+        help=(
+            "Path to a YAML script of user turns. A turn's approvals answer the scope question of --scoped; every "
+            "change is still reviewed in VS Code and waits there for your answer"
+        ),
     )
     chat_parser.add_argument(
         "--scoped",

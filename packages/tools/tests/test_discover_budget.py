@@ -64,14 +64,14 @@ SUMMARY_MARGIN = 0.43
 #: margin decision is :data:`SUMMARY_MARGIN`'s, taken only when its own tripwire
 #: fires.
 RECORDED_SUMMARY_WIRE_BYTES = 44_660
-RECORDED_PROJECT_FULL_WIRE_BYTES = 216_395
+RECORDED_PROJECT_FULL_WIRE_BYTES = 216_497
 #: The per-layer ``full`` figures, the WIDEST first. The
 #: first key is asserted to be the widest of every declared layer.
 RECORDED_LAYER_FULL_WIRE_BYTES = {
-    "swc": 68_227,
+    "swc": 68_295,
     "implementation_types": 26_858,
     "application_types": 26_759,
-    "compositions": 16_194,
+    "compositions": 16_228,
     "hardware": 16_769,
     "compu_methods": 12_856,
     "data_constraints": 5_717,

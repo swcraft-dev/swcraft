@@ -107,6 +107,26 @@ shortened to what this example's file holds; send the one `import_component` ans
   ]}}
 ```
 
+**A component with many interfaces or types.** SWCraft refuses a change of more than 10 elements or
+more than 30 operations until you have approved a plan for it. The import comes as one request and
+is not divided, so its plan has a single item that says why it is larger. Ask for it before the
+`change_set`; the item names every element the request and the companions create or change:
+
+```json
+{"tool": "change_plan", "arguments": {
+  "intent": "Import component 'ExampleLoggerSWC' from an ARXML export",
+  "items": [
+    {"title": "Import ExampleLoggerSWC and wire it in", "whole_reason": "One import_component request", "elements": [
+      {"layer": "swc", "element": "ExampleLoggerSWC"},
+      {"layer": "compositions", "element": "Root"},
+      {"layer": "connectors", "element": "Example_to_Logger"}
+    ]}
+  ]}}
+```
+
+The example is small enough to need none of this. After **Approve**, the answer's `next_item` goes
+into the `change_set` as its `plan_item`.
+
 A requirement the component realises travels in the same change, as a `create` of a member of its
 `satisfies`: [Link requirements](link-requirements.md).
 
@@ -246,3 +266,4 @@ travels in the same change, and the change commits whole or not at all.
 | [`partial-change-set`](refusals.md#partial-change-set) | the budget or member comes before the component's `create` | put the companions after the request's operations |
 | [`broken-reference`](refusals.md#broken-reference) | the composition, the feeding port or the memory does not resolve | correct the name the message points at |
 | [`stale-baseline`](refusals.md#stale-baseline) | the model changed after the `baseline` was taken | plan the import again with a fresh one |
+| [`plan-required`](refusals.md#plan-required) | the import reaches more than 10 elements or needs more than 30 operations | ask for a plan of one item first, with its reason, as above |

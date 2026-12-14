@@ -4,11 +4,11 @@ Three things in a mutation turn need a human `y`: the proposed
 :class:`~swcraft_agent.scope_proposal.ScopeProposal`, the semantic delta a change set computed, and, when the delta
 weakens a check, the safety question.
 
-Only the scope prompt is composed here. The delta and the safety verdict are rendered by the server
-(:mod:`swcraft_tools.editing.review`) and arrive as the MCP elicitation message, which
-:func:`swcraft_agent.mcp_client.render_elicitation` shows unchanged with :data:`ANSWER_PROMPT` appended, so a
-``swcraft-agent`` user answers the same question a VS Code user does. An elicitation carries no discriminator, so
-both server questions are answered through :meth:`Approver.ask`.
+Only the scope is asked here in a ``chat`` run, a script's too: its server asks the other two questions in the
+SWCraft review tab of VS Code. They reach an approver only where the caller builds ``SwcraftAgent(review="elicit")``.
+The server (:mod:`swcraft_tools.editing.review`) then sends each as an MCP elicitation, which
+:func:`swcraft_agent.mcp_client.render_elicitation` shows unchanged with :data:`ANSWER_PROMPT` appended. An
+elicitation carries no discriminator, so both are answered through :meth:`Approver.ask`.
 
 No approval exists without a recorded answer, and every approver defaults to deny: EOF, an empty line, anything
 that is not ``y``, and an exhausted scripted list all mean *no*, so an exhausted script behaves like a user who

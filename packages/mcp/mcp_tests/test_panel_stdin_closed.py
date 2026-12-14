@@ -10,7 +10,7 @@ pipes differ.
 
 What it does not reach: a client that keeps the pipe open and stops reading,
 and a transport other than stdio. Nor can it tell *which* end the wait took: the
-reply carrying :data:`~swcraft_mcp.panel_review.SESSION_CLOSED_NOTE` is
+reply carrying :func:`~swcraft_mcp.panel_review.session_closed_note` is
 never written once stdin is gone; the exit bound is what separates it from a
 shutdown cancellation.
 """

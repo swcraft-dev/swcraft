@@ -39,7 +39,7 @@ from model_builders import BASE_VECTOR
 from model_files import model_element_path, model_element_storage_name
 from swcraft_tools.authorization import SafetyChangeKind
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.editing.review import render_safety_review
 from swcraft_tools.editing.safety_guard import safety_verdict
 from swcraft_tools.schema import ExternalDataType, ExternalInterface
@@ -103,8 +103,7 @@ def _change_set(
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "stub edit", "operations": operations},
         project=str(project),
-        review=review,
-        notes=notes,
+        host=HostChannel(review=review, notes=notes),
     )
 
 

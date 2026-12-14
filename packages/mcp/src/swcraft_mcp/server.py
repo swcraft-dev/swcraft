@@ -1,8 +1,9 @@
 """SWCraft MCP server.
 
-Thirteen tools: `discover`, `read`, `find` and `change_set`, the editing protocol's
+Fourteen tools: `discover`, `read`, `find` and `change_set`, the editing protocol's
 four request shapes, each a pass-through to
-`swcraft_tools.editing.engine.handle_request`; the cross-layer analyses
+`swcraft_tools.editing.engine.handle_request`; `change_plan`, which puts a plan for a
+large change to the user (`swcraft_tools.editing.plan_requests`); the cross-layer analyses
 (`model_diff`, `impact_of`, `resource_report`, `architecture_metrics`); the
 user guide (`guide`); the build tools (`build`, `validate`); and the component
 exchange (`export_component`, `import_component`). `change_set` is the one
@@ -32,13 +33,14 @@ from __future__ import annotations
 
 import itertools
 import json
+import logging
 import os
 import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path, PureWindowsPath
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 import anyio
 
@@ -51,6 +53,7 @@ import anyio.to_thread
 import yaml
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_context
 from fastmcp.server.elicitation import AcceptedElicitation
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
@@ -78,11 +81,14 @@ from swcraft_tools import resource_report as resource_report_mod
 # lowers what every surface enforces.
 from swcraft_tools.editing import read as read_mod
 from swcraft_tools.editing.authorization import ApprovalDecision
+from swcraft_tools.editing.change_plans import PlanBook, PlanQuestion, StopQuestion
 from swcraft_tools.editing.delta import summarize_removed_elements, summarize_response
 from swcraft_tools.editing.derive import derive_change_set
-from swcraft_tools.editing.engine import ChangeSetProposal, NoteSink, ReviewBoundary, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, NoteSink, ReviewBoundary, handle_request
+from swcraft_tools.editing.plan_requests import PlanAnswer, PlanBoundary, handle_plan_request
+from swcraft_tools.editing.plan_review import ReviewLimit, change_set_review, plan_review, render_stop_review
 from swcraft_tools.editing.protocol import DiscoverForm
-from swcraft_tools.editing.review import delta_review, render_safety_review
+from swcraft_tools.editing.review import DEFAULT_VALUE_BUDGET, render_safety_review
 from swcraft_tools.metrics import compute_metrics
 from swcraft_tools.metrics_conclusions import conclude
 from swcraft_tools.model_state import echoed_argument, single_read
@@ -97,7 +103,9 @@ from swcraft_tools.project import (
 from swcraft_tools.query import integral
 
 from swcraft_mcp import panel_review
-from swcraft_mcp.panel_review import PanelQuestion
+from swcraft_mcp.panel_review import PanelQuestion, Question, ReviewAnswer, ReviewSubject
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _as_protocol_integer(value: Any) -> Any:
@@ -377,11 +385,28 @@ _REVIEW_ENV = "SWCRAFT_REVIEW"
 #: The note a host gets when `elicit` was selected and no human could be
 #: reached, which the user must be able to tell apart from their own "no".
 _ELICITATION_UNREACHABLE = (
-    "the change set was abandoned without a human answer: SWCRAFT_REVIEW=elicit is set, but this "
+    "{unanswered}: SWCRAFT_REVIEW=elicit is set, but this "
     "host's MCP client could not be asked ({failure}). Nothing was applied and the model is "
     "byte-identical; either connect a client that supports elicitation, or run the server in "
     "stage-only mode and review the staged delta another way."
 )
+
+#: The note for a change set `elicit` cannot show in full: nobody was asked,
+#: because a new value that is cut can be read nowhere before the commit. For an
+#: item of a plan the engine's own note says the way on.
+_TOO_LONG_ITEM_TO_ELICIT = (
+    "the change set was abandoned and nobody was asked: its new values are too long to be shown whole "
+    "in the question SWCRAFT_REVIEW=elicit puts to the user, and a value the user cannot see cannot be "
+    "approved. Nothing was applied and the model is byte-identical."
+)
+_TOO_LONG_TO_ELICIT = (
+    f"{_TOO_LONG_ITEM_TO_ELICIT} Divide the change set into smaller ones, or review it in VS Code "
+    "(SWCRAFT_REVIEW=panel), where every value is shown whole."
+)
+
+
+#: The change plans of this process, which end with it, and how much one change set may hold without one.
+_PLANS = PlanBook(ReviewLimit())
 
 
 class ReviewModeError(RuntimeError):
@@ -495,15 +520,16 @@ def _configure_scope_channel() -> None:
 _APPROVED_SCOPE, _SCOPE_ID = _resolve_scope_channel()
 
 
-def _ask(ctx: Context, question: str, notes: NoteSink) -> bool:
+def _ask(ctx: Context, question: str, notes: NoteSink, kind: Question = "delta") -> ReviewAnswer:
     """Put one yes/no question to the human behind *ctx*. Fails closed.
 
     Called on the engine's worker thread, so the coroutine is driven on the event
     loop with ``anyio.from_thread.run``.
 
-    Every outcome except an accepted, affirmative answer is ``False``. Only a
-    client with no elicitation capability and a failed transport get a note,
-    because the user did not cause them.
+    Only an accepted, affirmative answer is a yes: ``approve``, or ``stop`` to
+    *Stop this plan?*. Any other is the user's ``reject``. A client with no
+    elicitation capability and a failed transport are ``unanswered``, with a note;
+    *kind* is the question, whose subject the note names.
 
     The response schema is explicit (``bool``): VS Code renders the deprecated
     empty-schema form as an empty, unanswerable form.
@@ -518,10 +544,13 @@ def _ask(ctx: Context, question: str, notes: NoteSink) -> bool:
         # FastMCP cannot coerce is the same "nobody answered", and escaping
         # `review()` would leave the change set with no terminal record.
         # `BaseException` still propagates, so a `KeyboardInterrupt` is not
-        # swallowed; every path here returns False.
-        notes(_ELICITATION_UNREACHABLE.format(failure=unreachable))
-        return False
-    return bool(outcome.data) if isinstance(outcome, AcceptedElicitation) else False
+        # swallowed; every path here is a no.
+        notes(_ELICITATION_UNREACHABLE.format(unanswered=panel_review.unanswered_outcome(kind), failure=unreachable))
+        return "unanswered"
+    if not (isinstance(outcome, AcceptedElicitation) and outcome.data):
+        return "reject"
+    # There is nothing to approve in *Stop this plan?*: its yes is the stop.
+    return "stop" if kind == "plan-stop" else "approve"
 
 
 def _client_name(ctx: Context) -> str | None:
@@ -605,11 +634,12 @@ def _progress_sender(ctx: Context, counter: Callable[[], int], cancelled: type[B
     return progress
 
 
-def _review_boundary(ctx: Context | None, notes: NoteSink) -> ReviewBoundary | None:
-    """The boundary this server injects, or ``None`` for the staged terminal state.
+#: One question put to the person behind the review channel, and the answer.
+_Asker = Callable[[PanelQuestion], ReviewAnswer]
 
-    ``None`` is not "approve by default": with no boundary the change set stops
-    at ``staged``.
+
+def _asker(ctx: Context | None, notes: NoteSink) -> _Asker | None:
+    """How this server asks a person, or ``None`` where nobody is asked.
 
     Runs on the event loop, before the engine's worker starts, so it reads
     nothing blocking and never loads the project; ``ctx is None`` answers
@@ -620,31 +650,18 @@ def _review_boundary(ctx: Context | None, notes: NoteSink) -> ReviewBoundary | N
     """
     if ctx is None or _REVIEW_MODE not in (REVIEW_ELICIT, REVIEW_PANEL):
         return None
-    mode = _REVIEW_MODE
 
-    if mode == REVIEW_PANEL:
+    if _REVIEW_MODE == REVIEW_PANEL:
         cancelled = anyio.get_cancelled_exc_class()
         client = _client_name(ctx)
         progress = _progress_sender(ctx, itertools.count(1).__next__, cancelled)
         session_closed = _session_closed(ctx)
 
-        def ask(
-            question: str,
-            kind: Literal["delta", "safety"],
-            proposal: ChangeSetProposal,
-            warning_lines: tuple[int, int] | None = None,
-        ) -> bool:
-            # The manifest `_get_project()` loaded from; the panel shows the
-            # record in the window whose workspace manifest this names.
+        def ask_panel(asked: PanelQuestion) -> ReviewAnswer:
             return panel_review.ask(
-                PanelQuestion(
-                    question=question,
-                    kind=kind,
-                    proposal=proposal,
-                    project_name=_get_project().name,
-                    client=client,
-                    warning_lines=warning_lines,
-                ),
+                replace(asked, client=client),
+                # The manifest `_get_project()` loaded from; the panel shows the
+                # record in the window whose workspace manifest this names.
                 manifest=Path(os.environ.get("SWCRAFT_MANIFEST", "")),
                 notes=notes,
                 cancelled_exc=cancelled,
@@ -652,30 +669,66 @@ def _review_boundary(ctx: Context | None, notes: NoteSink) -> ReviewBoundary | N
                 session_closed=session_closed,
             )
 
-    else:
+        return ask_panel
 
-        def ask(
-            question: str,
-            kind: Literal["delta", "safety"],
-            proposal: ChangeSetProposal,
-            warning_lines: tuple[int, int] | None = None,
-        ) -> bool:
-            # No highlight and no progress: elicitation shows the text alone, and
-            # the worker blocks inside `ctx.elicit` with no tick to send from.
-            return _ask(ctx, question, notes)
+    def ask_client(asked: PanelQuestion) -> ReviewAnswer:
+        # No highlight and no progress: elicitation shows the text alone, and
+        # the worker blocks inside `ctx.elicit` with no tick to send from.
+        return _ask(ctx, asked.question, notes, asked.kind)
+
+    return ask_client
+
+
+def _review_boundary(ctx: Context | None, notes: NoteSink) -> ReviewBoundary | None:
+    """The boundary this server injects, or ``None`` for the staged terminal state.
+
+    ``None`` is not "approve by default": with no boundary the change set stops
+    at ``staged``. Runs on the event loop (:func:`_asker`).
+    """
+    ask = _asker(ctx, notes)
+    if ask is None:
+        return None
+    mode = _REVIEW_MODE
+
+    def asked_about(
+        question: str,
+        kind: Question,
+        proposal: ChangeSetProposal,
+        warning_lines: tuple[int, int] | None = None,
+    ) -> ReviewAnswer:
+        return ask(
+            PanelQuestion(
+                question=question,
+                kind=kind,
+                subject=ReviewSubject(proposal.change_set_id, proposal.intent, proposal.baseline),
+                project_name=_get_project().name,
+                warning_lines=warning_lines,
+                plan=proposal.plan,
+            )
+        )
 
     def review(proposal: ChangeSetProposal) -> ApprovalDecision:
         # The delta question shows the summarised copy `_handle` sends, so the
         # human reads what the client is sent; the safety question reads the
         # whole proposal, never the summarised copy.
         shown = replace(proposal, delta=tuple(summarize_removed_elements(proposal.delta)))
-        delta = delta_review(shown)
-        approved = ask(delta.text, "delta", proposal, delta.warning_lines)
+        # The panel scrolls, so it takes every value whole; an elicitation is a dialog.
+        budget = None if mode == REVIEW_PANEL else DEFAULT_VALUE_BUDGET
+        delta = change_set_review(shown, _PLANS.limit, value_budget=budget)
+        answer: ReviewAnswer = "unanswered"
+        if delta.is_after_cut:
+            notes(_TOO_LONG_TO_ELICIT if proposal.plan is None else _TOO_LONG_ITEM_TO_ELICIT)
+        else:
+            answer = asked_about(delta.text, "delta", proposal, delta.warning_lines)
+        # By name, never by truth: every answer is a non-empty string.
+        approved = answer == "approve"
         # A second, independent answer: `safety_approved` is never derived from
         # `approved`. Asked only for a weakening of an approved delta, since
         # nothing commits otherwise.
         safety_approved = (
-            ask(render_safety_review(proposal), "safety", proposal) if approved and proposal.safety.changes else False
+            approved
+            and bool(proposal.safety.changes)
+            and asked_about(render_safety_review(proposal), "safety", proposal) == "approve"
         )
         return ApprovalDecision(
             change_set_id=proposal.change_set_id,
@@ -683,9 +736,55 @@ def _review_boundary(ctx: Context | None, notes: NoteSink) -> ReviewBoundary | N
             approved=approved,
             safety_approved=safety_approved,
             channel=mode,
+            stopped=answer == "stop",
+            unshown=delta.is_after_cut,
         )
 
     return review
+
+
+def _plan_boundary(ctx: Context | None, notes: NoteSink) -> PlanBoundary | None:
+    """How a plan's question reaches a person, or ``None`` where nobody is asked.
+
+    Runs on the event loop (:func:`_asker`).
+    """
+    ask = _asker(ctx, notes)
+    if ask is None:
+        return None
+
+    def put(question: PlanQuestion | StopQuestion) -> PlanAnswer:
+        asked = _asked_to_stop(question) if isinstance(question, StopQuestion) else _asked_to_approve(question)
+        # By name: each question has its own yes, and every answer is a non-empty string.
+        answer = ask(asked)
+        if answer == "unanswered":
+            return "unanswered"
+        return "yes" if answer == ("stop" if asked.kind == "plan-stop" else "approve") else "no"
+
+    return put
+
+
+def _asked_to_approve(question: PlanQuestion) -> PanelQuestion:
+    progress = question.progress
+    text = plan_review(progress.plan, _PLANS.limit, question.replaced)
+    return PanelQuestion(
+        question=text.text,
+        kind="plan",
+        subject=ReviewSubject(progress.plan_id, progress.plan.intent, None),
+        project_name=_get_project().name,
+        warning_lines=text.warning_lines,
+        plan=progress,
+    )
+
+
+def _asked_to_stop(question: StopQuestion) -> PanelQuestion:
+    progress = question.progress
+    return PanelQuestion(
+        question=render_stop_review(progress.plan, progress.committed),
+        kind="plan-stop",
+        subject=ReviewSubject(progress.plan_id, progress.plan.intent, None),
+        project_name=_get_project().name,
+        plan=progress,
+    )
 
 
 #: The form a project-wide ``discover`` that names none is served in on this
@@ -693,17 +792,45 @@ def _review_boundary(ctx: Context | None, notes: NoteSink) -> ReviewBoundary | N
 HOST_DISCOVER_DEFAULT: DiscoverForm = "baseline"
 
 
-async def _handle(ctx: Context | None, request: dict[str, Any], *, scoped: bool = False) -> ToolResult:
+async def _handle(request: dict[str, Any], *, scoped: bool = False, plan_item: str | None = None) -> ToolResult:
     """Run one protocol *request* through the engine and return its response.
 
     Args:
-        ctx: the FastMCP request context, or ``None``: ``discover`` and ``read``
-            take no scope, write no audit record and never reach the review
-            boundary.
-        request: the protocol request, reconstructed from the tool's arguments.
-        scoped: whether the host's approved scope bounds this operation; only
-            ``change_set``'s. A property of the operation, never of a call: no
-            tool argument reaches it.
+        request: the request, reconstructed from the tool's arguments; its
+            ``operation`` is the tool's name.
+        scoped: whether the operation can reach a person and is bounded by the
+            host's approved scope: ``change_set``'s alone. A property of the
+            operation, never of a call: no tool argument reaches it. The others
+            take no scope, write no audit record and ask nobody.
+        plan_item: the plan's item a ``change_set`` says it carries out; the
+            request's closed shape has no place for it.
+
+    The approved scope and its correlation id come from the module globals
+    resolved at start, never from *request*.
+    """
+    notes: list[str] = []
+    review = _review_boundary(get_context(), notes.append) if scoped else None
+    host = HostChannel(
+        approved_scope=_APPROVED_SCOPE if scoped else None,
+        scope_id=_SCOPE_ID if scoped else None,
+        review=review,
+        notes=notes.append,
+        # A limit leads to a plan, and a plan needs a person to approve it.
+        plans=None if review is None else _PLANS,
+        plan_item=plan_item,
+    )
+
+    def call(project: SwcraftProject) -> dict[str, Any]:
+        return handle_request(request, project=project, host=host, discover_default=HOST_DISCOVER_DEFAULT)
+
+    return await _run_engine(request["operation"], call, notes)
+
+
+async def _run_engine(tool: str, call: Callable[[SwcraftProject], dict[str, Any]], notes: list[str]) -> ToolResult:
+    """Make *tool*'s *call* of the engine on a worker thread and shape its answer.
+
+    Args:
+        notes: what the call's host channel writes its notes into.
 
     Returns:
         The engine's response as the structured half of the tool result (a
@@ -711,27 +838,24 @@ async def _handle(ctx: Context | None, request: dict[str, Any], *, scoped: bool 
         form), and each host note as a text block after it. ``_OneCopy`` turns
         the structured half into the one body block.
 
+    Raises:
+        ToolError: the engine failed and left notes, which reach the client with
+            the error; a failure without notes propagates and is masked whole.
+
     The engine and its review boundary are synchronous, so the chain runs on a
     worker thread, where ``_get_project()`` gives every tool one cached project.
-    The approved scope and its correlation id come from the module globals
-    resolved at start, never from *request*. The notes are text blocks rather
-    than body fields because ``$defs/changeSetResponse`` is closed.
+    The notes are text blocks rather than body fields because
+    ``$defs/changeSetResponse`` is closed.
     """
-    notes: list[str] = []
-    review = _review_boundary(ctx, notes.append)
-
-    def run() -> dict[str, Any]:
-        return handle_request(
-            request,
-            project=_get_project(),
-            approved_scope=_APPROVED_SCOPE if scoped else None,
-            scope_id=_SCOPE_ID if scoped else None,
-            review=review,
-            notes=notes.append,
-            discover_default=HOST_DISCOVER_DEFAULT,
-        )
-
-    answered = await anyio.to_thread.run_sync(run)
+    try:
+        answered = await anyio.to_thread.run_sync(lambda: call(_get_project()))
+    except ToolError:
+        raise
+    except Exception as failed:
+        if not notes:
+            raise
+        _LOGGER.exception("the %s call failed", tool)
+        raise ToolError(f"Error calling tool {tool!r}. {' '.join(notes)}") from failed
     # A call cancelled while the shielded worker ran has had its error response
     # sent already; without a checkpoint the result would be a second response
     # to the same request, which mcp refuses with an AssertionError.
@@ -783,7 +907,6 @@ async def discover(layer: str | None = None, form: str | None = None) -> ToolRes
             `over-budget` is asked one `layer` at a time. `null` names no form.
     """
     return await _handle(
-        None,
         {"operation": "discover"}
         | ({} if layer is None else {"layer": layer})
         | ({} if form is None else {"form": form}),
@@ -869,7 +992,6 @@ async def read(
             is refused `over-budget` before it is built, with no hints: narrow with `where`.
     """
     return await _handle(
-        None,
         {"operation": "read"}
         | ({} if address is None else {"address": address})
         | ({} if addresses is None else {"addresses": addresses})
@@ -920,18 +1042,21 @@ async def find(
         candidates: 1 to 10 places for `for_requirement` (default 3).
     """
     arguments = (("names", names), ("text", text), ("for_requirement", for_requirement), ("candidates", candidates))
-    return await _handle(None, {"operation": "find"} | {key: value for key, value in arguments if value is not None})
+    return await _handle({"operation": "find"} | {key: value for key, value in arguments if value is not None})
 
 
 @mcp.tool()
 async def change_set(
-    ctx: Context, baseline: str, operations: list[dict], intent: str | None = None, complete: bool = False
+    baseline: str,
+    operations: list[dict],
+    intent: str | None = None,
+    complete: bool = False,
+    plan_item: str | None = None,
 ) -> ToolResult:
     """Create, update or remove model elements — use when the user asks to add, change, connect, move, delete or link.
 
-    One all-or-nothing set, and the only way to change the model.
-
-    How it is used: `guide(section="how-to/connect-components")`.
+    One all-or-nothing set, and the only way to change the model. More than 10 elements or 30 operations needs a
+    plan first: call `change_plan`. How it is used: `guide(section="how-to/connect-components")`.
 
     The set is staged in a private copy, validated (schema, the AUTOSAR `Identifier` rule, the cross-layer
     rules) and projected into a delta, one entry per changed field, member or map entry with its `before` and
@@ -969,9 +1094,9 @@ async def change_set(
             and exactly one declared mapping set carries all of its types without a conflicting pairing, the
             server names that set in its `data_type_mappings`, as server rows (`"client_and_server"` on an
             entry of yours). Anything else, or a completed set refused in turn, answers the refusal unchanged.
+        plan_item: the `next_item` token of an approved plan, copied exactly, when this set carries out its item.
     """
     return await _handle(
-        ctx,
         {
             "operation": "change_set",
             "baseline": baseline,
@@ -980,7 +1105,60 @@ async def change_set(
             **({"complete": True} if complete else {}),
         },
         scoped=True,
+        plan_item=plan_item or None,
     )
+
+
+@mcp.tool()
+async def change_plan(
+    intent: str | None = None,
+    items: list[dict] | None = None,
+    replaces: str | None = None,
+    close: str | None = None,
+) -> ToolResult:
+    """Ask the user to approve a plan for a large change, item by item — use when a change needs over 10 elements.
+
+    Needed when one change set would address more than 10 elements or hold more than 30 operations, or when
+    `change_set` was refused `plan-required`. A smaller change needs no plan.
+
+    The user approves or declines the whole list, which changes nothing in the model. Then carry out the items in
+    order: one `change_set` each, with `plan_item` set to the `next_item` token, copied exactly; the user reviews
+    each one, and its answer brings the next token. A rejected item stays open: ask the user what to change and
+    send it again with the same token.
+
+    The answer: `status` (`approved`, `declined`, `closed`, or `staged` where nobody can be asked and no plan is
+    needed), `plan` (its id), `items` with their state, `next_item`, and `next`: what to do now. Follow it.
+
+    State a plan: `{"intent": "Add the wiper", "items": [{"title": "Types and interfaces", "elements": [{"layer":
+    "interfaces", "element": "IWiper"}]}, {"title": "Component", "elements": [{"layer": "swc", "element":
+    "WiperSWC"}]}]}`. Ask to stop one: `{"close": "pl-..."}`.
+
+    Args:
+        intent: one sentence, the whole task, shown to the user.
+        items: 1 to 20 items in dependency order (types, interfaces, components, connectors, tasks), each leaving
+            a valid model. `title`: one line. `elements`: every element the item creates, changes or removes, at
+            most 10; it need not exist yet. `whole_reason`: only for one rename with its references or one
+            `import_component` request, which cannot be divided: one line saying why the item may be larger.
+        replaces: the id of the open plan this one takes the place of, when the plan must change. Items already
+            committed stay in the model; state only what is left.
+        close: the id of an open plan, alone: asks the user to stop it, when the user said so or it was left behind.
+    """
+    arguments = (("intent", intent), ("items", items), ("replaces", replaces), ("close", close))
+    # An empty argument is this tool's "not named", as `null` is elsewhere.
+    request = {key: value for key, value in arguments if value}
+    notes: list[str] = []
+    ask = _plan_boundary(get_context(), notes.append)
+    host = HostChannel(
+        approved_scope=_APPROVED_SCOPE,
+        scope_id=_SCOPE_ID,
+        notes=notes.append,
+        plans=None if ask is None else _PLANS,
+    )
+
+    def call(project: SwcraftProject) -> dict[str, Any]:
+        return handle_plan_request(request, project=project, host=host, ask=ask)
+
+    return await _run_engine("change_plan", call, notes)
 
 
 # ---------------------------------------------------------------------------

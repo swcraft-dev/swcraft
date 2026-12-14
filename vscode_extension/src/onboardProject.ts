@@ -53,7 +53,7 @@ export function onboardingAssetsDir(extensionPath: string): string {
   return path.join(extensionPath, "dist", "onboarding-assets");
 }
 
-/** The client whose hook its host runs only inside a git repository (`codexHookOutsideGitMessage()`). */
+/** The client whose hook a session started in a subfolder needs a git repository for (`codexHookOutsideGitMessage()`). */
 const CODEX_CLIENT = "codex";
 
 /** The command this flow runs as: its indicator and its panel item's status. */
@@ -265,7 +265,7 @@ export class OnboardProject {
     this.host.updateResourcesAvailable();
     // The closing lines: the clients, what was written, each kept file with what to add by
     // hand, the table's clash warnings, and a line when the Codex hook lands outside a git
-    // repository (its host runs it only in one).
+    // repository (its host then runs it for no session started in a subfolder).
     const codexHook = table.clients.find((client) => client.name === CODEX_CLIENT)?.hook ?? null;
     const closing = onboardedMessages(
       targetDir,

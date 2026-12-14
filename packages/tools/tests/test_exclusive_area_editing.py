@@ -50,7 +50,7 @@ from fixed_uuids import without_uuids
 from swcraft_tools.component_exchange.closure import compute_closure
 from swcraft_tools.component_exchange.export import _materialize_closure
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import Runnable, SWComponent
 from swcraft_tools.validator import check_cross_layer_consistency
@@ -292,9 +292,11 @@ def _change_set(
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "exclusive area edit", "operations": operations},
         project=str(project),
-        review=review or _Review(),
-        approved_scope=approved_scope,
-        scope_id=None if approved_scope is None else "turn-1",
+        host=HostChannel(
+            review=review or _Review(),
+            approved_scope=approved_scope,
+            scope_id=None if approved_scope is None else "turn-1",
+        ),
     )
 
 

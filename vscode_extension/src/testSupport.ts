@@ -2620,6 +2620,7 @@ export class FakeReviewTabsHost extends HostRecorder<never> implements ReviewTab
   nowMs = Date.now();
   readonly activeColumn = FAKE_COLUMNS.active;
   readonly panels: FakeTabPanel[] = [];
+  readonly errors: string[] = [];
 
   constructor(
     readonly reviews: string,
@@ -2673,6 +2674,10 @@ export class FakeReviewTabsHost extends HostRecorder<never> implements ReviewTab
 
   now(): number {
     return this.nowMs;
+  }
+
+  logError(line: string): void {
+    this.errors.push(line);
   }
 }
 

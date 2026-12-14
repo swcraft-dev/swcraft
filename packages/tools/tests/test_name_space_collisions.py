@@ -59,7 +59,7 @@ from swcraft_tools.data_description import read_data_description
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import RULE_CODES
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.reader import (
     read_compositions,
     read_connectors,
@@ -1305,7 +1305,7 @@ class TestPassD:
                 ],
             },
             project=str(project),
-            review=_approve,
+            host=HostChannel(review=_approve),
         )
 
         assert response["response"] == "error", response

@@ -25,8 +25,10 @@ denial from the exit code and the error output ([How the guard answers Kiro](#ki
 
 The hook's command line names the assistant, once: `swcraft guard` is Copilot's, the default,
 `swcraft guard --host codex` Codex's, `swcraft guard --host claude` Claude Code's and
-`swcraft guard --host kiro` Kiro's. The guard never guesses the assistant from the call itself: the
-assistants' calls overlap. The assistant decides how an answer is written:
+`swcraft guard --host kiro` Kiro's. The guard does not guess the assistant from the call itself,
+because the assistants' calls overlap, with one exception: Copilot runs Claude Code's hook too, and
+[the guard recognises its calls there](#copilot-runs-claude-codes-hook). The assistant decides how an
+answer is written:
 
 - **Copilot.** A denial carries `permissionDecision` both at the top level and inside
   `hookSpecificOutput`, because Copilot reads either.
@@ -120,6 +122,9 @@ excepted.
 - **A `swcraft` Copilot cannot find, or one too old to have `guard`**: a hook that cannot run, which
   makes Copilot deny every tool call, SWCraft's own included (*hook errored* for a `swcraft` missing
   from the path, *hook exited with code 2* for one with no `guard`).
+- **A hook that runs out of time.** Copilot lets the call through when the hook does not answer within
+  its limit, 10 seconds in SWCraft's hook file (GitHub's documentation of its hooks says so; it was
+  not tried).
 - **A change of the name or the folder of Copilot's saved answers**, after which the assistant loses
   the saved answer while the model stays guarded.
 
@@ -429,9 +434,11 @@ model directory relative to the project found.
 - **A `workdir` Codex does not hand the hook.** Whether a call's `workdir` arrives in `tool_input` is
   not recorded, so a command run in the model directory and naming only paths below it is reached
   only when it does.
-- **A project that is no git repository.** Codex loads no project settings there and so runs no
-  hook, even from the project folder itself: Codex finds the project's settings from the root its
-  `project_root_markers` mark, `.git` by default.
+- **A session started in a subfolder of a project that is no git repository.** Codex finds the
+  project's settings from the root its `project_root_markers` mark, `.git` by default; without one it
+  reads only those of the folder the session starts in. Started in the project folder itself it runs
+  the hook: seen with Codex 0.177.3 on the command line and with the 0.177.0-alpha.2.1 that OpenAI's
+  VS Code extension carries, started outside VS Code.
 - **A hook declared anywhere but the project's `.codex/hooks.json`** — a `[hooks]` table in
   `.codex/config.toml`, your own `$HOME/.codex/hooks.json` — which runs a guard that finds no
   project and allows everything.
@@ -548,6 +555,33 @@ The guard errs towards denial. These are denied:
 - **The answer** is written as Codex's: `hookSpecificOutput` alone with a non-empty reason, `{}` to
   allow, exit code 0 always. An unexpected failure denies a judged tool, or one that cannot be named,
   in a project.
+
+### When Copilot runs Claude Code's hook { #copilot-runs-claude-codes-hook }
+
+<!-- purpose: What the guard answers when Copilot runs the hook of Claude Code's settings file in one project -->
+
+In a project that holds `.claude/settings.json`, Copilot in VS Code runs that file's hook as well as
+its own, on every call, without being asked to. The call then carries Claude Code's tool name but
+Copilot's arguments: an edit names its file under `path`, a patch arrives as text. Claude Code's
+rules cannot read such an edit and would refuse every one, in the whole project. So the guard
+recognises a call of Copilot's and answers it by the rules [under Copilot](#under-copilot): a read or
+a search of the model is denied, an edit and a terminal command are allowed, and both hooks give one
+answer.
+
+A call counts as Copilot's only when all of these hold: it carries a `timestamp` that is text, it
+carries neither `transcript_path` nor `permission_mode`, which Claude Code sends, and the variable
+`COPILOT_PROJECT_DIR` is set where the guard runs. With any of them missing the call is judged as
+Claude Code's, so a mistake refuses and never lets through. The variable alone decides nothing:
+Claude Code started from a terminal of Copilot's may inherit it.
+
+VS Code may show *Claude Code hooks are available for this workspace* and offer to enable them. There is
+no need to: Copilot has its own guard.
+
+What this does not reach: it was tried with the Copilot that VS Code 1.150 carries, outside VS Code
+and on macOS. With VS Code's own setting for Claude Code's hooks, `chat.useClaudeHooks`, switched on,
+nothing was tried. That Claude Code sends `transcript_path` and `permission_mode` was seen with release
+2.1.319, for its file, notebook and shell tools, an MCP tool and a subagent's read; other releases
+were not looked at.
 
 ### The limits under Claude Code { #claude-does-not-reach }
 
@@ -724,11 +758,13 @@ lines of their own on the error output.
   can age without a word. A later Kiro may resolve paths differently: the leading-`~` expansion, the
   retried reads, the context-file fallback and the workspace-folder names above follow exactly
   kiro-cli 3.1.0 and 3.3.0 (Kiro's tool service 0.66.91 and 0.66.102) and Kiro 1.4.178
-  (`kiro.kiro-agent` 1.1.939). kiro-cli 3.5.0 (0.66.119) retries fewer paths — none whose shortened
-  form is rooted at the home folder (`~` alone, or a `~` followed by a slash or a backslash) or at a
-  drive (a letter, a colon and then a slash or a backslash), and a context file under the same rule as
-  a read; a shortened form such as `~alice/x`, or `C:x` relative to a drive, is still retried — so every path it tries is among those judged. Under a later release what the guard protects is not established
-  until it is checked again.
+  (`kiro.kiro-agent` 1.1.939). kiro-cli 3.5.0 (0.66.119) and 3.10.2 (0.66.159) and Kiro 1.7.25
+  (`kiro.kiro-agent` 1.1.1442), the last two read and not tried in a running Kiro, retry fewer paths —
+  none whose shortened form is rooted at the home folder (`~` alone, or a `~` followed by a slash or
+  a backslash) or at a drive (a letter, a colon and then a slash or a backslash), and a context file
+  under the same rule as a read; a shortened form such as `~alice/x`, or `C:x` relative to a drive, is
+  still retried — so every path they try is among those judged. Under a later release what the guard protects is not
+  established until it is checked again.
 - **What `code`'s `find_references` and its other reading operations answer** from files beyond the
   path given.
 - **A context file Kiro reads into a sub-agent outside the hook** — whether it does is not measured;

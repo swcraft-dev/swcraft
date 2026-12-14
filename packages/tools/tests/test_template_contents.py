@@ -1456,17 +1456,22 @@ class TestAgentInstructions:
         assert "`tools: ['swcraft/*']`" not in text
 
     def test_the_hook_file_runs_the_guard_before_each_tool_call(self) -> None:
-        """`.github/hooks/swcraft.json` runs the bare `swcraft guard` on `PreToolUse` and nothing else.
+        """`.github/hooks/swcraft.json` runs the bare `swcraft guard` on `preToolUse` and nothing else.
+
+        The form is Copilot's own: `version`, the event's name in camel case and `timeoutSec`. VS Code offers to
+        rewrite a file whose event is spelled `PreToolUse`.
 
         Does not reach whether the host runs it; nothing here can run VS Code's agent host.
         """
         hooks = json.loads((TEMPLATE_ROOT / ".github" / "hooks" / "swcraft.json").read_text(encoding="utf-8"))
-        assert set(hooks) == {"hooks"}
-        assert set(hooks["hooks"]) == {"PreToolUse"}, "the guard answers PreToolUse and no other event"
-        (entry,) = hooks["hooks"]["PreToolUse"]
+        assert set(hooks) == {"version", "hooks"}
+        assert hooks["version"] == 1
+        assert set(hooks["hooks"]) == {"preToolUse"}, "the guard answers the one event and no other"
+        (entry,) = hooks["hooks"]["preToolUse"]
+        assert set(entry) == {"type", "command", "timeoutSec"}
         assert entry["type"] == "command"
         assert entry["command"] == "swcraft guard"
-        assert isinstance(entry.get("timeout"), int) and entry["timeout"] > 0
+        assert isinstance(entry["timeoutSec"], int) and entry["timeoutSec"] > 0
 
     def test_the_guard_the_hook_runs_is_a_subcommand_of_this_swcraft(self) -> None:
         """The hook names a subcommand the parser declares."""

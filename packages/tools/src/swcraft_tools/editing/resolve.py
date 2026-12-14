@@ -12,7 +12,8 @@ then the shorter name, then the alphabetical one.
 requirement's ``id``, ``title`` and ``description``, in ``id`` order. :func:`nearest`
 answers the nearest names for a ``broken-reference`` or an unresolved address,
 restricted to where the reference points, counting the change set's own ``create``
-operations.
+operations. :func:`reference_candidates` first says so where the dangling name
+is one that a sibling field of the same object takes.
 
 **What it does not reach:** a requirement is found by name only by its ``id``;
 collections outside :data:`MEMBER_COLLECTIONS` are not searched by ``find``;
@@ -29,10 +30,22 @@ import difflib
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from functools import cached_property
+from types import SimpleNamespace
+from typing import Any, NamedTuple
+
+from pydantic import BaseModel, ValidationError
 
 from swcraft_tools.editing import registry as reg
-from swcraft_tools.editing.protocol import CANDIDATE_TIERS, CANDIDATES_PER_NAME, FIND_TEXT_MAX, candidates_per_name
+from swcraft_tools.editing.address import Address, FieldStep, MemberStep, Miss, attribute_for, member_identity_of
+from swcraft_tools.editing.address import resolve as resolve_address
+from swcraft_tools.editing.protocol import (
+    CANDIDATE_TIERS,
+    CANDIDATES_PER_NAME,
+    FIND_TEXT_MAX,
+    REST_AS_HELD,
+    candidates_per_name,
+)
 from swcraft_tools.trace import parse_element_reference, parse_link
 
 __all__ = [
@@ -45,6 +58,7 @@ __all__ = [
     "UNSUGGESTED_GROUPS",
     "Candidate",
     "Role",
+    "Staged",
     "address_candidates",
     "append_sentence",
     "created_names",
@@ -578,10 +592,16 @@ ROLE_FIELD_LAYERS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
-#: One finding a dangling name stands for: its rule, the last field step of its
-#: subject (the field that names the target) and the element that subject sits
-#: on (``diagnosis.diagnose`` builds it).
-Role = tuple[str, str | None, str | None]
+class Role(NamedTuple):
+    """One finding a dangling name stands for (``diagnosis.diagnose`` builds it)."""
+
+    rule: str
+    #: The last field step of the finding's subject: the field that names the target.
+    field: str | None = None
+    #: The element the subject sits on.
+    element: str | None = None
+    #: The subject itself, the address of the field that names the target.
+    subject: Address | None = None
 
 
 def _role_layers(roles: Iterable[Role]) -> tuple[str, ...] | None:
@@ -592,8 +612,8 @@ def _role_layers(roles: Iterable[Role]) -> tuple[str, ...] | None:
     """
     layers: dict[str, None] = {}
     roles = tuple(roles)
-    for rule, field, _ in roles:
-        found = ROLE_LAYERS.get(rule) or ROLE_FIELD_LAYERS.get(rule, {}).get(field or "")
+    for role in roles:
+        found = ROLE_LAYERS.get(role.rule) or ROLE_FIELD_LAYERS.get(role.rule, {}).get(role.field or "")
         if not found:
             return None
         layers.update(dict.fromkeys(found))
@@ -641,7 +661,7 @@ def _declared_type_ports(
     counts when it names *owner* and the dangling *port*. ``()`` (the group's
     two-layer pool stands) when no referrer or end matches.
     """
-    named = {element for _, _, element in roles if element}
+    named = {role.element for role in roles if role.element}
     layers: dict[str, None] = {}
     for identity, element in _layer_elements(snapshot, _TYPED_PORT_REFERRERS[group], registry):
         if identity not in named:
@@ -663,6 +683,241 @@ def _declared_type_ports(
     return tuple((layer, "ports") for layer in layers)
 
 
+class _Exchange(NamedTuple):
+    """The field a dangling name is given in and the sibling field that takes it, each with the layer it reads."""
+
+    field: str
+    field_layer: str
+    sibling: str
+    sibling_layer: str
+
+
+def _takes_one_of_the_two(value: BaseModel, exchange: _Exchange, target: str) -> bool:
+    """Whether the schema admits *target* in the sibling field in place of the other, and never beside it."""
+    stated = value.model_dump(by_alias=True)
+
+    def admitted(changed: Mapping[str, Any]) -> bool:
+        try:
+            type(value).model_validate({**stated, **changed})
+        except ValidationError:
+            return False
+        return True
+
+    return admitted({exchange.field: None, exchange.sibling: target}) and not admitted({exchange.sibling: target})
+
+
+@dataclass(frozen=True)
+class Staged:
+    """The staged model's ``state``, read like a snapshot's, with the *baseline* snapshot it was staged from."""
+
+    state: Any
+    baseline: Any
+
+
+class _ExchangeSearch:
+    """What the search for a sibling field that takes one dangling *target* reads of a staged model.
+
+    Nothing that does not depend on the referrer is worked out twice, so the cost grows with the
+    referrers and never with their number times the size of a layer or of an element's
+    collection. A collection further in, an operation's ``arguments``, is searched per referrer.
+    """
+
+    def __init__(self, snapshot: Any, target: str, registry: reg.Registry) -> None:
+        self._snapshot = snapshot
+        self._target = target
+        self._registry = registry
+        self._layers: dict[str, dict[str, Any]] = {}
+        self._members: dict[tuple[str, str, str], tuple[str, dict[str, Any]] | None] = {}
+
+    def elements_of(self, layer: str) -> dict[str, Any]:
+        """The elements of *layer* by identity, the first where two share one."""
+        if layer not in self._layers:
+            elements: dict[str, Any] = {}
+            for identity, element in _layer_elements(self._snapshot, layer, self._registry):
+                elements.setdefault(identity, element)
+            self._layers[layer] = elements
+        return self._layers[layer]
+
+    def _named_members(self, at: tuple[str, str, str], element: BaseModel) -> tuple[str, dict[str, Any]] | None:
+        """The attribute behind the list field *at* ends on, and its members by name; ``None`` for any other field."""
+        if at not in self._members:
+            kind = self._registry.kind_of_model(type(element))
+            field = None if kind is None else kind.get_field(at[2])
+            attribute = None if field is None else attribute_for(type(element), field.name)
+            self._members[at] = None
+            if field is not None and field.collection is not None and field.collection.kind == "list" and attribute:
+                named: dict[str, Any] = {}
+                for member in getattr(element, attribute) or ():
+                    identity = member_identity_of(member, field.collection)
+                    if isinstance(identity, str):
+                        named.setdefault(identity, member)
+                self._members[at] = attribute, named
+        return self._members[at]
+
+    def alone(self, subject: Address) -> Any:
+        """The element of *subject* with no member beside the one the address enters, or ``None`` when there is none.
+
+        What an address resolves to does not depend on the rest, and resolving it there searches nothing.
+        """
+        element = self.elements_of(subject.layer).get(subject.element or "")
+        match subject.path:
+            case (FieldStep(field), MemberStep(str() as name), *_) if element is not None:
+                members = self._named_members((subject.layer, subject.element or "", field), element)
+                if members is not None and name in members[1]:
+                    return element.model_copy(update={members[0]: [members[1][name]]})
+        return element
+
+    def exchange_at(self, subject: Address | None, registry: reg.Registry) -> tuple[_Exchange, str] | None:
+        """The sibling field that takes the target in place of the one at *subject*, and its object's kind in words.
+
+        The siblings are the reference fields the registry declares on the same object. ``None``
+        unless exactly one of them names a layer that holds the target exactly, the schema takes
+        it in place of this field and not beside it, and no rule refuses every use of it there.
+        *registry* is the one the search was made with.
+        """
+        element = None if subject is None else self.alone(subject)
+        if subject is None or element is None:
+            return None
+        model = SimpleNamespace(state={subject.layer: (element,)})
+        found = resolve_address(subject, model, registry=registry)
+        if isinstance(found, Miss) or found.field is None or found.value != self._target:
+            return None
+        refused = found.field
+        kind = registry.kind_of_model(type(found.container))
+        if kind is None or refused.reference is None:
+            return None
+        exchanges = [
+            _Exchange(refused.name, refused.reference.layer, sibling.name, sibling.reference.layer)
+            for sibling in kind.fields
+            if sibling.reference is not None
+            and sibling.name != refused.name
+            and self._target in self.elements_of(sibling.reference.layer)
+        ]
+        if len(exchanges) != 1 or not _takes_one_of_the_two(found.container, exchanges[0], self._target):
+            return None
+        if self.is_never_legal(subject, exchanges[0].sibling_layer):
+            return None
+        return exchanges[0], kind.kind.replace("_", " ")
+
+    def is_never_legal(self, subject: Address, layer: str) -> bool:
+        """Whether a rule refuses the target of *layer* at *subject* whatever else the change set says.
+
+        Two such rules: an inter-runnable variable is never typed by a pointer, directly or through
+        reference types, and a composition never stands inside itself, at any depth.
+        """
+        if layer == "implementation_types" and subject.layer == "swc":
+            return self._ends_at_a_pointer
+        return layer == "compositions" and self._composition_around(subject) in self._compositions_inside
+
+    @cached_property
+    def _ends_at_a_pointer(self) -> bool:
+        """Whether the implementation type of the target's name is a pointer, directly or through reference types."""
+        types = self.elements_of("implementation_types")
+        name, passed = self._target, set[str]()
+        while name not in passed and getattr(types.get(name), "kind", None) == "reference_type":
+            passed.add(name)
+            name = types[name].base
+        return getattr(types.get(name), "kind", None) == "pointer"
+
+    @cached_property
+    def _compositions_inside(self) -> frozenset[str]:
+        """The composition of the target's name and every composition inside it, at any depth."""
+        compositions = self.elements_of("compositions")
+        reached: set[str] = set()
+        pending = [self._target]
+        while pending:
+            name = pending.pop()
+            if name not in reached:
+                reached.add(name)
+                members = getattr(compositions.get(name), "members", None) or ()
+                pending.extend(member.composition for member in members if member.composition is not None)
+        return frozenset(reached)
+
+    @cached_property
+    def _root(self) -> str | None:
+        compositions = self.elements_of("compositions").items()
+        return next((name for name, composition in compositions if getattr(composition, "root", False)), None)
+
+    def _composition_around(self, subject: Address) -> str | None:
+        """The composition *subject* sits in: a composition itself, a connector's own one or the root; else ``None``."""
+        if subject.layer == "compositions":
+            return subject.element
+        if subject.layer != "connectors":
+            return None
+        stated = getattr(self.elements_of("connectors").get(subject.element or ""), "composition", None)
+        return self._root if stated is None else str(stated)
+
+
+def _is_taken_away(snapshot: Any, layer: str, target: str, registry: reg.Registry) -> bool:
+    """Whether the change set took *target* out of *layer*, the one the refused field reads.
+
+    The baseline held it there, so the referrer was forgotten by a remove or a rename, and an
+    element of that name in the sibling's layer may be another thing, whether the model held it
+    all along or the change set creates it. A *snapshot* that carries no baseline cannot tell,
+    and nothing counts as taken away.
+    """
+    baseline = snapshot.baseline if isinstance(snapshot, Staged) else None
+    return baseline is not None and any(name == target for name, _ in _layer_elements(baseline, layer, registry))
+
+
+def _exchange_sentence(snapshot: Any, roles: Iterable[Role], target: str, registry: reg.Registry) -> str:
+    """The advice to give *target* in a sibling field, or ``""`` unless it is one advice true of every role.
+
+    A referrer with no such sibling may need *target* created in the layer its field
+    reads, so the advice would not repair the finding as a whole. The first role that
+    rules the advice out ends the search.
+    """
+    search = _ExchangeSearch(snapshot, target, registry)
+    exchange: _Exchange | None = None
+    kinds: dict[str, None] = {}
+    for role in roles:
+        taken = search.exchange_at(role.subject, registry)
+        if taken is None:
+            return ""
+        if exchange is None:
+            exchange = taken[0]
+            if _is_taken_away(snapshot, exchange.field_layer, target, registry):
+                return ""
+        if taken[0] != exchange:
+            return ""
+        kinds[taken[1]] = None
+    if exchange is None:
+        return ""
+    objects = " or ".join(kinds)
+    return (
+        f"{exchange.sibling_layer} holds '{target}': give it as `{exchange.sibling}` instead of `{exchange.field}`. "
+        f"In an existing {objects} the two fields change together: update it whole, and {REST_AS_HELD}."
+    )
+
+
+def _member_candidates(snapshot: Any, group: str, target: str, registry: reg.Registry, roles: Sequence[Role]) -> str:
+    """:func:`reference_candidates` for a *group* whose names are members of a collection.
+
+    An ``Owner.name`` target is searched in that owner's collection alone (a ``task: `` prefix set aside); a typed
+    owner only in the layer the referring end declares it in (:func:`_declared_type_ports`). A target with no owner
+    part (a delegation's outer ``port`` or ``member``) resolves on the composition the *roles* name, or on every
+    composition when they name several.
+    """
+    _, members = REFERENCE_POOLS[group]
+    dotted = target.split(": ", 1)[-1] if ": " in target else target
+    owner, _, name = dotted.rpartition(".")
+    if not name:
+        return ""
+    if not owner and group in _OWN_COMPOSITION_POOLS:
+        members = _OWN_COMPOSITION_POOLS[group]
+        owners = {role.element for role in roles if role.element}
+        owner = owners.pop() if len(owners) == 1 else ""
+    elif owner and group in _TYPED_PORT_REFERRERS:
+        # `Owner` may be a component or a composition: the referring endpoint says which.
+        members = _declared_type_ports(snapshot, registry, group, owner, name, roles) or members
+    names = nearest(snapshot, name, registry, _PoolScope(members=members, owner=owner or None))
+    if owner:
+        where = " or ".join(f"{owner}.{field}" for field in dict.fromkeys(field for _, field in members))
+        return _sentence(where, name, names)
+    where = " or ".join(f"{layer}.{field}" for layer, field in members)
+    return f"nearest in {where}: {', '.join(names)}." if names else ""
+
+
 def reference_candidates(
     snapshot: Any,
     group: str,
@@ -672,40 +927,23 @@ def reference_candidates(
 ) -> str:
     """The sentence naming the nearest names to a dangling *target* of a ``broken-reference`` *group*.
 
-    A member group's ``Owner.name`` target is searched in that owner's
-    collection alone (a ``task: `` prefix set aside); a typed owner only in the
-    layer the referring end declares it in (:func:`_declared_type_ports`). A
-    target with no owner part (a delegation's outer ``port`` or ``member``)
-    resolves on the composition the *roles* name, or on every composition when
-    they name several. An element group's target is taken whole (a requirement
-    id may hold a ``.``) less a version (``REQ@2``); a ``derived_from`` member
-    in the element form (``swc:Name``) is searched in the layer its token names.
-    *roles* — ``(rule, field, element)`` of each finding — narrow an element
-    group to the layers those roles resolve in, so the sentence never says a
-    layer the referring field does not read holds no such name.
+    A member group's target is searched by :func:`_member_candidates`. An
+    element group's target is taken whole (a requirement id may hold a ``.``)
+    less a version (``REQ@2``); a ``derived_from`` member in the element form
+    (``swc:Name``) is searched in the layer its token names.
+    *roles*, one per finding, narrow an element group to the layers those roles
+    resolve in, so the sentence never says a layer the referring field does not
+    read holds no such name. Where a sibling field of every referrer takes the
+    name as it is, that advice comes first (:func:`_exchange_sentence`) and the
+    nearest names follow only where there are any; a :class:`Staged` *snapshot*
+    withholds it where the change set took the name away.
     """
     if group in UNSUGGESTED_GROUPS:
         return ""
     roles = tuple(roles)
     layers, members = REFERENCE_POOLS.get(group, (None, None))
     if members:
-        dotted = target.split(": ", 1)[-1] if ": " in target else target
-        owner, _, name = dotted.rpartition(".")
-        if not name:
-            return ""
-        if not owner and group in _OWN_COMPOSITION_POOLS:
-            members = _OWN_COMPOSITION_POOLS[group]
-            owners = {element for _, _, element in roles if element}
-            owner = owners.pop() if len(owners) == 1 else ""
-        elif owner and group in _TYPED_PORT_REFERRERS:
-            # `Owner` may be a component or a composition: the referring endpoint says which.
-            members = _declared_type_ports(snapshot, registry, group, owner, name, roles) or members
-        names = nearest(snapshot, name, registry, _PoolScope(members=members, owner=owner or None))
-        if owner:
-            where = " or ".join(f"{owner}.{field}" for field in dict.fromkeys(field for _, field in members))
-            return _sentence(where, name, names)
-        where = " or ".join(f"{layer}.{field}" for layer, field in members)
-        return f"nearest in {where}: {', '.join(names)}." if names else ""
+        return _member_candidates(snapshot, group, target, registry, roles)
     layers = _role_layers(roles) or layers
     kind = group if group in _POOL_KINDS else None
     reference = parse_element_reference(target) if group == "trace.derived-from-unknown-target" else None
@@ -719,4 +957,7 @@ def reference_candidates(
     where = " or ".join(layers or ()) or "the model"
     if kind is not None:
         where = f"{where} ({kind})"
-    return _sentence(where, name, names)
+    exchange = _exchange_sentence(snapshot, roles, name, registry)
+    if not exchange:
+        return _sentence(where, name, names)
+    return f"{exchange} {_sentence(where, name, names)}" if names else exchange

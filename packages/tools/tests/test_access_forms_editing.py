@@ -33,7 +33,7 @@ from fixed_uuids import minted, without_uuids
 from model_files import write_project_manifest
 from repo_paths import REPO_ROOT
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.schema import Runnable, SWComponent
 from swcraft_tools.trace_search import content_fingerprint
@@ -373,9 +373,11 @@ def _change_set(
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "access forms edit", "operations": operations},
         project=str(project),
-        review=review or _Review(),
-        approved_scope=approved_scope,
-        scope_id=None if approved_scope is None else "turn-1",
+        host=HostChannel(
+            review=review or _Review(),
+            approved_scope=approved_scope,
+            scope_id=None if approved_scope is None else "turn-1",
+        ),
     )
 
 

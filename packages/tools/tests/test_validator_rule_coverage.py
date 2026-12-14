@@ -412,7 +412,7 @@ class TestTheInitConstantCollisionRuleArrivedWithItsCode:
     def test_it_rides_an_already_opened_minor(self) -> None:
         """The contract carries the version the tree pins; adding the rule was a minor (additive) change."""
         # The version the tree carries; it moves with every contract bump.
-        assert load_contract()["contractVersion"] == "12.11.0"
+        assert load_contract()["contractVersion"] == "12.11.1"
 
     def test_the_scan_reads_its_emission_at_the_interfaces_layer(self) -> None:
         """The emission-layer scan resolves the rule's `subjects=` expression statically, at `interfaces`."""
@@ -582,7 +582,7 @@ class TestTheTwoValueRulesArrivedWithTheirCodes:
     def test_they_ride_an_already_opened_minor(self) -> None:
         """The contract carries the version the tree pins; adding the rules was a minor (additive) change."""
         # The version the tree carries; it moves with every contract bump.
-        assert load_contract()["contractVersion"] == "12.11.0"
+        assert load_contract()["contractVersion"] == "12.11.1"
 
     @pytest.mark.parametrize("rule", RULES)
     def test_the_scan_reads_its_emission_at_the_interfaces_layer(self, rule: str) -> None:
@@ -709,7 +709,7 @@ class TestTheAccessPointCollisionRuleArrivedWithItsCode:
     def test_it_opens_the_next_minor(self) -> None:
         """The contract carries the version the tree pins; one identifier added is a minor change."""
         # The version the tree carries; it moves with every contract bump.
-        assert load_contract()["contractVersion"] == "12.11.0"
+        assert load_contract()["contractVersion"] == "12.11.1"
 
     def test_the_scan_reads_its_emission_at_the_swc_layer(self) -> None:
         """The emission-layer scan resolves the one subject, the runnable holding both entries, at `swc`."""

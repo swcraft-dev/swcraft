@@ -28,7 +28,7 @@ from swcraft_tools.editing.audit import (
     incomplete_commits,
 )
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
 from swcraft_tools.editing.staging import baseline_token
 
 # Fixtures and helpers
@@ -132,7 +132,7 @@ def _crashed_commit(project_root: Path, monkeypatch: pytest.MonkeyPatch, inject:
     with monkeypatch.context() as injected:
         inject(injected)
         with pytest.raises(OSError):
-            handle_request(request, project=project_root, review=_approve)
+            handle_request(request, project=project_root, host=HostChannel(review=_approve))
     return request
 
 
@@ -179,7 +179,7 @@ class TestAMidApplyFailureLeavesTheCrashSignature:
         # to distinguish the two: here the model is committed **in full**.
         with monkeypatch.context() as injected:
             _fail_log_write_for(injected, CHANGE_SET_COMMITTED)
-            response = handle_request(_request(project), project=project, review=_approve)
+            response = handle_request(_request(project), project=project, host=HostChannel(review=_approve))
 
         assert response["status"] == "committed" and "audit_ref" not in response
         assert _landed(project) == set(_CREATED)
@@ -197,7 +197,7 @@ class TestABlindRetryIsRefusedTwiceOver:
     def test_resending_the_identical_change_set_is_stale(self, crashed: tuple[Path, dict[str, Any]]) -> None:
         # The very same request, token included: the model moved under it.
         project, request = crashed
-        response = handle_request(request, project=project, review=_approve)
+        response = handle_request(request, project=project, host=HostChannel(review=_approve))
 
         assert response["error"] == "stale-baseline"
         assert response["failure_class"] == "stale"
@@ -205,7 +205,7 @@ class TestABlindRetryIsRefusedTwiceOver:
     def test_reauthoring_it_against_a_fresh_token_conflicts(self, crashed: tuple[Path, dict[str, Any]]) -> None:
         project, _ = crashed
         landed = _landed(project)
-        response = handle_request(_request(project), project=project, review=_approve)
+        response = handle_request(_request(project), project=project, host=HostChannel(review=_approve))
 
         assert response["error"] == "identity-conflict"
         assert response["failure_class"] == "invalid"
@@ -214,8 +214,8 @@ class TestABlindRetryIsRefusedTwiceOver:
     def test_neither_refusal_moves_the_model(self, crashed: tuple[Path, dict[str, Any]]) -> None:
         project, request = crashed
         before = _tree_state(_model_root(project))
-        handle_request(request, project=project, review=_approve)
-        handle_request(_request(project), project=project, review=_approve)
+        handle_request(request, project=project, host=HostChannel(review=_approve))
+        handle_request(_request(project), project=project, host=HostChannel(review=_approve))
         assert _tree_state(_model_root(project)) == before
 
     def test_the_repair_a_client_can_actually_make_is_accepted(self, crashed: tuple[Path, dict[str, Any]]) -> None:
@@ -229,7 +229,7 @@ class TestABlindRetryIsRefusedTwiceOver:
             "intent": "Finish what the interrupted commit did not.",
             "operations": [_alias(name) for name in missing],
         }
-        response = handle_request(request, project=project, review=_approve)
+        response = handle_request(request, project=project, host=HostChannel(review=_approve))
 
         assert response["status"] == "committed"
         assert _landed(project) == set(_CREATED)
@@ -270,7 +270,7 @@ class TestAMidApplyFailureLeavesAnEditedFileOldOrNew:
         with monkeypatch.context() as injected:
             _fail_mid_apply(injected)
             with pytest.raises(OSError):
-                handle_request(request, project=project, review=_approve)
+                handle_request(request, project=project, host=HostChannel(review=_approve))
 
         landed = [path for path in old if path.read_bytes() == new[path]]
         assert len(landed) == 1, "the injection applies exactly one file"

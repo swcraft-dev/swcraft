@@ -48,7 +48,7 @@ from swcraft_tools.component_exchange import (
 )
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.reader import read_swc_model
 from swcraft_tools.validator import (
     CONSISTENCY_RULES,
@@ -301,7 +301,7 @@ class TestPassD:
                 ],
             },
             project=str(project),
-            review=_approve,
+            host=HostChannel(review=_approve),
         )
 
         assert response["response"] == "error", response

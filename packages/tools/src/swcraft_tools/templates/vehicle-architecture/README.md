@@ -154,7 +154,8 @@ runs `swcraft guard` before an agent's tool call:
 `.github/hooks/swcraft.json` for Copilot, which denies its file tools a read or
 search of `model/`; `.codex/hooks.json` for Codex, which denies a patch or a
 shell command that names `model/` and runs only once you trust the project's
-`.codex/` folder and the hook in Codex (`/hooks`); and the hook in
+`.codex/` folder and the hook (in Codex's settings in VS Code, with `/hooks` in
+a terminal); and the hook in
 `.claude/settings.json` for Claude Code, which denies a read, a search, an edit,
 a write or a shell command (`Bash` or `Monitor`) that names `model/`, and every
 `PowerShell` call, and runs only in a folder you trusted in Claude Code, with the
@@ -233,11 +234,11 @@ What each file is for:
 | `.kiro/steering/swcraft.md` | the assistant's instructions for Kiro: the agent profile's text after a note on file tools |
 | `.kiro/hooks/swcraft-guard.json` | Kiro's model guard hook |
 
-With Copilot and another client together, `.vscode/settings.json` also turns off
-Copilot's reading of `AGENTS.md` and `CLAUDE.md`
-(`"chat.useAgentsMdFile": false`, `"chat.useClaudeMdFile": false`), so Copilot
-keeps to its own instructions; a settings file that already existed is left as
-it was. With Copilot and Claude Code together, Copilot also reads `.mcp.json`
+With Copilot and Codex or Claude Code together, `.vscode/settings.json` also stops
+VS Code from attaching `AGENTS.md` and `CLAUDE.md` to Copilot's requests
+(`"chat.useAgentsMdFile": false`, `"chat.useClaudeMdFile": false`); the Copilot of
+VS Code 1.150 still reads both files by itself. A settings file that already
+existed is left as it was. With Copilot and Claude Code together, Copilot also reads `.mcp.json`
 and may list the SWCraft server twice; the user guide says what to do. With Kiro
 and Codex or Claude Code together, Kiro also reads `AGENTS.md`, so it reads the
 instructions twice, the second time cut short; the user guide says more.

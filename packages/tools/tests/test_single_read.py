@@ -41,7 +41,7 @@ from swcraft_tools.cli.dispatch import build_parser
 from swcraft_tools.editing import engine, passes, trace_candidates
 from swcraft_tools.editing.audit import AUDIT_FILENAME, CHANGE_SET_REJECTED, CHANGE_SET_STAGED
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
 from swcraft_tools.editing.staging import StagedChangeSet
 from swcraft_tools.model_registry import ModelRegistry, production_registry
 from swcraft_tools.model_state import ElementParseError, load_layer, load_model_state, single_read
@@ -751,7 +751,7 @@ def _baseline(project: Path) -> str:
 
 def _change_set(project: Path, *operations: dict[str, Any], review: Any = _approve, **fields: Any) -> dict[str, Any]:
     request = {"operation": "change_set", "baseline": _baseline(project), "operations": list(operations), **fields}
-    return handle_request(request, project=project, review=review)
+    return handle_request(request, project=project, host=HostChannel(review=review))
 
 
 def _element(project: Path, name: str) -> dict[str, Any]:

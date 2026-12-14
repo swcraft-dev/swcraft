@@ -38,7 +38,7 @@ from swcraft_tools._version import __version__
 from swcraft_tools.editing import protocol, read
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.discovery import SUMMARY_OMITTED_DEFAULTS, LayerNotDeclaredError, discover
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.editing.staging import baseline_token
 from swcraft_tools.model_registry import build_model_registry, use_registry
 from swcraft_tools.project import require_project
@@ -726,8 +726,8 @@ def test_the_engine_narrows_on_the_layer_key(tmp_path: Path) -> None:
 def test_discovery_needs_no_approved_scope(tmp_path: Path) -> None:
     # Reads are unscoped and unaudited; discovery reads registry facts and the passport only.
     root = fixtures.build_fixture(tmp_path / "seam", "discover-project-all-layers-present")
-    unscoped = handle_request({"operation": "discover"}, project=root, approved_scope=None)
-    empty_scope = handle_request({"operation": "discover"}, project=root, approved_scope=[])
+    unscoped = handle_request({"operation": "discover"}, project=root, host=HostChannel(approved_scope=None))
+    empty_scope = handle_request({"operation": "discover"}, project=root, host=HostChannel(approved_scope=[]))
     assert unscoped == empty_scope
 
 

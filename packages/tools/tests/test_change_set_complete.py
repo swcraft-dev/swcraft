@@ -22,9 +22,9 @@ from swcraft_tools.auditor import AuditLog
 from swcraft_tools.editing.address import Address, FieldStep, MemberStep
 from swcraft_tools.editing.audit import AUDIT_FILENAME, CHANGE_SET_REJECTED, CHANGE_SET_STAGED
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import ChangeSetProposal, _mark_server_entries, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, _mark_server_entries, handle_request
 from swcraft_tools.editing.protocol import CreateOperation, DeltaEntry, UpdateOperation
-from swcraft_tools.editing.review import render_delta_review
+from swcraft_tools.editing.review import delta_review
 
 
 def _write(path: Path, text: str) -> None:
@@ -92,12 +92,14 @@ def test_without_the_flag_the_unique_repair_is_named_and_refused(project: Path) 
 def test_with_the_flag_the_server_adds_the_set_and_marks_the_entry(project: Path) -> None:
     _carrier(project, "Thermal")
     seen: list[ChangeSetProposal] = []
-    response = handle_request(_request(project, complete=True), project=project, review=_approve(seen))
+    response = handle_request(
+        _request(project, complete=True), project=project, host=HostChannel(review=_approve(seen))
+    )
     assert response["status"] == "committed"
     (entry,) = response["delta"]
     assert entry["origin"] == "client_and_server"
     assert entry["after"]["data_type_mappings"] == ["Thermal"]
-    assert "[the server added to this]" in render_delta_review(seen[0])
+    assert "[the server added to this]" in delta_review(seen[0]).text
 
 
 def test_a_repair_that_is_not_unique_is_refused_with_the_candidates(project: Path) -> None:
@@ -116,7 +118,7 @@ def test_a_member_added_to_an_existing_element_is_the_servers_entry(project: Pat
             "operations": [{**request["operations"][0], "value": {**request["operations"][0]["value"], "ports": []}}],
         },
         project=project,
-        review=_approve([]),
+        host=HostChannel(review=_approve([])),
     )
     baseline = handle_request({"operation": "discover", "form": "baseline"}, project=project)["baseline"]
     port = {"name": "rTemp", "direction": "require", "interface": "ITemp"}
@@ -134,7 +136,7 @@ def test_a_member_added_to_an_existing_element_is_the_servers_entry(project: Pat
             ],
         },
         project=project,
-        review=_approve([]),
+        host=HostChannel(review=_approve([])),
     )
     assert response["status"] == "committed"
     origins = {entry["address"]["path"][0]["field"]: entry.get("origin") for entry in response["delta"]}
@@ -155,7 +157,7 @@ def _baseline(project: Path) -> str:
 
 def test_the_audit_records_the_servers_operations_apart_with_the_flag(project: Path) -> None:
     _carrier(project, "Thermal")
-    response = handle_request(_request(project, complete=True), project=project, review=_approve([]))
+    response = handle_request(_request(project, complete=True), project=project, host=HostChannel(review=_approve([])))
     assert response["status"] == "committed"
     (staged,) = _records(project, CHANGE_SET_STAGED)
     assert staged["args"]["operations"] == [{"operation": "create", "address": {"layer": "swc", "element": "Logger"}}]
@@ -261,11 +263,11 @@ def test_an_unrelated_finding_answers_the_first_refusal_unchanged(project: Path,
     without = _request(project, complete=False)
     without["operations"][0]["value"]["ports"].append({"name": "rNone", "direction": "require", "interface": "INone"})
     scope = [{"operation": "create", "address": {"layer": "swc", "element": "Logger"}}] if scoped else None
-    refused = handle_request(without, project=project, approved_scope=scope)
+    refused = handle_request(without, project=project, host=HostChannel(approved_scope=scope))
     # Pass D's findings: the undeclared interface, and the unmapped type the completion would repair.
     assert refused["error"] == "broken-reference"
     assert [violation["error"] for violation in refused["additional"]] == ["consistency-violation"]
-    completed = handle_request({**without, "complete": True}, project=project, approved_scope=scope)
+    completed = handle_request({**without, "complete": True}, project=project, host=HostChannel(approved_scope=scope))
     assert completed == refused
     assert _records(project, CHANGE_SET_STAGED) == []
     assert len(_records(project, CHANGE_SET_REJECTED)) == 2
@@ -275,7 +277,7 @@ def _port_request(project: Path) -> dict[str, Any]:
     """Logger committed without ports, then a change set adding the port that speaks Temp_C."""
     request = _request(project, complete=False)
     request["operations"][0]["value"]["ports"] = []
-    assert handle_request(request, project=project, review=_approve([]))["status"] == "committed"
+    assert handle_request(request, project=project, host=HostChannel(review=_approve([])))["status"] == "committed"
     return {
         "operation": "change_set",
         "baseline": _baseline(project),
@@ -293,9 +295,9 @@ def test_a_scope_that_does_not_cover_the_servers_row_answers_the_first_refusal(p
     _carrier(project, "Thermal")
     request = _port_request(project)
     scope = [{"operation": "create", "address": request["operations"][0]["address"]}]
-    refused = handle_request(request, project=project, approved_scope=scope)
+    refused = handle_request(request, project=project, host=HostChannel(approved_scope=scope))
     assert refused["error"] == "consistency-violation"
-    completed = handle_request({**request, "complete": True}, project=project, approved_scope=scope)
+    completed = handle_request({**request, "complete": True}, project=project, host=HostChannel(approved_scope=scope))
     # Never the `unauthorized-delta` the server's own create would have drawn.
     assert completed == refused
     assert _records(project, CHANGE_SET_STAGED)[1:] == []
@@ -304,7 +306,7 @@ def test_a_scope_that_does_not_cover_the_servers_row_answers_the_first_refusal(p
 def test_a_scope_over_the_created_element_covers_the_servers_row(project: Path) -> None:
     _carrier(project, "Thermal")
     scope = [{"operation": "create", "address": {"layer": "swc", "element": "Logger"}}]
-    response = handle_request(_request(project, complete=True), project=project, approved_scope=scope)
+    response = handle_request(_request(project, complete=True), project=project, host=HostChannel(approved_scope=scope))
     assert response["status"] == "staged"
 
 
@@ -312,9 +314,9 @@ def test_the_servers_own_entry_is_headlined_as_added_by_the_server(project: Path
     _carrier(project, "Thermal")
     request = _port_request(project)
     seen: list[ChangeSetProposal] = []
-    response = handle_request({**request, "complete": True}, project=project, review=_approve(seen))
+    response = handle_request({**request, "complete": True}, project=project, host=HostChannel(review=_approve(seen)))
     assert response["status"] == "committed"
-    assert "[added by the server]" in render_delta_review(seen[0])
+    assert "[added by the server]" in delta_review(seen[0]).text
 
 
 def test_a_field_entry_holding_a_server_member_is_both_parties_and_a_sibling_is_neither() -> None:
@@ -360,7 +362,7 @@ def test_a_repair_that_would_reverse_the_clients_own_remove_answers_the_first_re
     _carrier(project, "Thermal")
     request = _request(project, complete=False)
     request["operations"][0]["value"]["data_type_mappings"] = ["Thermal"]
-    assert handle_request(request, project=project, review=_approve([]))["status"] == "committed"
+    assert handle_request(request, project=project, host=HostChannel(review=_approve([])))["status"] == "committed"
     path = [{"field": "data_type_mappings"}, {"member": "Thermal"}]
     without = {
         "operation": "change_set",
@@ -369,7 +371,7 @@ def test_a_repair_that_would_reverse_the_clients_own_remove_answers_the_first_re
     }
     refused = handle_request(without, project=project)
     assert refused["error"] == "consistency-violation"
-    completed = handle_request({**without, "complete": True}, project=project, review=_approve([]))
+    completed = handle_request({**without, "complete": True}, project=project, host=HostChannel(review=_approve([])))
     assert completed == refused
     assert "Thermal" in (project / "model/swc/example/Logger.yaml").read_text(encoding="utf-8")
 
@@ -379,7 +381,7 @@ def test_a_component_renamed_in_the_change_set_is_completed_under_its_new_name(p
     _carrier(project, "Thermal")
     request = _request(project, complete=False)
     request["operations"][0]["value"]["data_type_mappings"] = ["Thermal"]
-    assert handle_request(request, project=project, review=_approve([]))["status"] == "committed"
+    assert handle_request(request, project=project, host=HostChannel(review=_approve([])))["status"] == "committed"
     renamed = {**request["operations"][0]["value"], "name": "Recorder"}
     del renamed["data_type_mappings"]
     response = handle_request(
@@ -393,7 +395,7 @@ def test_a_component_renamed_in_the_change_set_is_completed_under_its_new_name(p
             ],
         },
         project=project,
-        review=_approve([]),
+        host=HostChannel(review=_approve([])),
     )
     assert response["status"] == "committed"
     created = next(entry for entry in response["delta"] if entry["address"]["element"] == "Recorder")
@@ -423,7 +425,7 @@ def test_an_update_of_any_field_touches_the_component_and_completes_its_earlier_
             ],
         },
         project=project,
-        review=_approve([]),
+        host=HostChannel(review=_approve([])),
     )
     assert response["status"] == "committed"
     origins = {entry["address"]["path"][0]["field"]: entry.get("origin") for entry in response["delta"]}

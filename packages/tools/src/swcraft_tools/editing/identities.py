@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
 from functools import cached_property
 from typing import Any, Literal
@@ -59,6 +59,7 @@ from swcraft_tools.editing.apply import (
     element_kind_of,
 )
 from swcraft_tools.editing.protocol import (
+    REST_AS_HELD,
     ChangeOperation,
     CreateOperation,
     RemoveOperation,
@@ -668,28 +669,59 @@ def _decide(node: _Node, cleared: bool, index: _Index) -> tuple[_Action, str | N
     return "refuse", held
 
 
-def _immutable(node: _Node, held: str) -> Violation:
+def _immutable(node: _Node, held: str, operations: Sequence[ChangeOperation]) -> Violation:
     what = "clearing it" if node.stated is None else "changing it"
     return Violation(
         error=IMMUTABLE_FIELD,
         message=(
-            f"'{UUID_FIELD}' holds '{held}' at {node.words} and is immutable: {what} repairs a duplicate only, and "
-            "no other element or member holds this value; leave the field out to keep it"
+            f"leave '{UUID_FIELD}' out of the change to keep '{held}', held at {node.words}"
+            f"{_the_rest(node, operations)}; a "
+            f"'{UUID_FIELD}' is immutable, {what} repairs a duplicate only, and no other element or member holds this "
+            "value"
         ),
         addresses=(node.address,),
     )
 
 
-def _conflict(node: _Node, uuid: str, holders: list[_Node]) -> Violation:
+def _the_rest(node: _Node, operations: Sequence[ChangeOperation]) -> str:
+    """What an ``update`` sent again without this ``uuid`` has to carry; ``""`` where none replaced *node*."""
+    replaced = any(
+        isinstance(operation, UpdateOperation)
+        and (operation.address.layer, operation.address.element) == (node.layer, node.element)
+        and node.path[: len(operation.address.path)] == operation.address.path
+        for operation in operations
+    )
+    return f"; {REST_AS_HELD}" if replaced else ""
+
+
+def _conflict(
+    node: _Node, uuid: str, holders: list[_Node], kept: Set[str], operations: Sequence[ChangeOperation]
+) -> Violation:
     other = next(holder for holder in holders if holder is not node)
     return Violation(
         error=IDENTITY_CONFLICT,
         message=(
-            f"the UUID '{uuid}' stated at {node.words} is held by {other.words} too, and a UUID identifies one "
-            f"element or member; omit the field and a fresh one is minted"
+            f"{_without_the_stated(node, kept)}{_the_rest(node, operations)}; the UUID '{uuid}' stated at "
+            f"{node.words} is held by {other.words} too, and a UUID identifies one element or member"
         ),
         addresses=(node.address,),
     )
+
+
+def _without_the_stated(node: _Node, kept: Set[str]) -> str:
+    """Return what to do instead of stating a taken UUID at *node*, and what it then holds (rules 1 to 4).
+
+    *kept* holds, in their compared form, the UUIDs the model keeps and those a rename carries over.
+    """
+    if node.pair.mode == "held" and node.held is not None:
+        # Two baseline addresses hold this one: left out, the duplicate would stand.
+        return f"clear '{UUID_FIELD}' with an update that states it null, and a fresh one is minted"
+    omit = f"leave '{UUID_FIELD}' out of the change"
+    if node.pair.mode == "held":
+        return f"{omit}, and this one stays without, or state a value nothing else holds"
+    if node.pair.mode == "paired" and node.held is not None and element_identity.uuid_identity(node.held) not in kept:
+        return f"{omit}, and the renamed one keeps '{node.held}'"
+    return f"{omit}, and this one gets a value nothing else holds"
 
 
 def _element_renames(staged: StagedModel, touched: Sequence[TouchedElement]) -> dict[tuple[str, str], str]:
@@ -912,7 +944,7 @@ def settle_identities(
 
     Args:
         staged: pass B's staged model; its touched elements are changed in place.
-        operations: the change set's operations, for the clears of rule 1's repair.
+        operations: the change set's operations, for the clears of rule 1's repair and for what a refusal says.
         touched: pass B's touched elements.
 
     Returns:
@@ -926,7 +958,9 @@ def settle_identities(
     nodes = _nodes(staged, touched, clears, _element_renames(staged, touched))
     decisions = [(node, *_decide(node, node.place in cleared, index)) for node in nodes]
     violations = [
-        _immutable(node, value) for node, action, value in decisions if action == "refuse" and value is not None
+        _immutable(node, value, operations)
+        for node, action, value in decisions
+        if action == "refuse" and value is not None
     ]
     if violations:
         return tuple(violations), tuple(touched)
@@ -944,11 +978,12 @@ def settle_identities(
             settled.append((node, value))
         elif action in ("inherit", "mint"):
             settled.append((node, None))
+    kept = frozenset(holders)
     for node, action, value in decisions:
         if action == "take" and value is not None:
             holders.setdefault(element_identity.uuid_identity(value), []).append(node)
     conflicts = tuple(
-        _conflict(node, value, holders[element_identity.uuid_identity(value)])
+        _conflict(node, value, holders[element_identity.uuid_identity(value)], kept, operations)
         for node, action, value in decisions
         if action == "take" and value is not None and len(holders[element_identity.uuid_identity(value)]) > 1
     )

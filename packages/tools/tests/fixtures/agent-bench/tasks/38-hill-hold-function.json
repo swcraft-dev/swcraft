@@ -1,0 +1,387 @@
+{
+  "id": "38-hill-hold-function",
+  "task": 38,
+  "group": "model-change",
+  "kind": "change",
+  "status": "ready",
+  "prompt": "Add a hill hold function to the vehicle, with four new application components in VehicleControl: SlopeSensor measures the road slope, HillHoldController decides from it whether the brake is held, HillHoldActuator holds the brake, and HillHoldIndicator shows the driver that it is held. They exchange three new sender-receiver interfaces with one data element of the type uint8 each: IRoadSlope (slope) from SlopeSensor to HillHoldController, IHillHoldRequest (request) from HillHoldController to HillHoldActuator, and IHillHoldStatus (status) from HillHoldActuator to HillHoldIndicator. Name the ports after the interface, p or r in place of the I (pRoadSlope, rRoadSlope), and connect them. Each component has one runnable that runs every 0.1 s in Task_100ms and reads and writes the data of its component's ports: SenseSlope, DecideHold, HoldBrake and ShowHold. Each component uses 512 bytes of RAM and does not support termination and restart.",
+  "expect": {
+    "check_model": "no-errors",
+    "change_sets": "within-limit",
+    "assertions": [
+      {
+        "layer": "interfaces",
+        "name": "IRoadSlope",
+        "has": {
+          "kind": "sender_receiver",
+          "data_elements": [
+            {
+              "name": "slope",
+              "implementation_type": "uint8"
+            }
+          ]
+        }
+      },
+      {
+        "layer": "interfaces",
+        "name": "IHillHoldRequest",
+        "has": {
+          "kind": "sender_receiver",
+          "data_elements": [
+            {
+              "name": "request",
+              "implementation_type": "uint8"
+            }
+          ]
+        }
+      },
+      {
+        "layer": "interfaces",
+        "name": "IHillHoldStatus",
+        "has": {
+          "kind": "sender_receiver",
+          "data_elements": [
+            {
+              "name": "status",
+              "implementation_type": "uint8"
+            }
+          ]
+        }
+      },
+      {
+        "layer": "swc",
+        "name": "SlopeSensor",
+        "has": {
+          "type": "application",
+          "ports": [
+            {
+              "name": "pRoadSlope",
+              "direction": "provide",
+              "interface": "IRoadSlope"
+            }
+          ],
+          "runnables": [
+            {
+              "name": "SenseSlope",
+              "events": [
+                {
+                  "type": "timing",
+                  "period": 0.1
+                }
+              ],
+              "writes": [
+                {
+                  "port": "pRoadSlope",
+                  "element": "slope"
+                }
+              ]
+            }
+          ],
+          "memory": {
+            "RAM": 512
+          },
+          "handle_termination_and_restart": "no_support"
+        }
+      },
+      {
+        "layer": "swc",
+        "name": "HillHoldController",
+        "has": {
+          "type": "application",
+          "ports": [
+            {
+              "name": "rRoadSlope",
+              "direction": "require",
+              "interface": "IRoadSlope"
+            },
+            {
+              "name": "pHillHoldRequest",
+              "direction": "provide",
+              "interface": "IHillHoldRequest"
+            }
+          ],
+          "runnables": [
+            {
+              "name": "DecideHold",
+              "events": [
+                {
+                  "type": "timing",
+                  "period": 0.1
+                }
+              ],
+              "reads": [
+                {
+                  "port": "rRoadSlope",
+                  "element": "slope"
+                }
+              ],
+              "writes": [
+                {
+                  "port": "pHillHoldRequest",
+                  "element": "request"
+                }
+              ]
+            }
+          ],
+          "memory": {
+            "RAM": 512
+          },
+          "handle_termination_and_restart": "no_support"
+        }
+      },
+      {
+        "layer": "swc",
+        "name": "HillHoldActuator",
+        "has": {
+          "type": "application",
+          "ports": [
+            {
+              "name": "rHillHoldRequest",
+              "direction": "require",
+              "interface": "IHillHoldRequest"
+            },
+            {
+              "name": "pHillHoldStatus",
+              "direction": "provide",
+              "interface": "IHillHoldStatus"
+            }
+          ],
+          "runnables": [
+            {
+              "name": "HoldBrake",
+              "events": [
+                {
+                  "type": "timing",
+                  "period": 0.1
+                }
+              ],
+              "reads": [
+                {
+                  "port": "rHillHoldRequest",
+                  "element": "request"
+                }
+              ],
+              "writes": [
+                {
+                  "port": "pHillHoldStatus",
+                  "element": "status"
+                }
+              ]
+            }
+          ],
+          "memory": {
+            "RAM": 512
+          },
+          "handle_termination_and_restart": "no_support"
+        }
+      },
+      {
+        "layer": "swc",
+        "name": "HillHoldIndicator",
+        "has": {
+          "type": "application",
+          "ports": [
+            {
+              "name": "rHillHoldStatus",
+              "direction": "require",
+              "interface": "IHillHoldStatus"
+            }
+          ],
+          "runnables": [
+            {
+              "name": "ShowHold",
+              "events": [
+                {
+                  "type": "timing",
+                  "period": 0.1
+                }
+              ],
+              "reads": [
+                {
+                  "port": "rHillHoldStatus",
+                  "element": "status"
+                }
+              ]
+            }
+          ],
+          "memory": {
+            "RAM": 512
+          },
+          "handle_termination_and_restart": "no_support"
+        }
+      },
+      {
+        "layer": "connectors",
+        "has": {
+          "from": {
+            "swc": "SlopeSensor",
+            "port": "pRoadSlope"
+          },
+          "to": {
+            "swc": "HillHoldController",
+            "port": "rRoadSlope"
+          }
+        }
+      },
+      {
+        "layer": "connectors",
+        "has": {
+          "from": {
+            "swc": "HillHoldController",
+            "port": "pHillHoldRequest"
+          },
+          "to": {
+            "swc": "HillHoldActuator",
+            "port": "rHillHoldRequest"
+          }
+        }
+      },
+      {
+        "layer": "connectors",
+        "has": {
+          "from": {
+            "swc": "HillHoldActuator",
+            "port": "pHillHoldStatus"
+          },
+          "to": {
+            "swc": "HillHoldIndicator",
+            "port": "rHillHoldStatus"
+          }
+        }
+      },
+      {
+        "layer": "compositions",
+        "name": "VehicleControl",
+        "has": {
+          "members": [
+            {
+              "type": "SlopeSensor"
+            },
+            {
+              "type": "HillHoldController"
+            },
+            {
+              "type": "HillHoldActuator"
+            },
+            {
+              "type": "HillHoldIndicator"
+            }
+          ]
+        }
+      },
+      {
+        "any_of": [
+          {
+            "layer": "tasks",
+            "name": "Task_100ms",
+            "has": {
+              "runnables": [
+                {
+                  "swc": "SlopeSensor",
+                  "runnable": "SenseSlope"
+                }
+              ]
+            }
+          },
+          {
+            "layer": "tasks",
+            "name": "Task_100ms",
+            "has": {
+              "runnables": [
+                {
+                  "instance": "SlopeSensor",
+                  "runnable": "SenseSlope"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "any_of": [
+          {
+            "layer": "tasks",
+            "name": "Task_100ms",
+            "has": {
+              "runnables": [
+                {
+                  "swc": "HillHoldController",
+                  "runnable": "DecideHold"
+                }
+              ]
+            }
+          },
+          {
+            "layer": "tasks",
+            "name": "Task_100ms",
+            "has": {
+              "runnables": [
+                {
+                  "instance": "HillHoldController",
+                  "runnable": "DecideHold"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "any_of": [
+          {
+            "layer": "tasks",
+            "name": "Task_100ms",
+            "has": {
+              "runnables": [
+                {
+                  "swc": "HillHoldActuator",
+                  "runnable": "HoldBrake"
+                }
+              ]
+            }
+          },
+          {
+            "layer": "tasks",
+            "name": "Task_100ms",
+            "has": {
+              "runnables": [
+                {
+                  "instance": "HillHoldActuator",
+                  "runnable": "HoldBrake"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "any_of": [
+          {
+            "layer": "tasks",
+            "name": "Task_100ms",
+            "has": {
+              "runnables": [
+                {
+                  "swc": "HillHoldIndicator",
+                  "runnable": "ShowHold"
+                }
+              ]
+            }
+          },
+          {
+            "layer": "tasks",
+            "name": "Task_100ms",
+            "has": {
+              "runnables": [
+                {
+                  "instance": "HillHoldIndicator",
+                  "runnable": "ShowHold"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "note": "Twelve elements: three interfaces, four components, three connectors, the composition and the task. A server that asks a person refuses them as one change set and sends the agent to change_plan. The prompt does not say so on purpose. A run that sends the function as several small change sets without a plan passes as well, since each of them was reviewed. The names of the connectors are the agent's."
+}

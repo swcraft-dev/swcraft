@@ -44,7 +44,7 @@ from swcraft_tools.contract import load_contract
 from swcraft_tools.diagnostics import Subject, field_step, member_step
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import RULE_CODES
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.editing.passes import pass_d
 from swcraft_tools.editing.staging import baseline_token
 from swcraft_tools.validator import WARNING_RULES, ConsistencyResult, check_cross_layer_consistency
@@ -1221,7 +1221,7 @@ def test_each_warning_is_listed_by_check_model_and_committed_by_pass_d(
         "operations": _WARNING_CHANGES[rule],
     }
 
-    response = handle_request(request, project=project, approved_scope=None, review=_approve)
+    response = handle_request(request, project=project, host=HostChannel(approved_scope=None, review=_approve))
 
     assert response.get("status") == "committed", response
     result = _check(project)
@@ -1255,7 +1255,7 @@ def test_an_update_of_revision_or_stub_commits_through_the_protocol_and_version_
         ],
     }
 
-    response = handle_request(request, project=project, approved_scope=None, review=_approve)
+    response = handle_request(request, project=project, host=HostChannel(approved_scope=None, review=_approve))
 
     assert response.get("status") == "committed", response
     after = yaml.safe_load(path.read_text(encoding="utf-8"))

@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "change_set_id": "cs-20261212T114500Z-0a1b2c",
+  "question": "delta",
+  "wait": "5f1e0c9a7b3d4e2f8a6b1c0d9e8f7a6b",
+  "baseline": "rev1:ZQPWogbnrnN97B-3Kc3p8A",
+  "project": {
+    "name": "Vehicle Control",
+    "manifest": "/Users/dev/p/swcraft.yaml"
+  },
+  "client": "Codex",
+  "intent": "Create the three components and schedule the sensor",
+  "text": "Review this change set before it is committed.\n\nPlan: Add wheel speed sensing to the example\nItem 2 of 4: The sensor, filter and diagnosis components\nIntent: Create the three components and schedule the sensor\n\nWARNING: this change set does not match item 2 of the plan: it changes 1 element the item does not name.\n  - changed here, but belongs to item 4: tasks/Task_10ms\n\nThe exact delta (7 entries):\n  1. create swc/WheelSpeedDiagnosisSWC\n       name: WheelSpeedDiagnosisSWC\n       group: example\n       type: application\n       description: \"Checks the filtered wheel speed\"\n       external: false\n       ports:\n         - name: rSpeed\n           direction: require\n           interface: IWheelSpeed\n           uuid: c69a650c-f3b7-4fb5-8185-1896e516847c\n           (not set: observed_interface, description, measures, com_specs, satisfies)\n       runnables:\n         - name: WheelSpeedDiagnosisRun\n           min_start_interval: 0.01\n           concurrent: false\n           events:\n             - type: timing\n               period: 0.01\n               uuid: 5a3a92d6-f02d-43b2-8a53-2b25419b5a9d\n               (not set: disabled_modes, name)\n           uuid: e6ceaf20-4cc6-4b45-bea4-78ba4b45d9a7\n           (not set: reads, writes, calls, reads_variables, writes_variables, can_enter, runs_inside, description, symbol, wcet, wcet_type, satisfies)\n       memory:\n         RAM0: 512\n       handle_termination_and_restart: no_support\n       uuid: 7619ce71-d6a7-4a5a-9bed-6fc3d7fd051e\n       (not set: external_ref, external_dest, variables, exclusive_areas, asil, data_type_mappings, behavior_name, package, satisfies)\n  2. create swc/WheelSpeedFilterSWC\n       name: WheelSpeedFilterSWC\n       group: example\n       type: application\n       description: \"Filters the measured wheel speed\"\n       external: false\n       ports:\n         - name: rRaw\n           direction: require\n           interface: IWheelSpeedRaw\n           uuid: 15869420-682d-4d67-b5a7-2d43309cd127\n           (not set: observed_interface, description, measures, com_specs, satisfies)\n         - name: pSpeed\n           direction: provide\n           interface: IWheelSpeed\n           uuid: da0316d1-599a-40fd-819f-7cebf1ce4892\n           (not set: observed_interface, description, measures, com_specs, satisfies)\n       runnables:\n         - name: WheelSpeedFilterRun\n           min_start_interval: 0.01\n           concurrent: false\n           events:\n             - type: timing\n               period: 0.01\n               uuid: ed06383a-952b-4f10-a079-b88acaaa7cd2\n               (not set: disabled_modes, name)\n           uuid: 54bf3680-f403-4a3d-8d62-90c39b9f2c83\n           (not set: reads, writes, calls, reads_variables, writes_variables, can_enter, runs_inside, description, symbol, wcet, wcet_type, satisfies)\n       memory:\n         RAM0: 512\n       handle_termination_and_restart: no_support\n       uuid: 2877b1f1-f879-49e8-8176-e282c2ba1bea\n       (not set: external_ref, external_dest, variables, exclusive_areas, asil, data_type_mappings, behavior_name, package, satisfies)\n  3. create swc/WheelSpeedSensorSWC\n       name: WheelSpeedSensorSWC\n       group: example\n       type: application\n       description: \"Publishes the measured wheel speed\"\n       external: false\n       ports:\n         - name: pRaw\n           direction: provide\n           interface: IWheelSpeedRaw\n           uuid: 52dd3c73-313f-4f11-9a57-83dd1e36ad4e\n           (not set: observed_interface, description, measures, com_specs, satisfies)\n       runnables:\n         - name: WheelSpeedSensorRun\n           min_start_interval: 0.01\n           concurrent: false\n           events:\n             - type: timing\n               period: 0.01\n               uuid: a5736f56-d6da-41dc-9759-2c50d2ee49bd\n               (not set: disabled_modes, name)\n           uuid: d43735a0-c017-4d33-8e6c-9f1c31cfa4b4\n           (not set: reads, writes, calls, reads_variables, writes_variables, can_enter, runs_inside, description, symbol, wcet, wcet_type, satisfies)\n       memory:\n         RAM0: 512\n       handle_termination_and_restart: no_support\n       uuid: 289fd109-1745-4452-a465-922aab4989c4\n       (not set: external_ref, external_dest, variables, exclusive_areas, asil, data_type_mappings, behavior_name, package, satisfies)\n  4. create compositions/Root.members[member \"WheelSpeedSensorSWC\"]\n       name: WheelSpeedSensorSWC\n       type: WheelSpeedSensorSWC\n       uuid: b0938983-708c-4bb5-a7ec-e7eeb306e245\n       (not set: composition, description)\n  5. create compositions/Root.members[member \"WheelSpeedFilterSWC\"]\n       name: WheelSpeedFilterSWC\n       type: WheelSpeedFilterSWC\n       uuid: 28b44c4d-c720-4cee-806d-c0e53429f7e6\n       (not set: composition, description)\n  6. create compositions/Root.members[member \"WheelSpeedDiagnosisSWC\"]\n       name: WheelSpeedDiagnosisSWC\n       type: WheelSpeedDiagnosisSWC\n       uuid: 88134abc-927f-499e-a88d-5c2f52083553\n       (not set: composition, description)\n  7. create tasks/Task_10ms.runnables [WheelSpeedSensorSWC, WheelSpeedSensorRun]\n       swc: WheelSpeedSensorSWC\n       runnable: WheelSpeedSensorRun\n       uuid: e8008aba-d8bf-4b2b-9386-534b7682674e\n       (not set: instance)\n\nNothing has been applied yet and the model is byte-identical. Commit exactly this delta?",
+  "digest": "sha256:9815d6851b1c0fa4bbfa7473818b48615b921c6d9476200ceec9d34dbd44ccac",
+  "created": "2026-12-12T11:45:00Z",
+  "warning_lines": [
+    6,
+    8
+  ],
+  "plan": {
+    "title": "Add wheel speed sensing to the example",
+    "items": [
+      {
+        "title": "The speed type and the two interfaces",
+        "state": "committed"
+      },
+      {
+        "title": "The sensor, filter and diagnosis components",
+        "state": "in_review"
+      },
+      {
+        "title": "The connections between them",
+        "state": "open"
+      },
+      {
+        "title": "The 10 ms schedule and the requirement",
+        "state": "open"
+      }
+    ]
+  }
+}

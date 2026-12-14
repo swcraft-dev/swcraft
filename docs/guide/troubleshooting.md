@@ -38,8 +38,14 @@ VS Code](vscode.md#when-something-is-missing).
 
 ## The assistant { #the-assistant }
 
-<!-- purpose: When the assistant reports a change as staged and the model files never change -->
+<!-- purpose: When a change stays staged and the files never change, or a plan or a review cannot be shown -->
 
 | Symptom | Cause and fix |
 |---|---|
 | The assistant reports a change as `staged` and the model never changes | Its SWCraft server runs without a review mode, and then it stages and writes nothing — fail closed. In VS Code the extension always starts the server with the review in a SWCraft tab, so this is a chat client configured by hand, or a server started from a terminal without `SWCRAFT_REVIEW`. Set it to `panel` for the SWCraft review tab in VS Code (keep VS Code open on the project), or `elicit` for a client that asks in its own chat. Nothing was lost: a staged change writes no model file ([The assistant](assistant.md#if-the-assistant-reports-changes-you-never-see)). |
+| The assistant says the SWCraft extension must be updated and opened on the project | It wanted to show you [a plan](vscode.md#a-large-change-comes-as-a-plan), and no extension on this machine has said that it can show one: the extension is older than SWCraft, or no window has been open on the project since the update. Bring SWCraft and the extension to the same release, open the project in VS Code, reload the window, and ask the assistant again. Changes that need no plan are reviewed as before. |
+| The assistant waits for a plan's answer and no tab opens | No VS Code window is open on the project; or the extension was put back to an older release after a newer one had run, so SWCraft still believes that it can show a plan. Cancel the call in the chat, update the extension and ask again. |
+| **Pending Change Sets** shows *Question made by another SWCraft release* | An assistant's SWCraft and this extension are of different releases, and the extension cannot read the question, so a click opens no tab. Update both to the same release, then ask the assistant again. |
+| The assistant names a plan that is no longer there | A plan lasts as long as the assistant's session with SWCraft, and the session was restarted. The items you approved are in the model; ask the assistant for a plan for the rest. |
+| A plan was closed by a fault, and the assistant says to inspect the model | Writing the files of an item failed partway, so a part of that item may be in the model. Look at what changed with `git status` and `git diff`, keep or undo it, run `swcraft check-model`, and then ask the assistant for a plan for the rest. |
+| A change is abandoned because its new values are too long to be shown whole | Your chat client asks the review question in its own chat (`SWCRAFT_REVIEW` is `elicit`), which shows a limited amount of text, and SWCraft lets nobody approve a new value that was cut. Ask for smaller changes, or review in VS Code (`panel`), where every new value is shown whole. |

@@ -1,0 +1,23 @@
+name: HillHoldController
+type: application
+ports:
+- name: rRoadSlope
+  direction: require
+  interface: IRoadSlope
+- name: pHillHoldRequest
+  direction: provide
+  interface: IHillHoldRequest
+runnables:
+- name: DecideHold
+  events:
+  - type: timing
+    period: 0.1
+  reads:
+  - port: rRoadSlope
+    element: slope
+  writes:
+  - port: pHillHoldRequest
+    element: request
+memory:
+  RAM: 512
+handle_termination_and_restart: no_support

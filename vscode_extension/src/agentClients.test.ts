@@ -19,6 +19,7 @@ import {
   clientServerFiles,
   companionApplies,
   conflictWarnings,
+  hookNoticesFor,
   loadClientTable,
   parseClientTable,
   preselectedClients,
@@ -302,6 +303,29 @@ test("parseClientTable refuses what swcraft_tools.agent_clients refuses (test_ag
   refused((d) => {
     d.clients[0].preselectInHosts = ["kiro"];
   }, /preselectInHosts names the host kiro in two rows/);
+  // The optional hookNotice column, as test_agent_clients.py's notice cases.
+  refused((d) => {
+    d.clients[1].hookNotice = "a\nb";
+  }, /row 1 hookNotice must be one line/);
+  refused((d) => {
+    d.clients[1].hookNotice = "";
+  }, /row 1 hookNotice must be a non-empty string/);
+  refused((d) => {
+    d.clients[1].hook = null;
+  }, /row 1 hookNotice needs a hook/);
+});
+
+test("hookNoticesFor: a row's notice when its hook was written, and only Codex's row has one", () => {
+  const hooks = TABLE.clients.flatMap((client) => (client.hook === null ? [] : [client.hook]));
+  const codex = clientNamed(TABLE, "codex");
+  assert.deepEqual(hookNoticesFor(TABLE, hooks), [codex.hookNotice]);
+  assert.deepEqual(
+    hookNoticesFor(
+      TABLE,
+      hooks.filter((hook) => hook !== codex.hook),
+    ),
+    [],
+  );
 });
 
 test("parseClientTable: preselectInHosts is optional", () => {

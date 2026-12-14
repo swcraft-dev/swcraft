@@ -20,7 +20,9 @@ import {
   decisionRecord,
   EARLIER_ANSWER_IN_PLACE,
   NO_LONGER_WAITING,
+  PANEL_FILE,
   type PendingRecord,
+  panelRecord,
   parsePending,
   pendingFileName,
   REVIEW_AVAILABLE_KEY,
@@ -31,14 +33,21 @@ import {
   reviewKey,
   reviewTabTitle,
   STALE_MS,
+  UNREADABLE_LABEL,
 } from "./reviewCore";
-import { REVIEW_OPEN_TITLE, REVIEW_TABS_REACH, ReviewTabs, reviewNodeCommand } from "./reviewTabs";
+import {
+  REVIEW_OPEN_TITLE,
+  REVIEW_TABS_REACH,
+  ReviewTabs,
+  reviewNodeCommand,
+  reviewNodeIcon,
+} from "./reviewTabs";
 import { FAKE_COLUMNS, FakeReviewTabsHost, type FakeTabPanel, PROJECT_ROOT } from "./testSupport";
 
-const PENDING = fs.readFileSync(
-  path.join(PROJECT_ROOT, "fixtures", "review", "pending.json"),
-  "utf8",
-);
+function vector(name: string): string {
+  return fs.readFileSync(path.join(PROJECT_ROOT, "fixtures", "review", name), "utf8");
+}
+const PENDING = vector("pending.json");
 const OTHER_WAIT = "0f".repeat(16);
 
 const roots: string[] = [];
@@ -62,9 +71,13 @@ function setup(): { host: FakeReviewTabsHost; reviews: ReviewTabs; dir: string; 
   return { host, reviews: new ReviewTabs(host), dir, manifest };
 }
 
-/** The shared vector's record, asked by the project at *manifest*. */
-function recordOf(manifest: string, overrides: Partial<PendingRecord> = {}): PendingRecord {
-  const parsed = parsePending(PENDING);
+/** A shared vector's record, `pending.json`'s by default, asked by the project at *manifest*. */
+function recordOf(
+  manifest: string,
+  overrides: Partial<PendingRecord> = {},
+  text = PENDING,
+): PendingRecord {
+  const parsed = parsePending(text);
   assert.ok(parsed.ok);
   return {
     ...parsed.record,
@@ -141,6 +154,51 @@ test("with no project detected a re-read lists nothing, opens nothing and clears
   ]);
   assert.equal(host.queries.get("reviewsDir"), undefined, "the directory is not read");
   assert.deepEqual(reviews.reviewViewChildren(), []);
+});
+
+test("panel.json is written by the first re-read and again when it is missing, and left alone while it is there", () => {
+  const { reviews, dir } = setup();
+  const file = path.join(dir, PANEL_FILE);
+  // Another release's file: what this extension shows must stand in its place.
+  fs.writeFileSync(file, "{}", "utf8");
+  reviews.rereadReviews();
+  assert.equal(fs.readFileSync(file, "utf8"), panelRecord());
+
+  // A window of another release may have started since.
+  fs.writeFileSync(file, "{}", "utf8");
+  reviews.rereadReviews();
+  assert.equal(fs.readFileSync(file, "utf8"), "{}");
+
+  // The user emptied the directory, or removed it, while the window is open.
+  fs.rmSync(file);
+  reviews.rereadReviews();
+  assert.equal(fs.readFileSync(file, "utf8"), panelRecord());
+  fs.rmSync(dir, { recursive: true });
+  reviews.rereadReviews();
+  assert.deepEqual(fs.readdirSync(dir), [PANEL_FILE]);
+});
+
+test("panel.json is not written without a project", () => {
+  const { host, reviews, dir } = setup();
+  host.manifests = [];
+  reviews.rereadReviews();
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test("a panel.json that cannot be written is logged once, tried again and stops nothing else", () => {
+  const { host, reviews, dir, manifest } = setup();
+  // A folder at the name refuses the rename, on every platform.
+  fs.mkdirSync(path.join(dir, PANEL_FILE));
+  writePending(dir, recordOf(manifest));
+  reviews.rereadReviews();
+  reviews.rereadReviews();
+  assert.equal(host.errors.length, 1);
+  assert.match(host.errors[0], /panel\.json could not be written/);
+  assert.equal(creates(host).length, 1, "the waiting question is shown all the same");
+
+  fs.rmdirSync(path.join(dir, PANEL_FILE));
+  reviews.rereadReviews();
+  assert.equal(fs.readFileSync(path.join(dir, PANEL_FILE), "utf8"), panelRecord());
 });
 
 test("a question whose heartbeat is older than STALE_MS by the host's clock is not shown", () => {
@@ -262,6 +320,77 @@ test("only a tab's message writes a decision; the open and refresh commands writ
     decisionRecord(record, "approve", record.digest),
   );
   assert.ok(host.events.includes("dispose"), "the answered tab closes");
+});
+
+test("Stop the plan writes a stop on the item's question; on a plan question it writes nothing", () => {
+  const { host, reviews, dir, manifest } = setup();
+  const item = recordOf(manifest, {}, vector("pending-item.json"));
+  const plan = recordOf(manifest, {}, vector("pending-plan.json"));
+  writePending(dir, item);
+  writePending(dir, plan);
+  reviews.rereadReviews();
+  assert.ok(host.events.includes(`badge 2 ${reviewBadgeTooltip(2, true)}`));
+  assert.equal(host.panels.length, 2);
+  const tabOf = (record: PendingRecord) =>
+    host.panels.find((panel) => panel.title === reviewTabTitle(record));
+  tabOf(plan)?.receive({ decision: "stop", digest: plan.digest });
+  assert.deepEqual(decisions(dir), []);
+  tabOf(item)?.receive({ decision: "stop", digest: item.digest });
+  assert.deepEqual(decisions(dir), [decisionFileName(item)]);
+  assert.equal(
+    fs.readFileSync(path.join(dir, decisionFileName(item)), "utf8"),
+    vector("decision-stop.json"),
+  );
+});
+
+test("the stop question's tab writes a stop or a keep, and refuses an approve", () => {
+  for (const decision of ["stop", "reject", "approve"] as const) {
+    const { host, reviews, dir, manifest } = setup();
+    const stop = recordOf(manifest, {}, vector("pending-plan-stop.json"));
+    writePending(dir, stop);
+    reviews.rereadReviews();
+    assert.ok(host.events.includes(`badge 1 ${reviewBadgeTooltip(1, true)}`));
+    const panel = onlyPanel(host);
+    assert.equal(panel.title, reviewTabTitle(stop));
+    panel.receive({ decision, digest: stop.digest });
+    if (decision === "approve") {
+      assert.deepEqual(decisions(dir), []);
+      continue;
+    }
+    const written = JSON.parse(fs.readFileSync(path.join(dir, decisionFileName(stop)), "utf8"));
+    assert.deepEqual([written.question, written.decision], ["plan-stop", decision]);
+  }
+});
+
+test("a question of another release is a row with no tab, counted on the badge", () => {
+  const { host, reviews, dir, manifest } = setup();
+  const record = recordOf(manifest);
+  writePending(dir, record);
+  const foreign = "cs-20261212T120000Z-0a1b2c.colour";
+  fs.writeFileSync(
+    path.join(dir, `${foreign}.pending.json`),
+    JSON.stringify({ format: 3, project: { name: "x", manifest } }),
+    "utf8",
+  );
+  fs.writeFileSync(path.join(dir, "panel.json"), JSON.stringify({ project: { manifest } }), "utf8");
+  reviews.rereadReviews();
+  assert.equal(creates(host).length, 1, "only the readable question opens a tab");
+  assert.ok(host.events.includes(`badge 2 ${reviewBadgeTooltip(2, true)}`));
+  const rows = reviews.reviewViewChildren();
+  assert.deepEqual(
+    rows.map((row) => [row.key, row.question]),
+    [
+      [reviewKey(record), "delta"],
+      [foreign, undefined],
+    ],
+  );
+  assert.equal(rows[1].label, UNREADABLE_LABEL);
+  assert.equal(reviewNodeCommand(rows[1]), undefined);
+  assert.notEqual(reviewNodeIcon(rows[1]), reviewNodeIcon(rows[0]));
+  // Gone from the directory, gone from the view.
+  fs.rmSync(path.join(dir, `${foreign}.pending.json`));
+  reviews.rereadReviews();
+  assert.equal(reviews.reviewViewChildren().length, 1);
 });
 
 test("a click that met an earlier answer leaves the review tab live", () => {

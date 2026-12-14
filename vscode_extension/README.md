@@ -264,9 +264,10 @@ The two help commands, **Open Guide** and **Check Editor Tooling**, are not in t
 in the `…` at the top of the SWCraft view, which VS Code shows when the pointer is over the view or
 the view has focus.
 
-Below the tree, the **Pending Change Sets** view lists every change set an assistant is waiting on
-you to review, one row per question, with the count on the view's badge; a click opens or reveals
-its review tab (*The MCP server, and the agent in Copilot Chat* below).
+Below the tree, the **Pending Change Sets** view lists every question an assistant is waiting on
+you to answer: a change set, a plan for a large change, an item of one, or whether to stop a plan. Each has one row, with the count on the view's badge; a click opens or reveals
+its review tab (*The MCP server, and the agent in Copilot Chat* below). A row *Question made by another SWCraft
+release* has no tab: SWCraft and this extension are of different releases, and the two are updated together.
 
 Each tree item shows that command's last run as a verb and a clock time — `built 12:39`,
 `opened 12:39`, `exported 12:41`, `imported 12:42`, `failed 12:41` — cleared after thirty seconds; a failure keeps
@@ -371,9 +372,10 @@ overwritten outright. Codex's hook file is written only where there is none or w
 SWCraft's guard and nothing else, an older version of it included: Codex reads one
 `.codex/hooks.json` per project, so one holding anything more, or that does not parse, is yours,
 and onboarding keeps it and says so in one line, in the output and in its closing message — add
-the SWCraft guard's entry (`swcraft guard --host codex`) to it by hand. Codex runs a project's hook only in a
-git repository, so for a folder that is none onboarding adds one more line, in the same two
-places: `git init` makes it one.
+the SWCraft guard's entry (`swcraft guard --host codex`) to it by hand. Without a git
+repository Codex does not run the guard for a session started in a subfolder of the project, so
+for a folder in none onboarding adds one more line, in the same two places: after `git init` in
+the project folder the guard runs there too.
 
 Since 0.23.0 it first asks which chat clients the project is for — GitHub Copilot, Codex, Claude
 Code and Kiro — and writes the chosen clients' files only, with Copilot ticked to begin with in VS
@@ -538,8 +540,10 @@ The definition's environment sets exactly two keys: `SWCRAFT_REVIEW=panel` and `
 The first is the review boundary. Under the server's default `stage-only` mode nothing is asked and
 **nothing commits** — a change set is computed, validated and abandoned. Under `panel` the server
 renders the delta it computed and the extension opens a **SWCraft review tab** with that text and
-**Approve** and **Reject**; only Approve commits, and Reject or a cancelled call abandons. The
-question waits until you answer it, the assistant cancels it, or the assistant's session ends. A tab closed unanswered is reopened from the **Pending Change
+**Approve** and **Reject**; only Approve commits, and Reject or a cancelled call abandons. A
+large change comes as a plan first, then item by item, each in a tab of its own: approving the plan changes nothing in
+the model, and **Stop the plan** on an item ends the plan and keeps the items already committed. When you ask the
+assistant to stop, the tab offers **Stop the plan** and **Keep the plan**. The question waits until you answer it, the assistant cancels it, or the assistant's session ends. A tab closed unanswered is reopened from the **Pending Change
 Sets** view.
 The same tab reviews every assistant that uses this server, `swcraft agent` in a terminal included,
 so VS Code has to be open on the project while one works. The second key is there because an MCP
@@ -568,7 +572,7 @@ SWCraft.
 The agent's profile grants SWCraft's tools and `view`, read-only, for one purpose: Copilot hands a
 tool's answer over whole only up to about 8 KB and saves a larger one to a temporary file, which the
 agent reads with `view`. The **model guard**, `.github/hooks/swcraft.json`, is a Copilot
-`PreToolUse` hook that runs `swcraft guard` before every tool call, in every Copilot mode. Of the
+`preToolUse` hook that runs `swcraft guard` before every tool call, in every Copilot mode. Of the
 file and search tools it knows, it denies a read of the model directory and a search of the model
 directory or of a folder above it, the project folder included; a call among them it cannot judge
 is denied too, and the saved answer is allowed. Where the project's `swcraft.yaml` is there but
@@ -588,8 +592,8 @@ Codex has a model guard of its own, `.codex/hooks.json`, which runs `swcraft gua
 before each shell command and file edit: it denies an edit of a file in the model directory and a
 shell command naming the model directory or a path in it, a command it cannot read as one, and an
 edit of `swcraft.yaml` or `.codex/` — so Codex cannot change the pinned release or the manifest for
-you. Codex runs it only once you trust it in Codex's `/hooks` list, and again after the file
-changes; the extension cannot see that, so no Health row reports it. A hook that cannot start makes
+you. Codex runs it only once you trust it — in its settings in VS Code, with `/hooks` in a terminal — and again
+after the file changes, and does not say when it skips it; onboarding says so when it writes the file; the extension cannot see that, so no Health row reports it. A hook that cannot start makes
 Codex run the tool anyway, and a `swcraft` from before `--host` makes Codex block every shell
 command and edit. What it does not reach is the guide's *The model guard under Codex* section.
 

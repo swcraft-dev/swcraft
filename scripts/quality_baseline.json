@@ -12,7 +12,7 @@
   "module_lines": {},
   "test_file_lines": {},
   "docstring_lines": {
-    "swcraft_mcp.panel_review::": 41,
+    "swcraft_mcp.panel_review::": 40,
     "swcraft_mcp.server::change_set": 43,
     "swcraft_mcp.server::read": 54,
     "swcraft_tools.writer.arxml_generation.components::_emit_com_specs": 34,
@@ -81,8 +81,6 @@
     "swcraft_tools.editing.audit::ChangeSetAuditor.staged": 6,
     "swcraft_tools.editing.delta::_collection_entries": 6,
     "swcraft_tools.editing.delta::_list_entries": 6,
-    "swcraft_tools.editing.engine::_record_rejection": 6,
-    "swcraft_tools.editing.engine::handle_request": 8,
     "swcraft_tools.editing.read::read": 11,
     "swcraft_tools.editing.read::read_answer": 11,
     "swcraft_tools.editing.read::read_value": 10,

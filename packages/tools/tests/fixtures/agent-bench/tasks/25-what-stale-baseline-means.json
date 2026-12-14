@@ -11,6 +11,11 @@
       "sections": [
         "how-to/refusals#stale-baseline"
       ],
+      "page_parts": {
+        "how-to/refusals": [
+          1
+        ]
+      },
       "must": [
         {
           "id": "baseline",
@@ -56,6 +61,7 @@
     "calls": {
       "forbidden": [
         "change_set",
+        "change_plan",
         "build",
         "validate",
         "export_component",

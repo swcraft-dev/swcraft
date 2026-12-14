@@ -542,7 +542,7 @@ def _same_but_the_uuid_value(before: str, after: str) -> bool:
 
 def _commit(project: SwcraftProject, plan: Plan, baseline: str, action: str) -> None:
     """Send *plan* as one change set stating *baseline*; print the outcome, exit 1 unless it committed."""
-    from swcraft_tools.editing.engine import handle_request  # noqa: PLC0415 -- start-up: the editing engine loads for `swcraft uuid` alone
+    from swcraft_tools.editing.engine import HostChannel, handle_request  # noqa: PLC0415 -- start-up: the editing engine loads for `swcraft uuid` alone
 
     declined: list[str] = []
     request = {
@@ -554,8 +554,10 @@ def _commit(project: SwcraftProject, plan: Plan, baseline: str, action: str) -> 
     response = handle_request(
         request,
         project=project,
-        review=uuid_boundary(plan.named, declined, action),
-        notes=lambda note: print(f"Note: {note}", file=sys.stderr),
+        host=HostChannel(
+            review=uuid_boundary(plan.named, declined, action),
+            notes=lambda note: print(f"Note: {note}", file=sys.stderr),
+        ),
     )
     if "error" in response:
         if response["error"] == "stale-baseline":

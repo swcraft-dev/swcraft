@@ -1,0 +1,37 @@
+{
+  "format": 2,
+  "change_set_id": "pl-20261212T113000Z-1a2b3c",
+  "question": "plan",
+  "wait": "5f1e0c9a7b3d4e2f8a6b1c0d9e8f7a6b",
+  "baseline": null,
+  "project": {
+    "name": "Vehicle Control",
+    "manifest": "/Users/dev/p/swcraft.yaml"
+  },
+  "client": "Codex",
+  "intent": "Add wheel speed sensing to the example",
+  "text": "Review this plan before any work on it starts.\n\nIntent: Add wheel speed sensing to the example\n\nApproving the plan changes nothing in the model. Each item is proposed later as a change set of its own,\nwith its exact delta, and needs an approval of its own. What is committed stays if the plan is stopped.\n\nThe plan (4 items, 11 elements):\n\n  Item 1: The speed type and the two interfaces\n    - implementation_types/WheelSpeed\n    - interfaces/IWheelSpeedRaw\n    - interfaces/IWheelSpeed\n\n  Item 2: The sensor, filter and diagnosis components\n    - swc/WheelSpeedSensorSWC\n    - swc/WheelSpeedFilterSWC\n    - swc/WheelSpeedDiagnosisSWC\n    - compositions/Root\n\n  Item 3: The connections between them\n    - connectors/Sensor_to_Filter\n    - connectors/Filter_to_Diagnosis\n\n  Item 4: The 10 ms schedule and the requirement\n    - tasks/Task_10ms\n    - requirements/REQ_WHEEL_SPEED_001\n\nNothing has been applied yet and the model is byte-identical. Approve this plan of 4 items?",
+  "digest": "sha256:c5988e50235a2eee4959984b0cba256dc2ea833960d904ffea7df28252ed6260",
+  "created": "2026-12-12T11:30:00Z",
+  "plan": {
+    "title": "Add wheel speed sensing to the example",
+    "items": [
+      {
+        "title": "The speed type and the two interfaces",
+        "state": "open"
+      },
+      {
+        "title": "The sensor, filter and diagnosis components",
+        "state": "open"
+      },
+      {
+        "title": "The connections between them",
+        "state": "open"
+      },
+      {
+        "title": "The 10 ms schedule and the requirement",
+        "state": "open"
+      }
+    ]
+  }
+}

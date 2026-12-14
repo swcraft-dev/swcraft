@@ -45,7 +45,7 @@ from repo_paths import REPO_ROOT
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import Address, FieldStep, PathStep
 from swcraft_tools.editing.diagnosis import UndiagnosedInconsistency
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
 from swcraft_tools.editing.protocol import ERROR_CLASS_MAP, FAILURE_CLASSES, READ_FORMS
 from swcraft_tools.editing.registry import PathSegmentError
 from swcraft_tools.editing.staging import baseline_token
@@ -243,7 +243,7 @@ def _dispatch(
     """
     try:
         return Outcome(
-            handle_request(request, project=project_root, approved_scope=scope, review=review),
+            handle_request(request, project=project_root, host=HostChannel(approved_scope=scope, review=review)),
             None,
         )
     except Exception as raised:  # noqa: BLE001 - a fault is an outcome here, not a test error

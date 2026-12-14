@@ -47,7 +47,7 @@ from swcraft_tools.editing.address import FieldStep, KeyStep, MemberStep
 from swcraft_tools.editing.audit import AUDIT_FILENAME
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.delta import project_delta
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.editing.staging import baseline_token
 from swcraft_tools.model_registry import production_registry
 from swcraft_tools.snapshot import load_snapshot
@@ -665,7 +665,7 @@ def _committed(project: Path, element: oracle.Stored, field_name: str, value: An
             }
         ],
     }
-    return handle_request(request, project=project, approved_scope=None, review=_approve)
+    return handle_request(request, project=project, host=HostChannel(approved_scope=None, review=_approve))
 
 
 def _field_updates(element: oracle.Stored) -> list[tuple[str, Any]]:

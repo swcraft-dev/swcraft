@@ -245,9 +245,10 @@ def test_the_template_directory_and_the_bindings_are_one_set() -> None:
     ]
 
 
-def test_no_template_exists_for_task_02() -> None:
-    assert all(template["task"] != 2 for template in BIND.load_templates())
-    assert not list(TEMPLATES_DIR.glob("02-*"))
+@pytest.mark.parametrize("number", [2, 38])
+def test_no_template_exists_for_a_task_that_names_its_own_new_components(number: int) -> None:
+    assert all(template["task"] != number for template in BIND.load_templates())
+    assert not list(TEMPLATES_DIR.glob(f"{number:02d}-*"))
 
 
 @pytest.mark.parametrize("template_id", sorted(_templates(), key=str))

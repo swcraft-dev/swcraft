@@ -137,7 +137,9 @@ class FieldDescriptor:
     """``$defs/fieldDescriptor``: one declared field of one element kind.
 
     ``placement`` is not published: it records which half of
-    :meth:`Registry.all_fields` the field belongs to.
+    :meth:`Registry.all_fields` the field belongs to. Neither are ``has_default``
+    and ``default``, the contract's declared default of an optional field, carried
+    for the review text and not part of equality.
     """
 
     name: str
@@ -151,6 +153,8 @@ class FieldDescriptor:
     element_kind: str | None = None
     collection: CollectionDescriptor | None = None
     placement: bool = False
+    has_default: bool = field(default=False, compare=False, hash=False, repr=False)
+    default: Any = field(default=None, compare=False, hash=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -780,6 +784,7 @@ def _build_fields(
     used: _FieldUse,
 ) -> tuple[FieldDescriptor, ...]:
     descriptors: list[FieldDescriptor] = []
+    defaults = tables.declared_defaults.get(kind, {})
     for attribute, info in model.model_fields.items():
         name = info.alias or attribute
         annotation = info.annotation
@@ -843,6 +848,8 @@ def _build_fields(
                 reference=annotation_record.reference if annotation_record else None,
                 element_kind=element_kind_link,
                 collection=collection,
+                has_default=name in defaults,
+                default=defaults.get(name),
             )
         )
 
@@ -926,8 +933,9 @@ def build_registry(
         )
 
     used = _FieldUse(annotations=set(), collections=set())
-    # Declared defaults for the whole-value identity reduction. Perturbed tables
-    # derive from the shipped contract, so that is where they are read without one.
+    # Declared defaults for the whole-value identity reduction and the review text.
+    # Perturbed tables derive from the shipped contract, so that is where they are
+    # read without one.
     contract = _PRODUCTION_MODEL if model_registry is None else model_registry
     declared_defaults = _declared_defaults(contract)
     tables = _FieldTables(

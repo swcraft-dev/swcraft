@@ -52,8 +52,8 @@ from swcraft_tools.editing.audit import (
     written_element_addresses,
 )
 from swcraft_tools.editing.authorization import ApprovalDecision, ApprovalMismatchError
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
-from swcraft_tools.editing.review import render_address, render_delta_review
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
+from swcraft_tools.editing.review import delta_review, render_address
 from swcraft_tools.editing.staging import StagedChangeSet, baseline_token
 from swcraft_tools.session import AuditReplayError, CommitPreflightError, ScopedSession
 from swcraft_tools.yaml_load import load_yaml_document, parse_cache_info
@@ -177,7 +177,7 @@ class TestTheThreeTerminalStates:
         before = _tree_state(_model_root(project))
         request = _request(project, _UPDATE_PRIORITY)
 
-        response = handle_request(request, project=project, review=_approver(False))
+        response = handle_request(request, project=project, host=HostChannel(review=_approver(False)))
 
         assert response["status"] == "abandoned"
         assert response["baseline"] == request["baseline"]
@@ -189,7 +189,7 @@ class TestTheThreeTerminalStates:
         before = _tree_state(_model_root(project))
         request = _request(project, _UPDATE_PRIORITY)
 
-        response = handle_request(request, project=project, review=_approver(True))
+        response = handle_request(request, project=project, host=HostChannel(review=_approver(True)))
 
         assert response["status"] == "committed"
         assert response["baseline"] != request["baseline"]
@@ -202,19 +202,21 @@ class TestTheThreeTerminalStates:
         response = handle_request(
             _request(project, _UPDATE_PRIORITY, _UPDATE_SWC_DESCRIPTION),
             project=project,
-            review=_approver(True, seen=seen),
+            host=HostChannel(review=_approver(True, seen=seen)),
         )
         assert [entry.to_json() for entry in seen[0].delta] == response["delta"]
 
     def test_the_audit_ref_names_the_change_set_the_log_recorded(self, project: Path) -> None:
-        response = handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
+        response = handle_request(
+            _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True))
+        )
         identifiers = {
             entry["args"]["change_set_id"] for entry in _entries(project) if "change_set_id" in entry.get("args", {})
         }
         assert identifiers == {response["audit_ref"]}
 
     def test_the_commit_block_is_contiguous_and_closed(self, project: Path) -> None:
-        handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
+        handle_request(_request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True)))
         operations = _operations(project)
         start = operations.index(CHANGE_SET_COMMIT_INTENT)
         end = operations.index(CHANGE_SET_COMMITTED)
@@ -239,7 +241,7 @@ class TestTheReviewBoundaryIsInjected:
     def test_the_proposal_carries_the_delta_and_no_handle(self, project: Path) -> None:
         seen: list[ChangeSetProposal] = []
         request = _request(project, _UPDATE_PRIORITY)
-        handle_request(request, project=project, review=_approver(False, seen=seen))
+        handle_request(request, project=project, host=HostChannel(review=_approver(False, seen=seen)))
 
         (proposal,) = seen
         assert proposal.baseline == request["baseline"]
@@ -248,14 +250,15 @@ class TestTheReviewBoundaryIsInjected:
         assert CHANGE_SET_ID_PATTERN.fullmatch(proposal.change_set_id)
         # No handle that could name the staged transaction: `safety` is the guard's
         # verdict, `rewritten` names elements and fixed reasons, `texts` names elements
-        # and holds their files' text, never a file.
-        fields = {"change_set_id", "baseline", "intent", "delta", "safety", "rewritten", "texts"}
+        # and holds their files' text, never a file. `plan` is a copy of a plan's state, never its book.
+        fields = {"change_set_id", "baseline", "intent", "delta", "safety", "rewritten", "texts", "plan"}
         assert set(vars(proposal)) == fields
+        assert proposal.plan is None
         assert [(text.layer, text.identity) for text in proposal.texts] == [("tasks", "Task_10ms")]
         assert proposal.safety.changes == ()  # a priority update weakens no check
 
     def test_a_boundary_that_declines_leaves_a_declined_record(self, project: Path) -> None:
-        handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(False))
+        handle_request(_request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(False)))
         (approved,) = [entry for entry in _entries(project) if entry["operation"] == CHANGE_SET_APPROVED]
         assert approved["args"]["decision"] == "declined"
         assert approved["result"] == "declined"
@@ -270,7 +273,7 @@ class TestTheReviewBoundaryIsInjected:
             )
 
         with pytest.raises(ApprovalMismatchError):
-            handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=replayed)
+            handle_request(_request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=replayed))
         assert _tree_state(_model_root(project)) == before
         assert CHANGE_SET_APPROVED not in _operations(project)
 
@@ -298,7 +301,7 @@ class TestTheReviewedDeltaReachesTheCommit:
         monkeypatch.setattr(engine_mod, "diff_snapshots", counted)
         monkeypatch.setattr(ScopedSession, "commit", captured)
 
-        handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
+        handle_request(_request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True)))
 
         assert len(projected) == 1
         assert committed[0] is projected[0]
@@ -320,10 +323,10 @@ class TestTheReviewedDeltaReachesTheCommit:
         questions: list[str] = []
 
         def review(proposal: ChangeSetProposal) -> ApprovalDecision:
-            questions.append(render_delta_review(proposal))
+            questions.append(delta_review(proposal).text)
             return ApprovalDecision(proposal.change_set_id, proposal.baseline, approved=True)
 
-        response = handle_request(_request(project, *operations), project=project, review=review)
+        response = handle_request(_request(project, *operations), project=project, host=HostChannel(review=review))
 
         assert response["status"] == "committed"
         assert len(response["delta"]) == count
@@ -346,7 +349,9 @@ class TestTheReviewedDeltaReachesTheCommit:
 
         _sabotage_shadow(monkeypatch, move_the_model)
 
-        response = handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
+        response = handle_request(
+            _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True))
+        )
 
         assert response["error"] == "stale-baseline"
         assert response["failure_class"] == "stale"
@@ -367,7 +372,9 @@ class TestFaultsAreNotRejections:
         notes: list[str] = []
 
         response = handle_request(
-            _request(project, _UPDATE_PRIORITY), project=project, review=_approver(True), notes=notes.append
+            _request(project, _UPDATE_PRIORITY),
+            project=project,
+            host=HostChannel(review=_approver(True), notes=notes.append),
         )
 
         assert response["status"] == "abandoned"
@@ -388,7 +395,9 @@ class TestFaultsAreNotRejections:
         )
 
         with pytest.raises(AuditReplayError):
-            handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
+            handle_request(
+                _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True))
+            )
         assert _tree_state(_model_root(project)) == before
 
     def test_a_fault_in_the_delta_projection_still_leaves_a_lifecycle_record(
@@ -403,7 +412,9 @@ class TestFaultsAreNotRejections:
         before = _tree_state(_model_root(project))
 
         with pytest.raises(ValueError):
-            handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
+            handle_request(
+                _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True))
+            )
 
         assert _tree_state(_model_root(project)) == before
         assert CHANGE_SET_ABANDONED in _operations(project)
@@ -420,7 +431,9 @@ class TestFaultsAreNotRejections:
         _fail_log_write_for(monkeypatch, CHANGE_SET_COMMIT_INTENT)
 
         with pytest.raises(CommitPreflightError):
-            handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
+            handle_request(
+                _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True))
+            )
         assert _tree_state(_model_root(project)) == before
         assert CHANGE_SET_COMMITTED not in _operations(project)
 
@@ -434,7 +447,9 @@ class TestACommitWhoseTrailIsIncomplete:
         _fail_log_write_for(monkeypatch, CHANGE_SET_COMMITTED)
 
         response = handle_request(
-            _request(project, _UPDATE_PRIORITY), project=project, review=_approver(True), notes=notes.append
+            _request(project, _UPDATE_PRIORITY),
+            project=project,
+            host=HostChannel(review=_approver(True), notes=notes.append),
         )
 
         # Committed in full; only the trail is incomplete.
@@ -457,7 +472,9 @@ class TestACommitWhoseTrailIsIncomplete:
         monkeypatch.setattr(AuditLog, "replay_entry", patched)
 
         response = handle_request(
-            _request(project, _UPDATE_PRIORITY), project=project, review=_approver(True), notes=notes.append
+            _request(project, _UPDATE_PRIORITY),
+            project=project,
+            host=HostChannel(review=_approver(True), notes=notes.append),
         )
 
         assert response["status"] == "committed"
@@ -468,7 +485,9 @@ class TestACommitWhoseTrailIsIncomplete:
 
     def test_a_note_sink_is_optional(self, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _fail_log_write_for(monkeypatch, CHANGE_SET_COMMITTED)
-        response = handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
+        response = handle_request(
+            _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True))
+        )
         assert response["status"] == "committed" and "audit_ref" not in response
 
 
@@ -494,7 +513,9 @@ class TestANoOpUpdateWritesNothing:
     def test_it_stages_with_an_empty_delta_and_writes_no_file(self, project: Path, scoped: bool) -> None:
         before = _tree_state(_model_root(project))
         response = handle_request(
-            _request(project, self._no_op(project)), project=project, approved_scope=self.SCOPE if scoped else None
+            _request(project, self._no_op(project)),
+            project=project,
+            host=HostChannel(approved_scope=self.SCOPE if scoped else None),
         )
         assert response["status"] == "staged"
         assert response["delta"] == []
@@ -506,8 +527,7 @@ class TestANoOpUpdateWritesNothing:
         response = handle_request(
             _request(project, self._no_op(project)),
             project=project,
-            approved_scope=self.SCOPE if scoped else None,
-            review=_approver(True),
+            host=HostChannel(approved_scope=self.SCOPE if scoped else None, review=_approver(True)),
         )
         # No `UnexplainedChangeError` is the assertion.
         assert response["status"] == "committed"
@@ -539,8 +559,10 @@ class TestAbandonIsIdempotentAndAlwaysSucceeds:
         roots: list[Path] = []
         _sabotage_shadow(monkeypatch, lambda staging: roots.append(Path(staging.model_root).parent))
 
-        handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
-        handle_request(_request(project, _UPDATE_SWC_DESCRIPTION), project=project, review=_approver(False))
+        handle_request(_request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True)))
+        handle_request(
+            _request(project, _UPDATE_SWC_DESCRIPTION), project=project, host=HostChannel(review=_approver(False))
+        )
         handle_request(
             _request(project, _UPDATE_PRIORITY, baseline=baseline_token(_model_root(project))), project=project
         )
@@ -583,7 +605,7 @@ class TestTheSafetyGuardIsAlwaysOn:
             seen.append(proposal)
             return ApprovalDecision(proposal.change_set_id, proposal.baseline, approved=False)
 
-        handle_request(_request(project, _WEAKEN_ENFORCEMENT), project=project, review=review)
+        handle_request(_request(project, _WEAKEN_ENFORCEMENT), project=project, host=HostChannel(review=review))
 
         (proposal,) = seen
         (change,) = proposal.safety.changes
@@ -595,8 +617,7 @@ class TestTheSafetyGuardIsAlwaysOn:
         response = handle_request(
             _request(project, _WEAKEN_ENFORCEMENT),
             project=project,
-            review=_safety_approver(approved=True, safety_approved=False),
-            notes=notes.append,
+            host=HostChannel(review=_safety_approver(approved=True, safety_approved=False), notes=notes.append),
         )
         # `abandoned`, not `unauthorized-delta`: the client's authority was never the obstacle.
         assert response["status"] == "abandoned"
@@ -610,7 +631,7 @@ class TestTheSafetyGuardIsAlwaysOn:
         handle_request(
             _request(project, _WEAKEN_ENFORCEMENT),
             project=project,
-            review=_safety_approver(approved=True, safety_approved=False),
+            host=HostChannel(review=_safety_approver(approved=True, safety_approved=False)),
         )
         (abandoned,) = [entry for entry in _entries(project) if entry["operation"] == CHANGE_SET_ABANDONED]
         assert "RAM0" in abandoned["args"]["reason"]
@@ -620,7 +641,7 @@ class TestTheSafetyGuardIsAlwaysOn:
         response = handle_request(
             _request(project, _WEAKEN_ENFORCEMENT),
             project=project,
-            review=_safety_approver(approved=True, safety_approved=True),
+            host=HostChannel(review=_safety_approver(approved=True, safety_approved=True)),
         )
         assert response["status"] == "committed"
         assert "advisory" in (_model_root(project) / "hardware" / "RAM0.yaml").read_text(encoding="utf-8")
@@ -629,7 +650,7 @@ class TestTheSafetyGuardIsAlwaysOn:
         handle_request(
             _request(project, _WEAKEN_ENFORCEMENT),
             project=project,
-            review=_safety_approver(approved=True, safety_approved=False),
+            host=HostChannel(review=_safety_approver(approved=True, safety_approved=False)),
         )
         # The trail of a declined delta; `change_set_approved.args` tells the two apart.
         assert _operations(project) == [CHANGE_SET_STAGED, CHANGE_SET_APPROVED, CHANGE_SET_ABANDONED]
@@ -641,7 +662,7 @@ class TestTheSafetyGuardIsAlwaysOn:
         handle_request(
             _request(project, _WEAKEN_ENFORCEMENT),
             project=project,
-            review=_safety_approver(approved=True, safety_approved=True),
+            host=HostChannel(review=_safety_approver(approved=True, safety_approved=True)),
         )
         approved = next(entry for entry in _entries(project) if entry["operation"] == CHANGE_SET_APPROVED)
         assert approved["args"]["safety_decision"] == "approved"
@@ -670,7 +691,7 @@ class TestTheSafetyGuardIsAlwaysOn:
                 {"operation": "remove", "address": {"layer": "hardware", "element": "RAM0"}},
             ),
             project=project,
-            review=_safety_approver(approved=True, safety_approved=False),
+            host=HostChannel(review=_safety_approver(approved=True, safety_approved=False)),
         )
         assert response["status"] == "abandoned"
 
@@ -711,7 +732,7 @@ class TestTheSafetyGuardIsAlwaysOn:
                 },
             ),
             project=project,
-            review=review,
+            host=HostChannel(review=review),
         )
 
         (proposal,) = seen
@@ -726,7 +747,7 @@ class TestTheSafetyGuardIsAlwaysOn:
         response = handle_request(
             _request(project, _UPDATE_PRIORITY),
             project=project,
-            review=_safety_approver(approved=True, safety_approved=False),
+            host=HostChannel(review=_safety_approver(approved=True, safety_approved=False)),
         )
         assert response["status"] == "committed"
 
@@ -789,7 +810,9 @@ class TestWriterRefusalsBecomeProtocolCodes:
         self, project: Path, operations: tuple[dict[str, Any], ...], expected_address: dict[str, Any]
     ) -> None:
         before = _tree_state(_model_root(project))
-        response = handle_request(_request(project, *operations), project=project, review=_approver(True))
+        response = handle_request(
+            _request(project, *operations), project=project, host=HostChannel(review=_approver(True))
+        )
         assert response["error"] == "consistency-violation"
         assert response["addresses"] == [expected_address]
         assert _tree_state(_model_root(project)) == before
@@ -833,6 +856,120 @@ class TestWriterRefusalsBecomeProtocolCodes:
             project=project,
         )
         assert response["error"] == "broken-reference"
+
+
+def _absent(element: str, *member: str) -> dict[str, Any]:
+    """The address of a component the model does not hold, or of a port of it."""
+    path = {"path": [{"field": "ports"}, {"member": name}] for name in member}
+    return {"layer": "swc", "element": element, **path}
+
+
+_REMOVE_A = {"operation": "remove", "address": _absent("GoneA")}
+_REMOVE_B = {"operation": "remove", "address": _absent("GoneB")}
+_REMOVE_PORT = {"operation": "remove", "address": _absent("GoneA", "pOut")}
+_UPDATE_PORT = {
+    "operation": "update",
+    "address": _absent("GoneA", "pOut"),
+    "value": {"name": "pOut", "direction": "provide", "interface": "IExample"},
+}
+_UNKNOWN_FIELD = {
+    "operation": "update",
+    "address": {"layer": "swc", "element": "ExampleSWC", "path": [{"field": "nope"}]},
+    "value": 1,
+}
+
+
+def _create_with_ports(*ports: dict[str, Any]) -> dict[str, Any]:
+    create = _create_swc("TwinSWC")
+    stated = [{"direction": "provide", "interface": "IExample", **port} for port in ports]
+    return {**create, "value": {**create["value"], "ports": stated}}
+
+
+_BAD_PORT = {"name": "1 bad"}
+
+
+class TestAChangeSetThatRepeatsItsFirstMistake:
+    """The repeat of the first violation is reported once: the answer is that of the change set without it."""
+
+    @pytest.mark.parametrize(
+        ("operations", "without_the_repeat", "code", "addresses"),
+        [
+            pytest.param(
+                [_REMOVE_A, _REMOVE_A], [_REMOVE_A], "broken-reference", [_absent("GoneA")], id="one-remove-twice"
+            ),
+            pytest.param(
+                [_REMOVE_PORT, _UPDATE_PORT],
+                [_REMOVE_PORT],
+                "broken-reference",
+                [_absent("GoneA", "pOut")],
+                id="an-update-after-a-remove",
+            ),
+            pytest.param(
+                [_REMOVE_A, _REMOVE_B, _REMOVE_A],
+                [_REMOVE_A, _REMOVE_B],
+                "broken-reference",
+                [_absent("GoneA"), _absent("GoneB")],
+                id="another-miss-between",
+            ),
+            pytest.param(
+                [_UNKNOWN_FIELD, _UNKNOWN_FIELD],
+                [_UNKNOWN_FIELD],
+                "unknown-field",
+                [_UNKNOWN_FIELD["address"]],
+                id="one-unknown-field-twice",
+            ),
+            pytest.param(
+                [_create_with_ports(_BAD_PORT, _BAD_PORT)],
+                [_create_with_ports(_BAD_PORT)],
+                "invalid-identifier",
+                [
+                    {
+                        "layer": "swc",
+                        "element": "TwinSWC",
+                        "path": [{"field": "ports"}, {"member": "1 bad"}, {"field": "name"}],
+                    }
+                ],
+                id="two-members-with-one-illegal-name",
+            ),
+        ],
+    )
+    def test_it_is_refused_like_the_change_set_without_the_repeat(
+        self,
+        project: Path,
+        operations: list[dict[str, Any]],
+        without_the_repeat: list[dict[str, Any]],
+        code: str,
+        addresses: list[dict[str, Any]],
+    ) -> None:
+        before, token = _tree_state(_model_root(project)), baseline_token(_model_root(project))
+        response = handle_request(_request(project, *operations), project=project)
+
+        (entry,) = _entries(project)
+        assert response["error"] == code
+        named = [violation["addresses"] for violation in (response, *response.get("additional", ()))]
+        assert named == [[address] for address in addresses]
+        assert entry["operation"] == CHANGE_SET_REJECTED
+        assert entry["args"]["error"] == code
+        assert entry["args"]["addresses"] == addresses
+        assert entry["args"]["baseline"] == token
+        assert _tree_state(_model_root(project)) == before
+        assert baseline_token(_model_root(project)) == token
+        assert response == handle_request(_request(project, *without_the_repeat), project=project)
+
+    def test_two_members_stating_one_held_uuid_are_refused_once(self, project: Path) -> None:
+        held = load_yaml_document(
+            (_model_root(project) / "swc" / "example" / "ExampleSWC.yaml").read_text(encoding="utf-8")
+        )
+        port = {"name": "pTwin", "uuid": held["uuid"]}
+        response = handle_request(_request(project, _create_with_ports(port, port)), project=project)
+        assert response["error"] == "identity-conflict"
+        assert "additional" not in response
+        assert _operations(project) == [CHANGE_SET_REJECTED]
+
+    def test_the_repeat_of_a_later_miss_is_still_reported_beside_it(self, project: Path) -> None:
+        """Only the primary is never repeated; each later violation is reported as it was found."""
+        response = handle_request(_request(project, _REMOVE_A, _REMOVE_B, _REMOVE_B), project=project)
+        assert [violation["addresses"] for violation in response["additional"]] == [[_absent("GoneB")]] * 2
 
 
 class TestReadAndDiscoverMisses:
@@ -890,9 +1027,7 @@ class TestTheScopeIdSeam:
         response = handle_request(
             _request(project, _UPDATE_PRIORITY),
             project=project,
-            approved_scope=self.SCOPE,
-            scope_id=self.TURN,
-            review=_approver(True),
+            host=HostChannel(approved_scope=self.SCOPE, scope_id=self.TURN, review=_approver(True)),
         )
 
         assert response["status"] == "committed"
@@ -910,9 +1045,7 @@ class TestTheScopeIdSeam:
         handle_request(
             _request(project, _UPDATE_PRIORITY),
             project=project,
-            approved_scope=self.SCOPE,
-            scope_id=self.TURN,
-            review=_approver(False),
+            host=HostChannel(approved_scope=self.SCOPE, scope_id=self.TURN, review=_approver(False)),
         )
 
         records = self._lifecycle(project)
@@ -928,8 +1061,7 @@ class TestTheScopeIdSeam:
         response = handle_request(
             _request(project, _UPDATE_PRIORITY),
             project=project,
-            approved_scope=[],
-            scope_id=self.TURN,
+            host=HostChannel(approved_scope=[], scope_id=self.TURN),
         )
 
         assert response["error"] == "unauthorized-delta"
@@ -942,8 +1074,7 @@ class TestTheScopeIdSeam:
         response = handle_request(
             _request(project, _UPDATE_PRIORITY),
             project=project,
-            approved_scope="[not json",
-            scope_id=self.TURN,
+            host=HostChannel(approved_scope="[not json", scope_id=self.TURN),
         )
 
         assert response["error"] == "schema-violation"
@@ -952,7 +1083,7 @@ class TestTheScopeIdSeam:
         assert records[0]["scope_id"] == self.TURN
 
     def test_an_unscoped_run_writes_the_four_historical_keys_and_no_fifth(self, project: Path) -> None:
-        handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=_approver(True))
+        handle_request(_request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=_approver(True)))
 
         for record in self._lifecycle(project):
             assert list(record) == list(AuditLog.ENTRY_KEYS)
@@ -970,7 +1101,7 @@ class TestTheScopeIdSeam:
     ) -> None:
         # Both are unscoped and unaudited; a host hands the seam values to every
         # call, and an empty scope must not refuse them.
-        response = handle_request(request_, project=project, approved_scope=[], scope_id=self.TURN)
+        response = handle_request(request_, project=project, host=HostChannel(approved_scope=[], scope_id=self.TURN))
 
         assert "error" not in response
         assert not (project / "dist" / AUDIT_FILENAME).exists()
@@ -979,9 +1110,7 @@ class TestTheScopeIdSeam:
         response = handle_request(
             _request(project, _UPDATE_PRIORITY),
             project=project,
-            approved_scope=self.SCOPE,
-            scope_id=self.TURN,
-            review=_approver(True),
+            host=HostChannel(approved_scope=self.SCOPE, scope_id=self.TURN, review=_approver(True)),
         )
 
         assert self.TURN not in json.dumps(response)
@@ -1021,7 +1150,7 @@ class TestConcurrentCommitsAreSerialized:
         def submit(index: int, operation: dict[str, Any]) -> None:
             start.wait()
             responses[index] = handle_request(
-                _request(project, operation, baseline=baseline), project=project, review=self._approve
+                _request(project, operation, baseline=baseline), project=project, host=HostChannel(review=self._approve)
             )
 
         threads = [
@@ -1080,7 +1209,9 @@ class TestConcurrentCommitsAreSerialized:
 
         monkeypatch.setattr(session_mod, "_apply_model_delta", observed_apply)
 
-        response = handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=self._approve)
+        response = handle_request(
+            _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=self._approve)
+        )
         assert response["status"] == "committed"
         assert staged and staged[0]["status"] == "staged"
 
@@ -1108,7 +1239,9 @@ class TestConcurrentCommitsAreSerialized:
 
         def submit_second() -> None:
             second.append(
-                handle_request(_request(project, _UPDATE_SWC_DESCRIPTION), project=project, review=self._approve)
+                handle_request(
+                    _request(project, _UPDATE_SWC_DESCRIPTION), project=project, host=HostChannel(review=self._approve)
+                )
             )
             finished.set()
 
@@ -1123,7 +1256,9 @@ class TestConcurrentCommitsAreSerialized:
 
         monkeypatch.setattr(audit_mod.ChangeSetAuditor, "committed", parked)
 
-        response = handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=self._approve)
+        response = handle_request(
+            _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=self._approve)
+        )
         assert finished.wait(timeout=60), "the second change set never finished; the commit region deadlocked"
         assert response["status"] == "committed" and second[0]["status"] == "committed"
 
@@ -1163,7 +1298,9 @@ class TestConcurrentCommitsAreSerialized:
         monkeypatch.setattr(engine_mod, "commit_lock", recording_commit_lock)
         before = _tree_state(_model_root(project))
 
-        response = handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=self._approve)
+        response = handle_request(
+            _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=self._approve)
+        )
 
         assert response["status"] == "committed"
         assert keys == [str((project / "model2").resolve())], keys
@@ -1186,7 +1323,9 @@ class TestConcurrentCommitsAreSerialized:
 
         monkeypatch.setattr(engine_mod, "stage", retargeting_stage)
 
-        response = handle_request(_request(project, _UPDATE_PRIORITY), project=project, review=self._approve)
+        response = handle_request(
+            _request(project, _UPDATE_PRIORITY), project=project, host=HostChannel(review=self._approve)
+        )
 
         assert response["status"] == "committed"
         opened = AuditLog(str(project / "dist" / AUDIT_FILENAME)).get_entries()
@@ -1229,7 +1368,7 @@ class TestASoleEditBetweenTwoWideIntegersIsAnEdit:
         path = self._bounded(project, self.WIDE)
 
         response = handle_request(
-            _request(project, self._update(self.WIDE - 1)), project=project, review=_approver(True)
+            _request(project, self._update(self.WIDE - 1)), project=project, host=HostChannel(review=_approver(True))
         )
 
         assert response["status"] == "committed"
@@ -1247,7 +1386,9 @@ class TestASoleEditBetweenTwoWideIntegersIsAnEdit:
     def test_the_same_wide_value_is_still_no_edit(self, project: Path) -> None:
         path = self._bounded(project, self.WIDE)
         before = path.read_bytes()
-        response = handle_request(_request(project, self._update(self.WIDE)), project=project, review=_approver(True))
+        response = handle_request(
+            _request(project, self._update(self.WIDE)), project=project, host=HostChannel(review=_approver(True))
+        )
         assert response["delta"] == []
         assert path.read_bytes() == before
 
@@ -1255,7 +1396,9 @@ class TestASoleEditBetweenTwoWideIntegersIsAnEdit:
         # The rule the float bucket exists for: JSON `1024` reaches `1024.0`.
         path = self._bounded(project, 1024.0)
         before = path.read_bytes()
-        response = handle_request(_request(project, self._update(1024)), project=project, review=_approver(True))
+        response = handle_request(
+            _request(project, self._update(1024)), project=project, host=HostChannel(review=_approver(True))
+        )
         assert response["delta"] == []
         assert path.read_bytes() == before
 
@@ -1281,7 +1424,7 @@ class TestAStagedFileTheReaderRefusesIsAnsweredInTheClosedEnum:
             "value": "a\ud800b",
         }
 
-        response = handle_request(_request(project, update), project=project, review=_approver(True))
+        response = handle_request(_request(project, update), project=project, host=HostChannel(review=_approver(True)))
 
         assert response["response"] == "error"
         assert response["error"] == "consistency-violation"
@@ -1344,7 +1487,7 @@ class TestADecomposedLevelThroughTheProtocol:
         response = handle_request(
             _request(project, {"operation": "update", "address": self.ADDRESS, "value": "B(D)"}),
             project=project,
-            review=_approver(True),
+            host=HostChannel(review=_approver(True)),
         )
 
         assert response["status"] == "committed"
@@ -1357,7 +1500,7 @@ class TestADecomposedLevelThroughTheProtocol:
         response = handle_request(
             _request(project, {"operation": "update", "address": self.ADDRESS, "value": "A(A)"}),
             project=project,
-            review=_approver(True),
+            host=HostChannel(review=_approver(True)),
         )
 
         assert response["error"] == "schema-violation"

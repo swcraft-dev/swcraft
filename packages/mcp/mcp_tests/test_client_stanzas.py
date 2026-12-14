@@ -82,6 +82,7 @@ MINIMAL_ARGUMENTS: dict[str, dict[str, Any]] = {
     "read": {"address": {"layer": "hardware"}},
     "find": {"text": "x"},
     "change_set": {"baseline": "rev1:x", "operations": [{"op": "create", "address": {"layer": "requirements"}}]},
+    "change_plan": {"close": "pl-1"},
     "impact_of": {"name": "X"},
     "guide": {"section": "index"},
     "import_component": {"source": "component.arxml", "baseline": "B1"},

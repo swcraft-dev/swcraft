@@ -60,6 +60,10 @@ CALLS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "read": lambda project: {"address": {"layer": "swc"}},
     "find": lambda project: {"names": ["ExampleSWC"]},
     "change_set": lambda project: arguments(PLAIN, project),
+    "change_plan": lambda project: {
+        "intent": "Add a requirement",
+        "items": [{"title": "The requirement", "elements": [{"layer": "requirements", "element": "REQ_A"}]}],
+    },
     "model_diff": lambda project: {},
     "impact_of": lambda project: {"name": "ExampleSWC"},
     "resource_report": lambda project: {},
@@ -85,6 +89,7 @@ MAPPING_ANSWERED: dict[str, Callable[[dict[str, Any]], bool]] = {
     "guide": lambda body: body.get("response") == "guide" and bool(body.get("hits")),
     "model_diff": lambda body: body.get("response") == "diff",
     "change_set": lambda body: "error" not in body,
+    "change_plan": lambda body: body.get("status") == "staged",
     "build": lambda body: body.get("success") is True,
     "validate": lambda body: body.get("success") is True,
     "export_component": lambda body: body.get("success") is True,

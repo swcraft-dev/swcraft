@@ -313,7 +313,7 @@ def _literal_codes() -> set[str]:
 
 def test_every_code_the_checker_spells_is_one_of_codes_and_each_is_spelt() -> None:
     assert _literal_codes() == set(CHECK.CODES)
-    assert len(CHECK.CODES) == len(set(CHECK.CODES)) == 18
+    assert len(CHECK.CODES) == len(set(CHECK.CODES)) == 20
 
 
 def test_the_failures_of_a_broken_run_carry_their_codes(tmp_path: Path) -> None:

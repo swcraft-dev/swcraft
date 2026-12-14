@@ -1,21 +1,28 @@
 """Tests for the swcraft-agent CLI: the REPL, ``--script`` replays, the scenario-turn forms and ``--scoped``.
 
 Uses FakeLLMClient (no real Azure calls) and a real MCP client against a scaffolded project. Without
-``--scoped`` no scope is proposed; whether a change set commits is the server's review boundary, not this host's.
+``--scoped`` no scope is proposed; whether a change set commits is the server's review boundary, not this host's,
+and a script's ``approvals`` never answer it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
+import signal
 import sys
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 from agent_fakes import FakeLLMClient, FakeMcp
 from engine_model import commit, create, project_for
 from model_files import layer_directories
+from review_answers import APPROVE, REJECT, reviewing
+from swcraft_tools.editing.engine import handle_request
 from swcraft_tools.session import model_fingerprint
 
 _SCENARIOS_DIR = Path(__file__).resolve().parent / "fixtures" / "scenarios"
@@ -211,8 +218,9 @@ def test_cli_script_mode_prints_transcript(scaffolded_project, tmp_path, monkeyp
     cli_mod.main()
 
     captured = capsys.readouterr()
-    assert "Hello agent." in captured.out
-    assert "Hi there!" in captured.out
+    # The whole of stdout: the review hint goes to stderr, so a redirected transcript holds nothing else.
+    assert captured.out == "User: Hello agent.\nAgent: Hi there!\n\n"
+    assert cli_mod.SCRIPT_REVIEW_HINT in captured.err
 
 
 # ---------------------------------------------------------------------------
@@ -258,6 +266,14 @@ def test_the_panel_review_hint_states_the_servers_wait() -> None:
     assert "waits until you answer it there" in hint
     assert "Ctrl-C ends the agent and withdraws it" in hint
     assert "minutes" not in hint
+
+
+def test_the_script_hint_says_where_a_change_is_reviewed_and_what_approvals_answer() -> None:
+    from swcraft_agent import cli as cli_mod
+
+    assert cli_mod.PANEL_REVIEW_HINT in cli_mod.SCRIPT_REVIEW_HINT
+    assert "approvals" in cli_mod.SCRIPT_REVIEW_HINT
+    assert "--scoped" in cli_mod.SCRIPT_REVIEW_HINT
 
 
 # ---------------------------------------------------------------------------
@@ -531,7 +547,7 @@ def test_cli_scoped_repl_mode_uses_a_stdin_approver(scaffolded_project, tmp_path
 def test_cli_scoped_script_mode_uses_a_scripted_approver(
     scaffolded_project, tmp_path, monkeypatch, agent_recorder, capsys
 ):
-    """A scripted replay must never block on stdin — the answers come from the file."""
+    """A script must never block on stdin: the scope's answers come from the file."""
     from swcraft_agent import cli as cli_mod
     from swcraft_agent.approval import ScriptedApprover
 
@@ -606,19 +622,14 @@ def test_cli_keeps_a_configured_override_visible_to_the_gate(scaffolded_project,
     assert server_env["SWCRAFT_MCP_BUILD_COMMAND"] == "moon run :build"
 
 
-@pytest.mark.parametrize(
-    ("scripted", "expected"),
-    [(False, "panel"), (True, "elicit")],
-    ids=["repl-panel", "script-elicit"],
-)
-def test_cli_spawns_its_unscoped_client_in_a_reviewing_mode(
-    scaffolded_project, tmp_path, monkeypatch, agent_recorder, scripted, expected
+@pytest.mark.parametrize("scripted", [False, True], ids=["repl", "script"])
+def test_cli_spawns_its_unscoped_client_in_the_panel_mode(
+    scaffolded_project, tmp_path, monkeypatch, agent_recorder, scripted
 ):
-    """The review boundary is a property of the server's mode, not of the scope.
+    """The review boundary is a property of the server's mode, not of the scope and not of who wrote the turns.
 
-    The unscoped client carries a reviewing ``SWCRAFT_REVIEW``: ``panel`` for a REPL run, ``elicit`` for a
-    ``--script`` replay. Both scope keys go down present and empty (unset to the server; a popped key could be
-    filled from a project ``.env``, and ``[]`` would be a scope approving nothing).
+    Both scope keys go down present and empty (unset to the server; a popped key could be filled from a project
+    ``.env``, and ``[]`` would be a scope approving nothing).
     """
     import swcraft_agent.core as _core_mod
     from swcraft_agent import cli as cli_mod
@@ -634,18 +645,15 @@ def test_cli_spawns_its_unscoped_client_in_a_reviewing_mode(
 
     agent = agent_recorder.instances[0]
     client = agent.kwargs["mcp"]
-    assert client.server_env[_core_mod.REVIEW_ENV] == expected
-    assert agent.kwargs["review"] == expected
+    assert client.server_env[_core_mod.REVIEW_ENV] == "panel"
+    assert agent.kwargs["review"] == "panel"
     assert client.server_env[_core_mod.APPROVED_SCOPE_ENV] == ""
     assert client.server_env[_core_mod.SCOPE_ID_ENV] == ""
-    # The client answers the server's review elicitation (a replay's) through
-    # the same approver the agent was built with.
-    assert client.approver is agent.kwargs["approver"]
 
 
-@pytest.mark.parametrize(("scripted", "expected"), [(False, "panel"), (True, "elicit")], ids=["repl", "script"])
-def test_cli_hands_a_scoped_agent_the_mode_its_per_turn_servers_carry(
-    scaffolded_project, tmp_path, monkeypatch, agent_recorder, scripted, expected, capsys
+@pytest.mark.parametrize("scripted", [False, True], ids=["repl", "script"])
+def test_cli_hands_a_scoped_agent_the_panel_mode_its_per_turn_servers_carry(
+    scaffolded_project, tmp_path, monkeypatch, agent_recorder, scripted, capsys
 ):
     """The CLI hands a scoped run the same review mode an unscoped run's client carries.
 
@@ -662,7 +670,7 @@ def test_cli_hands_a_scoped_agent_the_mode_its_per_turn_servers_carry(
 
     cli_mod.main()
 
-    assert agent_recorder.instances[0].kwargs["review"] == expected
+    assert agent_recorder.instances[0].kwargs["review"] == "panel"
     capsys.readouterr()
 
 
@@ -709,6 +717,147 @@ def test_cli_scoped_proposes_a_scope(scaffolded_project, tmp_path, monkeypatch, 
 
     assert len(fake.structured_calls) == 1
     assert "Nothing to change." in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# A script's change is reviewed by a person
+# ---------------------------------------------------------------------------
+
+_UINT8 = {
+    "name": "uint8",
+    "kind": "base_type",
+    "size": 8,
+    "encoding": "NONE",
+    "native_declaration": "uint8_t",
+}
+_UINT8_ADDRESS = {"layer": "base_types", "element": "uint8"}
+
+
+def _add_uint8(baseline: str) -> dict:
+    return {
+        "baseline": baseline,
+        "intent": "Add the uint8 base type.",
+        "operations": [create("base_types", "uint8", _UINT8)],
+    }
+
+
+def _prepare_a_script_that_adds_uint8(manifest: Path, tmp_path: Path, monkeypatch, approvals: list[str], *flags: str):
+    """Set up ``chat --script`` over one turn that adds a base type.
+
+    Returns the LLM double, the list of the approvers the run will make, and the command's ``main``, which the
+    caller runs while someone is at the review tab (:func:`reviewing`).
+    """
+    import swcraft_agent.core as _core_mod
+    from swcraft_agent import cli as cli_mod
+
+    _write_prompt(tmp_path, monkeypatch)
+    discovered = handle_request({"operation": "discover", "form": "baseline"}, project=manifest.parent)
+    proposal = {"summary": "Add uint8", "entries": [{"operation": "create", "address": _UINT8_ADDRESS}]}
+    fake = FakeLLMClient(
+        [[("change_set", _add_uint8(discovered["baseline"]))], "Done."],
+        structured=[proposal] if "--scoped" in flags else [],
+    )
+    monkeypatch.setattr(_core_mod, "AzureOpenAIClient", lambda: fake)
+
+    approvers: list = []
+
+    class _Recorded(cli_mod.ScriptedApprover):
+        def __init__(self, answers=None) -> None:
+            super().__init__(answers)
+            approvers.append(self)
+
+    monkeypatch.setattr(cli_mod, "ScriptedApprover", _Recorded)
+    script = _make_script(tmp_path, [{"user": "Add a uint8 base type.", "approvals": approvals}])
+    monkeypatch.setattr(
+        sys, "argv", ["swcraft-agent", "chat", "--project", str(manifest), "--script", str(script), *flags]
+    )
+    return fake, approvers, cli_mod.main
+
+
+def _review_channels(manifest: Path) -> list[str]:
+    log = (manifest.parent / "dist" / "audit.jsonl").read_text(encoding="utf-8")
+    records = [json.loads(line) for line in log.splitlines()]
+    return [record["args"]["channel"] for record in records if record["operation"] == "change_set_approved"]
+
+
+@pytest.mark.parametrize(("answer", "status"), [(APPROVE, "committed"), (REJECT, "abandoned")])
+@pytest.mark.parametrize(
+    ("flags", "used"),
+    [((), []), (("--scoped",), ["y"])],
+    ids=["unscoped", "scoped"],
+)
+def test_a_scripts_approvals_never_answer_the_review_of_its_change(
+    resource_project, tmp_path, monkeypatch, capsys, flags, used, answer, status
+):
+    """A script holding more than enough ``y`` still waits for the person in VS Code, whose answer decides.
+
+    The scope question of a scoped turn takes one ``y``; every other answer stays unused.
+    """
+    from swcraft_agent import cli as cli_mod
+
+    model_root = str(resource_project.parent / "model")
+    before = model_fingerprint(model_root)
+    fake, approvers, main = _prepare_a_script_that_adds_uint8(
+        resource_project, tmp_path, monkeypatch, ["y", "y", "y"], *flags
+    )
+
+    def look() -> tuple[Any, list[str], Any]:
+        return model_fingerprint(model_root), list(fake.results), capsys.readouterr()
+
+    with reviewing(answer, look=look) as reviewer:
+        main()
+
+    assert reviewer.question is not None, "the change was put to nobody"
+    fingerprint, results, printed = reviewer.seen
+    assert (fingerprint, results) == (before, []), "while the question waited, the model or the call had moved on"
+    assert cli_mod.SCRIPT_REVIEW_HINT in printed.err, "the user is told where to answer before the wait, not after it"
+    assert json.loads(fake.results[0])["status"] == status, fake.results[0]
+    assert (model_fingerprint(model_root) == before) is (answer == REJECT)
+    assert (resource_project.parent / "model" / "data_types" / "base" / "uint8.yaml").exists() is (answer == APPROVE)
+    assert _review_channels(resource_project) == ["panel"]
+    assert approvers[-1].answers_given == used
+    assert printed.out + capsys.readouterr().out == "User: Add a uint8 base type.\nAgent: Done.\n\n"
+
+
+def test_a_scoped_script_with_no_answer_left_has_its_scope_denied(resource_project, tmp_path, monkeypatch, capsys):
+    """An exhausted ``approvals`` list still denies the scope, so no change reaches the review."""
+    model_root = str(resource_project.parent / "model")
+    before = model_fingerprint(model_root)
+    fake, approvers, main = _prepare_a_script_that_adds_uint8(resource_project, tmp_path, monkeypatch, [], "--scoped")
+
+    with reviewing(APPROVE) as reviewer:
+        main()
+
+    assert approvers[-1].answers_given == [None]
+    assert json.loads(fake.results[0])["error"] == "unauthorized-delta", fake.results[0]
+    assert reviewer.question is None
+    assert model_fingerprint(model_root) == before
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("swallowed", [False, True], ids=["seen", "swallowed"])
+@pytest.mark.parametrize("ignored", [False, True], ids=["sigint", "sigint-ignored"])
+def test_a_run_nobody_answers_is_ended_by_the_reviewer_thread(swallowed: bool, ignored: bool) -> None:
+    """The helper's own bound: a wait with no end is interrupted and reported as a failure, not left to hang.
+
+    Also where the run swallows the interrupt, and where the test process was started with SIGINT ignored.
+    """
+    never = threading.Event()
+    ended_by_itself = False
+    handler = signal.signal(signal.SIGINT, signal.SIG_IGN) if ignored else signal.getsignal(signal.SIGINT)
+    try:
+        with pytest.raises(AssertionError, match="did not end"):
+            with reviewing(APPROVE, bound_seconds=1.0):
+                with contextlib.suppress(KeyboardInterrupt) if swallowed else contextlib.nullcontext():
+                    # Timed looks, as the client's own wait: an untimed one would not see the interrupt on Windows.
+                    # The loop ends by itself should the interrupt never come.
+                    for _ in range(600):
+                        never.wait(0.05)
+                    else:
+                        ended_by_itself = True
+    finally:
+        signal.signal(signal.SIGINT, handler)
+    assert not ended_by_itself, "no interrupt came"
 
 
 # ---------------------------------------------------------------------------

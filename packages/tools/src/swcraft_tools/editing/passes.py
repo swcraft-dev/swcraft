@@ -78,7 +78,7 @@ from swcraft_tools.editing.protocol import (
     parse_read_request,
     request_operation,
 )
-from swcraft_tools.editing.resolve import Role, reference_candidates
+from swcraft_tools.editing.resolve import Role, Staged, reference_candidates
 from swcraft_tools.model_state import single_read
 from swcraft_tools.model_view import ModelInput, as_view
 from swcraft_tools.rendering import render_model_scalar
@@ -90,6 +90,7 @@ __all__ = [
     "MISS_CODES",
     "OVER_BUDGET",
     "PARTIAL_CHANGE_SET",
+    "PLAN_REQUIRED",
     "SCHEMA_VIOLATION",
     "ambiguous_baseline_violations",
     "ambiguous_member_violations",
@@ -102,6 +103,7 @@ __all__ = [
     "pass_d",
     "pass_d_findings",
     "placement_violation",
+    "plan_required_violation",
     "reserved_name_violation",
     "retired_storage_violation",
     "storage_directory_violation",
@@ -124,6 +126,9 @@ SCHEMA_VIOLATION = "schema-violation"
 #: The two codes pass C can produce, and the whole of its vocabulary.
 PARTIAL_CHANGE_SET = "partial-change-set"
 BROKEN_REFERENCE = "broken-reference"
+
+#: The refusal of the change plans, raised by no pass: the engine asks before anything is staged, and of the delta.
+PLAN_REQUIRED = "plan-required"
 
 
 def pass_a(request: Any) -> Request:
@@ -176,7 +181,7 @@ def _pass_a_change_set(request: Any) -> ChangeSetRequest:
         except EnvelopeError as exc:
             violations.append(Violation(error=SCHEMA_VIOLATION, message=str(exc)))
     if violations:
-        raise ProtocolError(ErrorResult(primary=violations[0], additional=tuple(violations[1:])))
+        raise ProtocolError(ErrorResult.of(violations))
     return ChangeSetRequest(baseline=baseline, intent=intent, operations=tuple(operations), complete=complete)
 
 
@@ -286,13 +291,14 @@ def pass_d(model_root: ModelInput, arxml_version: str | None = None) -> tuple[Vi
 
 
 def pass_d_findings(
-    model_root: ModelInput, arxml_version: str | None = None
+    model_root: ModelInput, arxml_version: str | None = None, baseline: ModelSnapshot | None = None
 ) -> tuple[tuple[Violation, ...], tuple[ConsistencyIssue, ...]]:
     """:func:`pass_d`'s violations, and the error findings they were translated from.
 
     The findings decide ``complete: true`` (the server completes a change set only
     when every error finding is one it can repair); one validation run answers both.
-    Both are empty for a valid result.
+    Both are empty for a valid result. *baseline* is the model before the change
+    set, by which a refusal tells a name the change set took away from one it never held.
 
     One :func:`~swcraft_tools.model_state.single_read` block covers the whole
     function, so each staged layer is read once; nothing writes the shadow tree
@@ -306,7 +312,7 @@ def pass_d_findings(
         if consistency.consistent:
             return (), ()
 
-        violations = diagnose(consistency, _nearest_names(view.model_root))
+        violations = diagnose(consistency, _nearest_names(view.model_root, baseline))
         if not violations:
             raise UndiagnosedInconsistency(
                 "check_cross_layer_consistency refused the staged result and none of its findings carries a rule the "
@@ -319,7 +325,7 @@ def pass_d_findings(
         return violations, consistency.records
 
 
-def _nearest_names(model_root: str) -> Callable[[str, str, tuple[Role, ...]], str]:
+def _nearest_names(model_root: str, baseline: ModelSnapshot | None) -> Callable[[str, str, tuple[Role, ...]], str]:
     """``diagnose``'s ``suggest``: the nearest names to a dangling target, over the staged model.
 
     The staged snapshot is loaded on the first broken reference only.
@@ -328,7 +334,7 @@ def _nearest_names(model_root: str) -> Callable[[str, str, tuple[Role, ...]], st
 
     def suggest(group: str, target: str, roles: tuple[Role, ...]) -> str:
         if not loaded:
-            loaded.append(load_snapshot(str(model_root)))
+            loaded.append(Staged(load_snapshot(str(model_root)).state, baseline))
         return reference_candidates(loaded[0], group, target, reg.or_current(None), roles)
 
     return suggest
@@ -771,6 +777,11 @@ def miss_violation(miss: Miss) -> Violation:
     message, which is not contract.
     """
     return Violation(error=MISS_CODES[miss.reason], message=miss.detail, addresses=(miss.address,))
+
+
+def plan_required_violation(message: str, addresses: tuple[Address, ...]) -> Violation:
+    """The refusal *message* of :class:`~swcraft_tools.editing.change_plans.PlanRequired`, as a violation."""
+    return Violation(error=PLAN_REQUIRED, message=message, addresses=addresses)
 
 
 def over_budget_violation(

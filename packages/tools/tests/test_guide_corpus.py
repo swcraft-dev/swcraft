@@ -808,7 +808,7 @@ class TestTheRealGuide:
         corpus, _ = real
         schema = json.loads((REPO_ROOT / PROTOCOL_SCHEMA).read_text(encoding="utf-8"))
         codes = schema["$defs"]["errorCode"]["enum"]
-        assert len(codes) == 11
+        assert len(codes) == 12
         explained = {key: entry for key, entry in corpus["explains"].items() if not key.startswith("rule:")}
         assert sorted(explained) == sorted(codes)
         for code, entry in explained.items():

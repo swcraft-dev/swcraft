@@ -14,11 +14,12 @@
 The scenario lives in `tests/support/greenfield_scenario.py`, shared with `scripts/tests/test_clean_install.py`;
 this module holds the assertions.
 
-The initial change set is atomic because pass D validates the assembled staged result, so there is no valid
-intermediate state: an interface no data type backs is a `broken-reference`. The removal likewise carries the port
+The initial model is a plan of two items the user approves once: its thirteen elements are more than a change set
+without a plan may state. Each item is atomic, because pass D validates the assembled staged result: an interface no
+data type backs is a `broken-reference`. The removal likewise carries the port
 and the value type that referenced or served `IBrakeLoad`.
 
-It is `slow`: it scaffolds projects, commits seven change sets, validates and builds -- twice, for determinism.
+It is `slow`: it scaffolds projects, commits eight change sets, validates and builds -- twice, for determinism.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from fixed_uuids import fixed_uuid, minting_fixed_uuids, stated_uuids
 from greenfield_scenario import (
     ALLOWED_TOOLS,
     ARTIFACTS,
+    COMMITTED_STEPS,
     ELEMENTS_ENUM,
     ELEMENTS_LINEAR,
     ELEMENTS_TABLE,
@@ -49,6 +51,7 @@ from greenfield_scenario import (
     PROJECT_NAME,
     REMOVED_IDENTITIES,
     SAME_NAME_PAIR,
+    SEED_STEPS,
     STALE_OPERATIONS,
     STATED_BEHAVIOUR,
     STATED_CALL,
@@ -135,14 +138,15 @@ class TestTheGreenfieldFlow:
             assert leaked not in rendered
         assert str(greenfield.project) not in rendered
 
-    def test_one_atomic_change_set_creates_nine_layers(self, greenfield: ScenarioRun) -> None:
-        seeded = greenfield.responses["seed"]
-        assert seeded["status"] == "committed"
-        touched = {entry["address"]["layer"] for entry in seeded["delta"]}
-        assert touched == {
+    def test_a_plan_of_two_items_creates_nine_layers(self, greenfield: ScenarioRun) -> None:
+        assert [item["state"] for item in greenfield.responses["plan"]["items"]] == ["open", "open"]
+        data, software = (greenfield.responses[key] for key in SEED_STEPS)
+        assert {entry["address"]["layer"] for entry in data["delta"]} == {
             "base_types",
             "implementation_types",
             "interfaces",
+        }
+        assert {entry["address"]["layer"] for entry in software["delta"]} == {
             "swc",
             # The scaffolded root composition, edited at a member address.
             "compositions",
@@ -151,7 +155,8 @@ class TestTheGreenfieldFlow:
             "tasks",
             "sequences",
         }
-        assert seeded["baseline"] != greenfield.first_baseline, "a commit answers with the NEW baseline token"
+        tokens = {greenfield.first_baseline, data["baseline"], software["baseline"]}
+        assert len(tokens) == 3, "a commit answers with the NEW baseline token"
 
     def test_the_same_name_pair_commits_as_two_identities_in_two_layers(self, greenfield: ScenarioRun) -> None:
         """One name, two creates, no `identity-conflict`: identity is `(layer, name)`.
@@ -435,7 +440,7 @@ class TestNothingButTheProtocolAuthoredThis:
 
     def test_the_scenario_calls_only_the_protocol_and_the_two_gates(self, greenfield: ScenarioRun) -> None:
         assert set(greenfield.tool_calls) == self.ALLOWED
-        assert greenfield.tool_calls.count("change_set") == 7
+        assert greenfield.tool_calls.count("change_set") == 8
 
     def test_every_authoring_call_is_the_one_generic_change_set_tool(self, greenfield: ScenarioRun) -> None:
         """No `add_swc`, no `add_port`, no `create_data_type` — and none exist."""
@@ -500,7 +505,7 @@ class TestTheRefusedChangeSets:
         assert structured["addresses"] == [UNAUTHORIZED_ADDRESS]
 
     def test_a_stale_change_set_is_refused_rather_than_rebased(self, greenfield: ScenarioRun) -> None:
-        """The token the run started from, seven commits later."""
+        """The token the run started from, eight commits later."""
         serve(greenfield.project)
         structured = refused(greenfield.project, STALE_OPERATIONS, baseline=greenfield.first_baseline)
         assert structured["error"] == "stale-baseline"
@@ -546,7 +551,7 @@ class TestTheRefusedChangeSets:
         """No refusal class is left untested; a new error code without a case fails here.
 
         `over-budget` is excluded by name: it refuses a read too large for the budget, which a greenfield project
-        cannot produce; it is tested on a wide model elsewhere. The exclusion is an equality, so a second untested
+        cannot produce; it is tested on a wide model elsewhere. The exclusion is an equality, so a further untested
         code still fails.
         """
         from swcraft_tools.editing.protocol import ERROR_CODES
@@ -559,6 +564,28 @@ class TestTheRefusedChangeSets:
 # ---------------------------------------------------------------------------
 # Clause 4a: the four observations agree
 # ---------------------------------------------------------------------------
+
+
+def _names_and_values(value: Any) -> list[str]:
+    """Every field name of *value*, and every scalar of it but ``null`` and ``""``, as JSON spells its inside."""
+    if isinstance(value, dict):
+        return [shown for key, item in value.items() for shown in (key, *_names_and_values(item))]
+    if isinstance(value, list):
+        return [shown for item in value for shown in _names_and_values(item)]
+    # An empty default is shown by its field's name alone.
+    return [] if value is None or value == "" else [json.dumps(value, ensure_ascii=False).strip('"')]
+
+
+def _entry_lines(question: str, number: int) -> str:
+    """The lines of the delta's entry *number* in *question*: from its heading to the next one, or to the last line."""
+    _, heading, rest = question.partition(f"\n  {number}. ")
+    assert heading, f"the question has no entry {number}"
+    return rest.partition(f"\n  {number + 1}. ")[0]
+
+
+def _is_shown(text: str, shown: str) -> bool:
+    """Whether *shown* stands in *text* as a whole: ``1`` is not shown by ``10``."""
+    return re.search(rf"(?<![\w.]){re.escape(shown)}(?![\w])", text) is not None
 
 
 class TestTheFourObservationsAgree:
@@ -579,34 +606,35 @@ class TestTheFourObservationsAgree:
         """The exact delta, which means the **values** and not only the addresses.
 
         The defect: a per-value display bound elided part of the seed's first `create`, so the human approved content
-        they had not been shown, and the audit records only addresses. The payload halves are asserted verbatim.
+        they had not been shown, and the audit records only addresses. Every field name and every value of each payload
+        half is looked for in the entry's own lines; the count of elisions below says that nothing was cut.
         """
         from swcraft_tools.editing.address import Address
         from swcraft_tools.editing.review import render_address
 
-        assert len(greenfield.questions) == 7, "one exact-delta question per committed change set"
+        plan_question, *questions = greenfield.questions
+        for item in scenario.SEED_ITEMS:
+            assert item in plan_question
+        assert len(questions) == 8, "one exact-delta question per committed change set"
         halves = 0
-        for key, question in zip(
-            ("seed", "pair", "elements", "values", "names", "update", "remove"), greenfield.questions, strict=True
-        ):
+        for key, question in zip(COMMITTED_STEPS, questions, strict=True):
             response = greenfield.responses[key]
-            for entry in response["delta"]:
+            for number, entry in enumerate(response["delta"], start=1):
+                lines = _entry_lines(question, number)
                 rendered = render_address(Address.from_json(entry["address"]))
-                assert rendered in question, f"{rendered} was committed but never shown"
+                assert rendered in lines.split("\n")[0], f"{rendered} was committed but never shown"
                 for half in ("before", "after"):
                     if half not in entry:
                         continue
-                    value = json.dumps(entry[half], ensure_ascii=False)
-                    assert value in question, f"{rendered} {half} was committed but only partly shown"
+                    missing = [shown for shown in _names_and_values(entry[half]) if not _is_shown(lines, shown)]
+                    assert missing == [], f"{rendered} {half} was committed but only partly shown"
                     halves += 1
             assert "commit" in question.lower()
         # The count keeps the loop load-bearing: an entry that stopped carrying `before`/`after` would assert nothing.
         assert halves == 36, halves
         # The only elision: the `remove` step shows its two whole removed elements' `before` in summary form, and
         # says so once per element.
-        for key, question in zip(
-            ("seed", "pair", "elements", "values", "names", "update", "remove"), greenfield.questions, strict=True
-        ):
+        for key, question in zip(COMMITTED_STEPS, questions, strict=True):
             assert "not shown" not in question
             expected = 2 if key == "remove" else 0
             assert question.count("the whole value is elided: ") == expected, key
@@ -622,12 +650,18 @@ class TestTheFourObservationsAgree:
                 "change_set_commit_intent",
                 "change_set_committed",
             ]
-            * 7
+            * 8
         )
+
+        plan_records = [record for record in greenfield.audit if record["operation"].startswith("change_plan")]
+        assert [(record["operation"], record["result"]) for record in plan_records] == [
+            ("change_plan_approved", "approved"),
+            ("change_plan_closed", "finished"),
+        ]
 
         # One change-set id per commit, shared by that commit's four records.
         ids = [record["args"]["change_set_id"] for record in greenfield.audit if "change_set_id" in record["args"]]
-        assert len(set(ids)) == 7
+        assert len(set(ids)) == 8
         assert all(CHANGE_SET_ID_PATTERN.match(value) for value in ids)
 
         # The writer half: removed storage targets are gone from the tree; written ones are in it.
@@ -696,6 +730,9 @@ class TestTheFourObservationsAgree:
 # Clause 4b: the outputs are deterministic
 # ---------------------------------------------------------------------------
 
+#: A change plan's id, alone or as the start of an item's token.
+_PLAN_ID = re.compile(r"^pl-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}(?=/|$)")
+
 #: The writer's per-session correlation id, a uuid4 hex allocated per commit block, so it differs between runs.
 _SESSION_ID = re.compile(r"^[0-9a-f]{32}$")
 
@@ -703,9 +740,9 @@ _SESSION_ID = re.compile(r"^[0-9a-f]{32}$")
 def normalize(value: object, root: str) -> object:
     """Replace everything a second identical run is *allowed* to differ in.
 
-    Only the audit records, and only four things: the change-set id, the writer session id, the timestamps and the
-    project's absolute path. Baseline tokens are content hashes and are **not** normalized. The model tree and the
-    artifacts are compared with no normalization.
+    Only the audit records, and only five things: the change-set id, the plan id, the writer session id, the
+    timestamps and the project's absolute path. Baseline tokens are content hashes and are **not** normalized. The
+    model tree and the artifacts are compared with no normalization.
     """
     if isinstance(value, dict):
         return {key: normalize(item, root) for key, item in value.items() if key != "timestamp"}
@@ -714,6 +751,8 @@ def normalize(value: object, root: str) -> object:
     if isinstance(value, str):
         if CHANGE_SET_ID_PATTERN.match(value):
             return "<change-set-id>"
+        if _PLAN_ID.match(value):
+            return _PLAN_ID.sub("<plan-id>", value)
         if _SESSION_ID.match(value):
             return "<session-id>"
         if value.startswith(root):

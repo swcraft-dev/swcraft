@@ -21,7 +21,8 @@ See it in action — the video and the full tour are on
 - **Diagrams** — component, composition, deployment and sequence views, drawn in a VS Code or Kiro tab.
 - **Requirements** — traced through Sphinx-Needs, with the test tables a test team works from.
 - **The assistant** — GitHub Copilot, Codex, Claude Code or Kiro, working only through SWCraft:
-  every change it proposes opens in a review tab for you to approve.
+  every change it proposes opens in a review tab for you to approve. A large change comes as a plan
+  whose items you approve one by one.
 
 | The assistant proposes, you decide | The gate finds what breaks |
 |---|---|

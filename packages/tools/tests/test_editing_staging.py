@@ -41,10 +41,10 @@ from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.apply import StagedModel, TouchedElement, apply_operations
 from swcraft_tools.editing.audit import AUDIT_FILENAME
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
 from swcraft_tools.editing.passes import pass_a
 from swcraft_tools.editing.protocol import REVISION_TOKEN_PATTERN, ChangeSetRequest
-from swcraft_tools.editing.review import render_delta_review
+from swcraft_tools.editing.review import delta_review
 from swcraft_tools.editing.staging import (
     STALE_BASELINE,
     PlacementRefusal,
@@ -1555,7 +1555,7 @@ class TestAnUpdateChangesOnlyItsLines:
             "baseline": baseline_token(_model_root(project_root)),
             "operations": list(operations),
         }
-        return handle_request(request, project=project_root, approved_scope=None, review=review)
+        return handle_request(request, project=project_root, host=HostChannel(approved_scope=None, review=review))
 
     def test_a_committed_update_changes_its_line_and_no_other(self, project: Path) -> None:
         _task_file(project).write_bytes(_HAND_TASK.encode("utf-8"))
@@ -1585,7 +1585,7 @@ class TestAnUpdateChangesOnlyItsLines:
 
         self._committed(project, _UPDATE_PRIORITY, seen=seen)
 
-        assert f"  - tasks/Task_10ms: {_FALLBACK_REASON}" in render_delta_review(seen[0]).splitlines()
+        assert f"  - tasks/Task_10ms: {_FALLBACK_REASON}" in delta_review(seen[0]).text.splitlines()
 
     def test_a_fallback_and_an_edit_in_one_change_set(self, project: Path) -> None:
         _mixed_line_ends(_task_file(project))
@@ -1616,7 +1616,7 @@ class TestAnUpdateChangesOnlyItsLines:
 
         assert response["status"] == "committed", response
         assert seen[0].rewritten == ()
-        assert "WARNING" not in render_delta_review(seen[0])
+        assert "WARNING" not in delta_review(seen[0]).text
         assert _task_file(project).read_bytes().decode("utf-8") == before.replace("priority: 5", "priority: 6")
         entries = AuditLog(str(project / "dist" / AUDIT_FILENAME)).get_entries()
         (written,) = [entry for entry in entries if entry["operation"] == "write_element"]
@@ -1672,7 +1672,7 @@ class TestAnUpdateChangesOnlyItsLines:
             "baseline": baseline_token(_model_root(project)),
             "operations": [_UPDATE_PRIORITY, _UPDATE_SWC_DESCRIPTION],
         }
-        response = handle_request(request, project=project, approved_scope=None, review=decline)
+        response = handle_request(request, project=project, host=HostChannel(approved_scope=None, review=decline))
 
         assert response["status"] == "abandoned"
         assert _tree_state(_model_root(project)) == before
@@ -1717,7 +1717,7 @@ class TestAnUpdateChangesOnlyItsLines:
 
         assert response["status"] == "committed", response
         assert seen[0].rewritten == (RewrittenFile("swc", "Ctl", FLOW_OVER_LINES),)
-        assert f"  - swc/Ctl: {FLOW_OVER_LINES}" in render_delta_review(seen[0]).splitlines()
+        assert f"  - swc/Ctl: {FLOW_OVER_LINES}" in delta_review(seen[0]).text.splitlines()
         assert COMMENT not in path.read_text(encoding="utf-8")
 
     def test_a_one_line_flow_list_keeps_the_comment_after_it_and_takes_no_row(self, tmp_path: Path) -> None:
@@ -2348,7 +2348,7 @@ def _staged_review(project_root: Path, request: ChangeSetRequest) -> tuple[tuple
         _apply_into(staging, request)
         rows = staging.rewritten
     proposal = ChangeSetProposal(change_set_id="cs-1", baseline="rev1:token", intent="i", delta=(), rewritten=rows)
-    return rows, render_delta_review(proposal).splitlines()
+    return rows, delta_review(proposal).text.splitlines()
 
 
 def _warning_rows(lines: list[str]) -> list[str]:
@@ -2365,7 +2365,7 @@ class TestTheWarningNamesTheRenameAndTheDroppedKeys:
         response = TestAnUpdateChangesOnlyItsLines._committed(project, *_rename_the_interface(project), seen=seen)
 
         assert response["status"] == "committed", response
-        lines = render_delta_review(seen[0]).splitlines()
+        lines = delta_review(seen[0]).text.splitlines()
         assert _warning_rows(lines) == [
             f"  - interfaces/IDiagnostics (renamed from IDiagnosticService): {_FALLBACK_REASON}"
         ]
@@ -2378,7 +2378,7 @@ class TestTheWarningNamesTheRenameAndTheDroppedKeys:
 
         assert response["status"] == "committed", response
         assert seen[0].rewritten == ()
-        assert "WARNING" not in render_delta_review(seen[0])
+        assert "WARNING" not in delta_review(seen[0]).text
 
     def test_a_rename_with_an_edit_unique_in_its_layer_is_not_a_pure_rename(self, project: Path) -> None:
         request = _change_set(
@@ -2476,7 +2476,7 @@ class TestTheWarningNamesTheRenameAndTheDroppedKeys:
         assert seen[0].rewritten == (
             RewrittenFile("tasks", "Task_10ms", _FALLBACK_REASON, dropped_keys=("zz_undeclared",)),
         )
-        assert _warning_rows(render_delta_review(seen[0]).splitlines()) == [
+        assert _warning_rows(delta_review(seen[0]).text.splitlines()) == [
             f"  - tasks/Task_10ms: {_FALLBACK_REASON}; drops the undeclared key(s) 'zz_undeclared'"
         ]
         assert b"zz_undeclared" not in task.read_bytes()
@@ -2489,7 +2489,7 @@ class TestTheWarningNamesTheRenameAndTheDroppedKeys:
         response = TestAnUpdateChangesOnlyItsLines._committed(project, *_rename_the_interface(project), seen=seen)
 
         assert response["status"] == "committed", response
-        assert _warning_rows(render_delta_review(seen[0]).splitlines()) == [
+        assert _warning_rows(delta_review(seen[0]).text.splitlines()) == [
             "  - interfaces/IDiagnostics (renamed from IDiagnosticService): "
             f"{_FALLBACK_REASON}; drops the undeclared key(s) 'zz_undeclared'"
         ]
@@ -2501,7 +2501,7 @@ class TestTheWarningNamesTheRenameAndTheDroppedKeys:
         TestAnUpdateChangesOnlyItsLines._committed(project, _UPDATE_PRIORITY, seen=seen)
 
         assert [row.dropped_keys for row in seen[0].rewritten] == [()]
-        assert "drops the undeclared" not in render_delta_review(seen[0])
+        assert "drops the undeclared" not in delta_review(seen[0]).text
 
 
 class TestAStrayKeyMeetsTheRename:

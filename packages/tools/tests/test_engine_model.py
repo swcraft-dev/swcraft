@@ -21,7 +21,7 @@ from swcraft_tools.editing.audit import (
     CHANGE_SET_STAGED,
 )
 from swcraft_tools.editing.authorization import ApprovalDecision
-from swcraft_tools.editing.engine import ChangeSetProposal, handle_request
+from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
 from swcraft_tools.model_registry import ModelRegistry, production_registry
 from swcraft_tools.project import require_project
 from swcraft_tools.yaml_load import load_yaml_document
@@ -178,7 +178,7 @@ def test_a_later_commit_by_the_test_itself_is_not_restored(project: Path) -> Non
         "operations": [engine_model.remove("interfaces", "IExtra")],
     }
 
-    response = handle_request(request, project=project, review=engine_model.approve_both)
+    response = handle_request(request, project=project, host=HostChannel(review=engine_model.approve_both))
 
     assert response["status"] == "committed"
     operations = _operations(project)

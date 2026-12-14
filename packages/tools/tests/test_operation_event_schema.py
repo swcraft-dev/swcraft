@@ -87,7 +87,7 @@ class TestTheContractDeclaresTheOperationEvent:
 
         The assertion is on the shipped version."""
         # The shipped contract version: every contract bump moves it.
-        assert load_contract()["contractVersion"] == "12.11.0"
+        assert load_contract()["contractVersion"] == "12.11.1"
 
     def test_the_kind_is_a_member_of_the_runnables_events(self) -> None:
         kind = _kinds()["kind:swc.operation_event"]

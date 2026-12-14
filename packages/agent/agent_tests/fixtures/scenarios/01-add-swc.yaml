@@ -1,8 +1,10 @@
 # Scenario 1 - add a SWC with a port, then a runnable.
 #
-# `approvals` are consumed IN ORDER by that turn's review questions; an unscoped turn
-# asks one per change set. They never carry into the next turn, and a question with no
-# answer left denies.
+# `approvals` are the answers of the replay test, whose server asks every review through them
+# (`SWCRAFT_REVIEW=elicit`): consumed IN ORDER by that turn's review questions, one per change
+# set here. They never carry into the next turn, and a question with no answer left denies.
+# `swcraft-agent chat --script` uses none of them: each change waits for a person in the SWCraft
+# review tab in VS Code.
 #
 # The first turn's `create` declares `handle_termination_and_restart` because the system
 # prompt asks it of every new component, and `satisfies` because the user names the requirement.

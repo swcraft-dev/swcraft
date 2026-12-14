@@ -34,7 +34,7 @@ from repo_paths import REPO_ROOT
 from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.diagnosis import RULE_CODES
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.model_state import ElementParseError
 from swcraft_tools.validator import (
     CONSISTENCY_RULES,
@@ -579,7 +579,7 @@ def _change_set(project: Path, operations: list[dict[str, Any]]) -> dict[str, An
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "behavioural values", "operations": operations},
         project=str(project),
-        review=_approve,
+        host=HostChannel(review=_approve),
     )
 
 

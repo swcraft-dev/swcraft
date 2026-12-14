@@ -2,11 +2,15 @@
   "name": "swcraft-vscode",
   "displayName": "SWCraft",
   "description": "VS Code integration for SWCraft: project detection, the SWCraft MCP server for Agent mode, toolchain install and health, CLI passthrough commands, and the model check's findings in the Problems panel. Never writes an architecture model file directly: a quick fix is an edit of the open buffer the user applies and saves.",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "publisher": "swcraft-local",
   "icon": "media/icon-128-color.png",
   "private": true,
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/swcraft-dev/swcraft"
+  },
   "engines": {
     "vscode": "^1.110.0"
   },
@@ -338,7 +342,7 @@
     "viewsWelcome": [
       {
         "view": "swcraftReview",
-        "contents": "No change set is waiting for your review.\nA change set waits here when an assistant whose SWCraft server runs with the panel review (`SWCRAFT_REVIEW=panel`) proposes one. Its review tab opens by itself; this list reopens a tab you closed unanswered."
+        "contents": "No change set is waiting for your review.\nA change set, or the plan of a large one, waits here when an assistant whose SWCraft server runs with the panel review (`SWCRAFT_REVIEW=panel`) proposes one. Its review tab opens by itself; this list reopens a tab you closed unanswered."
       },
       {
         "view": "swcraftResources",

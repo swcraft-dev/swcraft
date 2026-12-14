@@ -1,0 +1,82 @@
+{
+  "name": "plan-required-change-set-over-the-limit",
+  "description": "A change set that would be accepted on its merits and is larger than the host allows without a plan the user approved. It is refused before anything is staged, and the message names the tool that states a plan.",
+  "kind": "negative",
+  "context": {
+    "summary": "The `examples/basic` model, which declares no unit, behind a host that asks a person about every change set and holds one without a plan to 10 elements and 30 operations. No plan has been stated.",
+    "baseline_state": "current",
+    "host": {
+      "review_mode": "elicit",
+      "limit": { "elements": 10, "operations": 30 }
+    },
+    "notes": "Every one of the eleven units is valid and none depends on another: only their number is refused. Where nobody is asked (`stage-only`) there is no limit, and the same request is staged."
+  },
+  "input": {
+    "operation": "change_set",
+    "baseline": "rev1:9f4c2a7be3d18056",
+    "intent": "Declare the units of the measurement interfaces.",
+    "operations": [
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Volt" },
+        "value": { "name": "Volt", "display_name": "V" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Ampere" },
+        "value": { "name": "Ampere", "display_name": "A" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Newton" },
+        "value": { "name": "Newton", "display_name": "N" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Pascal" },
+        "value": { "name": "Pascal", "display_name": "Pa" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Kelvin" },
+        "value": { "name": "Kelvin", "display_name": "K" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Joule" },
+        "value": { "name": "Joule", "display_name": "J" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Hertz" },
+        "value": { "name": "Hertz", "display_name": "Hz" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Radian" },
+        "value": { "name": "Radian", "display_name": "rad" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Lumen" },
+        "value": { "name": "Lumen", "display_name": "lm" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Tesla" },
+        "value": { "name": "Tesla", "display_name": "T" }
+      },
+      {
+        "operation": "create",
+        "address": { "layer": "units", "element": "Henry" },
+        "value": { "name": "Henry", "display_name": "H" }
+      }
+    ]
+  },
+  "expected": {
+    "expected_error": "plan-required",
+    "failure_class": "invalid",
+    "violation_layer": "semantic",
+    "notes": "The rejection carries no address: it is about the size of the change set, not about any element. The client's own operations are counted, never the rows the server adds. The client states a plan with `change_plan`, and sends each approved item as a change set of its own. The real model stays byte-identical."
+  }
+}

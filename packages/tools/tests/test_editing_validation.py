@@ -54,7 +54,7 @@ from swcraft_tools.editing.diagnosis import (
     diagnose,
     emitted_identifier_violations,
 )
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.editing.passes import pass_d, pass_d_findings
 from swcraft_tools.editing.protocol import Violation
 from swcraft_tools.editing.staging import baseline_token
@@ -2179,8 +2179,10 @@ class TestTheWidenedInterfaceConditionIsDecidedOnTheWireToo:
         response = handle_request(
             request,
             project=project,
-            review=lambda proposal: ApprovalDecision(
-                change_set_id=proposal.change_set_id, baseline=proposal.baseline, approved=True
+            host=HostChannel(
+                review=lambda proposal: ApprovalDecision(
+                    change_set_id=proposal.change_set_id, baseline=proposal.baseline, approved=True
+                )
             ),
         )
 
@@ -2224,8 +2226,10 @@ class TestTheWidenedInterfaceConditionIsDecidedOnTheWireToo:
                 "operations": self._operations("speed"),
             },
             project=project,
-            review=lambda proposal: ApprovalDecision(
-                change_set_id=proposal.change_set_id, baseline=proposal.baseline, approved=True
+            host=HostChannel(
+                review=lambda proposal: ApprovalDecision(
+                    change_set_id=proposal.change_set_id, baseline=proposal.baseline, approved=True
+                )
             ),
         )
         narrow = project / "model" / "interfaces" / "IStatusNarrow.yaml"

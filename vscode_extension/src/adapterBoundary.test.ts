@@ -218,13 +218,14 @@ test("one UriHandler per extension, registered in registerCommands and handed to
   );
 });
 
-test("the Trace Links view's proposals file is the panel's one write site, and onboarding's the only other rename", () => {
+test("the Trace Links view's proposals file is the panel's one write site, and no other rename touches a model", () => {
   // A rename is how a file is replaced whole; the panel renames into place only the proposals
   // file (traceLinks.test.ts drives the byte check, the exclusive `.partial` and the rename), and
-  // onboarding its agent files. What this does not reach: a write through another spelling
+  // onboarding its agent files, the panel review its own `panel.json` in the user's SWCraft home. What this does not reach: a write through another spelling
   // (`fs.writeFileSync` straight onto a model file), and which file a rename names.
   assert.deepEqual(writersOf("fs.renameSync("), [
     ["onboarding.ts", 1],
+    ["reviewCore.ts", 1],
     ["traceLinks.ts", 1],
   ]);
 });
@@ -244,6 +245,16 @@ test("one production module writes a review decision: writeDecision is called in
   // methods makes the one call (reviewTabs.test.ts's).
   assert.deepEqual(writersOf("function writeDecision("), [["reviewCore.ts", 1]]);
   assert.deepEqual(writersOf("writeDecision("), [
+    ["reviewCore.ts", 1],
+    ["reviewTabs.ts", 1],
+  ]);
+});
+
+test("one production module writes panel.json: the re-read's", () => {
+  // A server refuses every change plan until the file is there; reviewTabs.test.ts drives when the
+  // re-read writes it. So no one line of the registration carries it: any of its re-reads does, the
+  // first, the timer's or an event's. That the registration starts one is reviewActivation.test.ts's.
+  assert.deepEqual(writersOf("writePanelRecord("), [
     ["reviewCore.ts", 1],
     ["reviewTabs.ts", 1],
   ]);

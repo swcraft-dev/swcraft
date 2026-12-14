@@ -63,7 +63,7 @@ from swcraft_tools.editing.diagnosis import (
     diagnose,
     emitted_identifier_violations,
 )
-from swcraft_tools.editing.engine import handle_request
+from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.reader import read_interfaces, read_mapping_sets, read_swc_model
 from swcraft_tools.schema import SWComponent
@@ -1015,7 +1015,7 @@ def _change_set(project: Path, operations: list[dict[str, Any]]) -> dict[str, An
     return handle_request(
         {"operation": "change_set", "baseline": token, "intent": "operation event edit", "operations": operations},
         project=str(project),
-        review=_approve,
+        host=HostChannel(review=_approve),
     )
 
 

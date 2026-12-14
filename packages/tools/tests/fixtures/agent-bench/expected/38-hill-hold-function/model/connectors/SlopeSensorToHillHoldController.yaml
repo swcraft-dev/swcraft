@@ -1,0 +1,7 @@
+name: SlopeSensorToHillHoldController
+from:
+  swc: SlopeSensor
+  port: pRoadSlope
+to:
+  swc: HillHoldController
+  port: rRoadSlope

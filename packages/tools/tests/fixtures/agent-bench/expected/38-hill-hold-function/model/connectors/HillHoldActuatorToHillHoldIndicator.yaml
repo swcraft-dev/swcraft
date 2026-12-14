@@ -1,0 +1,7 @@
+name: HillHoldActuatorToHillHoldIndicator
+from:
+  swc: HillHoldActuator
+  port: pHillHoldStatus
+to:
+  swc: HillHoldIndicator
+  port: rHillHoldStatus
