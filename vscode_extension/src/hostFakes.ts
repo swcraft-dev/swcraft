@@ -1,8 +1,8 @@
 // Recording fake hosts of activation, the report runs, the model exchange, Onboard Project, the
-// health check, the toolchain run and the activity tree, one per host: each answers from fields the
-// test sets, logs one entry per acting call to `events` and counts its queries in `queries`; a fake
-// whose tests hold a member can hold that member's next call open (`HostRecorder`). A test module:
-// testSupport.ts' `sweptModules()` leaves it out by name.
+// health check, the toolchain run, the Link Requirements tab and the activity tree, one per host:
+// each answers from fields the test sets, logs one entry per acting call to `events` and counts its
+// queries in `queries`; a fake whose tests hold a member can hold that member's next call open
+// (`HostRecorder`). A test module: testSupport.ts' `sweptModules()` leaves it out by name.
 
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -10,20 +10,24 @@ import * as path from "node:path";
 import { after } from "node:test";
 import type { ActivationHost } from "./activation";
 import type { ActivityTreeHost } from "./activityTree";
-import type { ClientPickItem } from "./agentClients";
+import { type ClientPickItem, type ClientTable, loadClientTable } from "./agentClients";
 import type { StreamedRun } from "./cliRun";
-import { type ChildCapture, mapExitCodeToOutcome, type RunOutput } from "./commandCore";
+import {
+  type ChildCapture,
+  type ImportReport,
+  mapExitCodeToOutcome,
+  type RunOutput,
+} from "./commandCore";
 import type { EditorHealthHost, ExtensionManifest } from "./editorHealth";
 import { type ExchangeFlowsHost, importTabPanels } from "./exchangeFlows";
 import type { InstalledExtension, ResourceHealth, VersionProbe } from "./healthCheck";
-import { ImportTabs } from "./importTabCore";
+import { type ImportReportRendering, ImportTabs, renderImportReport } from "./importTabCore";
+import type { LinkingTabHost } from "./linkingTab";
 import type { OnboardProjectHost } from "./onboardProject";
 import type { ReportRunsHost } from "./reportRuns";
 import { FAKE_COLUMNS, FakeTabPanel, HostRecorder, ran } from "./testSupport";
 import type { ArchiveSourceItem } from "./toolchainInstall";
 import type { ToolchainRunHost } from "./toolchainRun";
-import type { ProposalsFile } from "./traceCore";
-import type { TraceElement } from "./traceLinks";
 import {
   type ArtifactStates,
   type CommandOutcome,
@@ -37,6 +41,7 @@ import type {
   PickItem,
   PickOptions,
   ResolvedProject,
+  SpawnCliOptions,
   SpawnCliResult,
   TabPanel,
   TabPanelOptions,
@@ -122,7 +127,7 @@ class FlowHostRecorder<M extends string> extends HostRecorder<M> {
 type ReportRunsHeldMember = "showMarkdownPreview";
 
 /**
- * A recording `ReportRunsHost`. Events: `traceSearch`, `channel shown`, `channel <line>`,
+ * A recording `ReportRunsHost`. Events: `channel shown`, `channel <line>`,
  * `warn <message>`, `indicator <id> <text>` and `indicator end <id>` around the task,
  * `spawn <executable> <argv> @ <cwd>`, `outcome <id> <label> <exit code>`, `preview <file>` and
  * `refresh`. Queries: `resolveManifestOrNotify`, `executable` and `setting <root> <setting>`.
@@ -163,10 +168,6 @@ export class FakeReportRunsHost
     return this.run;
   }
 
-  async traceSearch(): Promise<void> {
-    this.events.push("traceSearch");
-  }
-
   async showMarkdownPreview(file: string): Promise<void> {
     this.events.push(`preview ${file}`);
     await this.held("showMarkdownPreview");
@@ -192,13 +193,15 @@ export const FAKE_IMPORT_TOKEN = "0123456789abcdef0123456789abcdef"; // gitleaks
 /**
  * A recording `ExchangeFlowsHost`, its text documents the opened paths. Events: `channel shown`,
  * `channel <line>`, `append <text>`, `list <executable> <argv> @ <cwd>`, `spawn <executable>
- * <argv> @ <cwd>` (`… quiet` when stdout is kept out of the channel), `indicator <id> <text>` and
+ * <argv> @ <cwd>` (`… quiet` when stdout is kept out of the channel, `… stdin` when the run is
+ * given one, kept in `inputs`), `indicator <id> <text>` and
  * `indicator end <id>` around the task, `outcome <id> <label> <exit code>`, `inform`, `warn` and
  * `error <message>`, `pick <title> <labels>`, `input <title> = <prefilled value>`, `dialog
- * <title> <defaultPath> <filters json>`, `open <file>`, `show <file>`, `remember <root> <setting>
- * <value>`, `render`, `checkModel`, and the import tabs' `create …`, `reveal …`, `dispose` (a
- * {@link FakeTabPanel} per tab). Queries: `resolveManifestOrNotify`, `executable` and `setting
- * <root> <setting>`.
+ * <title> <defaultPath> <filters json>`,
+ * `open <file>`, `show <file>`, `remember <root> <setting> <value>`, `render`, `checkModel`,
+ * `linkRequirements`, and the import tabs' `create …`, `reveal …`, `post …`, `dispose` (a
+ * {@link FakeTabPanel} per tab).
+ * Queries: `resolveManifestOrNotify`, `executable` and `setting <root> <setting>`.
  */
 export class FakeExchangeFlowsHost
   extends FlowHostRecorder<ExchangeFlowsHeldMember>
@@ -209,6 +212,8 @@ export class FakeExchangeFlowsHost
   listing: ChildCapture = { exitCode: 0, spawnFailed: false, stdout: "", stderr: "" };
   /** The runs' answers, in order; a run past the last answers `ran("")`. */
   readonly runs: SpawnCliResult[] = [];
+  /** The stdin each run was given, in order, for the runs given one. */
+  readonly inputs: string[] = [];
   /** The CLI's writes for a run of *argv*, before it answers. */
   onSpawn: ((argv: string[]) => void) | undefined;
   /** The pick's answer over the items it is given. */
@@ -283,11 +288,26 @@ export class FakeExchangeFlowsHost
    * whose duration no number of turns bounds.
    */
   pageOffering(title: string, action: string): Promise<FakeTabPanel> {
+    return this.pageWhere(title, (panel) => FakeExchangeFlowsHost.offers(panel, action));
+  }
+
+  /**
+   * Resolve with the tab titled *title* once a form page is set in it, live under the page token,
+   * holding the control `id="<id>"`: now, or when a page is next set.
+   */
+  formOffering(title: string, id: string): Promise<FakeTabPanel> {
+    return this.pageWhere(title, (panel) => {
+      const page = panel.webview.html;
+      return page.includes(`id="${id}"`) && page.includes(FAKE_IMPORT_TOKEN);
+    });
+  }
+
+  private pageWhere(
+    title: string,
+    offers: (panel: FakeTabPanel) => boolean,
+  ): Promise<FakeTabPanel> {
     const find = () =>
-      this.panels.find(
-        (panel) =>
-          panel.title === title && !panel.disposed && FakeExchangeFlowsHost.offers(panel, action),
-      );
+      this.panels.find((panel) => panel.title === title && !panel.disposed && offers(panel));
     const now = find();
     if (now !== undefined) {
       return Promise.resolve(now);
@@ -318,10 +338,14 @@ export class FakeExchangeFlowsHost
     executable: string,
     argv: string[],
     cwd: string,
-    options?: { echoStdout?: boolean },
+    options?: SpawnCliOptions,
   ): Promise<SpawnCliResult> {
     const quiet = options?.echoStdout === false ? " quiet" : "";
-    this.events.push(`spawn ${executable} ${argv.join(" ")} @ ${cwd}${quiet}`);
+    const stdin = options?.input === undefined ? "" : " stdin";
+    this.events.push(`spawn ${executable} ${argv.join(" ")} @ ${cwd}${quiet}${stdin}`);
+    if (options?.input !== undefined) {
+      this.inputs.push(options.input);
+    }
     await this.held("spawn");
     this.onSpawn?.(argv);
     return this.runs.shift() ?? ran("");
@@ -381,6 +405,10 @@ export class FakeExchangeFlowsHost
 
   async checkModel(): Promise<void> {
     this.events.push("checkModel");
+  }
+
+  async linkRequirements(): Promise<void> {
+    this.events.push("linkRequirements");
   }
 }
 
@@ -690,11 +718,200 @@ export class FakeToolchainRunHost
   }
 }
 
+/** The {@link FakeLinkingTabHost} members a test holds open. */
+type LinkingTabHeldMember = "spawn" | "pick";
+
+/**
+ * A recording `LinkingTabHost`. Events: `create <viewType> <title> <column> <preserveFocus>
+ * <options json>` for every tab it opens (the Link Requirements tab and the imports' tabs, each a
+ * {@link FakeTabPanel} logging into the same `events`), `spawn <argv> @ <cwd>` (`… quiet` when
+ * stdout is kept out of the channel), `indicator <id> <text>` and `indicator end <id>` around the
+ * task, `outcome <id> <label> <exit code>`, `channel shown`, `channel <line>`, `warn <message>`,
+ * `render`, `watch <projectDir>` and `unwatch <projectDir>`, `command <id> <args json>` (a VS
+ * Code command; one named in `failingCommands` rejects), `clipboard <text>` (rejects when
+ * `clipboardFails`), `pick <names> <title>` (answers `pickAnswer`; a test may hold it open) and
+ * `remember <name>`. Queries: `resolveManifestOrNotify`, `executable` and `rememberedClient`. The
+ * client table is the bundled copy under `fixtures/agents/` (throws `clientTableError` when set), and `entryPresent` reads the real file system. A spawn answers
+ * `answer(argv)` after the CLI's writes `onSpawn(argv)`. A report is rendered by the product's
+ * `renderImportReport()` over `markdown`, VS Code's renderer's stand-in (none: the plain-text
+ * form), and each Markdown it was given is kept in `rendered`.
+ */
+export class FakeLinkingTabHost
+  extends FlowHostRecorder<LinkingTabHeldMember>
+  implements LinkingTabHost
+{
+  project: ResolvedProject | undefined;
+  readonly activeColumn = FAKE_COLUMNS.active;
+  /** What a run of *argv* answers. */
+  answer: (argv: string[]) => SpawnCliResult = () => ran("");
+  /** The CLI's writes for a run of *argv*, before it answers. */
+  onSpawn: ((argv: string[]) => void) | undefined;
+  readonly panels: FakeTabPanel[] = [];
+  readonly tabs: ImportTabs;
+  /** The store watchers' callbacks, by project directory, while not disposed. */
+  readonly watchers = new Map<string, () => void>();
+  /** VS Code's Markdown renderer's stand-in; `undefined`: the plain-text form. */
+  markdown: ((markdown: string) => string) | undefined;
+  /** Each Markdown text the renderer was given, in order. */
+  readonly rendered: string[] = [];
+  /** The VS Code commands that reject, by id. */
+  readonly failingCommands = new Set<string>();
+  /** Whether a write of the clipboard rejects. */
+  clipboardFails = false;
+  /** What the clipboard holds. */
+  clipboard: string | undefined;
+  /** The client the quick pick answers with; `undefined`: cancelled. */
+  pickAnswer: string | undefined;
+  /** The client remembered for the workspace. */
+  remembered: string | undefined;
+  /** The error reading the bundled client table throws; `undefined`: it reads. */
+  clientTableError: Error | undefined;
+
+  constructor(project?: ResolvedProject) {
+    super();
+    this.project = project;
+    this.tabs = new ImportTabs({
+      ...importTabPanels(
+        (viewType, title, showOptions, options) =>
+          this.createPanel(viewType, title, showOptions, options),
+        FAKE_COLUMNS.active,
+      ),
+      token: () => FAKE_IMPORT_TOKEN,
+    });
+  }
+
+  readonly createPanel = (
+    viewType: string,
+    title: string,
+    showOptions: { viewColumn: number; preserveFocus: boolean },
+    options: TabPanelOptions,
+  ): TabPanel => {
+    this.events.push(
+      `create ${viewType} ${title} ${showOptions.viewColumn} ${showOptions.preserveFocus} ${JSON.stringify(options)}`,
+    );
+    const panel = new FakeTabPanel(this.events, viewType, title, showOptions, options);
+    this.panels.push(panel);
+    return panel;
+  };
+
+  /** The open panel titled *title*, if any. */
+  panel(title: string): FakeTabPanel | undefined {
+    return this.panels.find((panel) => panel.title === title && !panel.disposed);
+  }
+
+  resolveManifestOrNotify(): ResolvedProject | undefined {
+    this.count("resolveManifestOrNotify");
+    return this.project;
+  }
+
+  async spawn(
+    _executable: string,
+    argv: string[],
+    cwd: string,
+    options?: { echoStdout?: boolean },
+  ): Promise<SpawnCliResult> {
+    const quiet = options?.echoStdout === false ? " quiet" : "";
+    this.events.push(`spawn ${argv.join(" ")} @ ${cwd}${quiet}`);
+    await this.held("spawn");
+    this.onSpawn?.(argv);
+    return this.answer(argv);
+  }
+
+  importTabs(): ImportTabs {
+    return this.tabs;
+  }
+
+  async renderImportReport(report: ImportReport): Promise<ImportReportRendering> {
+    this.events.push("render");
+    const markdown = this.markdown;
+    return renderImportReport(
+      report,
+      markdown === undefined
+        ? undefined
+        : (text) => {
+            this.rendered.push(text);
+            return markdown(text);
+          },
+    );
+  }
+
+  clientTable(): ClientTable {
+    if (this.clientTableError !== undefined) {
+      throw this.clientTableError;
+    }
+    return loadClientTable(path.join(__dirname, "..", "fixtures", "agents"));
+  }
+
+  entryPresent(projectDir: string, relative: string): boolean {
+    return fs.existsSync(path.join(projectDir, ...relative.split("/")));
+  }
+
+  async executeCommand(command: string, ...args: unknown[]): Promise<unknown> {
+    this.events.push(`command ${command} ${JSON.stringify(args)}`);
+    if (this.failingCommands.has(command)) {
+      throw new Error(`command '${command}' not found`);
+    }
+    return undefined;
+  }
+
+  async writeClipboard(text: string): Promise<void> {
+    this.events.push(`clipboard ${text}`);
+    if (this.clipboardFails) {
+      throw new Error("no clipboard");
+    }
+    this.clipboard = text;
+  }
+
+  async pickClient(
+    items: { label: string; name: string; description?: string }[],
+    title: string,
+  ): Promise<string | undefined> {
+    // An entry that names no client is shown by its label; a description follows in parentheses.
+    const names = items.map(
+      (item) =>
+        (item.name === "" ? `<${item.label}>` : item.name) +
+        (item.description === undefined ? "" : ` (${item.description})`),
+    );
+    this.events.push(`pick ${names.join(",")} ${title}`);
+    await this.held("pick");
+    return this.pickAnswer;
+  }
+
+  rememberedClient(): string | undefined {
+    this.count("rememberedClient");
+    return this.remembered;
+  }
+
+  async rememberClient(name: string): Promise<void> {
+    this.events.push(`remember ${name}`);
+    this.remembered = name;
+  }
+
+  projectQuietly(): ResolvedProject | undefined {
+    this.count("projectQuietly");
+    return this.project;
+  }
+
+  pendingChanged(): void {
+    this.events.push("pending changed");
+  }
+
+  watchStore(projectDir: string, onChange: () => void): { dispose(): void } {
+    this.events.push(`watch ${projectDir}`);
+    this.watchers.set(projectDir, onChange);
+    return {
+      dispose: () => {
+        this.events.push(`unwatch ${projectDir}`);
+        this.watchers.delete(projectDir);
+      },
+    };
+  }
+}
+
 /**
  * A recording `ActivityTreeHost`. Events: `clearStatusTimers`. Queries: `workspaceRoot`,
- * `hasManifestAt <root>`, `statuses`, `running`, `artifacts <root>`, `toolchainExecutable`,
- * `traceProposals`, `traceRootChildren` and `now`. A manifest is present for the roots in
- * `manifests`.
+ * `hasManifestAt <root>`, `statuses`, `running`, `artifacts <root>`, `toolchainExecutable`
+ * and `now`. A manifest is present for the roots in `manifests`.
  */
 export class FakeActivityTreeHost extends HostRecorder<never> implements ActivityTreeHost {
   root: string | undefined;
@@ -703,8 +920,8 @@ export class FakeActivityTreeHost extends HostRecorder<never> implements Activit
   readonly runningCommands = new RunningCommands();
   artifactStates: ArtifactStates = {};
   executable = "/opt/swcraft/bin/swcraft";
-  proposals: ProposalsFile | undefined;
-  traceChildren: TraceElement[] = [];
+  /** *Link Requirements*' pending line, `linkingPending()`'s answer. */
+  linkingNote: string | undefined;
   clock = new Date(2026, 11, 1, 9, 30);
 
   constructor(root?: string) {
@@ -742,18 +959,12 @@ export class FakeActivityTreeHost extends HostRecorder<never> implements Activit
     return this.executable;
   }
 
-  traceProposals(): ProposalsFile | undefined {
-    this.count("traceProposals");
-    return this.proposals;
-  }
-
-  traceRootChildren(): TraceElement[] {
-    this.count("traceRootChildren");
-    return this.traceChildren;
-  }
-
   clearStatusTimers(): void {
     this.events.push("clearStatusTimers");
+  }
+
+  linkingPending(): string | undefined {
+    return this.linkingNote;
   }
 
   now(): Date {
@@ -839,10 +1050,6 @@ export class FakeActivationHost
 
   registerTreeView(): void {
     this.events.push("registerTreeView");
-  }
-
-  registerTraceView(): void {
-    this.events.push("registerTraceView");
   }
 
   registerResourceView(): void {

@@ -5,12 +5,13 @@
 // home's `reviews/` or a decision record.
 
 import * as fs from "node:fs";
-import * as path from "node:path";
 import {
   buildExportComponentArgv,
   buildImportComponentArgv,
-  buildImportRequirementsArgv,
   buildListArgv,
+  buildRequirementsApplyArgv,
+  buildRequirementsQuestionsArgv,
+  buildRequirementsSummaryArgv,
   type CapturedRun,
   type ChildCapture,
   decideCliUnavailablePrompt,
@@ -18,14 +19,12 @@ import {
   describeRunning,
   EXPORT_COMPONENT_PROMPT_TEXT,
   exportedArxmlPath,
+  formStepOf,
   type ImportReport,
   type LayerListing,
-  MAPPING_DIALOG_TITLE,
-  MAPPING_PICK_TEXT,
   type NamePromptDecision,
   type NamePromptText,
   parseListJson,
-  REQUIREMENTS_MAPPING_SETTING,
   type RunOutput,
   SPAWNING_COMMAND_LABELS,
   SWC_LAYER,
@@ -41,6 +40,7 @@ import {
   importComponentFlow,
   importRequirementsFlow,
   type RequirementsImportHost,
+  type RequirementsQuestionsHost,
   renderImportReport,
 } from "./importTabCore";
 import { isFile } from "./project";
@@ -54,6 +54,7 @@ import type {
   PickItem,
   PickOptions,
   ResolvedProject,
+  SpawnCliOptions,
   SpawnCliResult,
   ViewMethodReach,
 } from "./viewRunHost";
@@ -120,12 +121,15 @@ export interface ExchangeFlowsHost<D = unknown> {
   channelAppend(text: string): void;
   /** `swcraft list`'s capture: *executable* with *argv* in *cwd*, bounded, nothing echoed. */
   listProbe(executable: string, argv: string[], cwd: string): Promise<ChildCapture>;
-  /** Spawn *executable* with *argv* in *cwd*, its command line and output echoed per *options*. */
+  /**
+   * Spawn *executable* with *argv* in *cwd*, its command line and output echoed per *options*,
+   * its stdin given `options.input` when set.
+   */
   spawn(
     executable: string,
     argv: string[],
     cwd: string,
-    options?: { echoStdout?: boolean },
+    options?: SpawnCliOptions,
   ): Promise<SpawnCliResult>;
   /** Run *task* under the run indicator of *commandId*, showing *text*. */
   withRunIndicator<T>(commandId: string, text: string, task: () => Promise<T>): Promise<T>;
@@ -155,7 +159,9 @@ export interface ExchangeFlowsHost<D = unknown> {
   renderMarkdown(markdown: string): Promise<unknown>;
   /** Run `SWCraft: Check Model`. */
   checkModel(): Promise<void>;
-  /** The imports' tabs, which Trace Apply's report shares. */
+  /** Run `SWCraft: Link Requirements`: the requirements import's done page offers it. */
+  linkRequirements(): Promise<void>;
+  /** The imports' tabs, which the links' write to the model shares. */
   readonly tabs: ImportTabs;
 }
 
@@ -169,8 +175,9 @@ export const EXCHANGE_FLOWS_REACH: Readonly<Record<keyof ExchangeFlows, ViewMeth
 };
 
 /**
- * The imports' tab panels over *createPanel*: the review tab's webview options, one panel per
- * title opened in *activeColumn* with the focus, a fresh nonce per page.
+ * The imports' tab panels over *createPanel*: the review tab's webview options, kept while the tab
+ * is hidden (a form page's renders are posted to its script, which a reload would lose), one panel
+ * per title opened in *activeColumn* with the focus, a fresh nonce per page.
  */
 export function importTabPanels(createPanel: CreateTabPanel, activeColumn: number): ImportTabsHost {
   return {
@@ -179,7 +186,7 @@ export function importTabPanels(createPanel: CreateTabPanel, activeColumn: numbe
         IMPORT_TAB_VIEW_TYPE,
         title,
         { viewColumn: activeColumn, preserveFocus: false },
-        { enableScripts: true, localResourceRoots: [] },
+        { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: true },
       );
       panel.webview.onDidReceiveMessage(events.message);
       panel.onDidDispose(events.disposed);
@@ -187,12 +194,82 @@ export function importTabPanels(createPanel: CreateTabPanel, activeColumn: numbe
         setHtml: (html) => {
           panel.webview.html = html;
         },
+        postMessage: (message) => {
+          void panel.webview.postMessage(message);
+        },
         reveal: () => panel.reveal(undefined, false),
         dispose: () => panel.dispose(),
       };
     },
     nonce: newNonce,
   };
+}
+
+/**
+ * A run of the requirements import's form that writes nothing (`--questions`, `--dry-run
+ * --summary`), with *input*, the draft, on its stdin when given. **Quiet:** it reveals no output
+ * channel, runs under no indicator, adds no report file, keeps its stdout out of the channel and
+ * records nothing on the panel's item, since the form runs one per change of an answer. The
+ * command line and the stderr still reach the channel, unrevealed, so a refusal stays readable
+ * there; the run's page is what shows that it is busy.
+ */
+export function quietRun(
+  host: Pick<ExchangeFlowsHost, "spawn">,
+  executable: string,
+  cwd: string,
+  argv: string[],
+  input?: string,
+): Promise<SpawnCliResult> {
+  return host.spawn(executable, argv, cwd, { echoStdout: false, input });
+}
+
+/**
+ * The requirements import's survey run over the project *manifestRelPath* in *workspaceRoot*:
+ * `--questions` ({@link buildRequirementsQuestionsArgv}) as a {@link quietRun}, the draft on stdin
+ * when given and the source answer in the argv.
+ */
+export function requirementsSurveyRun(
+  host: Pick<ExchangeFlowsHost, "spawn">,
+  executable: string,
+  workspaceRoot: string,
+  manifestRelPath: string,
+): RequirementsQuestionsHost["survey"] {
+  return (file, run) =>
+    quietRun(
+      host,
+      executable,
+      workspaceRoot,
+      buildRequirementsQuestionsArgv(manifestRelPath, file, {
+        draft: run.draft !== undefined,
+        source: run.source,
+      }),
+      run.draft,
+    );
+}
+
+/**
+ * The requirements import's summary run over the project *manifestRelPath* in *workspaceRoot*:
+ * `--dry-run --summary` ({@link buildRequirementsSummaryArgv}) as a {@link quietRun}, the draft on
+ * stdin when given, the source answer and `--baseline` in the argv.
+ */
+export function requirementsSummaryRun(
+  host: Pick<ExchangeFlowsHost, "spawn">,
+  executable: string,
+  workspaceRoot: string,
+  manifestRelPath: string,
+): RequirementsImportHost["summary"] {
+  return (file, run) =>
+    quietRun(
+      host,
+      executable,
+      workspaceRoot,
+      buildRequirementsSummaryArgv(manifestRelPath, file, {
+        draft: run.draft !== undefined,
+        source: run.source,
+        baseline: run.baseline,
+      }),
+      run.draft,
+    );
 }
 
 /**
@@ -284,16 +361,17 @@ export class ExchangeFlows<D = unknown> {
   };
 
   /**
-   * `SWCraft: Import Requirements`: pick a requirements file, run `swcraft import
-   * requirements --dry-run` over it, show its report in the import tab with **Write** and
-   * **Cancel**, and apply the import (the same argv without `--dry-run`) only on **Write**.
+   * `SWCraft: Import Requirements`: pick a requirements file, then the form in the *Import
+   * Requirements* tab (importTabCore.ts' `importRequirementsFlow`): the survey and the summary
+   * as quiet runs, and on **Import** the applied run with its indicator and report file, held to
+   * the summary's digest by `--expect-plan`, the draft on its stdin. The applied run writes to
+   * the channel as every import does but reveals it only when it fails: a success ends in the
+   * done page, and exits `3` and `4` are steps of the form, back to the questions or the summary.
    *
-   * Every judgement is the CLI's; the extension reads no model file. Between the file and the
-   * dry run the flow asks for the mapping file (remembered in a setting) and the delivery's
-   * version (prefilled with the file's `current_version`); both runs carry the same answers,
-   * and the project and executable are resolved once. Each run has its own indicator; a
-   * second start while one is busy is refused. The applied run is a second run over the
-   * model as it is then, never a replay of the preview.
+   * Every judgement is the CLI's, the answers included; the extension reads no model file, no
+   * needs file and writes no setting. The project and executable are resolved once. A second start
+   * while the applied run is busy is refused. The applied run is a run over the model as it is
+   * then, never a replay of the summary: a plan that moved meanwhile is refused (exit `4`).
    */
   readonly importRequirements = async (): Promise<void> => {
     const resolved = this.host.resolveManifestOrNotify();
@@ -303,20 +381,30 @@ export class ExchangeFlows<D = unknown> {
     const { workspaceRoot, manifestRelPath } = resolved;
     const executable = this.host.executable();
     const commandId = "swcraft.importRequirements";
-    await importRequirementsFlow(
-      this.requirementsImportHost(
-        this.importFlowHost(commandId, executable, workspaceRoot, {
-          filters: { JSON: ["json"] },
-          title: REQUIREMENTS_DIALOG_TITLE,
-        }),
-        workspaceRoot,
-        path.dirname(resolved.manifestPath),
-      ),
-      (file, options) =>
-        this.importRun(commandId, executable, workspaceRoot, (report) =>
-          buildImportRequirementsArgv(manifestRelPath, file, { ...options, report }),
+    await importRequirementsFlow({
+      ...this.importFlowHost(commandId, executable, workspaceRoot, {
+        filters: { JSON: ["json"] },
+        title: REQUIREMENTS_DIALOG_TITLE,
+      }),
+      survey: requirementsSurveyRun(this.host, executable, workspaceRoot, manifestRelPath),
+      summary: requirementsSummaryRun(this.host, executable, workspaceRoot, manifestRelPath),
+      apply: (file, run) =>
+        this.importRun(
+          commandId,
+          executable,
+          workspaceRoot,
+          (report) =>
+            buildRequirementsApplyArgv(manifestRelPath, file, {
+              draft: run.draft !== undefined,
+              source: run.source,
+              baseline: run.baseline,
+              expectPlan: run.expectPlan,
+              report,
+            }),
+          { input: run.draft, revealAfter: failedApply },
         ),
-    );
+      linkRequirements: () => this.host.linkRequirements(),
+    });
   };
 
   /**
@@ -489,43 +577,6 @@ export class ExchangeFlows<D = unknown> {
     };
   }
 
-  /**
-   * The requirements import's questions, beside *base*'s tab, runs and record. The mapping
-   * setting is read in the workspace folder alone, when the mapping is asked: after the file
-   * dialog, so an edit of the settings while it is open is seen. The needs file is read once
-   * as UTF-8; an unreadable one is an empty box, and the CLI's refusal stays the authority.
-   */
-  private requirementsImportHost(
-    base: ImportFlowHost,
-    workspaceRoot: string,
-    projectDir: string,
-  ): RequirementsImportHost {
-    return {
-      ...base,
-      projectDir,
-      rememberedMapping: () =>
-        this.host.workspaceFolderValue(workspaceRoot, REQUIREMENTS_MAPPING_SETTING),
-      pickMapping: (items) => this.host.pick(items, { ...MAPPING_PICK_TEXT, ignoreFocusOut: true }),
-      pickMappingFile: () =>
-        this.pickOneFile({
-          defaultPath: projectDir,
-          filters: { YAML: ["yaml", "yml"] },
-          openLabel: "Use this mapping",
-          title: MAPPING_DIALOG_TITLE,
-        }),
-      rememberMapping: (value) =>
-        this.host.rememberSetting(workspaceRoot, REQUIREMENTS_MAPPING_SETTING, value),
-      readFile: async (file) => {
-        try {
-          return await fs.promises.readFile(file, { encoding: "utf8" });
-        } catch {
-          return undefined;
-        }
-      },
-      askVersion: (options) => this.host.inputBox({ ...options, ignoreFocusOut: true }),
-    };
-  }
-
   /** An open dialog for one file over *options*: its path, or `undefined` when cancelled. */
   private async pickOneFile(
     options: Pick<OpenDialogOptions, "defaultPath" | "filters" | "openLabel" | "title">,
@@ -541,23 +592,45 @@ export class ExchangeFlows<D = unknown> {
 
   /**
    * One import run of *commandId* inside an indicator of its own, stdout kept out of the
-   * channel, its Markdown report written into a temporary file `withImportReportFile()` reads
-   * and removes.
+   * channel, `options.input` on its stdin when given, its Markdown report written into a
+   * temporary file `withImportReportFile()` reads and removes.
+   *
+   * The command line, the stderr and the report file's log lines reach the channel either way.
+   * The channel is shown before the run, the component import's; with `options.revealAfter`, after
+   * it and only when that says so of the run (the requirements import's applied run passes
+   * {@link failedApply}).
    */
-  private importRun(
+  private async importRun(
     commandId: string,
     executable: string,
     workspaceRoot: string,
     argv: (report: string | undefined) => string[],
+    options: { input?: string; revealAfter?: (run: CapturedRun) => boolean } = {},
   ): Promise<CapturedRun> {
-    this.host.showChannel();
-    return this.host.withRunIndicator(commandId, describeRunning(commandId), () =>
+    const { input, revealAfter } = options;
+    if (revealAfter === undefined) {
+      this.host.showChannel();
+    }
+    const run = await this.host.withRunIndicator(commandId, describeRunning(commandId), () =>
       withImportReportFile(
         workspaceRoot,
-        (report) => this.host.spawn(executable, argv(report), workspaceRoot, { echoStdout: false }),
+        (report) =>
+          this.host.spawn(executable, argv(report), workspaceRoot, { echoStdout: false, input }),
         fs,
         { log: (line) => this.host.sharedChannelLine(line) },
       ),
     );
+    if (revealAfter?.(run)) {
+      this.host.showChannel();
+    }
+    return run;
   }
+}
+
+/**
+ * Whether the requirements import's applied *run* failed: it did not start, or it exited with
+ * neither `0` nor one of the two exits the form carries on from (questions open, the plan moved).
+ */
+export function failedApply(run: ChildCapture): boolean {
+  return run.spawnFailed || (run.exitCode !== 0 && formStepOf(run) === undefined);
 }

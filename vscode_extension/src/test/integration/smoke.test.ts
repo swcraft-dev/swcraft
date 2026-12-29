@@ -78,7 +78,7 @@ export async function run(): Promise<void> {
   assertMarkdownPreviewIsDeclared();
   await assertPortInterfaceDefinition();
   await assertSliceTwoNavigation();
-  await assertTraceLinksView(extension, registeredCommands);
+  await assertViewsBelowThePanel(extension, registeredCommands);
   await assertPendingChangeSetsView(registeredCommands);
 }
 
@@ -107,33 +107,25 @@ async function assertPendingChangeSetsView(registeredCommands: string[]): Promis
 }
 
 /**
- * The Trace Links view (the panel's Labelling and Review nodes choose what it shows):
- * contributed below the panel, focusable, and the tree's own commands registered, the mode
- * nodes' pickers among them. Its nodes are the descriptor unit tests' (traceCore.test.ts).
- * What this does not reach: the rows VS Code renders, which no API reads back.
+ * The views below the panel, as contributed: Resources and Impact, then Pending Change Sets
+ * last; the running host registered the Resources and Impact views' focus commands, and the
+ * Resources view takes the focus. What this does not reach: the rows VS Code renders, which no
+ * API reads back.
  */
-async function assertTraceLinksView(
+async function assertViewsBelowThePanel(
   extension: vscode.Extension<unknown>,
   registeredCommands: string[],
 ): Promise<void> {
   const views = (extension.packageJSON?.contributes?.views?.swcraft ?? []) as Array<{ id: string }>;
   assert.deepEqual(
     views.map((view) => view.id),
-    ["swcraftView", "swcraftTrace", "swcraftResources", "swcraftImpact", "swcraftReview"],
-    "expected the Trace Links, Resources and Impact views below the panel, and the Pending Change Sets view last",
+    ["swcraftView", "swcraftResources", "swcraftImpact", "swcraftReview"],
+    "expected the Resources and Impact views below the panel, and the Pending Change Sets view last",
   );
-  for (const id of [
-    "swcraft.traceChooseMode",
-    "swcraft.traceNewSearch",
-    "swcraft.traceOtherElement",
-  ]) {
-    assert.ok(registeredCommands.includes(id), `expected ${id} to be registered`);
+  for (const id of ["swcraftResources.focus", "swcraftImpact.focus"]) {
+    assert.ok(registeredCommands.includes(id), `expected the host to register ${id}`);
   }
-  assert.ok(
-    registeredCommands.includes("swcraftTrace.focus"),
-    "expected the host to register swcraftTrace.focus",
-  );
-  await vscode.commands.executeCommand("swcraftTrace.focus");
+  await vscode.commands.executeCommand("swcraftResources.focus");
 }
 
 /** The fixture workspace's two model files, as absolute paths. */

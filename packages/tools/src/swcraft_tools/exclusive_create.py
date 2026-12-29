@@ -3,7 +3,8 @@
 :func:`create_new` is the one exclusive create of the Python product trees and returns a writable
 descriptor in binary mode. :func:`open_new` wraps it in the text (``encoding="utf-8"``,
 ``newline="\\n"``) or bytes layer and owns the cleanup; :func:`create_unique_sibling` and
-:func:`open_unique_sibling` add a random-name retry for temporary files.
+:func:`open_unique_sibling` add a random-name retry for temporary files, and :func:`replace_with_text`
+writes a whole file through such a temporary file put over it.
 
 - **The name is new.** Any entry at *path* -- a file, a directory, a symbolic link, a dangling one
   included -- raises :class:`FileExistsError` and nothing is created (``O_CREAT | O_EXCL`` on POSIX,
@@ -281,6 +282,26 @@ def create_unique_sibling(directory: Path, name: str, suffix: str, mode: int = 0
 def open_unique_sibling(directory: Path, name: str, suffix: str, mode: int = 0o666) -> tuple[Path, NewFile]:
     """:func:`create_unique_sibling`'s name and retry, the file opened as text by :func:`open_new`."""
     return _unique_sibling(directory, name, suffix, lambda candidate: open_new(candidate, mode))
+
+
+def replace_with_text(path: Path, text: str) -> None:
+    """Write *text* to *path* whole: into an :func:`open_unique_sibling` ``.tmp`` file, then ``os.replace`` over it.
+
+    Creates *path*'s folder when missing. A failed write or replace removes the temporary file (a failing removal
+    suppressed) and propagates, leaving a previous file at *path* byte for byte. What this does not reach: a process
+    killed between the create and the replace leaves its ``.tmp`` file, and nothing locks the folder.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary, created = open_unique_sibling(path.parent, path.name, ".tmp")
+    try:
+        with created as handle:
+            handle.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        # A failing cleanup must not mask the error that caused it.
+        with contextlib.suppress(OSError):
+            temporary.unlink(missing_ok=True)
+        raise
 
 
 def _unique_sibling(directory: Path, name: str, suffix: str, create: Callable[[Path], _T]) -> tuple[Path, _T]:

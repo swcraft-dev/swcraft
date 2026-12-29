@@ -1967,6 +1967,25 @@
       ]
     },
     {
+      "field": "field:requirements.requirement.delivered",
+      "layer": "requirements",
+      "collectionKind": "map",
+      "memberIdentity": "whole_value",
+      "identityField": null,
+      "identityFields": [],
+      "memberKinds": [],
+      "discriminatorField": null,
+      "uuidMemberKinds": [],
+      "paths": [
+        {
+          "topKind": "requirement",
+          "path": [
+            "delivered"
+          ]
+        }
+      ]
+    },
+    {
       "field": "field:compositions.composition.ports",
       "layer": "compositions",
       "collectionKind": "list",

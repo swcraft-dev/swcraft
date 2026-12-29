@@ -20,13 +20,13 @@ A link on a composition, an interface, a task or a hardware element allocates no
 
 **The confirmation reading.** :func:`stale_link` classifies the two version warnings
 (``trace.link-version-not-stated``, ``trace.link-needs-confirmation``) over :func:`requirement_versions`' map.
-:func:`link_confirmed` is the one reading of *confirmed* the Sphinx-Needs export publishes: a stated version, an
-id declared once, not a stub, the version current.
+:func:`link_confirmed` is the one reading of *confirmed*, the export's and the trace page's: a stated version,
+an id declared once, not a stub, the version current; :func:`split_requirement_links` applies it to one list.
 
 It resolves nothing against the model on its own and mints no finding: an undeclared id, a stale version and an
 undeclared element are ``check-model``'s. A **leaf**: it imports :mod:`swcraft_tools.schema`,
-:mod:`swcraft_tools.diagnostics` and the model view (:mod:`swcraft_tools.model_view`), through which it reads the
-five linkable layers, and nothing else.
+:mod:`swcraft_tools.diagnostics`, the model view (:mod:`swcraft_tools.model_view`), through which it reads the
+five linkable layers, and the declared Sphinx-Needs table (:mod:`swcraft_tools.sphinx_needs_format`), and nothing else.
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ from swcraft_tools.schema import (
     SWComponent,
     Task,
 )
+from swcraft_tools.sphinx_needs_format import SPHINX_NEEDS
 
 __all__ = [
     "LINKABLE_LABELS",
@@ -65,6 +66,7 @@ __all__ = [
     "component_requirement_ids",
     "duplicate_links",
     "duplicate_parents",
+    "element_kind",
     "element_link_sites",
     "is_element_form",
     "is_version",
@@ -80,6 +82,7 @@ __all__ = [
     "satisfying_elements_of",
     "site_kind",
     "site_kind_layer",
+    "split_requirement_links",
     "stale_link",
 ]
 
@@ -184,10 +187,10 @@ def is_element_form(value: str) -> bool:
     return ":" in value
 
 
-#: What Sphinx-Needs 9.2.0 reads as the end of the need id in a link value:
+#: What Sphinx-Needs 9.2.0 reads as the end of the need id in a link value, from the declared table:
 #: ``NeedLink.parse_address`` splits the address at its first ``.`` and reads the
 #: rest as a need part, under every configuration.
-NEED_PART_SEPARATOR = "."
+NEED_PART_SEPARATOR = SPHINX_NEEDS.link_grammar.part_separator
 
 
 def unpublishable_link_id(requirement_id: str) -> bool:
@@ -425,7 +428,7 @@ def link_sites_of_state(layers: Mapping[str, Iterable[Any]]) -> Iterator[StateLi
 
 
 def site_kind(layer: str, element: SWComponent | LinkedElement, site: LinkSite) -> str:
-    """The kind of what holds *site*, *element*'s member in *layer*: the vocabulary the trace search's addresses use.
+    """The kind of what holds *site*, *element*'s member in *layer*: the vocabulary a link's address uses.
 
     ``port`` or ``runnable`` for a component's port or runnable, ``swc`` for the component's own list,
     ``interface``, ``composition`` and ``task`` for those layers' elements, and a hardware element's own ``kind``
@@ -433,6 +436,14 @@ def site_kind(layer: str, element: SWComponent | LinkedElement, site: LinkSite) 
     """
     if site.owner is not None:
         return site.owner[0]
+    return element_kind(layer, element)
+
+
+def element_kind(layer: str, element: SWComponent | LinkedElement) -> str:
+    """The kind of the top-level *element* of *layer*, in :func:`site_kind`'s vocabulary.
+
+    ``swc``, ``interface``, ``composition`` and ``task`` by layer, and a hardware element's own ``kind``.
+    """
     if isinstance(element, _HARDWARE_ELEMENTS):
         return element.kind
     return _SITE_KINDS[layer]
@@ -532,3 +543,27 @@ def link_confirmed(value: str, versions: Mapping[str, Sequence[int]], stubs: Abs
     if version is None or requirement_id in stubs or len(versions.get(requirement_id, ())) != 1:
         return False
     return stale_link(value, versions) is None
+
+
+def split_requirement_links(
+    values: Iterable[str], versions: Mapping[str, Sequence[int]], stubs: AbstractSet[str]
+) -> tuple[list[str], list[str]]:
+    """The confirmed and the unconfirmed requirement ids the links *values* of one holder name.
+
+    Each id once, in file order; a member is confirmed by :func:`link_confirmed`, and an id a confirmed member
+    names is not repeated among the unconfirmed. An element-form member and a member naming no id (``@3``) are
+    skipped. The one classification the Sphinx-Needs export publishes and the trace page shows.
+    """
+    confirmed: dict[str, None] = {}
+    unconfirmed: dict[str, None] = {}
+    for value in values:
+        if is_element_form(value):
+            continue
+        target = parse_link(value).id
+        if not target:
+            continue
+        if link_confirmed(value, versions, stubs):
+            confirmed.setdefault(target)
+        else:
+            unconfirmed.setdefault(target)
+    return list(confirmed), [target for target in unconfirmed if target not in confirmed]

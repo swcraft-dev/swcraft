@@ -1,0 +1,18 @@
+{
+  "case": "negative--need-version",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/need-version.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/need-version.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/need-version.json: /versions/SRS-1/needs/SWR-1/version: 'version' is refused: SWCraft keeps its own change counter and raises it on every change\n",
+  "written": [],
+  "removed": []
+}

@@ -34,7 +34,7 @@ from editing_read_support import (
     project,  # noqa: F401 - the fixture, found by name
     vector_project,
 )
-from model_files import write_model_element
+from model_files import make_empty_model_root, model_element_path, write_model_element
 from pydantic import BaseModel
 from swcraft_tools.editing import registry as reg
 from swcraft_tools.editing.address import (
@@ -92,7 +92,8 @@ BASIC_FULL_LAYER_DIGESTS: dict[str, str] = {
     "connectors": "4f1cf2c4a0fc9be0859577d44d84f72c90eb0d3b483fa4c831b7d3326dbed117",
     # The `base_types` answer followed by the `implementation_types` one (`LAYERS_THIS_ROW_SPANS`).
     "implementation_types": "d5ca8d27cb68b0ab7cb2c98a344b9dc1a9a9fb2699e0a0347a2f42964fc351a0",
-    "requirements": "2cd375f3231d98a0545ea8d1961f7a4ab79b5230e2107ae52dc4c0aec2dfdd1b",
+    # With `delivered` and `import_source` removed, the requirements row returns its digest from before they existed.
+    "requirements": "94eb6ac589e683ed21e4f3c11ad6f6a3503c456ae9762e335fc602614784b17a",
     "compositions": "b2913ffd87d0598ef8b34845eb19bd7e7f164fb767344a43cd0ae7a33eab7938",
     "tasks": "b746df516b01f9d10dcff7371711a5e050959a69b802640adc62f0bbb4a76d77",
     "sequences": "101e686884082f5c022ca44996cf9d743215bbed9817d56d64b5182bcdcd0515",
@@ -843,6 +844,8 @@ def test_an_identity_out_of_an_index_addresses_the_member_it_names(basic_snapsho
         "runnable.runs_inside",
         "partition.satisfies",
         "requirement.derived_from",
+        # Its requirements are the architecture's, which hold no delivered field.
+        "requirement.delivered",
     }, (
         "`examples/basic` declares no `enum`, no `record` and no implementation record (contract "
         "`7.8.0`), none of its runnables declares an "
@@ -1669,3 +1672,33 @@ def test_a_keyset_page_perturbs_only_the_edit_point(tmp_path: Path) -> None:
     (layer / "float64.yaml").unlink()
     refused = _paged(project, {"layer": "implementation_types"}, form="index", limit=4, after=first["page"]["next"])
     assert refused["error"] == "broken-reference"
+
+
+def test_a_requirement_whose_delivered_busts_the_budget_is_refused_and_never_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A large ``delivered`` is measured like any field: refused whole with narrower hints, answered whole above it."""
+    model_root = make_empty_model_root(tmp_path)
+    delivered = {f"field_{index:03d}": "x" * 300 for index in range(400)}
+    requirement = {
+        "id": "SR_WIDE",
+        "title": "A wide delivery",
+        "description": "Every field the tool delivered.",
+        "version": 1,
+        "source": "external",
+        "delivered": delivered,
+    }
+    target = model_element_path(model_root, "SR_WIDE", layer="requirements")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(requirement), encoding="utf-8", newline="\n")
+    snapshot = load_snapshot(str(model_root))
+    address = Address(layer="requirements", element="SR_WIDE")
+
+    with pytest.raises(OverBudget) as refused:
+        read_value(snapshot, address, form="full")
+    assert refused.value.measured.wire_bytes > RESPONSE_BUDGET_WIRE_BYTES
+    assert refused.value.hints, "an element with a collection is offered a narrower form"
+    assert all(hint.address == address for hint in refused.value.hints)
+
+    monkeypatch.setattr("swcraft_tools.editing.read.RESPONSE_BUDGET_WIRE_BYTES", 100_000_000)
+    assert read_value(snapshot, address, form="full")["delivered"] == delivered

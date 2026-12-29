@@ -1,0 +1,195 @@
+{
+  "SPHINX_NEEDS_BOOKKEEPING_KEYS": [
+    {
+      "group": "NeedsCoreFields",
+      "keys": [
+        "id",
+        "docname",
+        "lineno",
+        "lineno_content",
+        "title",
+        "status",
+        "tags",
+        "collapse",
+        "hide",
+        "layout",
+        "style",
+        "arch",
+        "is_import",
+        "is_external",
+        "external_url",
+        "external_css",
+        "type",
+        "type_name",
+        "type_prefix",
+        "type_color",
+        "type_style",
+        "is_modified",
+        "modifications",
+        "is_need",
+        "is_part",
+        "parts",
+        "id_parent",
+        "id_complete",
+        "jinja_content",
+        "template",
+        "pre_template",
+        "post_template",
+        "content",
+        "pre_content",
+        "post_content",
+        "has_dead_links",
+        "has_forbidden_dead_links",
+        "constraints",
+        "constraints_results",
+        "constraints_passed",
+        "constraints_error",
+        "doctype",
+        "sections",
+        "section_name",
+        "signature",
+        "parent_need"
+      ]
+    },
+    {
+      "group": "the built-in link types",
+      "keys": [
+        "links",
+        "parent_needs"
+      ]
+    },
+    {
+      "group": "the needgantt extras",
+      "keys": [
+        "duration",
+        "completion"
+      ]
+    },
+    {
+      "group": "the GitHub service keys of 8.x and 9.0",
+      "keys": [
+        "url",
+        "user",
+        "avatar",
+        "service",
+        "created_at",
+        "updated_at",
+        "closed_at",
+        "query",
+        "specific",
+        "max_amount",
+        "max_content_lines",
+        "id_prefix"
+      ]
+    }
+  ],
+  "schema_need_required": [
+    "id",
+    "title",
+    "content",
+    "type"
+  ],
+  "schema_need_typed": [
+    "id",
+    "title",
+    "content",
+    "type",
+    "status",
+    "asil",
+    "document",
+    "revision",
+    "derived_from"
+  ],
+  "schema_need_allowed_unchecked": [
+    "docname",
+    "lineno",
+    "lineno_content",
+    "tags",
+    "collapse",
+    "hide",
+    "layout",
+    "style",
+    "arch",
+    "is_import",
+    "is_external",
+    "external_url",
+    "external_css",
+    "type_name",
+    "type_prefix",
+    "type_color",
+    "type_style",
+    "is_modified",
+    "modifications",
+    "is_need",
+    "is_part",
+    "parts",
+    "id_parent",
+    "id_complete",
+    "jinja_content",
+    "template",
+    "pre_template",
+    "post_template",
+    "pre_content",
+    "post_content",
+    "has_dead_links",
+    "has_forbidden_dead_links",
+    "constraints",
+    "constraints_results",
+    "constraints_passed",
+    "constraints_error",
+    "doctype",
+    "sections",
+    "section_name",
+    "signature",
+    "parent_need",
+    "links",
+    "parent_needs",
+    "duration",
+    "completion",
+    "url",
+    "user",
+    "avatar",
+    "service",
+    "created_at",
+    "updated_at",
+    "closed_at",
+    "query",
+    "specific",
+    "max_amount",
+    "max_content_lines",
+    "id_prefix"
+  ],
+  "schema_need_pattern_properties": [
+    "_back$"
+  ],
+  "mapping_forbidden_reasons": {
+    "id": "a need's id is its identity, read from the key 'id' and never translated",
+    "type": "a need's type is read from the key 'type' and mapped under 'types'",
+    "version": "SWCraft keeps its own change counter, and a need's 'version' is refused",
+    "source": "every imported requirement is written 'source: external', and a need's 'source' is refused"
+  },
+  "mapping_backlink_suffix": "_back",
+  "reader_refused_need_keys": {
+    "version": "'version' is refused: SWCraft keeps its own change counter and raises it on every change",
+    "source": "'source' is refused: every imported requirement is written 'source: external'"
+  },
+  "default_mapping": {
+    "types": {
+      "req": "req",
+      "spec": "spec"
+    },
+    "fields": {
+      "title": "title",
+      "description": "content",
+      "asil": "asil",
+      "document": "document",
+      "revision": "revision",
+      "derived_from": "derived_from",
+      "status": "status"
+    },
+    "removed_status": [
+      "rejected"
+    ],
+    "ignore": []
+  }
+}

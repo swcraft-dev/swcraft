@@ -21,6 +21,7 @@ runs last: it drops a minted port no kept connector reaches and adds the ``obser
 
 from __future__ import annotations
 
+from collections.abc import Container, Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -42,16 +43,19 @@ from swcraft_tools.arxml_import.port_mapping import (
     HeldStubComSpecs,
     PortInitEquivalent,
     PortInitLabels,
+    PortOutcome,
     PortScope,
     held_stub_com_specs,
     map_ports,
     port_init_equivalents,
     port_init_labels,
 )
-from swcraft_tools.arxml_import.registry import PathRegistry, stub_name, stub_names
+from swcraft_tools.arxml_import.registry import PathRegistry, source_package, stub_name, stub_names
 from swcraft_tools.arxml_import.swc_mapping import ImportedSwc, MappedInterfaces, build_interface_path_index
 from swcraft_tools.arxml_import.unresolved import ExportDecisions, UnresolvedReferences
 from swcraft_tools.arxml_reader import (
+    LIST_READ_FROM_ITS_CONTAINER,
+    UUID_CARRYING_TAGS,
     AssemblyConnectorInfo,
     CompositionInfo,
     ConnectorPortRef,
@@ -63,10 +67,12 @@ from swcraft_tools.arxml_reader import (
     StandardRule,
     SwcInfo,
     blank_short_name,
+    cite,
     duplicate_name_reason,
     not_supported,
+    source_uuid,
 )
-from swcraft_tools.identifier import check_identifier
+from swcraft_tools.identifier import check_identifier, short_name_key
 from swcraft_tools.schema import (
     INTERFACE_KIND_PROSE,
     Composition,
@@ -88,6 +94,7 @@ from swcraft_tools.validator.data_types import OWN_PACKAGE_PHRASE, REF_PATH, own
 EXTERNAL_STUB_GROUP = "external"
 
 _COMPOSITION_TAG = "COMPOSITION-SW-COMPONENT-TYPE"
+_COMPONENT_TAG = "APPLICATION-SW-COMPONENT-TYPE"
 _PROTOTYPE_TAG = "SW-COMPONENT-PROTOTYPE"
 _ASSEMBLY_TAG = "ASSEMBLY-SW-CONNECTOR"
 _DELEGATION_TAG = "DELEGATION-SW-CONNECTOR"
@@ -164,6 +171,12 @@ class MappedCompositions:
     #: Composition name -> its boundary ports' com-specs held for the stub decision
     #: (``port_mapping.held_stub_com_specs``).
     held_stub_com_specs: dict[str, list[HeldStubComSpecs]] = field(default_factory=dict)
+    #: Composition name -> one line per path two of its declarations share where at most one is imported
+    #: (:func:`shared_path_line`); keyed as :attr:`unowned_port_paths`.
+    shared_path_lines: dict[str, list[str]] = field(default_factory=dict)
+    #: Source path two declarations share -> the ``UUID`` the one imported states (``None``: it states none).
+    #: The walk's ``ImportModel.source_uuids`` holds the first one's, whichever is imported.
+    shared_path_uuids: dict[str, str | None] = field(default_factory=dict)
 
     #: No ``root_name`` field: ``--packages`` and the reserved-name pass change the compositions after this, so the
     #: root is read off the final set's ``root`` flags.
@@ -289,6 +302,9 @@ class _PlacedCompositions:
     members_by_composition: dict[str, list[_MappedMember]] = field(default_factory=dict)
     #: Prototype path -> the member placed for it.
     member_by_proto_path: dict[str, _MappedMember] = field(default_factory=dict)
+    #: The path of every port, member, connector or delegation skipped because another declaration of one name in
+    #: its composition's name space is imported.
+    yielded: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -369,15 +385,20 @@ class _CompositionScope:
     outer_ports: dict[str, str]
     #: Kept boundary port name -> its direction.
     outer_directions: dict[str, str]
+    #: The name of every kept boundary port and placed member, by :func:`~swcraft_tools.identifier.short_name_key`
+    #: -> how a line names its holder (``port 'pOut'``).
+    held_names: dict[str, str]
 
 
 @dataclass
 class _CompositionState:
     """What one composition's connector mapping fills; created anew for each composition."""
 
-    #: Connector and delegation name -> the declaration that claimed it: one name space
-    #: ([constr_2508]).
+    #: Connector and delegation name, by :func:`~swcraft_tools.identifier.short_name_key` -> the declaration that
+    #: claimed it: one name space, unique ignoring case ([constr_2508]).
     local_names: dict[str, str] = field(default_factory=dict)
+    #: The path of every connector and delegation mapped.
+    kept_paths: set[str] = field(default_factory=set)
     #: The mirror of `rule:composition.duplicate-delegation-link`, keyed on the triple the
     #: rule keys on; one triple in two compositions is two different `CONNECTORS` blocks
     #: and the legal shape.
@@ -401,6 +422,10 @@ class _ConnectorAccumulator:
     merged_connector_groups: set[GroupKey] = field(default_factory=set)
     #: The importer's mirror of `rule:connector.duplicate-link`'s key -> the path that declared it.
     seen_links: dict[tuple[str, str, str, str, str, str, str], str] = field(default_factory=dict)
+    #: Composition name -> its notices of a shared path (:func:`shared_path_line`).
+    shared_path_lines: dict[str, list[str]] = field(default_factory=dict)
+    #: As :attr:`MappedCompositions.shared_path_uuids`.
+    shared_path_uuids: dict[str, str | None] = field(default_factory=dict)
 
 
 def map_compositions(
@@ -429,7 +454,7 @@ def map_compositions(
             builds the interface path index and where a boundary port chained behind a skipped interface finds its
             entry.
         registry: the shared ``PathRegistry``; a stub whose derived name is already claimed is recorded on it as
-            a rename.
+            a rename, and every mapped composition's source path in ``composition_source_paths``.
         swc_skip_log: ``map_swcs``' own skip log, from which a connector or delegation end chained behind a
             member's port that ``map_swcs`` skipped inherits that port's entry.
 
@@ -437,19 +462,21 @@ def map_compositions(
         ``(MappedCompositions, skip_log)``.
 
     Raises:
-        ValueError: the export has no single root composition (:func:`derive_root`), or the root did not survive
-            the name rules.
+        ValueError: the file declares a component and a composition at one path, the export has no single root
+            composition (:func:`derive_root`), or the root did not survive the name rules.
     """
     model, merges, unresolved = decisions.model, decisions.merges, decisions.unresolved
     interfaces, iface_skip_log = interface_mapping.interfaces, interface_mapping.skip_log
     skip_log = SkipLog()
     chain_logs = (skip_log, swc_skip_log, model.skip_log)
+    _refuse_a_component_and_composition_at_one_path(model)
     root = derive_root(model, merges)
     interface_path_to_name = build_interface_path_index(model, interfaces, iface_skip_log, merges)
     imported_by_path = _imported_by_path(imported_swcs, merges)
     claimed, composition_name_by_path = _claim_composition_names(model, imported_swcs, merges, skip_log)
     composition_name_by_reference = _composition_name_by_reference(composition_name_by_path, merges)
     _refuse_a_lost_root(root, composition_name_by_path, skip_log)
+    registry.composition_source_paths.update({name: path for path, name in composition_name_by_path.items()})
     placement = _PlacementContext(
         model=model,
         merges=merges,
@@ -516,13 +543,44 @@ def map_compositions(
             unowned_port_paths=acc.unowned_port_paths,
             stub_port_contradictions=stub_ports.contradiction_lines,
             connector_source_paths=dict(acc.seen_connector_names),
-            composition_source_paths={name: path for path, name in composition_name_by_path.items()},
+            # The registry's own map, never a copy: the reserved-name pass reads it there, placement here.
+            composition_source_paths=registry.composition_source_paths,
             port_init_equivalents=placed.port_init_equivalents_by_name,
             port_init_labels=placed.port_init_labels_by_name,
             held_stub_com_specs=placed.held_com_specs_by_name,
+            shared_path_lines=acc.shared_path_lines,
+            shared_path_uuids=acc.shared_path_uuids,
         ),
         skip_log,
     )
+
+
+def _refuse_a_component_and_composition_at_one_path(model: ImportModel) -> None:
+    """Refuse a file that declares a component and a composition at one path.
+
+    The two share one package's name space, so the file breaks ``[constr_2508]``; the reader keeps the first and drops
+    the second before reading it. Without it neither the file's root nor what a prototype naming the path means can
+    be known, so the import refuses whichever is declared first. Read from the reader's own skip log. Not reached: two
+    components or two compositions at one path, and a variant-rich file's drop, which stay the reader's line.
+
+    Raises:
+        ValueError: the reader dropped a component at a composition's path, or a composition at a component's.
+    """
+    pair = {_COMPONENT_TAG, _COMPOSITION_TAG}
+    lines = [
+        f"the file declares {entry.path} twice in one package, as {kept.tag} and as {entry.tag}, and the reader "
+        f"dropped the {entry.tag} ({cite(StandardRule.SHORT_NAME_UNIQUE, model.declared_release)})"
+        for entry in model.skip_log
+        if entry.rule is StandardRule.SHORT_NAME_UNIQUE
+        and (kept := model.path_index.get(entry.path)) is not None
+        and {kept.tag, entry.tag} == pair
+    ]
+    if lines:
+        raise ValueError(
+            "; ".join(lines) + ": without the dropped declaration neither the root composition nor what a prototype "
+            "naming that path means can be known, so nothing is imported -- give the two their own packages, or "
+            "rename one"
+        )
 
 
 def _imported_by_path(imported_swcs: list[ImportedSwc], merges: MergeDecisions | None) -> dict[str, ImportedSwc]:
@@ -544,21 +602,23 @@ def _claim_composition_names(
 ) -> tuple[set[str], dict[str, str]]:
     """Claim each composition's name, before anything resolves against them.
 
-    Skip+reports a composition whose ``SHORT-NAME`` is blank or already declared by a **component** -- the two
-    are siblings in ``/ComponentTypes`` and share one ``SHORT-NAME`` scope. Under the merge verdict a conflicting
-    group claims its name and imports nothing and a merged group's other members are not mapped; with no verdict
-    a second composition of one name takes the same skip.
+    Skip+reports a composition whose ``SHORT-NAME`` is blank, or declared by a **component** of the same source
+    package: the two share that package's name space, so the file breaks ``[constr_2508]``
+    (:func:`~swcraft_tools.arxml_reader.duplicate_name_reason`). A component and a composition of one name from
+    two source packages are both kept; package placement writes them apart. Under the merge verdict a conflicting
+    group claims its name and imports nothing, and a merged group's other members are not mapped; with no verdict a
+    second composition of one name is skipped.
 
     Returns:
         ``(claimed, composition_name_by_path)``: every name the components and
         compositions claim, and the path -> name of every composition mapped.
     """
-    claimed: set[str] = {imported.swc.name for imported in imported_swcs}
-    # A component group the verdict decided CONFLICTING imports nothing, so its name is in no `ImportedSwc`; it is
-    # claimed all the same, or a composition of the contested name would get through and vanish from the next
-    # import once the export is repaired. A conflicting composition group claims its name in the loop below.
+    component_packages = _component_packages(imported_swcs)
+    claimed: set[str] = set(component_packages)
+    # A component group the verdict decided CONFLICTING imports nothing and keeps its name claimed all the same.
     if merges is not None:
         claimed |= {group.key.name for group in merges.conflicting if group.key.layer == LAYER_SWC}
+    composition_names: set[str] = set()
     composition_name_by_path: dict[str, str] = {}
     for comp in model.compositions:
         if not comp.name or not comp.name.strip():
@@ -572,29 +632,56 @@ def _claim_composition_names(
         if merges is not None:
             outcome = merges.outcome(comp.path)
             if outcome == CONFLICT:
-                # The name stays claimed, so a component of that name is refused as if the group had imported.
-                # No skip entry: the group carries a record of its own.
+                # The name stays claimed, so a later composition of that name is refused as if the group had
+                # imported. No skip entry: the group carries a record of its own.
                 claimed.add(comp.name)
+                composition_names.add(comp.name)
                 continue
             if outcome != MAP:
                 # A merged group's other member: reachable by reference through `composition_name_by_reference`.
                 continue
-        # The cross-kind collision; `claimed` also holds every composition name accepted or conflicted above.
+        if source_package(comp.path) in component_packages.get(comp.name, ()):
+            skip_log.record_reason(
+                comp.path,
+                _COMPOSITION_TAG,
+                duplicate_name_reason(
+                    f"duplicate component-type name '{comp.name}' -- a composition and a component declared in "
+                    f"one package ({source_package(comp.path)}) share its name space -- this declaration is "
+                    "dropped",
+                    variant_rich=model.variant_rich,
+                ),
+                effect="abort",
+            )
+            continue
         # Under a verdict a second composition of one name never arrives here, because every declaration of one
         # (layer, kind, SHORT-NAME) is one group with at most one `MAP` member.
-        if comp.name in claimed:
+        if comp.name in composition_names:
             skip_log.record(
                 comp.path,
                 _COMPOSITION_TAG,
-                f"duplicate component-type name '{comp.name}' -- a composition and a component are "
-                "siblings in /ComponentTypes and cannot share one SHORT-NAME",
+                f"duplicate composition name '{comp.name}' -- the model names a composition by its name alone, so "
+                "SWCraft imports one composition of a name -- this declaration is dropped",
                 category=SkipCategory.NOT_SUPPORTED,
                 effect="abort",
             )
             continue
         claimed.add(comp.name)
+        composition_names.add(comp.name)
         composition_name_by_path[comp.path] = comp.name
     return claimed, composition_name_by_path
+
+
+def _component_packages(imported_swcs: list[ImportedSwc]) -> dict[str, set[str]]:
+    """Component name -> every source package a mapped declaration of that name comes from.
+
+    Only the mapped declarations count. A composition of the name in the package of a merged alias or of a
+    conflicting declaration is declared at that declaration's very path, which the verdict's group owns
+    (``MergeDecisions.outcome``), so it never reaches the cross-kind check.
+    """
+    packages: dict[str, set[str]] = {}
+    for imported in imported_swcs:
+        packages.setdefault(imported.swc.name, set()).add(source_package(imported.path))
+    return packages
 
 
 def _composition_name_by_reference(
@@ -737,6 +824,12 @@ def _map_ports_and_members(placement: _PlacementContext, external: _ExternalStub
             ),
             comp.ports,
         )
+        ports_first = _ports_before_members(comp)
+        held_by_ports = {short_name_key(port.name): port.name for port in raw_ports} if ports_first else {}
+        members = _place_members(placement, comp, external, placed, held_by_ports)
+        if not ports_first:
+            _yield_ports_to_members(placement, comp, raw_ports, port_by_path, placed)
+        placed.members_by_composition[comp.path] = members
         placed.ports_by_composition[comp.path] = [_composition_port(port) for port in raw_ports]
         placed.outer_port_name_by_path[comp.path] = {
             path: outcome.port.name for path, outcome in port_by_path.items() if outcome.port is not None
@@ -747,11 +840,53 @@ def _map_ports_and_members(placement: _PlacementContext, external: _ExternalStub
             placed.port_init_labels_by_name[name] = labels
         if held := held_stub_com_specs(port_by_path):
             placed.held_com_specs_by_name[name] = held
-
-        placed.members_by_composition[comp.path] = _place_members(
-            placement, comp, name, external, placed.member_by_proto_path
-        )
     return placed
+
+
+#: A composition's blocks in the schema's order, read when the file's own order is not known.
+_SCHEMA_BLOCK_ORDER = ("PORTS", "COMPONENTS", "CONNECTORS")
+
+
+def _ports_before_members(comp: CompositionInfo) -> bool:
+    """Whether *comp*'s ``PORTS`` come before its ``COMPONENTS``; a file without either block is read so too."""
+    order = [block for block in comp.block_order or _SCHEMA_BLOCK_ORDER if block != "CONNECTORS"]
+    return not order or order[0] == "PORTS"
+
+
+#: Why the later of two holders of one name in a composition's name space is skipped ([constr_2508]).
+_NAMED_LIKE = "declared earlier and imported -- one name space, compared ignoring case"
+
+
+def _yield_ports_to_members(
+    placement: _PlacementContext,
+    comp: CompositionInfo,
+    ports: list[Port],
+    port_by_path: dict[str, PortOutcome],
+    placed: _PlacedCompositions,
+) -> None:
+    """Skip each kept boundary port named like a member placed before it: the file writes ``COMPONENTS`` first.
+
+    Compared by :func:`~swcraft_tools.identifier.short_name_key`, as ``rule:name.name-space-collision`` compares;
+    what names the port is a chained skip. The opposite order is :func:`_place_members`' own.
+    """
+    name = placement.composition_name_by_path[comp.path]
+    members = {
+        short_name_key(mapped.member.name): mapped.member.name
+        for proto_path, mapped in placed.member_by_proto_path.items()
+        if proto_path.rpartition("/")[0] == comp.path
+    }
+    for path, outcome in list(port_by_path.items()):
+        port = outcome.port
+        if port is None or (member := members.get(short_name_key(port.name))) is None:
+            continue
+        reason = duplicate_name_reason(
+            f"port '{port.name}' of composition '{name}' is named like its member '{member}', {_NAMED_LIKE}",
+            variant_rich=placement.model.variant_rich,
+        )
+        entry = placement.skip_log.record_reason(path, outcome.raw.kind, reason, effect="abort")
+        port_by_path[path] = PortOutcome(raw=outcome.raw, port=None, skip=entry)
+        ports[:] = [kept for kept in ports if kept is not port]
+        placed.yielded.add(path)
 
 
 def _composition_port(port: Port) -> CompositionPort:
@@ -770,17 +905,21 @@ def _composition_port(port: Port) -> CompositionPort:
 def _place_members(
     placement: _PlacementContext,
     comp: CompositionInfo,
-    name: str,
     external: _ExternalStubs,
-    member_by_proto_path: dict[str, _MappedMember],
+    placed: _PlacedCompositions,
+    held_by_ports: Mapping[str, str],
 ) -> list[_MappedMember]:
-    """Place one composition's members, in declaration order, each into *member_by_proto_path* too.
+    """Place one composition's members, in declaration order, each into ``placed.member_by_proto_path`` too.
 
     Skip+reports a prototype with no ``TYPE-TREF``, an unresolvable type whose reference pair a stub cannot carry
-    (:func:`_unusable_reference`), a blank or duplicate ``SHORT-NAME``, or a type its composition already places
+    (:func:`_unusable_reference`), a blank or duplicate ``SHORT-NAME`` (compared ignoring case), a name one of
+    *held_by_ports* holds (a boundary port declared before it, by
+    :func:`~swcraft_tools.identifier.short_name_key` -> the port's name), or a type its composition already places
     (``rule:composition.member-type-repeated`` -- a connector endpoint names the type, so a second placement would
     make the writer's member resolution ambiguous).
     """
+    name = placement.composition_name_by_path[comp.path]
+    member_by_proto_path = placed.member_by_proto_path
     model = placement.model
     skip_log = placement.skip_log
     imported_by_path = placement.imported_by_path
@@ -799,7 +938,7 @@ def _place_members(
                 effect="abort",
             )
             continue
-        if proto.name in seen_member_names:
+        if short_name_key(proto.name) in seen_member_names:
             # One composition's COMPONENTS share its name space: [constr_2508], unless the file is variant-rich.
             duplicate = duplicate_name_reason(
                 f"duplicate member name '{proto.name}' in composition '{name}'",
@@ -851,6 +990,14 @@ def _place_members(
                 effect="abort",
             )
             continue
+        if (port_name := held_by_ports.get(short_name_key(proto.name))) is not None:
+            reason = duplicate_name_reason(
+                f"member '{proto.name}' of composition '{name}' is named like its port '{port_name}', {_NAMED_LIKE}",
+                variant_rich=model.variant_rich,
+            )
+            skip_log.record_reason(proto.path, _PROTOTYPE_TAG, reason, effect="abort")
+            placed.yielded.add(proto.path)
+            continue
         if (field_name, type_name) in placed_types:
             skip_log.record(
                 proto.path,
@@ -875,7 +1022,7 @@ def _place_members(
                 effect="abort",
             )
             continue
-        seen_member_names.add(proto.name)
+        seen_member_names.add(short_name_key(proto.name))
         placed_types.add((field_name, type_name))
         mapped = _MappedMember(
             member=member,
@@ -984,12 +1131,100 @@ def _map_composition_connectors(
         prototype_paths=frozenset(proto.path for proto in comp.prototypes),
         outer_ports=ctx.placed.outer_port_name_by_path[comp.path],
         outer_directions={port.name: port.direction for port in ctx.placed.ports_by_composition[comp.path]},
+        held_names={
+            **{short_name_key(port.name): f"port '{port.name}'" for port in ctx.placed.ports_by_composition[comp.path]},
+            **{
+                short_name_key(mapped.member.name): f"member '{mapped.member.name}'"
+                for mapped in ctx.placed.members_by_composition[comp.path]
+            },
+        },
     )
     for ac in comp.assembly_connectors:
         _map_assembly_connector(ctx, acc, scope, state, ac)
     for deleg in comp.delegation_connectors:
         _map_delegation_connector(ctx, acc, scope, state, deleg)
     acc.delegations_by_composition[comp.path] = state.delegations
+    if lines := _shared_path_notices(ctx, scope, state, acc.shared_path_uuids):
+        acc.shared_path_lines[composition_name] = lines
+
+
+def _named_like_a_holder(
+    ctx: _CompositionContext,
+    scope: _CompositionScope,
+    state: _CompositionState,
+    info: AssemblyConnectorInfo | DelegationConnectorInfo,
+    tag: str,
+) -> bool:
+    """Skip+report a connector or delegation whose name a kept boundary port or placed member holds; whether it did.
+
+    The ports, members and connectors of one composition share its name space (``[constr_2508]``), compared
+    ignoring case. The schema writes ``CONNECTORS`` last, so the port or member keeps the name; what this does not
+    reach: a file writing ``CONNECTORS`` first still loses the connector, not the port or member.
+    """
+    holder = scope.held_names.get(short_name_key(info.name))
+    if holder is None:
+        return False
+    reason = duplicate_name_reason(
+        f"connector '{info.name}' of composition '{scope.name}' is named like its {holder}, which is imported "
+        "-- one name space, compared ignoring case",
+        variant_rich=ctx.model.variant_rich,
+    )
+    ctx.skip_log.record_reason(info.path, tag, reason, effect="abort")
+    ctx.placed.yielded.add(info.path)
+    return True
+
+
+def _shared_path_notices(
+    ctx: _CompositionContext, scope: _CompositionScope, state: _CompositionState, uuids: dict[str, str | None]
+) -> list[str]:
+    """One line per path of this composition two declarations share where at most one is imported.
+
+    A path where one declaration was skipped because the other holds the name has that skip's line instead. The
+    declarations are the walk's (``ImportModel.shared_paths``), so a pair differing only in case shares no path.
+    A declaration of a list no composition holds (an internal behaviour, which the schema does not place in a
+    composition) is skipped here, with a line of its own. Each path whose declaration is imported gets that
+    declaration's ``UUID`` in *uuids*.
+    """
+    kept_by_list: dict[str, Container[str]] = {
+        "ports": scope.outer_ports,
+        "members": ctx.placed.member_by_proto_path,
+        "connectors": state.kept_paths,
+    }
+    lines = []
+    for path, declarations in ctx.model.shared_paths.items():
+        if path.rpartition("/")[0] != scope.comp.path:
+            continue
+        kept = None
+        for raw in declarations:
+            held = kept_by_list.get(LIST_READ_FROM_ITS_CONTAINER[raw.tag])
+            if held is None:
+                reason = not_supported(
+                    f"{raw.tag} '{path.rpartition('/')[2]}' in composition '{scope.name}' has no SWCraft "
+                    "representation: a composition has no internal behaviour -- not imported or preserved"
+                )
+                ctx.skip_log.record_reason(path, raw.tag, reason, effect="abort")
+            elif path in held:
+                kept = raw
+        if kept is not None:
+            uuids[path] = source_uuid(kept.node) if kept.tag in UUID_CARRYING_TAGS else None
+        if path not in ctx.placed.yielded:
+            kept_tag = kept.tag if kept is not None else None
+            lines.append(shared_path_line(scope.name, path, [raw.tag for raw in declarations], kept_tag))
+    return lines
+
+
+def shared_path_line(composition: str, path: str, tags: list[str], kept: str | None) -> str:
+    """The notice of one path *tags* declare in *composition* of which the *kept* one is imported, if any."""
+    declared = " and ".join([", ".join(tags[:-1]), tags[-1]] if len(tags) > 1 else tags)
+    imported = (
+        f"the {kept} is imported, and every other declaration is not, as its own line says"
+        if kept is not None
+        else "no declaration is imported, as each one's line says"
+    )
+    return (
+        f"composition '{composition}': {path} is declared as {declared}, one name in one name space "
+        f"([constr_2508]); {imported} -- the repeat itself loses nothing"
+    )
 
 
 def _member_at(
@@ -1152,7 +1387,7 @@ def _held_by_the_verdict(
                 # The name stays claimed in the flat `connectors/` namespace and in its own composition, as if the
                 # group had imported.
                 seen_connector_names.setdefault(ac.name, ac.path)
-                local_names.setdefault(ac.name, ac.path)
+                local_names.setdefault(short_name_key(ac.name), ac.path)
                 return True
             if connector_group.verdict == SELECTED:
                 # A `--packages` selection re-admitted exactly one member of a conflicting group: its members
@@ -1217,7 +1452,7 @@ def _map_assembly_connector(
         return
     if _held_by_the_verdict(ctx, acc, scope, state, ac):
         return
-    if ac.name in local_names:
+    if short_name_key(ac.name) in local_names:
         # Two connectors of one composition share its name space: [constr_2508], unless the file is variant-rich.
         # Asked before either end is resolved, so the defect is not reported under an end's reason.
         skip_log.record_reason(
@@ -1225,11 +1460,13 @@ def _map_assembly_connector(
             _ASSEMBLY_TAG,
             duplicate_name_reason(
                 f"duplicate connector SHORT-NAME '{ac.name}' inside composition '{name}' (already "
-                f"declared by {local_names[ac.name]})",
+                f"declared by {local_names[short_name_key(ac.name)]})",
                 variant_rich=model.variant_rich,
             ),
             effect="abort",
         )
+        return
+    if _named_like_a_holder(ctx, scope, state, ac, _ASSEMBLY_TAG):
         return
     member_a, reason_a = _member_at(ctx, scope, ac.provider.component_ref)
     member_b, reason_b = _member_at(ctx, scope, ac.requester.component_ref)
@@ -1311,7 +1548,8 @@ def _map_assembly_connector(
         return
     seen_connector_names[ac.name] = ac.path
     seen_links[assembly_link] = ac.path
-    local_names[ac.name] = ac.path
+    local_names[short_name_key(ac.name)] = ac.path
+    state.kept_paths.add(ac.path)
     connectors.append(
         Connector(
             name=ac.name,
@@ -1357,13 +1595,15 @@ def _map_delegation_connector(
             effect="abort",
         )
         return
-    if deleg.name in local_names:
+    if short_name_key(deleg.name) in local_names:
         # One composition's CONNECTORS share its name space: [constr_2508], unless the file is variant-rich.
         duplicate = duplicate_name_reason(
             f"duplicate connector SHORT-NAME '{deleg.name}' inside composition '{name}'",
             variant_rich=model.variant_rich,
         )
         skip_log.record_reason(deleg.path, _DELEGATION_TAG, duplicate, effect="abort")
+        return
+    if _named_like_a_holder(ctx, scope, state, deleg, _DELEGATION_TAG):
         return
     mapped, reason = _member_at(ctx, scope, deleg.inner.component_ref)
     if mapped is None:
@@ -1412,7 +1652,8 @@ def _map_delegation_connector(
         )
         return
     seen_delegation_links[delegation_link] = deleg.path
-    local_names[deleg.name] = deleg.path
+    local_names[short_name_key(deleg.name)] = deleg.path
+    state.kept_paths.add(deleg.path)
     state.delegations.append(
         Delegation(
             name=deleg.name,

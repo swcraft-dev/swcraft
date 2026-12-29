@@ -20,9 +20,9 @@ facts and its guide target, every reference, identity relation, collection and m
 the key paths that reach its field, so the extension navigates by key path and never parses a schema.
 :func:`all_artifacts` is the schema set; :func:`editor_artifacts` is the whole file set ``main()`` writes.
 
-**The manifest and the needs mapping are not derived from the contract**: :func:`manifest_schema` and
-:func:`mapping_schema` post-process the Pydantic classes' ``model_json_schema()`` into the same dialect and
-container (:func:`_pydantic_document`), so a field added to the class appears without a second declaration.
+**The manifest is not derived from the contract**: :func:`manifest_schema` post-processes the Pydantic class's
+``model_json_schema()`` into the same dialect and container (:func:`_pydantic_document`), so a field added to the
+class appears without a second declaration.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ from swcraft_tools.model_registry import (
     current_registry,
 )
 from swcraft_tools.project import MANIFEST_RUNTIME_FIELDS, SwcraftProject
-from swcraft_tools.requirements_mapping import NeedsMapping
+from swcraft_tools.writer import trace_page
 from swcraft_tools.writer.diagrams.page import page_script_sha256
 
 __all__ = [
@@ -54,11 +54,10 @@ __all__ = [
     "DIAGRAM_PAGE_SCRIPT_ARTIFACT",
     "MANIFEST_ARTIFACT_PATH",
     "MANIFEST_FILE_MATCH",
-    "MAPPING_ARTIFACT_PATH",
-    "MAPPING_FILE_MATCH",
     "REFERENCES_ARTIFACT",
     "SCHEMA_DIALECT",
     "SCHEMA_ID_PREFIX",
+    "TRACE_PAGE_SCRIPT_ARTIFACT",
     "UnreachableReference",
     "UnsupportedFieldType",
     "all_artifacts",
@@ -69,9 +68,9 @@ __all__ = [
     "layer_schema",
     "main",
     "manifest_schema",
-    "mapping_schema",
     "references_artifact",
     "render",
+    "trace_page_script_artifact",
     "write_yaml_validation",
     "yaml_validation_entries",
 ]
@@ -92,9 +91,6 @@ _PYDANTIC_DEFINITIONS = "$defs"
 #: The relative path of the manifest schema; the layer artifacts sit beside it.
 MANIFEST_ARTIFACT_PATH = "manifest.schema.json"
 
-#: The relative path of the needs mapping schema (:func:`mapping_schema`), beside the manifest's.
-MAPPING_ARTIFACT_PATH = "requirements-mapping.schema.json"
-
 #: The relative path of the reference table (:func:`references_artifact`). Not a
 #: schema and not a ``yamlValidation`` target: the SWCraft extension reads it.
 REFERENCES_ARTIFACT = "references.json"
@@ -103,18 +99,16 @@ REFERENCES_ARTIFACT = "references.json"
 #: schema and not a ``yamlValidation`` target: the SWCraft extension's diagrams tab reads it.
 DIAGRAM_PAGE_SCRIPT_ARTIFACT = "diagram-page-script.json"
 
+#: The relative path of the trace page script's hash (:func:`trace_page_script_artifact`), beside the diagram
+#: page's and for the same reader: the extension's trace tab allows the page's script by it.
+TRACE_PAGE_SCRIPT_ARTIFACT = "trace-page-script.json"
+
 #: The key-path step for a collection member's index or map key in ``references.json``.
 _MEMBER_STEP = "*"
 
 #: The ``fileMatch`` for the manifest: a bare basename, which the language
 #: server matches at any depth.
 MANIFEST_FILE_MATCH = "swcraft.yaml"
-
-#: The ``fileMatch`` for a needs mapping file: any file whose name ends in
-#: ``needs-mapping.yaml``, at any depth. The ``*`` also matches nothing, so both
-#: ``needs-mapping.yaml`` and ``team.needs-mapping.yaml`` are reached; a mapping
-#: under another name is read by the import and gets no editor help.
-MAPPING_FILE_MATCH = "**/*needs-mapping.yaml"
 
 #: Where ``contributes.yamlValidation[].url`` points, relative to the extension
 #: root -- the bundled client resolves a ``./`` url with ``joinPath(extensionUri, url)``.
@@ -128,16 +122,9 @@ CHECK_MODEL_REQUIRED_FIELDS: frozenset[str] = frozenset({"field:base_types.base_
 _MANIFEST_TITLE = "SWCraft project manifest"
 _MANIFEST_DESCRIPTION = (
     "The `swcraft.yaml` at a project's root: its name, where the YAML model lives, where the "
-    "generators write, the AUTOSAR release the ARXML targets and the SWCraft release the project "
-    "is pinned to. Every path is relative to the directory holding this file."
-)
-
-_MAPPING_TITLE = "SWCraft needs mapping"
-_MAPPING_DESCRIPTION = (
-    "How a requirements team's Sphinx-Needs needs map to SWCraft's requirements, passed to "
-    "`swcraft import requirements --mapping FILE`. It maps the team's need types and field names to "
-    "SWCraft's; a key left out keeps SWCraft's own name. It is never a key of `swcraft.yaml`, and it "
-    "lies outside the model root."
+    "generators write, the AUTOSAR release the ARXML targets, the SWCraft release the project "
+    "is pinned to and the answers the requirements import keeps. Every path is relative to the directory "
+    "holding this file."
 )
 
 #: The four scalar spellings of the contract's type vocabulary; each is its own JSON Schema ``type``.
@@ -154,6 +141,16 @@ _VALUE_TYPE = "value"
 #: The JSON kinds a ``value`` may take, in the order of ``schema.py``'s ``InitValue`` union. ``null`` comes
 #: from the nullable widening in :func:`field_schema`.
 _VALUE_JSON_TYPES: tuple[str, ...] = ("boolean", "integer", "number", "string", "array", "object")
+
+#: The contract's spelling of a value a requirements tool delivered: a scalar, or a list of scalars, in the order of
+#: ``schema.py``'s ``FieldValue`` union. It appears only as a map's value, so only the map branch renders it.
+_FIELD_VALUE_TYPE = "field_value"
+
+#: The JSON Schema of one ``field_value``.
+_FIELD_VALUE_SCHEMA: dict[str, Any] = {
+    "type": ["boolean", "integer", "number", "string", "array"],
+    "items": {"type": ["boolean", "integer", "number", "string"]},
+}
 
 #: The key order of one rendered property: prose, then the shape, then ``enum``, then ``default``.
 #: Shape keys (``type``, ``items``, ``$ref``, ...) rank together and keep their relative order.
@@ -223,6 +220,8 @@ def _type_schema(field: FieldFacts) -> dict[str, Any]:
     if (match := _MAP_TYPE.match(field.type)) is not None:
         if match.group("key") == "string" and match.group("value") in _SCALAR_TYPES:
             return {"type": "object", "additionalProperties": {"type": match.group("value")}}
+        if match.group("key") == "string" and match.group("value") == _FIELD_VALUE_TYPE:
+            return {"type": "object", "additionalProperties": dict(_FIELD_VALUE_SCHEMA)}
         raise UnsupportedFieldType(field.id, field.type)
     raise UnsupportedFieldType(field.id, field.type)
 
@@ -389,19 +388,31 @@ def _manifest_property(owner: str, name: str, prop: dict[str, Any]) -> dict[str,
 
     Pydantic's per-property ``title`` is dropped. An ``Optional[...] = None`` field's
     ``anyOf: [{"type": T}, {"type": "null"}]`` with ``"default": null`` is collapsed to :func:`field_schema`'s
-    ``["<type>", "null"]``-and-no-``default`` shape; a nullable whose other branch is not one scalar type is
-    refused.
+    ``["<type>", "null"]``-and-no-``default`` shape. A nullable list or map (``anyOf`` of an ``array`` or an
+    ``object`` and ``null``) is collapsed the same way, its ``items`` or ``additionalProperties`` kept beside the
+    type. A nullable whose other branch is none of these is refused.
     """
     prop = {key: value for key, value in prop.items() if key != "title"}
     if "anyOf" in prop:
         branches = prop.pop("anyOf")
-        scalar = [branch for branch in branches if branch.get("type") in _SCALAR_TYPES and len(branch) == 1]
-        if len(branches) != 2 or len(scalar) != 1 or {"type": "null"} not in branches:
-            raise UnsupportedFieldType(f"{owner}.{name}", f"anyOf {branches!r} (only scalar-or-null is rendered)")
-        prop["type"] = [scalar[0]["type"], "null"]
+        other = [branch for branch in branches if branch != {"type": "null"}]
+        if len(branches) != 2 or len(other) != 1 or not _nullable_branch(other[0]):
+            raise UnsupportedFieldType(
+                f"{owner}.{name}", f"anyOf {branches!r} (only a scalar, a list or a map or null is rendered)"
+            )
+        prop["type"] = [other[0]["type"], "null"]
+        prop.update({key: value for key, value in other[0].items() if key != "type"})
         if prop.get("default", ...) is None:
             del prop["default"]
     return dict(sorted(prop.items(), key=lambda item: _PROPERTY_KEY_RANK.get(item[0], 1)))
+
+
+def _nullable_branch(branch: dict[str, Any]) -> bool:
+    """Whether *branch* is one ``anyOf`` arm :func:`_manifest_property` collapses beside ``null``."""
+    if branch.get("type") in _SCALAR_TYPES:
+        return len(branch) == 1
+    collection = {"array": "items", "object": "additionalProperties"}.get(branch.get("type", ""))
+    return collection is not None and set(branch) == {"type", collection}
 
 
 def _close_object(owner: str, schema: dict[str, Any]) -> dict[str, Any]:
@@ -467,24 +478,11 @@ def manifest_schema(model: type[BaseModel] = SwcraftProject) -> dict[str, Any]:
     )
 
 
-def mapping_schema() -> dict[str, Any]:
-    """The JSON Schema document for a needs mapping file, post-processed from Pydantic.
-
-    The model is :class:`~swcraft_tools.requirements_mapping.NeedsMapping`. The rules the mapping reader alone
-    holds (a duplicate key, a blank name, a key both read and ignored, the names a mapping may not use) are not
-    in it.
-    """
-    return _pydantic_document(
-        NeedsMapping, artifact=MAPPING_ARTIFACT_PATH, title=_MAPPING_TITLE, description=_MAPPING_DESCRIPTION
-    )
-
-
 def all_artifacts(*, registry: ModelRegistry | None = None) -> dict[str, str]:
-    """Every rendered document, keyed by its relative path: the manifest first, then the layers, then the mapping."""
+    """Every rendered document, keyed by its relative path: the manifest first, then the layers."""
     resolved = _resolve(registry)
     artifacts = {MANIFEST_ARTIFACT_PATH: render(manifest_schema())}
     artifacts.update({artifact_path(layer): render(layer_schema(layer)) for layer in resolved.layers})
-    artifacts[MAPPING_ARTIFACT_PATH] = render(mapping_schema())
     return artifacts
 
 
@@ -496,20 +494,29 @@ def diagram_page_script_artifact() -> str:
     return json.dumps({"sha256": page_script_sha256()}) + "\n"
 
 
+def trace_page_script_artifact() -> str:
+    """``trace-page-script.json``: ``{"sha256": <P>}``, the trace page script's CSP hash.
+
+    The trace page's VS Code tab allows the page's one executable script by this hash alone.
+    """
+    return json.dumps({"sha256": trace_page.page_script_sha256()}) + "\n"
+
+
 #: The artifacts of :func:`editor_artifacts` that are no schema, in the order ``main()``'s summary names them.
-_NON_SCHEMA_ARTIFACTS = (REFERENCES_ARTIFACT, DIAGRAM_PAGE_SCRIPT_ARTIFACT)
+_NON_SCHEMA_ARTIFACTS = (REFERENCES_ARTIFACT, DIAGRAM_PAGE_SCRIPT_ARTIFACT, TRACE_PAGE_SCRIPT_ARTIFACT)
 
 
 def editor_artifacts(*, registry: ModelRegistry | None = None) -> dict[str, str]:
     """The whole file set ``main()`` writes.
 
-    :func:`all_artifacts`, :data:`REFERENCES_ARTIFACT` and :data:`DIAGRAM_PAGE_SCRIPT_ARTIFACT`
-    (:data:`_NON_SCHEMA_ARTIFACTS`).
+    :func:`all_artifacts`, :data:`REFERENCES_ARTIFACT`, :data:`DIAGRAM_PAGE_SCRIPT_ARTIFACT` and
+    :data:`TRACE_PAGE_SCRIPT_ARTIFACT` (:data:`_NON_SCHEMA_ARTIFACTS`).
     """
     resolved = _resolve(registry)
     artifacts = all_artifacts(registry=resolved)
     artifacts[REFERENCES_ARTIFACT] = references_artifact(registry=resolved)
     artifacts[DIAGRAM_PAGE_SCRIPT_ARTIFACT] = diagram_page_script_artifact()
+    artifacts[TRACE_PAGE_SCRIPT_ARTIFACT] = trace_page_script_artifact()
     return artifacts
 
 
@@ -721,7 +728,7 @@ def _file_match(storage: StorageRecord) -> str:
 
 
 def yaml_validation_entries(*, registry: ModelRegistry | None = None) -> list[dict[str, Any]]:
-    """The extension's ``contributes.yamlValidation`` block: the manifest, one entry per layer, the mapping.
+    """The extension's ``contributes.yamlValidation`` block: the manifest, then one entry per layer.
 
     Each ``fileMatch`` derives from the layer's :class:`StorageRecord` and each ``url`` from
     :func:`artifact_path`, so the block and the artifact file names cannot disagree.
@@ -732,7 +739,6 @@ def yaml_validation_entries(*, registry: ModelRegistry | None = None) -> list[di
         {"fileMatch": [_file_match(layer.storage)], "url": f"{_SCHEMA_URL_PREFIX}{artifact_path(layer)}"}
         for layer in resolved.layers
     )
-    entries.append({"fileMatch": [MAPPING_FILE_MATCH], "url": f"{_SCHEMA_URL_PREFIX}{MAPPING_ARTIFACT_PATH}"})
     return entries
 
 
@@ -781,7 +787,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m swcraft_tools.editor_schema",
         description=(
-            "Generate the editor JSON Schemas (one per model layer, plus the manifest and the needs mapping) "
+            "Generate the editor JSON Schemas (one per model layer, plus the manifest) "
             "and the reference table references.json from the model contract."
         ),
     )
@@ -814,7 +820,8 @@ def main(argv: list[str] | None = None) -> int:
     for path in stale:
         path.unlink()
     summary = (
-        f"wrote {schema_count} schema files, {' and '.join(_NON_SCHEMA_ARTIFACTS)} to {output_dir}, "
+        f"wrote {schema_count} schema files, {', '.join(_NON_SCHEMA_ARTIFACTS[:-1])} and "
+        f"{_NON_SCHEMA_ARTIFACTS[-1]} to {output_dir}, "
         f"removed {len(stale)} stale"
     )
     if foreign:

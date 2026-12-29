@@ -1,0 +1,19 @@
+{
+  "approvals": [
+    {
+      "applied": true,
+      "fingerprint": "sha256:070a6321889e4dd366c0bf203d4677786c2916642d29551d5455ab9766c3dd99",
+      "proposedBy": "ai",
+      "requirement": "PL-1",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 2
+    }
+  ],
+  "document": "Plant Spec",
+  "formatVersion": 1,
+  "kind": "requirement-link-approvals"
+}

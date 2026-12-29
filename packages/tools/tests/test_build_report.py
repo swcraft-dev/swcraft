@@ -139,16 +139,18 @@ class TestOutputs:
             br.BuiltOutput(br.OUTPUT_ARXML, "dist/model.arxml", br.STATE_WRITTEN.format(version="4.2.2")),
             br.BuiltOutput(br.OUTPUT_DIAGRAMS, "views/index.html", br.STATE_ABSENT),
             br.BuiltOutput(br.OUTPUT_NEEDS, "dist/needs.json", br.STATE_ABSENT),
+            br.BuiltOutput(br.OUTPUT_TRACE, "dist/trace.html", br.STATE_ABSENT),
         )
 
-    def test_present_diagrams_and_needs_json(self, tmp_path):
+    def test_present_diagrams_needs_json_and_trace_page(self, tmp_path):
         project = _project(tmp_path)
         root = Path(project.resolved_project_root)
         _write(root / "views" / "index.html", "<html></html>")
         _write(root / "dist" / "needs.json", "{}\n")
+        _write(root / "dist" / "trace.html", "<html></html>")
         _write(Path(project.resolved_arxml_path), _arxml(_swc("A")))
         report = br.compute_build_report(project, _result(), PASSED)
-        assert [output.state for output in report.outputs[1:]] == [br.STATE_ON_DISK, br.STATE_ON_DISK]
+        assert [output.state for output in report.outputs[1:]] == [br.STATE_ON_DISK] * 3
 
     def test_a_directory_where_the_needs_json_is_named_is_absent(self, tmp_path):
         """On disk means the file: a directory of that name is no ``needs.json`` (the retired export was a folder)."""
@@ -185,6 +187,7 @@ class TestOutputs:
             "| ARXML | `dist/model.arxml` | written by this run, AUTOSAR 4.2.2 |",
             "| Diagrams | `views/index.html` | absent |",
             "| Sphinx-Needs | `dist/needs.json` | absent |",
+            "| Traceability | `dist/trace.html` | absent |",
             br.BUILT_NOTE,
         ]
 

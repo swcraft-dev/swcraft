@@ -1,0 +1,18 @@
+{
+  "approvals": [
+    {
+      "fingerprint": "sha256:699e79519583a113fa0194c1d487b02c5b1ac7aa33b3eed204249dd20b43efbf",
+      "proposedBy": "person",
+      "requirement": "SV-1",
+      "target": {
+        "kind": "swc",
+        "name": "Outside",
+        "owner": null
+      },
+      "version": 1
+    }
+  ],
+  "document": "Service Spec",
+  "formatVersion": 1,
+  "kind": "requirement-link-approvals"
+}

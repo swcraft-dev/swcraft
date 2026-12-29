@@ -563,11 +563,10 @@ def test_benchmark_materialize_fifty_data_types(
 
 
 def _synthetic_needs(count: int) -> Any:
-    from model_builders import need, needs_document
-    from swcraft_tools.requirements_interchange import parse_needs_text
+    from model_builders import need, needs_document, parse_own_names
 
     ids = [f"SYN-{index:05d}" if index % 10 else f"syn-{index - 1:05d}" for index in range(1, count + 1)]
-    return parse_needs_text(json.dumps(needs_document(*(need(requirement_id) for requirement_id in ids))))
+    return parse_own_names(json.dumps(needs_document(*(need(requirement_id) for requirement_id in ids))))
 
 
 @pytest.mark.benchmark(group="requirements_import")

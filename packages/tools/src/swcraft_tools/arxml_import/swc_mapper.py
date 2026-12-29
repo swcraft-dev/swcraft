@@ -407,7 +407,7 @@ def _claim_runnable(
             )
         elif not math.isfinite(min_start_interval) or min_start_interval < 0:
             # A bare `< 0` comparison never catches NaN.
-            runnable_skip = not_supported(f"MIN-START-INTERVAL must be >= 0 and finite, got {min_start_interval}")
+            runnable_skip = not_supported(f"MINIMUM-START-INTERVAL must be >= 0 and finite, got {min_start_interval}")
     return runnable_skip
 
 

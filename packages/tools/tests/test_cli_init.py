@@ -6,6 +6,7 @@ import ast
 import importlib
 import json
 import pkgutil
+from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
 
@@ -726,10 +727,11 @@ class TestCliInitIntegrationMoon:
     def test_integration_moon_writes_every_template_file(
         self, tmp_path: Path, monkeypatch, fixed_uuids: list[str]
     ) -> None:
-        """Every client chosen: the scaffold is the whole template, verbatim but one file and one line.
+        """Every client chosen: the scaffold is the whole template, verbatim but two files and one line.
 
         `.vscode/settings.json` is derived; with Copilot and another client chosen it also
-        carries the client table's companion keys. The root composition gains its minted `uuid` line.
+        carries the client table's companion keys, and the agent profile is the companion one. The root
+        composition gains its minted `uuid` line.
         """
         target = tmp_path / "vehicle-arch"
         table = load_client_table()
@@ -754,6 +756,9 @@ class TestCliInitIntegrationMoon:
             **table.companion.settings,
         }
         sources[_ROOT_COMPOSITION] += f"uuid: {fixed_uuid(1)}\n"
+        sources[table.companion.profile_file] = (
+            files("swcraft_tools").joinpath("templates", table.companion.profile_asset).read_text(encoding="utf-8")
+        )
         for relative, source in sources.items():
             expected = source.replace("{{PROJECT_NAME}}", "vehicle-arch")
             assert (target / relative).read_text(encoding="utf-8") == expected, f"{relative} was not copied verbatim"
@@ -1056,3 +1061,32 @@ class TestInitMintsTheRootCompositionsUuid:
 
         assert not (target / _ROOT_COMPOSITION).exists()
         assert fixed_uuids == [], "a value was minted for a file init withheld"
+
+
+class TestTheRootCompositionBesideAComponentNamedRoot:
+    """The scaffolded ``Root`` is written in ``/ComponentTypes``, so only a component written there withholds it."""
+
+    def _component_root(self, target: Path, package: str | None) -> None:
+        swc = target / "model" / "swc" / "app"
+        swc.mkdir(parents=True)
+        lines = ["name: Root", "type: application", *([f"package: {package}"] if package else [])]
+        (swc / "Root.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+    def test_a_component_root_in_a_sub_package_keeps_the_scaffolded_root(self, tmp_path: Path, monkeypatch) -> None:
+        target = tmp_path / "existing-project"
+        self._component_root(target, "Shared")
+
+        _run_init(monkeypatch, target)
+
+        written = load_yaml_document((target / _ROOT_COMPOSITION).read_text(encoding="utf-8"))
+        assert written["name"] == "Root"
+        assert written["root"] is True
+        assert "package" not in written
+
+    def test_a_component_root_at_the_home_withholds_it(self, tmp_path: Path, monkeypatch) -> None:
+        target = tmp_path / "existing-project"
+        self._component_root(target, None)
+
+        _run_init(monkeypatch, target)
+
+        assert not (target / _ROOT_COMPOSITION).exists()

@@ -3,7 +3,8 @@
 A claim about how work grows is a growth ratio (:func:`growth.growth`, scale 1 against scale 4) on the function
 the scan lives in, never a number of seconds and never through the whole judge, whose stdlib tokeniser grows
 super-linearly on one long token by itself. A claim that work is charged or refused is an operation count. The
-guard's decisions on the same inputs are clock-free tests in ``test_copilot_guard_codex.py``.
+guard's decisions on the same inputs are clock-free tests in ``test_copilot_guard_codex.py``; a links store of many
+files decides as one of one file does, its entries never read.
 """
 
 from __future__ import annotations
@@ -14,6 +15,17 @@ from typing import Any
 
 import package_patch
 import pytest
+from copilot_guard_support import (
+    STORE_APPROVALS,
+    codex_patch,
+    decide_claude_bash,
+    decide_claude_tool,
+    decide_codex_shell,
+    decide_codex_tool,
+    decide_kiro_bash,
+    decide_kiro_tool,
+    write_links_store,
+)
 from growth import LINEAR_GROWTH, growth
 from swcraft_tools import copilot_guard
 
@@ -205,3 +217,35 @@ class TestTheWorkIsCharged:
         assert scanned[0] > 0
         assert scanned[0] <= _BRACE_SCAN_UNIT * judge.readings + len(command), scanned
         assert verdict == copilot_guard.shell._OVER_BUDGET
+
+
+#: The commands judged beside the links store under every write-judging host, each with whether it is allowed.
+_STORE_COMMANDS = [
+    ("rm -rf requirement-links", False),
+    (f"cat {STORE_APPROVALS}", True),
+    ("swcraft links view --project swcraft.yaml", True),
+    ("swcraft links apply --project swcraft.yaml", False),
+]
+
+
+def _store_decisions(host: str, root: Path) -> list[copilot_guard.Decision]:
+    """The host's decisions on an edit of :data:`STORE_APPROVALS` and on each of :data:`_STORE_COMMANDS`."""
+    if host == "codex":
+        edit = decide_codex_tool("apply_patch", root, command=codex_patch(f"*** Update File: {STORE_APPROVALS}"))
+        return [edit, *(decide_codex_shell(root, command) for command, _ in _STORE_COMMANDS)]
+    if host == "claude":
+        edit = decide_claude_tool("Write", root, file_path=STORE_APPROVALS)
+        return [edit, *(decide_claude_bash(root, command) for command, _ in _STORE_COMMANDS)]
+    edit = decide_kiro_tool("fs_write", root, path=STORE_APPROVALS, text="{}")
+    return [edit, *(decide_kiro_bash(root, command) for command, _ in _STORE_COMMANDS)]
+
+
+@pytest.mark.parametrize(("host", "fixture"), [("codex", "codex_dir"), ("claude", "claude_dir"), ("kiro", "kiro_dir")])
+def test_a_large_links_store_changes_no_decision(request: pytest.FixtureRequest, host: str, fixture: str) -> None:
+    """The store's entries are never read, so 2 000 files decide as one does: no entry bound applies to it."""
+    root: Path = request.getfixturevalue(fixture)
+    write_links_store(root)
+    small = _store_decisions(host, root)
+    write_links_store(root, files=2_000)
+    assert _store_decisions(host, root) == small
+    assert [decision.allow for decision in small] == [False, *(allowed for _, allowed in _STORE_COMMANDS)]

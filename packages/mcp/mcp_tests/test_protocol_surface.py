@@ -17,6 +17,7 @@ importable. A removal of many tools goes wrong quietly by taking a retained one 
 from __future__ import annotations
 
 import ast
+import asyncio
 import inspect
 import json
 import re
@@ -24,10 +25,13 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
+import pytest
 import swcraft_mcp.server as server
 from decision_table import ADDED_QUESTIONS, load_projections, withdrawn
-from protocol_client import list_tools, tool_names
+from fastmcp.exceptions import ToolError
+from protocol_client import acall, list_tools, tool_names
 from swcraft_tools.editing.audit import LIFECYCLE_OPERATIONS
+from swcraft_tools.editing.engine import handle_request
 
 # Not imported from conftest.py, which would pull the autouse scaffold into this import graph.
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -187,11 +191,11 @@ def pass_through_violations(name: str) -> list[str]:
 
 
 class TestTheInventory:
-    """Fourteen tools, derived from protocol capabilities and questions, not from layers."""
+    """Fifteen tools, derived from protocol capabilities and questions, not from layers."""
 
-    def test_tools_list_returns_exactly_the_fourteen_names(self) -> None:
+    def test_tools_list_returns_exactly_the_fifteen_names(self) -> None:
         registered = tool_names()
-        assert len(EXPECTED_INVENTORY) == 14
+        assert len(EXPECTED_INVENTORY) == 15
         assert registered == EXPECTED_INVENTORY, (
             f"missing: {sorted(EXPECTED_INVENTORY - registered)}; unexpected: {sorted(registered - EXPECTED_INVENTORY)}"
         )
@@ -234,20 +238,44 @@ class TestTheToolNamesAreTheOperationNames:
     def test_finds_arguments_are_the_find_requests_forms(self) -> None:
         """One optional argument per key of `$defs/findRequest`.
 
-        The tool passes on only the ones named, so the engine's refusal of none, two, or
-        `candidates` beside another form than `for_requirement` is the tool's too.
+        The tool passes on only the ones named, so the engine's refusal of none or two is the tool's too.
         """
         keys = set(PROTOCOL["$defs"]["findRequest"]["properties"]) - {"operation"}
         parameters = inspect.signature(server.find).parameters
-        assert set(parameters) == keys == {"names", "text", "for_requirement", "candidates"}
+        assert set(parameters) == keys == {"names", "text"}
         assert all(parameter.default is None for parameter in parameters.values())
         branches = [set(branch["required"]) for branch in PROTOCOL["$defs"]["findRequest"]["oneOf"]]
-        assert branches == [{"names"}, {"text"}, {"for_requirement"}]
+        assert branches == [{"names"}, {"text"}]
 
     def test_change_set_is_the_change_set_request_discriminator(self) -> None:
         const = PROTOCOL["$defs"]["changeSetRequest"]["properties"]["operation"]["const"]
         assert const == CHANGE_SET_TOOL
         assert CHANGE_SET_TOOL in tool_names()
+
+
+class TestNoFindForARequirement:
+    """``find`` has no form for a requirement's link proposals: they are ``propose_links``'."""
+
+    def test_the_form_is_refused_naming_propose_links(self, tmp_path: Path) -> None:
+        """The protocol refuses the two keys naming ``propose_links``; the tool takes neither and names it.
+
+        An agent calls the tool, whose argument check refuses either key before any request is built, so what it
+        reads of ``propose_links`` is the tool's description.
+        """
+        for request in (
+            {"operation": "find", "for_requirement": "REQ_BTP_CORE_LOAD"},
+            {"operation": "find", "for_requirement": "REQ_BTP_CORE_LOAD", "candidates": 3},
+            {"operation": "find", "names": ["Brake"], "candidates": 3},
+        ):
+            answer = handle_request(request, project=tmp_path)
+            assert answer["error"] == "schema-violation", answer
+            assert "`propose_links`" in answer["message"], answer
+        for arguments in ({"for_requirement": "REQ_BTP_CORE_LOAD"}, {"names": ["Brake"], "candidates": 3}):
+            refused = next(iter(set(arguments) - {"names"}))
+            with pytest.raises(ToolError, match=refused):
+                asyncio.run(acall(FIND_TOOL, arguments))
+        (tool,) = [tool for tool in list_tools() if tool.name == FIND_TOOL]
+        assert "`propose_links`" in (tool.description or "")
 
 
 class TestTheThreeBodiesArePassThroughs:
@@ -399,7 +427,7 @@ class TestTheSharedVectorScaffolding:
         import editing_vector_fixtures as fixtures
 
         # Written by hand when a vector is added or removed.
-        assert len(fixtures.VECTORS) == 171
+        assert len(fixtures.VECTORS) == 169
         assert callable(fixtures.build_fixture)
         assert callable(fixtures.dispatch)
 

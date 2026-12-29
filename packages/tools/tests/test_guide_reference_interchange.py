@@ -82,3 +82,4 @@ class TestThePageIsInTheSection:
         page = _committed_page()
         assert "`swcraft import requirements --source FILE`" in page
         assert "`swcraft import requirements --dry-run`" in page
+        assert "--mapping" not in page

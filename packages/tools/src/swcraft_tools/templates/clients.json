@@ -1,5 +1,5 @@
 {
-  "$comment": "The chat clients a project can be set up for, one row each: swcraft init --client and Onboard Project read this file. Paths are relative to the vehicle-architecture template. A row's preselectInHosts names the editor hosts (vscode.env.uriScheme) in which Onboard Project pre-picks it instead of the default; swcraft init has no host and keeps the default. A row's hookNotice is the line both print when they write the row's hook. Read by swcraft_tools.agent_clients and by the extension's onboarding (a byte-equal copy among its assets).",
+  "$comment": "The chat clients a project can be set up for, one row each: swcraft init --client and Onboard Project read this file. Paths are relative to the vehicle-architecture template. A row's preselectInHosts names the editor hosts (vscode.env.uriScheme) in which Onboard Project pre-picks it instead of the default; swcraft init has no host and keeps the default. A row's hookNotice is the line both print when they write the row's hook. A row's handshakeNames are the names the client gives itself in the MCP handshake, as observed; the Link Requirements tab shows the row's label for them. When copilotCompanionSettings applies, its settings go into its file and its profile's asset, the agent profile without its body, replaces the row's file: Copilot then reads the instructions from AGENTS.md, once. Read by swcraft_tools.agent_clients and by the extension's onboarding (a byte-equal copy among its assets).",
   "template": "vehicle-architecture",
   "default": ["copilot"],
   "clients": [
@@ -13,7 +13,8 @@
       ],
       "hook": ".github/hooks/swcraft.json",
       "server": null,
-      "guideSection": "vscode.md#talking-to-the-model"
+      "guideSection": "vscode.md#talking-to-the-model",
+      "handshakeNames": ["vscode-agent-host"]
     },
     {
       "name": "codex",
@@ -64,8 +65,11 @@
     "with": "copilot",
     "anyOf": ["codex", "claude"],
     "settings": {
-      "chat.useAgentsMdFile": false,
       "chat.useClaudeMdFile": false
+    },
+    "profile": {
+      "file": ".github/agents/swcraft-architect.agent.md",
+      "asset": "swcraft-architect.companion.agent.md"
     }
   }
 }

@@ -34,9 +34,17 @@ from unittest import mock
 
 import pytest
 from fixed_uuids import remove_uuid_lines
-from model_builders import need, needs_document
+from model_builders import answer_own_names, need, needs_document
 from repo_paths import REPO_ROOT
-from swcraft_tools import cli, project, toolchain_pin, trace
+from swcraft_tools import (
+    cli,
+    project,
+    requirements_answers,
+    requirements_import,
+    requirements_survey,
+    toolchain_pin,
+    trace,
+)
 from swcraft_tools.arxml_import.report import ImportReport
 from swcraft_tools.cli import dispatch, import_commands, report_files
 from swcraft_tools.cli.project_args import check_toolchain_pin
@@ -79,7 +87,7 @@ VIEW_IDS = ("Overview", "Overview~2", "Overview~0", "a/b", "", "a b")
 #: The release the pin refusal is rendered for, so a version bump does not move the vector.
 PINNED_RELEASE = "9.9.9"
 
-#: The fixed clock the Trace Apply reports are rendered at.
+#: The fixed clock the links' Apply reports are rendered at.
 REPORT_TIME = datetime(2026, 11, 9, 13, 6, 41, tzinfo=timezone(timedelta(hours=1)))
 
 #: The basic example's component the import runs re-create.
@@ -111,6 +119,7 @@ def _project() -> dict[str, Any]:
         "needsDefault": project.OutputPaths().needs,
         "auditLogFile": project.AUDIT_LOG_FILE,
         "buildReportFile": project.BUILD_REPORT_FILE,
+        "tracePageFile": project.TRACE_PAGE_FILE,
         "diagramReportFile": project.DIAGRAM_REPORT_FILE,
         "diagramFileSuffixes": list(project.DIAGRAM_FILE_SUFFIXES),
         "reportDirectories": list(project.REPORT_DIRECTORIES),
@@ -128,7 +137,8 @@ def _trace() -> dict[str, Any]:
 
 def _trace_apply(tmp: Path) -> dict[str, Any]:
     apply = ApplyProject(tmp / "trace", apply_model())
-    plan = apply.plan(apply.propose({"SR-2": [(OUT, "accept")]}))
+    apply.write(apply.approve({"SR-2": OUT}))
+    plan = apply.plan()
     return {"reports": [render_report_markdown(plan, dry_run=dry_run, now=REPORT_TIME) for dry_run in (True, False)]}
 
 
@@ -205,6 +215,8 @@ def _import_run(tmp: Path, command: str, failure: str, dry_run: bool, component_
         written = root / "model" / "requirements" / "SWR-12.yaml"
         (root / "needs.json").write_text(json.dumps(needs_document(need("SWR-12"))), encoding="utf-8", newline="\n")
         source = "needs.json"
+        # A requirements import with its questions open is refused before it reaches its report.
+        answer_own_names(root / "swcraft.yaml", root / source)
     argv = ["import", command, "--source", source, "--project", "swcraft.yaml", "--report", "reports/r.md"]
     with contextlib.chdir(root), _failure(failure, command) as reached:
         code, stderr = _run_cli([*argv, *(["--dry-run"] if dry_run else [])])
@@ -257,6 +269,15 @@ def _cli(tmp: Path) -> dict[str, Any]:
     component_arxml = _component_source(tmp)
     return {
         "updateResolvesExit": import_commands.UPDATE_RESOLVES_EXIT,
+        "questionsOpenExit": import_commands.QUESTIONS_OPEN_EXIT,
+        "planMovedExit": import_commands.PLAN_MOVED_EXIT,
+        "requirementsForm": {
+            "surveySchemaVersion": requirements_survey.SURVEY_SCHEMA_VERSION,
+            "summarySchemaVersion": requirements_import.SUMMARY_SCHEMA_VERSION,
+            "typeAnswers": list(requirements_answers.TYPE_ANSWERS),
+            "statusAnswers": list(requirements_answers.STATUS_ANSWERS),
+            "notSet": requirements_answers.NOT_SET,
+        },
         "importReportFailures": [
             _import_run(tmp, command, failure, dry_run, component_arxml)
             for command in ("component", "requirements")

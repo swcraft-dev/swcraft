@@ -10,13 +10,14 @@ import type { ExchangeFlows } from "./exchangeFlows";
 import type { ExtensionLinks, LinksGuideChannel } from "./extensionLinks";
 import type { GuideSession } from "./guideServer";
 import type { ImpactView } from "./impactView";
+import type { LinkingTab } from "./linkingTab";
 import type { OnboardProject } from "./onboardProject";
 import type { ReportRuns } from "./reportRuns";
 import type { ResourceView } from "./resourceView";
 import type { ReviewTabs } from "./reviewTabs";
 import type { TestTablesPress } from "./testTablesPress";
 import type { ToolchainRun } from "./toolchainRun";
-import type { TraceLinks } from "./traceLinks";
+import type { TracePageTab } from "./tracePageTab";
 import type { UuidHelp } from "./uuidHelp";
 
 /** One registered command: its id and what it runs with the arguments VS Code hands it. */
@@ -26,8 +27,9 @@ export interface CommandEntry {
 }
 
 /**
- * The controllers the table calls, each named by the methods it calls. `traceLinks` is
- * `undefined` until `registerCommands()` builds it; *G* is the guide's channel.
+ * The controllers the table calls, each named by the methods it calls. `linkingTab` and
+ * `tracePageTab` are `undefined` until `registerCommands()` builds them; *G* is the guide's
+ * channel.
  */
 export interface CommandControllers<G extends LinksGuideChannel> {
   buildFlow: Pick<BuildFlow, "buildCommand">;
@@ -46,27 +48,9 @@ export interface CommandControllers<G extends LinksGuideChannel> {
   resourceView: Pick<ResourceView, "press" | "open">;
   impactView: Pick<ImpactView, "ask" | "refresh" | "open">;
   reviewTabs: Pick<ReviewTabs, "reviewOpenCommand" | "reviewRefreshCommand">;
+  linkingTab: Pick<LinkingTab, "open"> | undefined;
+  tracePageTab: Pick<TracePageTab, "open"> | undefined;
   uuidHelp: Pick<UuidHelp, "assignAll" | "assignElement" | "renewElement">;
-  traceLinks:
-    | Pick<
-        TraceLinks,
-        | "traceMarkStrongCommand"
-        | "traceClearCommand"
-        | "traceApplyCommand"
-        | "traceOpenReportCommand"
-        | "traceOpenProposalsCommand"
-        | "traceAcceptCommand"
-        | "traceRejectCommand"
-        | "traceUndoRejectCommand"
-        | "traceOpenElementCommand"
-        | "traceChooseElementCommand"
-        | "traceNewSearchCommand"
-        | "traceChooseModeCommand"
-        | "traceOtherElementCommand"
-        | "traceOpenRequirementCommand"
-        | "traceRemoveChoiceCommand"
-      >
-    | undefined;
   guide: { session: GuideSession; channel: G };
 }
 
@@ -100,39 +84,8 @@ export function commandTable<G extends LinksGuideChannel>(
     { id: "swcraft.importComponent", run: () => c.exchangeFlows.importComponent() },
     { id: "swcraft.importRequirements", run: () => c.exchangeFlows.importRequirements() },
     { id: "swcraft.experimentAllocation", run: () => c.reportRuns.experiment("allocation") },
-    { id: "swcraft.experimentTrace", run: () => c.reportRuns.experiment("trace") },
-    // The Trace Links view's own commands, hidden from the palette. Each resolves the project
-    // first; Apply and the listing behind the choice spawn the toolchain.
-    { id: "swcraft.traceMarkStrong", run: () => c.traceLinks?.traceMarkStrongCommand() },
-    { id: "swcraft.traceClear", run: () => c.traceLinks?.traceClearCommand() },
-    { id: "swcraft.traceApply", run: () => c.traceLinks?.traceApplyCommand() },
-    { id: "swcraft.traceOpenReport", run: () => c.traceLinks?.traceOpenReportCommand() },
-    { id: "swcraft.traceOpenProposals", run: () => c.traceLinks?.traceOpenProposalsCommand() },
-    { id: "swcraft.traceAccept", run: (node) => c.traceLinks?.traceAcceptCommand(node) },
-    { id: "swcraft.traceReject", run: (node) => c.traceLinks?.traceRejectCommand(node) },
-    { id: "swcraft.traceUndoReject", run: (node) => c.traceLinks?.traceUndoRejectCommand(node) },
-    {
-      id: "swcraft.traceOpenElement",
-      run: (node) => c.traceLinks?.traceOpenElementCommand(node),
-    },
-    {
-      id: "swcraft.traceChooseElement",
-      run: (node) => c.traceLinks?.traceChooseElementCommand(node),
-    },
-    { id: "swcraft.traceNewSearch", run: () => c.traceLinks?.traceNewSearchCommand() },
-    { id: "swcraft.traceChooseMode", run: (node) => c.traceLinks?.traceChooseModeCommand(node) },
-    {
-      id: "swcraft.traceOtherElement",
-      run: (node) => c.traceLinks?.traceOtherElementCommand(node),
-    },
-    {
-      id: "swcraft.traceOpenRequirement",
-      run: (node) => c.traceLinks?.traceOpenRequirementCommand(node),
-    },
-    {
-      id: "swcraft.traceRemoveChoice",
-      run: (node) => c.traceLinks?.traceRemoveChoiceCommand(node),
-    },
+    // The Link Requirements tab, opened or revealed and read again.
+    { id: "swcraft.linkRequirements", run: () => c.linkingTab?.open() },
     // The read-only commands: `resource-report` fills the Resources view and opens its report;
     // `change-report` (HEAD vs. the working tree) opens its report; `impact` asks about the
     // active editor's element (or the lens's or the row's) and fills the Impact view.
@@ -144,6 +97,8 @@ export function commandTable<G extends LinksGuideChannel>(
     { id: "swcraft.resourceReport", run: () => c.resourceView.press({ report: true }) },
     // Architecture Metrics: its revisions from `swcraft.metricsSince` (HEAD when empty).
     { id: "swcraft.metrics", run: () => c.reportRuns.metrics() },
+    // The traceability tab on the last written page; its buttons run `generate trace`.
+    { id: "swcraft.showTraceability", run: () => c.tracePageTab?.open() },
     // The Resources view's ↻ is Resource Report's run with no file and no tab.
     { id: "swcraft.resourcesRefresh", run: () => c.resourceView.press({ report: false }) },
     { id: "swcraft.resourcesOpen", run: (node) => c.resourceView.open(node) },

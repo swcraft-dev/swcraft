@@ -1,0 +1,476 @@
+{
+  "documents": [
+    {
+      "counts": {
+        "approved": 0,
+        "linked": 1,
+        "proposed": 0,
+        "requirements": 8,
+        "unclear": 0
+      },
+      "document": "Plant Spec",
+      "stem": "plant-spec-e9a3f741"
+    },
+    {
+      "counts": {
+        "approved": 3,
+        "linked": 2,
+        "proposed": 0,
+        "requirements": 5,
+        "unclear": 0
+      },
+      "document": "Platform Spec",
+      "stem": "platform-spec-3f66f5b1"
+    },
+    {
+      "counts": {
+        "approved": 0,
+        "linked": 0,
+        "proposed": 0,
+        "requirements": 2,
+        "unclear": 0
+      },
+      "document": "Service Spec",
+      "stem": "service-spec-207064a9"
+    }
+  ],
+  "elements": [
+    {
+      "address": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "description": "delivers the coolant flow",
+      "fullName": "Pump",
+      "kind": "swc",
+      "label": "swc:Pump",
+      "ports": [
+        "pFlow",
+        "pService"
+      ],
+      "runnables": [
+        "Run_Pump"
+      ]
+    },
+    {
+      "address": {
+        "kind": "port",
+        "name": "pFlow",
+        "owner": "Pump"
+      },
+      "description": "the delivered coolant flow",
+      "fullName": "Pump.pFlow",
+      "kind": "port",
+      "label": "port:Pump.pFlow"
+    },
+    {
+      "address": {
+        "kind": "port",
+        "name": "pService",
+        "owner": "Pump"
+      },
+      "description": "the pump service",
+      "fullName": "Pump.pService",
+      "kind": "port",
+      "label": "port:Pump.pService"
+    },
+    {
+      "address": {
+        "kind": "runnable",
+        "name": "Run_Pump",
+        "owner": "Pump"
+      },
+      "description": "pump drive step",
+      "fullName": "Pump.Run_Pump",
+      "kind": "runnable",
+      "label": "runnable:Pump.Run_Pump"
+    },
+    {
+      "address": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "description": "limits the coolant flow",
+      "fullName": "Valve",
+      "kind": "swc",
+      "label": "swc:Valve",
+      "ports": [
+        "pFlowIn"
+      ],
+      "runnables": [
+        "Run_Valve"
+      ]
+    },
+    {
+      "address": {
+        "kind": "port",
+        "name": "pFlowIn",
+        "owner": "Valve"
+      },
+      "description": "the coolant flow input",
+      "fullName": "Valve.pFlowIn",
+      "kind": "port",
+      "label": "port:Valve.pFlowIn"
+    },
+    {
+      "address": {
+        "kind": "runnable",
+        "name": "Run_Valve",
+        "owner": "Valve"
+      },
+      "description": "valve limit step",
+      "fullName": "Valve.Run_Valve",
+      "kind": "runnable",
+      "label": "runnable:Valve.Run_Valve"
+    },
+    {
+      "address": {
+        "kind": "interface",
+        "name": "IFlow",
+        "owner": null
+      },
+      "description": "the coolant flow signal",
+      "fullName": "IFlow",
+      "kind": "interface",
+      "label": "interface:IFlow"
+    },
+    {
+      "address": {
+        "kind": "interface",
+        "name": "IService",
+        "owner": null
+      },
+      "description": "the pump service",
+      "fullName": "IService",
+      "kind": "interface",
+      "label": "interface:IService"
+    },
+    {
+      "address": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "description": "the cyclic task",
+      "fullName": "Task10ms",
+      "kind": "task",
+      "label": "task:Task10ms"
+    },
+    {
+      "address": {
+        "kind": "partition",
+        "name": "AppPart",
+        "owner": null
+      },
+      "description": "the application partition",
+      "fullName": "AppPart",
+      "kind": "partition",
+      "label": "partition:AppPart"
+    },
+    {
+      "address": {
+        "kind": "core",
+        "name": "Core0",
+        "owner": null
+      },
+      "description": "the application core",
+      "fullName": "Core0",
+      "kind": "core",
+      "label": "core:Core0"
+    },
+    {
+      "address": {
+        "kind": "processor",
+        "name": "Mcu",
+        "owner": null
+      },
+      "description": "the controller",
+      "fullName": "Mcu",
+      "kind": "processor",
+      "label": "processor:Mcu"
+    },
+    {
+      "address": {
+        "kind": "memory",
+        "name": "Ram",
+        "owner": null
+      },
+      "description": "the main memory",
+      "fullName": "Ram",
+      "kind": "memory",
+      "label": "memory:Ram"
+    }
+  ],
+  "kind": "link-view",
+  "problems": [
+    "requirement-links/plant-spec-e9a3f741.approvals.json: /approvals/0/proposedBy: the key appears twice in one object",
+    "requirement-links/plant-spec-e9a3f741.proposals.json: /proposals/0/version: must be an integer",
+    "requirement-links/platform-spec-3f66f5b1.approvals.json: 'PF-5' changed since you approved it",
+    "requirement-links/service-spec-207064a9.approvals.json: 'SV-1' names swc:Outside, an external stub, which is never linked"
+  ],
+  "requirements": [
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Valve shall read the coolant flow input.",
+      "document": "Platform Spec",
+      "fingerprint": "sha256:febf37c15812d6df350a1e0ce8dd1e78cd00b23314e59c7d4da33e3570cb706f",
+      "id": "PF-1",
+      "links": [
+        {
+          "element": "port:Valve.pFlowIn",
+          "version": 1
+        }
+      ],
+      "title": "Valve input",
+      "version": 2
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The cyclic task shall run every 10 ms.",
+      "document": "Platform Spec",
+      "fingerprint": "sha256:ec22fddebf9d89b7cd0847b0b72592e4930f6519bc79dd063716cab0d301e2f8",
+      "id": "PF-2",
+      "links": [
+        {
+          "element": "task:Task10ms",
+          "version": 1
+        }
+      ],
+      "title": "Cyclic task",
+      "version": 2
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Ram usage shall stay bounded.",
+      "document": "Platform Spec",
+      "fingerprint": "sha256:14ecb4179005b30d7f556df79c7f0cd70df6e576c101fbcfbb370ccf5a9e4819",
+      "id": "PF-3",
+      "links": [],
+      "title": "Memory budget",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Core0 load shall stay below its threshold.",
+      "document": "Platform Spec",
+      "fingerprint": "sha256:22762c8be1905b3d74e50f66129db3aba929cff457e5720882c4cfc2d0542d3e",
+      "id": "PF-4",
+      "links": [],
+      "title": "Core load",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Mcu shall host the application partition.",
+      "document": "Platform Spec",
+      "fingerprint": "sha256:1a0e1fe9cdfc7886a908f621f94996caf1586d6e235ca89c8bf18cf6deb2f0de",
+      "id": "PF-5",
+      "links": [],
+      "title": "Controller",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Pump shall deliver the coolant flow.",
+      "document": "Plant Spec",
+      "fingerprint": "sha256:070a6321889e4dd366c0bf203d4677786c2916642d29551d5455ab9766c3dd99",
+      "id": "PL-1",
+      "links": [
+        {
+          "element": "swc:Pump",
+          "version": 1
+        }
+      ],
+      "title": "Pump flow",
+      "version": 2
+    },
+    {
+      "asil": "B",
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "derived_from": [
+        "PL-1@2"
+      ],
+      "description": "The pump service shall reset a stored fault on request.",
+      "document": "Plant Spec",
+      "fingerprint": "sha256:af5b5fdad0a4c0f36d2f7d7b4a0701fe2fff25f5606bd388473379c5c8465984",
+      "id": "PL-2",
+      "links": [],
+      "revision": "r7",
+      "title": "Pump reset",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Valve shall limit the coolant flow to 600 l/h.",
+      "document": "Plant Spec",
+      "fingerprint": "sha256:544485619d2f2badf19b699dcdd5781aa18bd7de54a59ba39835585571afc850",
+      "id": "PL-3",
+      "links": [],
+      "title": "Valve limit",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Plant composition shall group the coolant units.",
+      "document": "Plant Spec",
+      "fingerprint": "sha256:293adcce9dec413ae7ffea8441518d30d163770596a9fb4bcbb0f9f182b5f516",
+      "id": "PL-4",
+      "links": [],
+      "title": "Plant grouping",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The flow signal shall carry the coolant flow in l/h.",
+      "document": "Plant Spec",
+      "fingerprint": "sha256:221dde4552c9b9680d78dcff604164a9decce3a6e4f7b7f3ea51a49373e7cf56",
+      "id": "PL-5",
+      "links": [],
+      "title": "Flow signal",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Pump shall stop when the coolant flow is lost.",
+      "document": "Plant Spec",
+      "fingerprint": "sha256:9224d3b33d8bde064ba39884cf12e43f473945d544107efc96ed80d1385277ac",
+      "id": "PL-6",
+      "links": [],
+      "title": "Pump stop",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The housing shall be painted grey.",
+      "document": "Plant Spec",
+      "fingerprint": "sha256:0d1b21e2263c14b05af6f219d6d292780bdc9419833c06f44b81fff3bb734691",
+      "id": "PL-7",
+      "links": [],
+      "title": "Housing colour",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Valve state shall be reported every 100 ms.",
+      "document": "Plant Spec",
+      "fingerprint": "sha256:0a8f161abc80ea880a699ce75301b04ba7b5bd2cb81320c0a129d8074a7bd090",
+      "id": "PL-8",
+      "links": [],
+      "title": "Valve state",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The Valve shall close on a stored fault.",
+      "document": "Service Spec",
+      "fingerprint": "sha256:699e79519583a113fa0194c1d487b02c5b1ac7aa33b3eed204249dd20b43efbf",
+      "id": "SV-1",
+      "links": [],
+      "title": "The Valve shall close",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "The pump service shall be logged with its time.",
+      "document": "Service Spec",
+      "fingerprint": "sha256:27be55b87f7ba98899a92983cd6f80a7f7c74dab59e2cf5873541702b0657415",
+      "id": "SV-2",
+      "links": [],
+      "title": "Service log",
+      "version": 1
+    }
+  ],
+  "schemaVersion": 1
+}

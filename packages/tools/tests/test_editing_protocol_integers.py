@@ -57,37 +57,8 @@ _VALIDATORS = {
     for side in ("request", "response")
 }
 
-_ADDRESS = {"layer": "swc", "element": "ExampleSWC"}
-_TARGET = {"kind": "swc", "owner": None, "name": "ExampleSWC"}
-_SCORE = {"n": 1, "d": 2}
-
-#: Response shapes no shipped vector carries an integer of: the trace search's
-#: ``neighbours`` and ``similar`` evidence (both spellings of ``share``), a
-#: stated link version, and the two ``more`` counts of ``find``.
+#: Response shapes no shipped vector carries an integer of: the two ``more`` counts of ``find``.
 SYNTHETIC_RESPONSES: dict[str, dict[str, Any]] = {
-    "find-for-requirement-evidence": {
-        "response": "find",
-        "baseline": "rev1:9f4c2a7be3d18056",
-        "for_requirement": "REQ_EXAMPLE_002",
-        "neighbours": 3,
-        "places": [
-            {
-                "group": {"kind": "swc", "name": "ExampleSWC"},
-                "score": _SCORE,
-                "evidence": [
-                    {"kind": "neighbours", "share": 1, "seeded": 2, "of": 3, "examples": ["REQ_EXAMPLE_001"]},
-                    {"kind": "neighbours", "share": _SCORE, "seeded": 1, "of": 2, "examples": []},
-                    {"kind": "similar", "score": _SCORE, "count": 4, "examples": ["REQ_EXAMPLE_001"]},
-                ],
-                "rows": [
-                    {"address": _ADDRESS, "target": _TARGET, "score": _SCORE, "band": "weak", "evidence": []},
-                ],
-            }
-        ],
-        "existing_links": [
-            {"address": _ADDRESS, "target": _TARGET, "member": "REQ_EXAMPLE_002@3", "version": 3, "confirmed": True}
-        ],
-    },
     "find-names-more": {
         "response": "find",
         "baseline": "rev1:9f4c2a7be3d18056",
@@ -175,7 +146,7 @@ def _parsed(side: str, document: Any) -> dict[str, Any] | None:
 
 
 def test_the_schema_declares_integer_fields() -> None:
-    assert len(INTEGER_FIELDS) >= 20, sorted(INTEGER_FIELDS)
+    assert len(INTEGER_FIELDS) >= 12, sorted(INTEGER_FIELDS)
 
 
 def test_every_integer_field_is_placed() -> None:

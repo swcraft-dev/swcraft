@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SWCraft links store: <stem>.approvals.json, formatVersion 1",
+  "description": "A person's approvals for one document's requirements, one per link (`instead` naming the AI's element an approval moves or takes away), written by the Link Requirements tab and marked `applied` or `stale` by `swcraft links apply`. Package data beside its reader, `requirement_links.py`; seven rules are the reader's alone: no object repeats a key, no two approvals of a requirement decide one link (its `instead` when given, else its `target`), no two approvals of a requirement name one element as `target`, an approval of no element without `instead` is its requirement's only approval, `instead` names another element than `target`, an integer is written without a fraction (`integer` here accepts `1.0` as the number 1), and the file's `document` gives the stem of its file name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "formatVersion",
+    "document",
+    "approvals"
+  ],
+  "properties": {
+    "kind": {
+      "const": "requirement-link-approvals"
+    },
+    "formatVersion": {
+      "const": 1
+    },
+    "document": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/text"
+        }
+      ]
+    },
+    "approvals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/approval"
+      }
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "address": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "owner",
+        "name"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "swc",
+            "port",
+            "runnable",
+            "interface",
+            "composition",
+            "task",
+            "processor",
+            "core",
+            "memory",
+            "partition"
+          ]
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "port",
+                  "runnable"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "owner": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "owner": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "target": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/address"
+        }
+      ]
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirement",
+        "version",
+        "fingerprint",
+        "target",
+        "proposedBy"
+      ],
+      "properties": {
+        "requirement": {
+          "$ref": "#/$defs/text"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "proposedBy": {
+          "enum": [
+            "ai",
+            "person"
+          ]
+        },
+        "instead": {
+          "$ref": "#/$defs/address"
+        },
+        "applied": {
+          "const": true
+        },
+        "stale": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "applied",
+              "stale"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "applied"
+                  ]
+                },
+                {
+                  "required": [
+                    "stale"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

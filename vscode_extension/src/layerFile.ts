@@ -48,8 +48,8 @@ const LAYER_GLOB = /^\*\*\/((?:[^/*]+\/)*[^/*]+)\/(\*\*\/)?\*(\.[^/*]+)$/;
  * Recover the layer directories from *fileMatches*, every `fileMatch` glob of
  * `contributes.yamlValidation` flattened.
  *
- * Globs without the layer shape are dropped, not rejected: the manifest's (`swcraft.yaml`) and the
- * needs mapping file's (`*needs-mapping.yaml`, no directory segment before its `*`) are no layer.
+ * Globs without the layer shape are dropped, not rejected: the manifest's (`swcraft.yaml`) is no
+ * layer.
  */
 export function layerDirectoryRules(fileMatches: readonly string[]): LayerDirectoryRule[] {
   const rules: LayerDirectoryRule[] = [];

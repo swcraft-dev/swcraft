@@ -25,9 +25,18 @@ import {
   IMPORT_REPORT_FAILED_LINE,
   IMPORT_RUN_WORDING,
   importAppliedOutcome,
+  KEPT,
+  LINKS_APPLY_MARKDOWN_HEADING,
   LISTING_SCHEMA_VERSION,
+  NOT_IMPORTED,
+  NOT_SET,
+  PLAN_MOVED_EXIT,
   parseListJson,
-  TRACE_APPLY_MARKDOWN_HEADING,
+  QUESTIONS_OPEN_EXIT,
+  REMOVES,
+  REQUIREMENT,
+  SUMMARY_SCHEMA_VERSION,
+  SURVEY_SCHEMA_VERSION,
   UPDATE_RESOLVES_EXIT,
   VIEW_ID_PATTERN,
 } from "./commandCore";
@@ -163,6 +172,7 @@ test("project.ts's output names are the loader's", () => {
   assert.equal(project.DEFAULT_NEEDS_OUTPUT, python.needsDefault);
   assert.equal(project.AUDIT_LOG_FILE, python.auditLogFile);
   assert.equal(project.BUILD_REPORT_FILE, python.buildReportFile);
+  assert.equal(project.TRACE_PAGE_FILE, python.tracePageFile);
   assert.equal(project.DIAGRAM_REPORT_FILE, python.diagramReportFile);
   assert.deepEqual(project.DIAGRAM_FILE_SUFFIXES, python.diagramFileSuffixes);
   assert.deepEqual(project.REPORT_DIRECTORIES, python.reportDirectories);
@@ -278,18 +288,32 @@ test("an element-form derived_from member resolves exactly at the leaf's linkabl
   }
 });
 
-test("the tab cuts the Trace Apply heading off the report the CLI writes", () => {
+test("the tab drops the links' Apply heading off the report the CLI writes", () => {
   for (const report of toolsVector().traceApply.reports) {
-    assert.ok(report.startsWith(TRACE_APPLY_MARKDOWN_HEADING), report.split("\n")[0]);
+    assert.ok(report.startsWith(`${LINKS_APPLY_MARKDOWN_HEADING}\n`), report.split("\n")[0]);
     assert.equal(
       tabReportMarkdown(report),
-      `# ${report.slice(TRACE_APPLY_MARKDOWN_HEADING.length)}`,
+      report.slice(report.indexOf("\n") + 1).replace(/^\n+/, ""),
     );
   }
 });
 
 test("UPDATE_RESOLVES_EXIT is the CLI's exit for the refusal --update resolves", () => {
   assert.equal(UPDATE_RESOLVES_EXIT, toolsVector().cli.updateResolvesExit);
+});
+
+test("QUESTIONS_OPEN_EXIT and PLAN_MOVED_EXIT are the requirements import's exits for questions open and a moved plan", () => {
+  assert.equal(QUESTIONS_OPEN_EXIT, toolsVector().cli.questionsOpenExit);
+  assert.equal(PLAN_MOVED_EXIT, toolsVector().cli.planMovedExit);
+});
+
+test("the requirements form reads the CLI's document versions and posts its answer words", () => {
+  const form = toolsVector().cli.requirementsForm;
+  assert.equal(SURVEY_SCHEMA_VERSION, form.surveySchemaVersion);
+  assert.equal(SUMMARY_SCHEMA_VERSION, form.summarySchemaVersion);
+  assert.deepEqual([REQUIREMENT, NOT_IMPORTED], form.typeAnswers);
+  assert.deepEqual([KEPT, REMOVES], form.statusAnswers);
+  assert.equal(NOT_SET, form.notSet);
 });
 
 test("VIEW_ID_PATTERN is the generator's VIEW_ID_RE, and judges each sample id as it does", () => {

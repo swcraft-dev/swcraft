@@ -75,7 +75,6 @@ LEFT_WITHOUT_UUIDS = {
     "packages/tools/tests/fixtures/recorded_oracles/impact_model": "a frozen oracle over a model with errors",
     "packages/tools/tests/fixtures/safety/model": "partitions below their safety level, on purpose",
     "packages/tools/tests/fixtures/unknown_key_oracle/model": "one element per kind, not a model",
-    "vscode_extension/src/fixtures/trace/model": "not a buildable model; no command runs on it",
     "vscode_extension/src/test/fixtures/model": "no gate loads it as a model",
 }
 

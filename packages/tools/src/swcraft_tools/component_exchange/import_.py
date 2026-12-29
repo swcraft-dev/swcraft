@@ -143,6 +143,7 @@ from .divergence import (
 )
 from .name_policies import (
     access_point_collisions,
+    compositions_in_the_components_package,
     illegal_identifiers,
     reserved_name_violations,
     shape_violations,
@@ -612,7 +613,6 @@ class _TargetModel:
     types: dict[tuple[str, str], DataType]
     elements: dict[tuple[str, str], DataDescriptionElement]
     compositions: list[Composition]
-    composition_names: set[str]
     mapping_sets: dict[str, MappingSet]
 
 
@@ -939,7 +939,7 @@ def _scan_target_files(root: Path) -> _TargetFiles:
     application_type_files = scan_named_files(
         layer_directory(root, "application_types"), "*.yaml", root, "application_types"
     )
-    # Compositions claim the `/ComponentTypes` namespace the reserved-name check compares against,
+    # The reserved-name check and placement compare the incoming component with the compositions,
     # so an ambiguous compositions layer makes that comparison unsafe.
     composition_files = scan_named_files(layer_directory(root, "compositions"), "*.yaml", root, "compositions")
     mapping_set_files = scan_named_files(layer_directory(root, "mapping_sets"), "*.yaml", root, "mapping_sets")
@@ -977,7 +977,6 @@ def _read_target(view: ModelView) -> _TargetModel:
     }
     # Compositions are read only for the component-type SHORT-NAMEs they claim; none is written.
     target_compositions = view.compositions
-    target_composition_names = {c.name for c in target_compositions}
     target_mapping_sets = {s.name: s for s in view.mapping_sets}
     return _TargetModel(
         target_swcs,
@@ -986,7 +985,6 @@ def _read_target(view: ModelView) -> _TargetModel:
         target_types,
         target_elements,
         target_compositions,
-        target_composition_names,
         target_mapping_sets,
     )
 
@@ -1100,12 +1098,14 @@ def _carry_and_check_reserved_names(
             swc = swc.model_copy(update={"handle_termination_and_restart": preserved_termination})
         swc, carried_descriptions = carry_target_descriptions(existing_swc, swc)
         swc, carried_costs = carry_target_costs(existing_swc, swc)
-    # The component AS WRITTEN is judged: its runnables decide whether it emits `{name}_Timing`.
+    # The component AS WRITTEN is judged: its runnables decide whether it emits `{name}_Timing`. A
+    # composition is judged only where one package is certain, before placement; `_place_closure`
+    # moves a created component away from any other.
     reserved_violations = reserved_name_violations(
         swc,
         closure.data_types,
         target.swcs,
-        target.composition_names,
+        compositions_in_the_components_package(swc, closure.imported_swcs[0].path, existing_swc, target.compositions),
         target.types,
         closure.interfaces,
         target.interfaces,
@@ -1123,7 +1123,7 @@ def _carry_and_check_reserved_names(
 def _place(closure: _Closure, target: _TargetModel) -> tuple[_Closure, list[str]]:
     """Place the creates in their packages; return the placed closure and the report's placement lines.
 
-    Raises :class:`ReservedNameError` for a case-only pair placement would put in one package.
+    Raises :class:`ReservedNameError` as :func:`_place_closure` does.
     """
     # After the reserved names and before anything is planned, so every payload carries the
     # recorded `package`.
@@ -2054,7 +2054,9 @@ def _place_closure(closure: _Closure, target: _TargetModel) -> _PlacedClosure:
     Over the model the import will leave: the target's elements **never move**, and an incoming
     definition of a name the target declares is the conflict policy's, not placed here. A created
     element at ``/{Root}/{package}/{name}`` keeps that ``package``; one differing only in case from a
-    target element or another created one takes the last segment of its source package. Then the
+    target element or another created one takes the last segment of its source package, and so does a
+    created component in the root beside a target composition of its name or of a name it generates
+    (``place_case_variants``' two-layer group; the target composition stays). Then the
     package level is checked once: every ``rule:name.name-space-collision`` group a created element
     takes part in is refused; a group wholly inside the target is not this import's.
 

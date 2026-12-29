@@ -1,0 +1,146 @@
+[
+  {
+    "view": "page",
+    "text": "Where the requirements go"
+  },
+  {
+    "view": "page",
+    "text": "Documents on the left, components on the right. A wider band means more links. Click a band or a name to see its requirements below."
+  },
+  {
+    "view": "page",
+    "text": "Requirements"
+  },
+  {
+    "view": "page",
+    "text": "By requirement"
+  },
+  {
+    "view": "page",
+    "text": "By component"
+  },
+  {
+    "view": "page",
+    "text": "Clear filter"
+  },
+  {
+    "view": "page",
+    "text": "requirements are linked to the architecture"
+  },
+  {
+    "view": "page",
+    "text": ", drawn by SWCraft from the model. The same model always gives the same page."
+  },
+  {
+    "view": "page",
+    "text": "Linked"
+  },
+  {
+    "view": "page",
+    "text": "Confirm again"
+  },
+  {
+    "view": "page",
+    "text": "Not linked"
+  },
+  {
+    "view": "page",
+    "text": "All documents"
+  },
+  {
+    "view": "page",
+    "text": "All components"
+  },
+  {
+    "view": "page",
+    "text": "All "
+  },
+  {
+    "view": "page",
+    "text": "Show "
+  },
+  {
+    "view": "page",
+    "text": " more"
+  },
+  {
+    "view": "row",
+    "text": "System requirement"
+  },
+  {
+    "view": "row",
+    "text": "Software requirement"
+  },
+  {
+    "view": "row",
+    "text": "Component"
+  },
+  {
+    "view": "row",
+    "text": "Port or runnable"
+  },
+  {
+    "view": "row",
+    "text": "The whole component is linked."
+  },
+  {
+    "view": "row",
+    "text": "No component fulfils it yet."
+  },
+  {
+    "view": "row",
+    "text": "The text was not delivered with the requirements."
+  },
+  {
+    "view": "row",
+    "text": "None. This requirement names no parent."
+  },
+  {
+    "view": "row",
+    "text": "Document"
+  },
+  {
+    "view": "row",
+    "text": "Safety level"
+  },
+  {
+    "view": "row",
+    "text": "Version"
+  },
+  {
+    "view": "row",
+    "text": ": linked at version 1, now version 2"
+  },
+  {
+    "view": "component",
+    "text": "Show all "
+  },
+  {
+    "view": "filter",
+    "text": " of "
+  },
+  {
+    "view": "parent",
+    "text": ", derived from "
+  },
+  {
+    "view": "open",
+    "text": "In VS Code this opens "
+  },
+  {
+    "view": "large",
+    "text": "The eleven components with the most links have their own band, the others share one."
+  },
+  {
+    "view": "large",
+    "text": "Other: "
+  },
+  {
+    "view": "large-component",
+    "text": " more components"
+  },
+  {
+    "view": "large-component",
+    "text": " left"
+  }
+]

@@ -43,7 +43,7 @@ from swcraft_tools.arxml_elements import (
     parse_arxml,
 )
 from swcraft_tools.arxml_validation import MODE_STRUCTURAL, ValidationOutcome
-from swcraft_tools.exclusive_create import open_unique_sibling
+from swcraft_tools.exclusive_create import replace_with_text
 from swcraft_tools.markdown_cells import cell_text, code_span, inline_literal, paragraph_start, prose_code_span, table
 from swcraft_tools.resource_report import KIND_CORE, budget_rows, byte_figure, resource_report
 
@@ -101,6 +101,7 @@ BUILT_COLUMNS = ("Output", "File", "State")
 OUTPUT_ARXML = "ARXML"
 OUTPUT_DIAGRAMS = "Diagrams"
 OUTPUT_NEEDS = "Sphinx-Needs"
+OUTPUT_TRACE = "Traceability"
 STATE_WRITTEN = "written by this run, AUTOSAR {version}"
 STATE_ON_DISK = "on disk"
 STATE_ABSENT = "absent"
@@ -226,10 +227,11 @@ def _verdict(project: SwcraftProject, outcome: ValidationOutcome) -> str:
 
 
 def _outputs(project: SwcraftProject) -> tuple[BuiltOutput, ...]:
-    """The ARXML, the diagrams' page and the ``needs.json``, each named and stated; no directory is listed."""
+    """The ARXML, the diagrams' page, the ``needs.json`` and the trace page, each named and stated; no directory."""
     root = project.resolved_project_root
     diagrams = Path(project.resolved_views_root) / DIAGRAMS_PAGE
     needs = Path(project.resolved_needs_path)
+    trace = Path(project.resolved_trace_path)
     return (
         BuiltOutput(
             OUTPUT_ARXML,
@@ -240,6 +242,7 @@ def _outputs(project: SwcraftProject) -> tuple[BuiltOutput, ...]:
             OUTPUT_DIAGRAMS, _project_relative(diagrams, root), STATE_ON_DISK if diagrams.is_file() else STATE_ABSENT
         ),
         BuiltOutput(OUTPUT_NEEDS, _project_relative(needs, root), STATE_ON_DISK if needs.is_file() else STATE_ABSENT),
+        BuiltOutput(OUTPUT_TRACE, _project_relative(trace, root), STATE_ON_DISK if trace.is_file() else STATE_ABSENT),
     )
 
 
@@ -464,16 +467,5 @@ def write_build_report(project: SwcraftProject, report: BuildReport) -> Path:
         # The replace below would put the report over the ARXML the run just validated; the strerror names
         # no path.
         raise OSError(errno.EEXIST, "the manifest names the ARXML output at the report's path")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    text = render_markdown(report)
-    temporary, created = open_unique_sibling(target.parent, target.name, ".tmp")
-    try:
-        with created as handle:
-            handle.write(text)
-        os.replace(temporary, target)
-    except BaseException:
-        # A failing cleanup must not mask the error that caused it.
-        with contextlib.suppress(OSError):
-            temporary.unlink(missing_ok=True)
-        raise
+    replace_with_text(target, render_markdown(report))
     return target

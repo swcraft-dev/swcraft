@@ -1,7 +1,7 @@
 // The logic of the extension's links: a finding's rule name in the Problems
 // panel (opens that rule's row on the guide's *Checks* page), the *Learn more*
 // button of the two refusals answered by a guide section, and the URI handler's
-// two routes, `/guide` and `/model`.
+// three routes, `/guide`, `/model` and `/trace`.
 //
 // No `vscode` import: it runs under plain `node --test`. extensionLinks.ts's
 // `ExtensionLinks` routes the links and notifies through its host; commands.ts maps
@@ -23,10 +23,13 @@
 // A model link, `vscode://<extension id>/model?path=<storage name>`, opens that
 // file of the window's project at its identity line.
 //
+// The trace link, `vscode://<extension id>/trace`, which the MCP tool `build`
+// names, opens the traceability tab on the page last written and runs nothing.
+//
 // Any web page can raise these links, so each route accepts only its own
 // alphabet: no filesystem path, URL, `..` or backslash passes, and the most a
-// forged link can do is open a page of the served guide (or its *page not
-// found*) or a model file.
+// forged link can do is open a page: one of the served guide (or its *page not
+// found*), a model file, or the traceability tab on the page already written.
 
 import type { RunOutput } from "./commandCore";
 import { channelQuote, checkStorageName, resolveModelFile } from "./storageName";
@@ -168,6 +171,9 @@ export function parseHelpUri(
 /** The path of the model route: `vscode://<extension id>/model?path=<storage name>`. */
 export const MODEL_URI_PATH = "/model";
 
+/** The path of the trace route: `vscode://<extension id>/trace`, no parameter read. */
+export const TRACE_URI_PATH = "/trace";
+
 /** What a model link asks for, once validated: a storage name under `model_root`, or the refusal. */
 export type ModelLinkRequest =
   | { kind: "open"; path: string }
@@ -233,8 +239,34 @@ export function refusedModelLinkLine(request: {
 }
 
 /** Which route of the extension's `UriHandler` a link takes, by its path. */
-export function uriRoute(uri: Pick<UriParts, "path">): "model" | "guide" {
-  return uri.path === MODEL_URI_PATH ? "model" : "guide";
+export function uriRoute(uri: Pick<UriParts, "path">): "model" | "trace" | "guide" {
+  if (uri.path === MODEL_URI_PATH) {
+    return "model";
+  }
+  return uri.path === TRACE_URI_PATH ? "trace" : "guide";
+}
+
+/**
+ * The trace route's decision: this extension's id (case-insensitively) and the `/trace` path
+ * open the tab; anything else is one output-channel line. Parameters are ignored.
+ */
+export function traceLinkAction(
+  uri: Pick<UriParts, "authority" | "path">,
+  extensionId: string,
+): { kind: "open" } | { kind: "log"; line: string } {
+  if (uri.authority.toLowerCase() !== extensionId.toLowerCase()) {
+    return {
+      kind: "log",
+      line: "SWCraft: a trace link was not opened: the link names another extension.",
+    };
+  }
+  if (uri.path !== TRACE_URI_PATH) {
+    return {
+      kind: "log",
+      line: "SWCraft: a trace link was not opened: the link's path is not the trace page's.",
+    };
+  }
+  return { kind: "open" };
 }
 
 /** The one notification of a model link: it quotes nothing from the link. */

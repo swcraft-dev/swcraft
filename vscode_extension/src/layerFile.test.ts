@@ -47,25 +47,24 @@ function shippedRules(): LayerDirectoryRule[] {
 test("the layer directories are recovered from the shipped yamlValidation globs", () => {
   const rules = shippedRules();
   const directories = rules.map((rule) => rule.directory);
-  // Every layer the block declares, and nothing else. The entries of
-  // `swcraft.yaml` and of a needs mapping file are not globs of the layer
-  // shape, so they contribute no rule -- an editor on the manifest or on a
-  // mapping must not count as editing a layer file.
+  // Every layer the block declares, and nothing else. The entry of
+  // `swcraft.yaml` is not a glob of the layer shape, so it contributes no
+  // rule -- an editor on the manifest must not count as editing a layer file.
   assert.ok(rules.length > 0, "no layer directory was recovered from contributes.yamlValidation");
   // The count, not just two names: `editor_schema.py` emits one entry per declared layer plus
-  // the manifest's and the needs mapping's, so a future layer whose glob LAYER_GLOB does not
+  // the manifest's, so a future layer whose glob LAYER_GLOB does not
   // match would otherwise drop out of `rules` silently while every named assertion passes.
-  const nonLayer = ["swcraft.yaml", "**/*needs-mapping.yaml"];
+  const nonLayer = ["swcraft.yaml"];
   assert.equal(
     rules.length,
     shippedBlock().length - nonLayer.length,
-    `every yamlValidation entry but the manifest's and the mapping's must yield a layer rule; recovered ${directories.join(", ")}`,
+    `every yamlValidation entry but the manifest's must yield a layer rule; recovered ${directories.join(", ")}`,
   );
   for (const glob of nonLayer) {
     assert.equal(
       shippedBlock().filter((entry) => (entry.fileMatch ?? []).includes(glob)).length,
       1,
-      `the entries that yield no layer rule must be the manifest's and the mapping's own; ${glob} is not one entry`,
+      `the entry that yields no layer rule must be the manifest's own; ${glob} is not one entry`,
     );
     assert.deepEqual(layerDirectoryRules([glob]), [], `${glob} must yield no layer rule`);
   }

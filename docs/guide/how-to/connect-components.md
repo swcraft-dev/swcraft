@@ -61,10 +61,9 @@ A name's `word` match splits it at spaces, `_`, `-`, `.` and the capitals inside
 consumer" finds `ExampleConsumerSWC`; its `near` match finds a close spelling, "ExampelSWC" finding
 `ExampleSWC`. `find` with `text` instead searches the requirements' words: "example value" finds the
 requirements about the example value, not the elements named after it, without reading the
-requirements layer. `find` with `for_requirement` answers the ranking `swcraft experiment trace`
-gives: each place a component with its ports and runnables, or one element. When a requirement has
-more than sixteen links, `existing_links_read` is the `read` that lists them all, page by page with
-`after`.
+requirements layer. `find` takes names or text alone: which element a requirement could be linked
+to is the assistant's own proposal, made document by document through `propose_links`
+([Have the AI propose a document's links](link-requirements.md#have-the-ai-propose-a-documents-links)).
 
 ### 2. Add the two ports and the connector { #add-the-two-ports-and-the-connector }
 

@@ -46,12 +46,7 @@ import {
 import { GuideSession } from "./guideServer";
 import type { HelpTopic, MappedLink, RuleLinkResolver } from "./helpLinks";
 import { IMPACT_VIEW_REACH } from "./impactView";
-import {
-  type ImportAction,
-  type ImportReportRendering,
-  type ImportTabPanel,
-  ImportTabs,
-} from "./importTabCore";
+import { LINKING_TAB_REACH } from "./linkingTab";
 import type {
   ChangeMarked,
   FileTimes,
@@ -79,7 +74,7 @@ import type { ProgressReporter, ProgressSite, RunServicesHost } from "./runServi
 import { TEST_TABLES_PRESS_REACH, type TestTablesPressHost } from "./testTablesPress";
 import type { AnnotationsPickItem, TestTablesAnnotationsHost } from "./testTablesTab";
 import { TOOLCHAIN_RUN_REACH } from "./toolchainRun";
-import { TRACE_LINKS_REACH, type TraceLinksHost, type TraceWorkspaceState } from "./traceLinks";
+import { TRACE_PAGE_TAB_REACH } from "./tracePageTab";
 import type {
   Artifact,
   ArtifactRecord,
@@ -92,8 +87,6 @@ import type {
   Disposal,
   EditorFacts,
   ImpactViewHost,
-  ListResult,
-  PickItem,
   ResolvedProject,
   RunProject,
   SpawnCliResult,
@@ -104,6 +97,35 @@ import type {
 
 /** The extension root: tsc emits src/*.ts to out/ (rootDir: src), one level below it. */
 export const PROJECT_ROOT = path.join(__dirname, "..");
+
+/** The two places `dev.py install` puts the `.venv` interpreter, POSIX layout first. */
+export function venvCandidates(repoRoot: string): string[] {
+  return [
+    path.join(repoRoot, ".venv", "bin", "python"),
+    path.join(repoRoot, ".venv", "Scripts", "python.exe"),
+  ];
+}
+
+/**
+ * The `.venv` interpreter of *repoRoot*: whichever candidate exists (a probe of the file, never of
+ * the platform). None existing throws, naming both, *purpose* (why the test needs it) and the
+ * remedy: a test that needs the interpreter fails without it, it never skips.
+ */
+export function venvPython(
+  repoRoot: string,
+  purpose: string,
+  exists: (file: string) => boolean = fs.existsSync,
+): string {
+  const candidates = venvCandidates(repoRoot);
+  const found = candidates.find(exists);
+  if (found === undefined) {
+    throw new Error(
+      `no repository interpreter at ${candidates.join(" or ")}: ${purpose}; run ` +
+        "`python scripts/dev.py install` first",
+    );
+  }
+  return found;
+}
 
 /** Return the parsed parity vector *name*, a file of `src/fixtures/parity/` that Python writes. */
 export function parityVector(name: string): unknown {
@@ -124,6 +146,7 @@ export interface ToolsVector {
     needsDefault: string;
     auditLogFile: string;
     buildReportFile: string;
+    tracePageFile: string;
     diagramReportFile: string;
     diagramFileSuffixes: string[];
     reportDirectories: string[];
@@ -134,6 +157,16 @@ export interface ToolsVector {
   traceApply: { reports: string[] };
   cli: {
     updateResolvesExit: number;
+    questionsOpenExit: number;
+    planMovedExit: number;
+    /** The requirements form's two document versions and the draft's answer words. */
+    requirementsForm: {
+      surveySchemaVersion: number;
+      summarySchemaVersion: number;
+      typeAnswers: string[];
+      statusAnswers: string[];
+      notSet: string;
+    };
     experimentKinds: string[];
     pinRefusal: string;
     /**
@@ -327,7 +360,8 @@ export function viewControllerReach(): Map<string, ViewMethodReach> {
     diagramsPress: DIAGRAMS_PRESS_REACH,
     testTablesPress: TEST_TABLES_PRESS_REACH,
     extensionLinks: EXTENSION_LINKS_REACH,
-    traceLinks: TRACE_LINKS_REACH,
+    linkingTab: LINKING_TAB_REACH,
+    tracePageTab: TRACE_PAGE_TAB_REACH,
     reviewTabs: REVIEW_TABS_REACH,
     reportRuns: REPORT_RUNS_REACH,
     exchangeFlows: EXCHANGE_FLOWS_REACH,
@@ -393,8 +427,9 @@ export function recordingControllers(): RecordingControllers {
     resourceView: record("resourceView"),
     impactView: record("impactView"),
     reviewTabs: record("reviewTabs"),
+    linkingTab: record("linkingTab"),
+    tracePageTab: record("tracePageTab"),
     uuidHelp: record("uuidHelp"),
-    traceLinks: record("traceLinks"),
     guide: {
       session: new GuideSession(() => {
         throw new Error("the command table's tests spawn nothing");
@@ -501,8 +536,15 @@ export function productionModules(): string[] {
   return modules;
 }
 
-/** The tests' own modules among the production modules: the loader and the recording fakes. */
-export const TEST_SUPPORT_MODULES: readonly string[] = ["testSupport.ts", "hostFakes.ts"];
+/**
+ * The tests' own modules among the production modules: the loader, the recording fakes, and the
+ * Link Requirements tab's fixture and page stand-in.
+ */
+export const TEST_SUPPORT_MODULES: readonly string[] = [
+  "testSupport.ts",
+  "hostFakes.ts",
+  "linkingTestSupport.ts",
+];
 
 /** The production modules a sweep reads: every one but the tests' own support modules. */
 export function sweptModules(): string[] {
@@ -1253,6 +1295,14 @@ export class FakeBuildHost extends HostRecorder<BuildHeldMember> implements Buil
     this.events.push("reload views");
   }
 
+  /** The start time Build handed the traceability tab's re-read. */
+  traceStartedAt: number | undefined;
+
+  reloadTrace(startedAt: number): void {
+    this.traceStartedAt = startedAt;
+    this.events.push("reload trace");
+  }
+
   notifyWithHelp(
     severity: "warning" | "error",
     message: string,
@@ -1335,7 +1385,8 @@ export type ModelChangesHeldMember = "stat" | "newestSourceChange";
  * `events` per call that acts or probes: `resources marked <at>`, `impact marked <at>`,
  * `stat <file>`, `scan <modelRoot> <manifest>`, `exists <file>`, `watch <base> <glob>` (with the
  * dispose entries of {@link FakeFsWatcher}), `refresh tree`, `badge <value> <tooltip>` (or
- * `badge none`) and `sync diagrams`. A query is counted in `queries`. `stat` answers `mtimes`'
+ * `badge none`), `sync diagrams` and, once `traceTabBuilt`, `trace marked <at>`. A query is
+ * counted in `queries`. `stat` answers `mtimes`'
  * entry, and rejects for a file it has none for.
  *
  * `trackerRecorder` stands in for the record's `changeStamp`, `rescan` and `states`, recording
@@ -1395,6 +1446,15 @@ export class FakeModelChangesHost
 
   impactView(): ChangeMarked {
     return { markOutOfDate: (changedAt) => this.events.push(`impact marked ${changedAt}`) };
+  }
+
+  /** Whether the traceability tab is built: then its marks are recorded as `trace marked <at>`. */
+  traceTabBuilt = false;
+
+  traceTab(): ChangeMarked | undefined {
+    return this.traceTabBuilt
+      ? { markOutOfDate: (changedAt) => this.events.push(`trace marked ${changedAt}`) }
+      : undefined;
   }
 
   async stat(file: string): Promise<FileTimes> {
@@ -2280,329 +2340,6 @@ export class FakeNavigationHost
     const key = `${uri.uri} ${rule} ${message}`;
     this.targetsAsked.push(key);
     return this.targets.get(key);
-  }
-}
-
-/** One tab of the imports' tabs that {@link FakeTraceLinksHost} opens: its pages and a click. */
-class FakeImportPanel implements ImportTabPanel {
-  readonly pages: string[] = [];
-  disposed = false;
-
-  constructor(
-    readonly title: string,
-    private readonly log: string[],
-    private readonly handlers: { message: (message: unknown) => void; disposed: () => void },
-    private readonly shown: (panel: FakeImportPanel) => void,
-  ) {}
-
-  setHtml(html: string): void {
-    this.pages.push(html);
-    this.shown(this);
-  }
-
-  reveal(): void {
-    this.log.push(`tab reveal ${this.title}`);
-  }
-
-  dispose(): void {
-    if (!this.disposed) {
-      this.disposed = true;
-      this.handlers.disposed();
-    }
-  }
-
-  /** The page shown now. */
-  get page(): string {
-    return this.pages[this.pages.length - 1] ?? "";
-  }
-
-  /** The live buttons' actions on the page now. */
-  get live(): string[] {
-    return [...this.page.matchAll(/<button [^>]*data-action="(\w+)">/g)].map((match) => match[1]);
-  }
-
-  /** Every action a page of this tab offered, live or disabled, in order. */
-  get offered(): string[] {
-    return this.pages.flatMap((page) =>
-      [...page.matchAll(/data-action="(\w+)"/g)].map((match) => match[1]),
-    );
-  }
-
-  /** What a click on *action* posts: the page's own token. */
-  click(action: ImportAction): void {
-    const token = /const token = "([0-9a-f]{32})"/.exec(this.page)?.[1];
-    this.handlers.message({ action, token });
-  }
-}
-
-/** The members of {@link FakeTraceLinksHost} a test can hold open. */
-type TraceLinksHeldMember = "spawn" | "ask" | "listModel";
-
-/**
- * A {@link TraceLinksHost} that answers from fields the test sets and appends one entry to
- * `events` per call that acts: `context <key> <value>`, `focus <id>`, `tree`, `view`,
- * `description <text>`, `watch <file>` and `unwatch <file>`, `inform`/`warn`/`error <message>`,
- * `ask <message> [<buttons>]`, `pick <title>`, `pickMany <title>`, `channel shown`, `channel
- * <line>`, `indicator <id> <text>` and `indicator end <id>` around the task, `spawn <argv> @
- * <cwd>` (` quiet` without the stdout echo), `list <cwd>`, `outcome <id> <label> <exit code>`,
- * `tab open <title>`, `preview <file> <line>`, `open <file>`, `markdown <file>` and `state <key>
- * <value as JSON>`. The readings are counted in `queries`. A spawn answers `onSpawn(argv)`, or
- * throws `spawnError`; a question answers the next of `answers`; a pick `onPick(items)`.
- */
-export class FakeTraceLinksHost
-  extends HostRecorder<TraceLinksHeldMember>
-  implements TraceLinksHost
-{
-  project: ResolvedProject | undefined;
-  directory: string | undefined;
-  model: string | undefined;
-  executablePath = "/opt/swcraft/bin/swcraft";
-  /** Whether the proposals file is open with unsaved changes. */
-  dirty = false;
-  config: unknown;
-  answers: (string | undefined)[] = [];
-  onPick: (items: readonly PickItem[], title: string) => PickItem | undefined = () => undefined;
-  onPickMany: (items: readonly PickItem[]) => PickItem[] | undefined = () => undefined;
-  onSpawn: (argv: readonly string[]) => SpawnCliResult = () => ran("");
-  spawnError: Error | undefined;
-  listing: ListResult = { kind: "unavailable" };
-  readonly stored = new Map<string, unknown>();
-  readonly watchers = new Map<string, () => void>();
-  readonly tabPanels: FakeImportPanel[] = [];
-  private pageWaiters: {
-    ready: (panel: FakeImportPanel) => boolean;
-    resolve: (panel: FakeImportPanel) => void;
-  }[] = [];
-  private readonly tabs = new ImportTabs({
-    openPanel: (title, handlers) => {
-      this.events.push(`tab open ${title}`);
-      const panel = new FakeImportPanel(title, this.events, handlers, (shown) => {
-        const met = this.pageWaiters.filter((waiter) => waiter.ready(shown));
-        this.pageWaiters = this.pageWaiters.filter((waiter) => !met.includes(waiter));
-        for (const waiter of met) {
-          waiter.resolve(shown);
-        }
-      });
-      this.tabPanels.push(panel);
-      return panel;
-    },
-    nonce: () => "nonce",
-  });
-
-  readonly workspaceState: TraceWorkspaceState = {
-    get: (key) => {
-      this.count(`state ${key}`);
-      return this.stored.get(key);
-    },
-    update: async (key, value) => {
-      this.events.push(`state ${key} ${JSON.stringify(value)}`);
-      this.stored.set(key, value);
-    },
-  };
-
-  constructor(project?: ResolvedProject) {
-    super();
-    this.project = project;
-    this.directory = project === undefined ? undefined : path.dirname(project.manifestPath);
-  }
-
-  projectDir(): string | undefined {
-    this.count("projectDir");
-    return this.directory;
-  }
-
-  modelRoot(): string | undefined {
-    this.count("modelRoot");
-    return this.model;
-  }
-
-  references(): References {
-    this.count("references");
-    return shippedReferences();
-  }
-
-  resolveManifestOrNotify(): ResolvedProject | undefined {
-    this.count("resolveManifestOrNotify");
-    return this.project;
-  }
-
-  executable(): string {
-    this.count("executable");
-    return this.executablePath;
-  }
-
-  setContext(key: string, value: unknown): void {
-    this.events.push(`context ${key} ${String(value)}`);
-  }
-
-  async focusView(id: string): Promise<void> {
-    this.events.push(`focus ${id}`);
-  }
-
-  refreshTree(): void {
-    this.events.push("tree");
-  }
-
-  treeChanged(): void {
-    this.events.push("view");
-  }
-
-  setDescription(text: string): void {
-    this.events.push(`description ${text}`);
-  }
-
-  dirtyDocument(file: string): boolean {
-    this.count(`dirty ${file}`);
-    return this.dirty;
-  }
-
-  sameFile(left: string, right: string): boolean {
-    this.count("sameFile");
-    try {
-      return fs.realpathSync.native(left) === fs.realpathSync.native(right);
-    } catch {
-      return path.resolve(left) === path.resolve(right);
-    }
-  }
-
-  watchFile(file: string, onChange: () => void): Disposal {
-    this.events.push(`watch ${file}`);
-    this.watchers.set(file, onChange);
-    return {
-      dispose: () => {
-        this.events.push(`unwatch ${file}`);
-        this.watchers.delete(file);
-      },
-    };
-  }
-
-  inform(message: string): void {
-    this.events.push(`inform ${message}`);
-  }
-
-  warn(message: string): void {
-    this.events.push(`warn ${message}`);
-  }
-
-  showError(message: string): void {
-    this.events.push(`error ${message}`);
-  }
-
-  async ask(message: string, buttons: readonly string[]): Promise<string | undefined> {
-    this.events.push(`ask ${message} [${buttons.join("|")}]`);
-    await this.held("ask");
-    return this.answers.shift();
-  }
-
-  async pick<T extends PickItem>(
-    items: readonly T[],
-    options: { title: string },
-  ): Promise<T | undefined> {
-    this.events.push(`pick ${options.title}`);
-    return this.onPick(items, options.title) as T | undefined;
-  }
-
-  async pickMany<T extends PickItem>(
-    items: readonly T[],
-    options: { title: string },
-  ): Promise<T[] | undefined> {
-    this.events.push(`pickMany ${options.title}`);
-    return this.onPickMany(items) as T[] | undefined;
-  }
-
-  configuration(workspaceRoot: string, setting: string): unknown {
-    this.count(`configuration ${workspaceRoot} ${setting}`);
-    return this.config;
-  }
-
-  showChannel(): void {
-    this.events.push("channel shown");
-  }
-
-  sharedChannelLine(line: string): void {
-    this.events.push(`channel ${line}`);
-  }
-
-  async withRunIndicator<T>(
-    commandId: string,
-    text: string,
-    task: (report: (text: string) => void) => Promise<T>,
-  ): Promise<T> {
-    this.events.push(`indicator ${commandId} ${text}`);
-    try {
-      return await task((next) => this.events.push(`report ${next}`));
-    } finally {
-      this.events.push(`indicator end ${commandId}`);
-    }
-  }
-
-  async spawn(
-    executable: string,
-    argv: string[],
-    cwd: string,
-    options?: { echoStdout?: boolean },
-  ): Promise<SpawnCliResult> {
-    assert.equal(executable, this.executablePath);
-    this.events.push(
-      `spawn ${argv.join(" ")} @ ${cwd}${options?.echoStdout === false ? " quiet" : ""}`,
-    );
-    await this.held("spawn");
-    if (this.spawnError !== undefined) {
-      throw this.spawnError;
-    }
-    return this.onSpawn(argv);
-  }
-
-  async listModel(
-    executable: string,
-    workspaceRoot: string,
-    manifestRelPath: string,
-  ): Promise<ListResult> {
-    assert.equal(executable, this.executablePath);
-    this.events.push(`list ${manifestRelPath} @ ${workspaceRoot}`);
-    await this.held("listModel");
-    return this.listing;
-  }
-
-  recordCliOutcome(commandId: string, label: string, run: RunOutput): boolean {
-    this.events.push(`outcome ${commandId} ${label} ${run.exitCode}`);
-    return mapExitCodeToOutcome(run.exitCode).kind === "success";
-  }
-
-  importTabs(): ImportTabs {
-    return this.tabs;
-  }
-
-  /**
-   * Resolve with the first tab whose page satisfies *ready*: one shown already, or the next page
-   * set. A test awaits the page itself, not a count of turns, because a flow reaches its tab
-   * through real file I/O whose duration no number of turns bounds.
-   */
-  pageWhere(ready: (panel: FakeImportPanel) => boolean): Promise<FakeImportPanel> {
-    const now = this.tabPanels.find(ready);
-    if (now !== undefined) {
-      return Promise.resolve(now);
-    }
-    return new Promise((resolve) => {
-      this.pageWaiters.push({ ready, resolve });
-    });
-  }
-
-  async renderImportReport(): Promise<ImportReportRendering> {
-    this.count("renderImportReport");
-    return { kind: "plain" };
-  }
-
-  async openPreviewTab(file: string, line: number): Promise<void> {
-    this.events.push(`preview ${file} ${line}`);
-  }
-
-  async openDocument(file: string): Promise<void> {
-    this.events.push(`open ${file}`);
-  }
-
-  async markdownPreview(file: string): Promise<void> {
-    this.events.push(`markdown ${file}`);
   }
 }
 

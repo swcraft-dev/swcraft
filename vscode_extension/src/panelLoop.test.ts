@@ -62,6 +62,7 @@ import {
   writeDecision,
   writePanelRecord,
 } from "./reviewCore";
+import { venvCandidates, venvPython } from "./testSupport";
 import { toolchainHome } from "./toolchain";
 
 /** The repository root, from `vscode_extension/out/`. */
@@ -104,36 +105,14 @@ const CARRIED_VARIABLES = [
 
 // --- The interpreter ----------------------------------------------------------
 
-/** The two places `dev.py install` puts the `.venv` interpreter, POSIX layout first. */
-function venvCandidates(repoRoot: string): string[] {
-  return [
-    path.join(repoRoot, ".venv", "bin", "python"),
-    path.join(repoRoot, ".venv", "Scripts", "python.exe"),
-  ];
-}
-
-/**
- * The `.venv` interpreter of *repoRoot*: whichever candidate exists (a probe of
- * the file, never of the platform). None existing throws, naming both and the
- * remedy: this layer fails without the server, it never skips.
- */
-function venvPython(repoRoot: string, exists: (file: string) => boolean): string {
-  const candidates = venvCandidates(repoRoot);
-  const found = candidates.find(exists);
-  if (found === undefined) {
-    throw new Error(
-      `no repository interpreter at ${candidates.join(" or ")}: the panel loop test starts the ` +
-        "real server from the repository's .venv with swcraft_mcp installed; run " +
-        "`python scripts/dev.py install` first",
-    );
-  }
-  return found;
-}
+/** Why the panel loop test needs the interpreter, as an absent one's error says. */
+const VENV_PURPOSE =
+  "the panel loop test starts the real server from the repository's .venv with swcraft_mcp installed";
 
 test("an absent .venv fails, naming both interpreter paths and the dev.py install remedy", () => {
   const nowhere = path.join(os.tmpdir(), "swcraft-panel-loop-no-repo");
   assert.throws(
-    () => venvPython(nowhere, () => false),
+    () => venvPython(nowhere, VENV_PURPOSE, () => false),
     (error: Error) => {
       for (const candidate of venvCandidates(nowhere)) {
         assert.ok(error.message.includes(candidate), error.message);
@@ -143,7 +122,7 @@ test("an absent .venv fails, naming both interpreter paths and the dev.py instal
     },
   );
   assert.equal(
-    venvPython(nowhere, (file) => file.endsWith("python.exe")),
+    venvPython(nowhere, VENV_PURPOSE, (file) => file.endsWith("python.exe")),
     venvCandidates(nowhere)[1],
     "the Windows layout is taken when it is the one that exists",
   );
@@ -372,7 +351,7 @@ async function withServer(
   body: (started: Started) => Promise<void>,
   interpreter?: string,
 ): Promise<void> {
-  const python = interpreter ?? venvPython(REPO_ROOT, (file) => fs.existsSync(file));
+  const python = interpreter ?? venvPython(REPO_ROOT, VENV_PURPOSE);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "swcraft-panel-loop-"));
   try {
     const home = path.join(root, "home");

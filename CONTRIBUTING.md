@@ -174,7 +174,8 @@ on its root element; a file that declares no `xsi:schemaLocation` is never XSD-v
 
 **The XSD-conformance gate.** `python scripts/dev.py test-xsd` validates every committed golden
 and every golden's model, generated at each supported version, against the **real** licensed
-schemas — and fails rather than skips when one is missing, which is what makes it a gate. Those
+schemas, and looks up every AUTOSAR name the ARXML import's code states in them — and fails rather
+than skips when one is missing, which is what makes it a gate. Those
 same tests skip loudly inside `python scripts/dev.py test`, so `verify` stays runnable without a
 license and `test-xsd` is deliberately not one of its stages. Because `schemas/` is gitignored,
 name both schemas explicitly when they live elsewhere:

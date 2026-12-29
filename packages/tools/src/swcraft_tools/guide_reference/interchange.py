@@ -82,8 +82,9 @@ def interchange_page(*, text: str | None = None) -> str:
             "schema below is the one SWCraft ships, in JSON Schema Draft 2020-12, for checking a "
             "converter's output before you import it.",
             "The schema cannot express every rule. Its own `description` names the ones SWCraft's reader "
-            "checks as well, and `swcraft import requirements --dry-run` is the complete check: it reads "
-            "the file and reports what the import would change, writing nothing.",
+            "checks as well, and `swcraft import requirements --dry-run` is the complete check: it reads the "
+            "file through the answers kept in `swcraft.yaml` and reports what the import would change, writing "
+            "nothing. While a question is still open, the dry run names it and reads no need.",
         ),
         _schema_text() if text is None else text,
     )

@@ -91,15 +91,17 @@ interface CommandDefinition {
  * The commands of the Activity Bar TreeView, grouped into the three sections `buildTree()` renders,
  * in display order. The count is deliberately not written here: `packageCommands.test.ts` derives
  * it from the manifest and pins every `commandId` here to a declared `contributes.commands` entry,
- * and every declared entry back to an item here, to `PANEL_MENU_COMMANDS` or to the Trace Links,
- * Resources or Impact view. Impact is asked from the element's file and answered in the Impact
- * view, so it has no item.
+ * and every declared entry back to an item here, to `PANEL_MENU_COMMANDS` or to the Resources
+ * or Impact view. Impact is asked from the element's file and answered in the Impact view, so it
+ * has no item.
  *
  * Model: `Build` first (it ends with `swcraft validate`, the gate), `Check Model` under it, then
- * `Diagrams`, the read-only reports, and the four commands that ask a question before they run.
+ * `Diagrams`, `Link Requirements` (its tab; while approved links wait to be written its line says
+ * how many, the activity tree's `linkingPending`), the read-only reports, and the four commands that ask
+ * a question before they run.
  *
- * Experiments: one item per `EXPERIMENT_KINDS` kind; no artifact state, since a save regenerates
- * no report.
+ * Experiments: one item per `EXPERIMENT_KINDS` kind; no artifact state, since a save regenerates no
+ * report.
  *
  * Setup, in the order of doing it: `Install Toolchain`, `Update Toolchain`, `Onboard Project`.
  * Help and diagnostics live in the panel's `…` menu (`PANEL_MENU_COMMANDS`).
@@ -123,6 +125,13 @@ export const TREE_COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     id: "diagrams",
     label: "Diagrams",
     commandId: "swcraft.diagrams",
+    section: "model",
+    verb: "opened",
+  },
+  {
+    id: "linkRequirements",
+    label: "Link Requirements",
+    commandId: "swcraft.linkRequirements",
     section: "model",
     verb: "opened",
   },
@@ -153,6 +162,13 @@ export const TREE_COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     commandId: "swcraft.metrics",
     section: "model",
     verb: "reported",
+  },
+  {
+    id: "traceability",
+    label: "Traceability",
+    commandId: "swcraft.showTraceability",
+    section: "model",
+    verb: "drawn",
   },
   {
     id: "exportComponent",
@@ -186,13 +202,6 @@ export const TREE_COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     id: "experimentAllocation",
     label: "Allocation (CARMA)",
     commandId: "swcraft.experimentAllocation",
-    section: "experiments",
-    verb: "ran",
-  },
-  {
-    id: "experimentTrace",
-    label: "Trace Links",
-    commandId: "swcraft.experimentTrace",
     section: "experiments",
     verb: "ran",
   },

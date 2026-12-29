@@ -1,0 +1,18 @@
+{
+  "case": "negative--unknown-envelope-key",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/unknown-envelope-key.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/unknown-envelope-key.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/unknown-envelope-key.json: /generator: unknown key: the top level holds only current_version, versions, created, project, format_version\n",
+  "written": [],
+  "removed": []
+}

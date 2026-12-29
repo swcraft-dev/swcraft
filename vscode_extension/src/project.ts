@@ -63,8 +63,10 @@ export function readBytesOrUndefined(file: string): Uint8Array | undefined {
  *
  * What this does **not** reproduce: block and flow collections, multi-line and folded
  * scalars, anchors/aliases, tags, escapes inside a double-quoted scalar, and the
- * plain-scalar `: ` terminator. No `swcraft.yaml` SWCraft writes or documents uses them,
- * and the extension's answer only *locates* a directory; the CLI reads the file itself.
+ * plain-scalar `: ` terminator. No path field SWCraft writes or documents uses them: the
+ * collections of the `requirements_import:` block the requirements import writes sit on
+ * indented lines under its own key, which no path field's reader reads. The extension's
+ * answer only *locates* a directory; the CLI reads the file itself.
  */
 function stripYamlScalar(raw: string): string {
   const value = raw.trim();
@@ -152,6 +154,8 @@ export const DEFAULT_NEEDS_OUTPUT = "dist/needs.json";
 export const AUDIT_LOG_FILE = "audit.jsonl";
 /** `project.BUILD_REPORT_FILE`: the build report `validate --report` writes in `dist_root` (rule 4). */
 export const BUILD_REPORT_FILE = "build-report.md";
+/** `project.TRACE_PAGE_FILE`: the page `generate trace` writes in `dist_root`, a fixed name (rules 4 and 5). */
+export const TRACE_PAGE_FILE = "trace.html";
 /** `project.DIAGRAM_REPORT_FILE`: the report `generate diagrams` writes in `views_root` (rule 4). */
 export const DIAGRAM_REPORT_FILE = "report.txt";
 /** `project.DIAGRAM_FILE_SUFFIXES`: every other file `generate diagrams` writes in `views_root` (rule 4). */
@@ -244,9 +248,10 @@ export type ManifestPathField = (typeof MANIFEST_PATH_FIELDS)[number];
  * - `outside` (rule 1): resolves outside the project directory;
  * - `overlap` (rule 2): a generated path overlapping `model_root` either way;
  * - `collides` (rule 4): `outputs.needs` naming `outputs.arxml`, its `_old` sibling,
- *   `AUDIT_LOG_FILE` or `BUILD_REPORT_FILE` in `dist_root`, the manifest, a file directly in
- *   `views_root` named `report.txt` or ending `.svg`/`.html`, a path at or below a
+ *   `AUDIT_LOG_FILE`, `BUILD_REPORT_FILE` or `TRACE_PAGE_FILE` in `dist_root`, the manifest,
+ *   a file directly in `views_root` named `report.txt` or ending `.svg`/`.html`, a path at or below a
  *   `REPORT_DIRECTORIES` directory in `dist_root`, or a `NAMED_OUTPUT_DIRECTORIES` directory;
+ *   (rule 5) `outputs.arxml` naming `TRACE_PAGE_FILE` in `dist_root`;
  * - `loop`: resolving the field meets a symlink loop (`Path.resolve()` raises
  *   `RuntimeError('Symlink loop from …')` before any rule is read), so no command loads it.
  */
@@ -296,9 +301,10 @@ export function previousArxmlPath(file: string): string {
  *    alike);
  * 2. rule 1 for every field (`_contains`, exact-case, the project directory itself accepted);
  * 3. rule 2 for every field but `model_root` (`_overlaps`, case-folded on every platform);
- * 4. rule 4 for `outputs.needs` (`_needs_collision`, case-folded; *manifest* only when given).
+ * 4. rule 4 for `outputs.needs` (`_needs_collision`, case-folded; *manifest* only when given);
+ * 5. rule 5 for `outputs.arxml`: not `TRACE_PAGE_FILE` in `dist_root` (case-folded).
  *
- * What rule 4 does not reach is stated in `project._validate_project_paths`' docstring. A
+ * What rules 4 and 5 do not reach is stated in `project._validate_project_paths`' docstring. A
  * symlink loop is not judged here; `readManifestPaths()` places it before these rules.
  */
 export function manifestPathRefusal(
@@ -327,6 +333,7 @@ export function manifestPathRefusal(
     previousArxmlPath(resolved["outputs.arxml"]),
     path.join(resolved.dist_root, AUDIT_LOG_FILE),
     path.join(resolved.dist_root, BUILD_REPORT_FILE),
+    path.join(resolved.dist_root, TRACE_PAGE_FILE),
     ...(manifest === undefined ? [] : [manifest]),
   ];
   const needs = resolved["outputs.needs"].toLowerCase();
@@ -350,6 +357,10 @@ export function manifestPathRefusal(
     if (needs === path.join(resolved.dist_root, directory).toLowerCase()) {
       return { field: "outputs.needs", rule: "collides" };
     }
+  }
+  const tracePage = path.join(resolved.dist_root, TRACE_PAGE_FILE).toLowerCase();
+  if (resolved["outputs.arxml"].toLowerCase() === tracePage) {
+    return { field: "outputs.arxml", rule: "collides" };
   }
   return undefined;
 }

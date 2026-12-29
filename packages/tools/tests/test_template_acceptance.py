@@ -5,8 +5,8 @@ real ``moon run :build`` and fails loudly, leaving nothing behind, when its mode
 ``dist/workstation/`` archive is installed into a temporary home with ``--no-path --no-vsix``, and
 ``<home>/current/bin`` is put first on the ``PATH`` of the ``moon`` subprocess.
 
-1. **Success.** ``moon run :build`` exits 0 and writes every artifact the manifest's ``outputs:`` declares,
-   non-empty.
+1. **Success.** ``moon run :build`` exits 0 and writes every artifact the manifest's ``outputs:`` declares and the
+   trace page, non-empty.
 2. **Failure.** A cross-layer inconsistency exits non-zero with the validator's own message and leaves the
    generated outputs absent. A failure before generation leaves the previous ARXML as ``model_old.arxml`` and no
    ``model.arxml``; one after generation leaves the refused ``model.arxml`` beside the previous ``_old``, never
@@ -37,7 +37,7 @@ from process_support import output_text, run_captured
 from repo_paths import REPO_ROOT
 from repo_scripts import artifact_base_module, build_artifacts_module, dev_context, dev_module, make_venv_marker
 from skip_scan import acceptance_scan_modules, no_skip_offenders
-from standalone_project import break_model, declared_outputs, moon_build, scaffold, seed_valid_model
+from standalone_project import break_model, built_outputs, declared_outputs, moon_build, scaffold, seed_valid_model
 from swcraft_tools.writer.arxml_xml import previous_arxml_path
 from toolchain_install import (
     build_environment,
@@ -123,7 +123,7 @@ def reports_cached_tasks(completed: subprocess.CompletedProcess) -> bool:
 
 def assert_outputs_absent(project: Path) -> None:
     """Every declared artifact is absent -- the failed-build guarantee."""
-    present = [str(path) for path in declared_outputs(project).values() if path.exists()]
+    present = [str(path) for path in built_outputs(project).values() if path.exists()]
     assert not present, f"a failing build left generated outputs behind: {present}"
 
 
@@ -327,13 +327,13 @@ class TestTheSeededProjectPassesTheModelGate:
 @pytest.mark.integration
 class TestStandaloneArchitectureBuild:
     def test_success_case(self, architecture_project: Path):
-        """A valid model builds, and every manifest-declared artifact is written."""
+        """A valid model builds, and every manifest-declared artifact and the trace page are written."""
         seed_valid_model(architecture_project)
 
         completed = moon_build(architecture_project)
 
         assert completed.returncode == 0, output_text(completed)
-        for name, path in declared_outputs(architecture_project).items():
+        for name, path in built_outputs(architecture_project).items():
             assert path.is_file(), f"{name} was not generated at {path}\n{output_text(completed)}"
             assert path.stat().st_size > 0, f"{name} was generated empty at {path}"
 
@@ -360,7 +360,7 @@ class TestStandaloneArchitectureBuild:
         seed_valid_model(architecture_project)
         first = moon_build(architecture_project)
         assert first.returncode == 0, output_text(first)
-        outputs = declared_outputs(architecture_project)
+        outputs = built_outputs(architecture_project)
         assert all(path.is_file() for path in outputs.values()), output_text(first)
 
         cache = architecture_project / ".moon" / "cache"
@@ -504,7 +504,8 @@ class TestStandaloneArchitectureBuild:
 
         ran = freshly_run_tasks(completed)
         assert "clean-outputs" in ran, report
-        assert not ran & {"check-model", "generate-arxml", "generate-diagrams", "generate-needs", "validate-arxml"}, (
+        generators = {"generate-arxml", "generate-diagrams", "generate-needs", "generate-trace"}
+        assert not ran & {"check-model", "validate-arxml", *generators}, (
             f"a task ran under a toolchain the project refuses:\n{report}"
         )
 

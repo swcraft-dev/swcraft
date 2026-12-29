@@ -1,10 +1,6 @@
-"""The shared BM25 leaf (:mod:`swcraft_tools.bm25`): a leaf, the trace link search's own, and BM25F.
+"""The BM25 leaf (:mod:`swcraft_tools.bm25`): a leaf, BM25 and BM25F.
 
-* **the leaf** -- the module imports the standard library alone, so the guide's reader and the
-  trace link search score with one implementation;
-* **the shared objects** -- ``trace_search``'s BM25 names are this module's objects, not copies;
-  the search's own oracles stay its suites (``test_trace_search_evidence.py``,
-  ``test_trace_search_showcase_shape.py``);
+* **the leaf** -- the module imports the standard library alone;
 * **BM25F** -- against its formula computed by hand, equal to BM25 with one field at boost 1.
 
 What this file does not reach: what a score is worth -- that is the callers' measurements.
@@ -19,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from swcraft_tools import bm25, trace_search
+from swcraft_tools import bm25
 from swcraft_tools.bm25 import BM25_B, BM25_K1, Corpus, FieldCorpus, bm25_scores, bm25f_scores, idf
 
 MODULE_PATH = Path(bm25.__file__)
@@ -52,15 +48,59 @@ class TestTheLeaf:
         assert sorted(root for root in roots if root not in sys.stdlib_module_names) == ["swcraft_tools"]
 
 
-class TestTheMoveFromTheTraceSearch:
-    @pytest.mark.parametrize(
-        "name", ["Bm25Stats", "Corpus", "Removal", "bm25_scores", "bm25_stats", "scores_of", "term_contributions"]
-    )
-    def test_the_trace_searchs_names_are_the_leafs_objects(self, name: str) -> None:
-        assert getattr(trace_search, name) is getattr(bm25, name)
+def _bm25_formula(bags: dict[str, list[str]], query: list[str]) -> dict[str, float]:
+    """BM25 written out: k1 1.2, b 0.75, idf ln(1 + (N - df + 0.5) / (df + 0.5)), distinct query terms."""
+    size = len(bags)
+    average = sum(len(bag) for bag in bags.values()) / size
+    scores: dict[str, float] = {}
+    for key, bag in bags.items():
+        total = 0.0
+        for term in sorted(set(query)):
+            df = sum(1 for other in bags.values() if term in other)
+            tf = bag.count(term)
+            if tf == 0 or df == 0:
+                continue
+            total += (
+                math.log(1 + (size - df + 0.5) / (df + 0.5))
+                * tf
+                * 2.2
+                / (tf + 1.2 * (0.25 + 0.75 * len(bag) / average))
+            )
+        if total > 0:
+            scores[key] = total
+    return scores
 
+
+def _corpus(bags: dict[str, list[str]]) -> Corpus:
+    corpus = Corpus()
+    for key, bag in bags.items():
+        corpus.add(key, bag)
+    return corpus
+
+
+_BAGS = {
+    "a": ["brake", "pad", "wear", "brake"],
+    "b": ["brake", "temperature"],
+    "c": ["door", "lock", "door", "handle", "light"],
+}
+
+
+class TestBm25:
     def test_the_constants(self) -> None:
         assert (BM25_K1, BM25_B) == (1.2, 0.75)
+
+    def test_three_documents_against_the_formula(self) -> None:
+        query = ["brake", "wear", "door"]
+        assert bm25_scores(_corpus(_BAGS), query) == pytest.approx(_bm25_formula(_BAGS, query), rel=1e-12)
+
+    def test_a_repeated_query_term_counts_once(self) -> None:
+        corpus = _corpus(_BAGS)
+        assert bm25_scores(corpus, ["brake", "brake", "brake"]) == bm25_scores(corpus, ["brake"])
+
+    def test_an_empty_corpus_and_an_empty_query_score_nothing(self) -> None:
+        assert bm25_scores(Corpus(), ["brake"]) == {}
+        assert bm25_scores(_corpus({"a": [], "b": []}), ["brake"]) == {}
+        assert bm25_scores(_corpus(_BAGS), []) == {}
 
     def test_idf_is_the_formula(self) -> None:
         assert idf(10, 3) == math.log(1 + (10 - 3 + 0.5) / (3 + 0.5))

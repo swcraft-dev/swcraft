@@ -47,7 +47,13 @@ from swcraft_tools.writer.arxml_generation.compositions import (
     emit_compositions,
 )
 from swcraft_tools.writer.arxml_generation.model_checks import check_connectors
-from swcraft_tools.writer.arxml_xml import AR_NAMESPACE, ArxmlDocument, ShortNameScope, serialize_fragment
+from swcraft_tools.writer.arxml_xml import (
+    AR_NAMESPACE,
+    COMPOSITIONS_LAYER,
+    ArxmlDocument,
+    ShortNameScope,
+    serialize_fragment,
+)
 from swcraft_tools.writer.composition_structure import compositions_by_name
 
 #: The type every ad-hoc (non-golden) interface in this module references: a value type over a
@@ -354,7 +360,7 @@ class TestAssemblyConnector:
         )
 
     def _emit_one(self, connector: Connector) -> str:
-        host = ArxmlDocument().component_types.create_element("CONNECTORS-HOST", "irrelevant")
+        host = ArxmlDocument().component_types.create_element("CONNECTORS-HOST", "irrelevant", layer=COMPOSITIONS_LAYER)
         owner = self._owner()
         swc_map = {name: SWComponent(name=name) for name in ("Src", "Dst")}
         # A real `ShortNameScope`, because the emitter takes one and nothing else: the scope is

@@ -1309,15 +1309,19 @@ def home_of(element: DataType | MappingSet | DataDescriptionElement) -> PackageP
 PACKAGE_PLACEMENT: ContextVar[PackagePlacement] = ContextVar("swcraft_package_placement", default=PackagePlacement())
 
 
-def placed_path(home: PackagePlacement.Home, name: str) -> str:
-    """Return the absolute path of the root-level element *name* of *home*, where the placement puts it.
+def placed_path(home: PackagePlacement.Home, name: str, *, layer: str | None = None) -> str:
+    """Return the absolute path of the root-level element *name* of *layer* in *home*, where the placement puts it.
 
     ``/{home}/{name}``, or ``/{home}/{package}/{name}`` for an element the model places in a sub-package; a
-    generated form takes its owner's home and package. The one function that joins a root package and a name.
+    generated form takes its owner's home, layer and package. The one function that joins a root package and a
+    name. *layer* may be left out for a home of one layer, and is required for ``COMPONENT_TYPES``.
+
+    Raises:
+        TypeError: for a *home* that is no ``PackagePlacement.Home``, or as ``PackagePlacement.layer_at`` does.
     """
     if not isinstance(home, PackagePlacement.Home):
         raise TypeError(f"placed_path takes a PackagePlacement.Home, a package of {ROOT_PACKAGE_NAMES}, got {home!r}")
-    package = PACKAGE_PLACEMENT.get().package_of(home.value, name)
+    package = PACKAGE_PLACEMENT.get().package_of(home.value, name, layer=layer)
     return f"/{home.value}/{name}" if package is None else f"/{home.value}/{package}/{name}"
 
 

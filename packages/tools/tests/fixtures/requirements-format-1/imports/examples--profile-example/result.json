@@ -1,0 +1,21 @@
+{
+  "case": "examples--profile-example",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/examples/profile-example.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/profile-example.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 0,
+  "stdout": "Requirements import: baseline SRS-2.3 (from the file)\nMapping: none (SWCraft's own names)\nSummary: 1 added, 0 changed, 0 removed, 1 stubs created, 0 source updates\n\nAdded:\n  SWR-12 (v1)\n\nStubs created:\n  SG-1 (v1), named by SWR-12\n",
+  "stderr": "",
+  "written": [
+    "SG-1.yaml",
+    "SWR-12.yaml"
+  ],
+  "removed": []
+}

@@ -88,18 +88,14 @@ _TEXT_IO_KEYWORDS = frozenset({"encoding", "newline", "errors"})
 #: still names a real write.
 NATIVE_NEWLINE_SITES: dict[tuple[str, str], str] = {
     (
-        "packages/tools/src/swcraft_tools/cli/import_commands.py",
-        "cmd_import",
-    ): "`swcraft import model --report PATH`: the text is `report.render()`, already printed to "
-    "stdout in the same breath, written only because the user named a path for it, and read back by "
-    "nothing in SWCraft. The stated risk is that an architect who commits it as import evidence gets "
-    "platform churn on it; that is acceptable for a transcript of a run.",
-    (
         "packages/tools/src/swcraft_tools/cli/report_files.py",
         "write_report_file",
-    ): "`swcraft import component --report PATH`, `swcraft import requirements --report PATH` and "
-    "`swcraft experiment trace --apply FILE --report PATH`, a path not ending in `.md`: the same transcript, "
-    "the same reasoning; the requirement files the same "
+    ): "`swcraft import model --report PATH` (any PATH), `swcraft import component --report PATH`, "
+    "`swcraft import requirements --report PATH` and "
+    "`swcraft links apply --report PATH`, a path not ending in `.md`: the text is what was already printed "
+    "to stdout in the same breath, written only because the user named a path for it, and read back by "
+    "nothing in SWCraft. The stated risk is that an architect who commits it as import evidence gets "
+    "platform churn on it; that is acceptable for a transcript of a run. The requirement files the same "
     'run writes are byte-stable (`newline="\\n"`, `requirements_import.py`).',
 }
 

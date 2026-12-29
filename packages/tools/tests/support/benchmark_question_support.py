@@ -1,12 +1,12 @@
-"""The agent task benchmark's questions 11 to 22, each as the one ``read`` or ``find`` that answers it.
+"""The agent task benchmark's questions 11 to 21, each as the one ``read`` or ``find`` that answers it.
 
 Shared by ``test_benchmark_questions_in_one_read.py`` (the small bench, the fast gate) and
 ``test_benchmark_questions_large.py`` (the large bench, ``slow``): one request per question,
 parameterised by the bench's own names, so the two modules ask the same question of two
 models and only the names and the expected answers differ. It also holds questions 18 to 20
-(:func:`requirement_requests`), question 21 as one ``find`` by ``text`` (:func:`found_by_text`),
-question 22 (:func:`candidates_for`) and the comparison both benches are held to: the
-requirements layer's computed values against the trace rules' findings (:func:`trace_agreement`).
+(:func:`requirement_requests`), question 21 as one ``find`` by ``text`` (:func:`found_by_text`)
+and the comparison both benches are held to: the requirements layer's computed values against the
+trace rules' findings (:func:`trace_agreement`).
 
 What this does not reach: whether an agent asks these reads -- the profile carries generic
 recipes and never these requests, so that the benchmark measures the agent rather than
@@ -128,24 +128,6 @@ def found_by_text(text: str, project: Path) -> tuple[list[str], int]:
     candidates = answered["candidates"]
     ids = [] if candidates == "none" else [candidate["address"]["element"] for candidate in candidates]
     return ids, measure(answered)
-
-
-def candidates_for(requirement: str, project: Path) -> tuple[dict[str, list[str]], int]:
-    """Question 22's one ``find`` for *requirement*: each place's group name -> its shared terms, and the wire size.
-
-    The places in the answer's order (a ``dict`` keeps it), at the default three; the terms are the
-    group's ``text`` evidence record's, the terms the search says the requirement shares with it.
-    """
-    answered = handle_request({"operation": "find", "for_requirement": requirement}, project=project)
-    assert answered["response"] == "find", answered
-    places = answered["places"]
-    found = {
-        place["group"]["name"]: [
-            term for record in place["evidence"] if record["kind"] == "text" for term in record["terms"]
-        ]
-        for place in ([] if places == "none" else places)
-    }
-    return found, measure(answered)
 
 
 def counted(request: dict[str, Any], project: Path) -> int:

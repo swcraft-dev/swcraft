@@ -9,10 +9,10 @@ here is test data; nothing in the folder runs.
 | Path | What it is |
 |---|---|
 | `tasks/NN-*.json` | One task: `id`, `task` (its number), `group`, `kind`, `status`, `prompt`, `expect`, and for a question a `reference` (the full answer and the command that computed it) |
-| `bench/` | The model the tasks are written against: a copy of the Vehicle Control showcase's `model/` and `trace-decisions.yaml`, with a manifest that pins no toolchain |
+| `bench/` | The model the tasks are written against: a copy of the Vehicle Control showcase's `model/`, with a manifest that pins no toolchain |
 | `bench/imports/` | The component export task 10 imports, made by `swcraft generate arxml --component` |
 | `expected/NN-*/` | A change task's expected state, hand-written: the files a right run leaves (laid over a copy of `bench/`) and `removed.txt`, the files it deletes. Partial trees, which the gates that judge every committed `model/` as a whole model leave out (`committed_trees_support.PARTIAL_TREE_BASES`) |
-| `large/tasks/NN-*.json` | The twenty-four tasks on the large bench's elements (the `large-bench` specimen); each question's `reference` names the command that computed its answer |
+| `large/tasks/NN-*.json` | The twenty-three tasks on the large bench's elements (the `large-bench` specimen); each question's `reference` names the command that computed its answer |
 | `large/expected/NN-*/` | A change task's expected state on the large bench, as `expected/` is for the showcase |
 | `templates/NN-*.json` | The any-model set: one template per task but 02, 38 and the guide questions, its prompt with `{{name}}` placeholders, the name of its binding and its oracle's class, bound to whatever model it runs on |
 
@@ -39,7 +39,6 @@ here is test data; nothing in the folder runs.
 | 19 | requirements and traceability | Which requirements are satisfied by no element? |
 | 20 | requirements and traceability | Which links need confirmation because the requirement has a newer version? |
 | 21 | requirements and traceability | Find the requirements about a topic (free text) |
-| 22 | requirements and traceability | Which elements could realise a requirement, with the reason? |
 | 23 | requirements and traceability | Link a port to a requirement |
 | 24 | requirements and traceability | A requirement moved to version 2: confirm every link to it |
 | 25 | guide question | What does the refusal `stale-baseline` mean, and what now? |
@@ -104,8 +103,6 @@ An assertion names a layer and an identity, never a file; it is one of:
   the nearest heading above (a line starting with `#`, ending with `:`, or a whole bold line), holds
   one of `LAYER_WORDS` for its layer. A member site (`owner` given) is met by its owner with the
   member's layer word or `component`'s; the member's name is not required.
-- `candidates` — `{"top": [...], "terms": {name: [...]}}`: every top candidate of the trace search is
-  named, in any order, with at least one of its shared terms.
 - `with_owner` — `[{"owner", "name"}]`: each member is named with its own owner (`owner_credits`
   states the reading). The known owners are the expected ones and every component and composition of
   the baseline; a member given to a known owner without it fails on its own. Some groupings are

@@ -2,7 +2,7 @@
   "name": "swcraft-vscode",
   "displayName": "SWCraft",
   "description": "VS Code integration for SWCraft: project detection, the SWCraft MCP server for Agent mode, toolchain install and health, CLI passthrough commands, and the model check's findings in the Problems panel. Never writes an architecture model file directly: a quick fix is an edit of the open buffer the user applies and saves.",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "publisher": "swcraft-local",
   "icon": "media/icon-128-color.png",
   "private": true,
@@ -58,18 +58,6 @@
           "default": "",
           "scope": "resource",
           "markdownDescription": "The configuration file the **Allocation (CARMA)** experiment runs with: a path relative to the project directory, passed to `swcraft experiment allocation` as `--config`. Leave empty to run the experiment with its defaults."
-        },
-        "swcraft.experiments.trace.config": {
-          "type": "string",
-          "default": "",
-          "scope": "resource",
-          "markdownDescription": "The configuration file the **Trace Links** search runs with: a path relative to the project directory, passed to `swcraft experiment trace` as `--config`. Leave empty to search with the defaults (every document reviewed)."
-        },
-        "swcraft.requirementsImport.mapping": {
-          "type": "string",
-          "default": "",
-          "scope": "resource",
-          "markdownDescription": "The mapping file **Import Requirements** last used: how the requirements team's need types and field names map to SWCraft's, passed to `swcraft import requirements` as `--mapping`. A path relative to the project directory, or an absolute path for a file outside it. The import writes it when a mapping file is picked and clears it when *SWCraft's own names* is picked; leave empty to import with SWCraft's own names. Only the workspace folder's own value (its `.vscode/settings.json`) is read: a value in your user settings is not used."
         },
         "swcraft.testTables.annotations": {
           "type": "string",
@@ -137,89 +125,8 @@
         "title": "SWCraft: Allocation Experiment (CARMA)"
       },
       {
-        "command": "swcraft.experimentTrace",
-        "title": "SWCraft: Trace Link Search…"
-      },
-      {
-        "command": "swcraft.traceMarkStrong",
-        "title": "Mark Strong",
-        "category": "SWCraft",
-        "icon": "$(checklist)"
-      },
-      {
-        "command": "swcraft.traceClear",
-        "title": "Clear",
-        "category": "SWCraft",
-        "icon": "$(clear-all)"
-      },
-      {
-        "command": "swcraft.traceApply",
-        "title": "Apply…",
-        "category": "SWCraft",
-        "icon": "$(check-all)"
-      },
-      {
-        "command": "swcraft.traceOpenReport",
-        "title": "Open Report",
-        "category": "SWCraft"
-      },
-      {
-        "command": "swcraft.traceOpenProposals",
-        "title": "Open Proposals File",
-        "category": "SWCraft"
-      },
-      {
-        "command": "swcraft.traceAccept",
-        "title": "Accept (Tick)",
-        "category": "SWCraft"
-      },
-      {
-        "command": "swcraft.traceReject",
-        "title": "Reject",
-        "category": "SWCraft",
-        "icon": "$(close)"
-      },
-      {
-        "command": "swcraft.traceUndoReject",
-        "title": "Undo Reject",
-        "category": "SWCraft",
-        "icon": "$(discard)"
-      },
-      {
-        "command": "swcraft.traceOpenElement",
-        "title": "Open Element",
-        "category": "SWCraft"
-      },
-      {
-        "command": "swcraft.traceChooseElement",
-        "title": "Choose Another Element…",
-        "category": "SWCraft"
-      },
-      {
-        "command": "swcraft.traceRemoveChoice",
-        "title": "Remove Choice",
-        "category": "SWCraft"
-      },
-      {
-        "command": "swcraft.traceNewSearch",
-        "title": "New Search…",
-        "category": "SWCraft",
-        "icon": "$(search)"
-      },
-      {
-        "command": "swcraft.traceChooseMode",
-        "title": "Choose Documents…",
-        "category": "SWCraft"
-      },
-      {
-        "command": "swcraft.traceOtherElement",
-        "title": "Any Element of the Model…",
-        "category": "SWCraft"
-      },
-      {
-        "command": "swcraft.traceOpenRequirement",
-        "title": "Open Requirement",
-        "category": "SWCraft"
+        "command": "swcraft.linkRequirements",
+        "title": "SWCraft: Link Requirements"
       },
       {
         "command": "swcraft.reviewOpen",
@@ -252,6 +159,10 @@
       {
         "command": "swcraft.metrics",
         "title": "SWCraft: Architecture Metrics"
+      },
+      {
+        "command": "swcraft.showTraceability",
+        "title": "SWCraft: Show Traceability"
       },
       {
         "command": "swcraft.resourcesRefresh",
@@ -316,11 +227,6 @@
           "name": "SWCraft"
         },
         {
-          "id": "swcraftTrace",
-          "name": "Trace Links",
-          "when": "swcraft.trace.available"
-        },
-        {
           "id": "swcraftResources",
           "name": "Resources",
           "when": "swcraft.resources.available",
@@ -355,66 +261,6 @@
     ],
     "menus": {
       "commandPalette": [
-        {
-          "command": "swcraft.traceMarkStrong",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceClear",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceApply",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceOpenReport",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceOpenProposals",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceAccept",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceReject",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceUndoReject",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceOpenElement",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceChooseElement",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceRemoveChoice",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceNewSearch",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceChooseMode",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceOtherElement",
-          "when": "false"
-        },
-        {
-          "command": "swcraft.traceOpenRequirement",
-          "when": "false"
-        },
         {
           "command": "swcraft.reviewOpen",
           "when": "false"
@@ -458,96 +304,6 @@
       ],
       "view/item/context": [
         {
-          "command": "swcraft.traceApply",
-          "when": "view == swcraftView && viewItem == trace.root && swcraft.trace.pending && !swcraft.trace.busy",
-          "group": "inline"
-        },
-        {
-          "command": "swcraft.traceApply",
-          "when": "view == swcraftView && viewItem == trace.root && swcraft.trace.pending && !swcraft.trace.busy",
-          "group": "1_trace@1"
-        },
-        {
-          "command": "swcraft.traceNewSearch",
-          "when": "view == swcraftView && viewItem == trace.root && !swcraft.trace.busy",
-          "group": "1_trace@2"
-        },
-        {
-          "command": "swcraft.traceClear",
-          "when": "view == swcraftView && viewItem == trace.root && swcraft.trace.loaded && !swcraft.trace.busy",
-          "group": "1_trace@3"
-        },
-        {
-          "command": "swcraft.traceOpenReport",
-          "when": "view == swcraftView && viewItem == trace.root && swcraft.trace.loaded",
-          "group": "2_files@1"
-        },
-        {
-          "command": "swcraft.traceOpenProposals",
-          "when": "view == swcraftView && viewItem == trace.root && swcraft.trace.loaded",
-          "group": "2_files@2"
-        },
-        {
-          "command": "swcraft.traceChooseMode",
-          "when": "view == swcraftView && viewItem =~ /^trace\\.mode\\./ && !swcraft.trace.busy",
-          "group": "1_trace@1"
-        },
-        {
-          "command": "swcraft.traceMarkStrong",
-          "when": "view == swcraftView && viewItem == trace.mode.review && swcraft.trace.loaded && !swcraft.trace.busy",
-          "group": "1_trace@2"
-        },
-        {
-          "command": "swcraft.traceAccept",
-          "when": "view == swcraftTrace && viewItem == trace.row.open && !swcraft.trace.busy",
-          "group": "1_decide@1"
-        },
-        {
-          "command": "swcraft.traceReject",
-          "when": "view == swcraftTrace && viewItem == trace.row.open && !swcraft.trace.busy",
-          "group": "1_decide@2"
-        },
-        {
-          "command": "swcraft.traceReject",
-          "when": "view == swcraftTrace && viewItem == trace.row.open && !swcraft.trace.busy",
-          "group": "inline"
-        },
-        {
-          "command": "swcraft.traceUndoReject",
-          "when": "view == swcraftTrace && viewItem == trace.row.rejected && !swcraft.trace.busy",
-          "group": "1_decide@3"
-        },
-        {
-          "command": "swcraft.traceUndoReject",
-          "when": "view == swcraftTrace && viewItem == trace.row.rejected && !swcraft.trace.busy",
-          "group": "inline"
-        },
-        {
-          "command": "swcraft.traceRemoveChoice",
-          "when": "view == swcraftTrace && viewItem == trace.chosen && !swcraft.trace.busy",
-          "group": "1_decide@4"
-        },
-        {
-          "command": "swcraft.traceChooseElement",
-          "when": "view == swcraftTrace && viewItem == trace.requirement && !swcraft.trace.busy",
-          "group": "1_decide@5"
-        },
-        {
-          "command": "swcraft.traceOtherElement",
-          "when": "view == swcraftTrace && viewItem == trace.other && !swcraft.trace.busy",
-          "group": "1_decide@6"
-        },
-        {
-          "command": "swcraft.traceOpenElement",
-          "when": "view == swcraftTrace && viewItem =~ /^trace\\.(row|chosen|awaiting|linked|done)/",
-          "group": "2_open@1"
-        },
-        {
-          "command": "swcraft.traceOpenRequirement",
-          "when": "view == swcraftTrace && viewItem =~ /^trace\\.requirement/",
-          "group": "2_open@2"
-        },
-        {
           "command": "swcraft.impact",
           "when": "view == swcraftImpact && viewItem == impact.dependent && !swcraft.impact.busy",
           "group": "inline"
@@ -568,36 +324,6 @@
           "command": "swcraft.checkEditorTooling",
           "when": "view == swcraftView",
           "group": "9_help@2"
-        },
-        {
-          "command": "swcraft.traceApply",
-          "when": "view == swcraftTrace && swcraft.trace.pending && !swcraft.trace.busy",
-          "group": "navigation@1"
-        },
-        {
-          "command": "swcraft.traceMarkStrong",
-          "when": "view == swcraftTrace && swcraft.trace.mode == review && swcraft.trace.loaded && !swcraft.trace.busy",
-          "group": "navigation@2"
-        },
-        {
-          "command": "swcraft.traceNewSearch",
-          "when": "view == swcraftTrace && !swcraft.trace.busy",
-          "group": "1_search@1"
-        },
-        {
-          "command": "swcraft.traceClear",
-          "when": "view == swcraftTrace && swcraft.trace.loaded && !swcraft.trace.busy",
-          "group": "1_search@2"
-        },
-        {
-          "command": "swcraft.traceOpenReport",
-          "when": "view == swcraftTrace && swcraft.trace.loaded",
-          "group": "2_files@1"
-        },
-        {
-          "command": "swcraft.traceOpenProposals",
-          "when": "view == swcraftTrace && swcraft.trace.loaded",
-          "group": "2_files@2"
         },
         {
           "command": "swcraft.reviewRefresh",
@@ -642,7 +368,7 @@
           {
             "id": "findThePanel",
             "title": "Find the SWCraft panel",
-            "description": "SWCraft has its own Activity Bar icon — the strip of icons down the far edge of the window — and three sections under it: Model, Experiments (with the Allocation (CARMA) experiment and Trace Links) and Setup, which folds away once the project is set up. Help sits in the `…` at the top of the SWCraft view. If you cannot see the icon, the strip has pushed it into the `…` overflow at its foot.\n[Show the SWCraft view](command:workbench.view.extension.swcraft)",
+            "description": "SWCraft has its own Activity Bar icon — the strip of icons down the far edge of the window — and three sections under it: Model, Experiments (with the Allocation (CARMA) experiment) and Setup, which folds away once the project is set up. Help sits in the `…` at the top of the SWCraft view. If you cannot see the icon, the strip has pushed it into the `…` overflow at its foot.\n[Show the SWCraft view](command:workbench.view.extension.swcraft)",
             "media": {
               "markdown": "media/walkthrough/01-panel.md"
             },
@@ -823,12 +549,6 @@
           "**/data_types/constraints/*.yaml"
         ],
         "url": "./schemas/data_constraints.schema.json"
-      },
-      {
-        "fileMatch": [
-          "**/*needs-mapping.yaml"
-        ],
-        "url": "./schemas/requirements-mapping.schema.json"
       }
     ]
   },

@@ -79,8 +79,8 @@ def tool_call(vector: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
         return "discover", named
     if operation == "find":
         # One form per call, the others omitted, as a host would.
-        forms = [key for key in ("names", "text", "for_requirement") if key in request]
-        named = {key: request[key] for key in ("names", "text", "for_requirement", "candidates") if key in request}
+        forms = [key for key in ("names", "text") if key in request]
+        named = {key: request[key] for key in ("names", "text") if key in request}
         return ("find", named) if len(forms) == 1 else None
     if operation == "read":
         address = request.get("address")
@@ -138,7 +138,7 @@ def comparable(response: dict[str, Any]) -> dict[str, Any]:
 class TestTheVectorInventoryIsPartitioned:
     def test_every_vector_is_in_exactly_one_group(self) -> None:
         # Written by hand when a vector is added or removed; the groups are derived.
-        assert len(fixtures.VECTORS) == 171
+        assert len(fixtures.VECTORS) == 169
         assert set(ROUTABLE).isdisjoint(UNROUTABLE)
         assert set(ROUTABLE) | set(UNROUTABLE) == set(fixtures.VECTORS)
 

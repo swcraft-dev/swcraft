@@ -161,7 +161,7 @@ class TestTheContractDeclaresTheField:
 
     def test_the_minor_is_the_shipped_version(self) -> None:
         # The contract version this module was checked against; any bump moves it.
-        assert load_contract()["contractVersion"] == "12.11.1"
+        assert load_contract()["contractVersion"] == "12.13.0"
 
     def test_the_field_is_an_optional_nullable_enum_after_asil(self) -> None:
         fields = self._swc_fields()

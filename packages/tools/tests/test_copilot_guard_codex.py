@@ -26,7 +26,12 @@ from copilot_guard_support import (
     BY_HAND,
     CODEX_UNDECIDED_DENY,
     GUARD_INPUT_REASON,
+    LINKS_APPLY_COMMANDS,
+    LINKS_STORE_READS,
+    LINKS_STORE_REASON,
+    MODEL_READ_REASON,
     SHELL_REASON,
+    STORE_APPROVALS,
     UNJUDGED_MARK,
     UNREADABLE_MANIFESTS,
     codex_patch,
@@ -36,6 +41,7 @@ from copilot_guard_support import (
     decide_payload,
     guard_payload,
     run_guard,
+    write_links_store,
     write_unreadable_manifest,
 )
 from filesystem_support import accepts_path_segment
@@ -80,6 +86,16 @@ judge = copilot_guard.shell._ShellJudge(root, str(root / "model"), protected, st
 verdict = judge.command(sys.argv[2])
 print(verdict, judge.readings)
 """
+
+
+class TestCodexFallsBackToCopilotsReadRule:
+    """A tool Codex does not judge takes Copilot's rule, so ``read_file`` on the model is denied."""
+
+    def test_read_file_into_the_model_is_denied_and_outside_it_allowed(self, codex_dir: Path) -> None:
+        engine = str(codex_dir / "model" / "swc" / "Engine.yaml")
+        decision = decide_codex_tool("read_file", codex_dir, filePath=engine, startLine=1, endLine=5)
+        assert decision == copilot_guard.Decision(allow=False, reason=MODEL_READ_REASON)
+        assert decide_codex_tool("read_file", codex_dir, filePath="notes.md", startLine=1, endLine=5).allow
 
 
 class TestCodexPatches:
@@ -1533,6 +1549,7 @@ _READER_THAT_WRITES = [
     "swcraft generate arxml --project swcraft.yaml --component Engine --output notes/x.arxml",
     "swcraft generate arxml --project swcraft.yaml --all-components --output-dir notes/c",
     "swcraft generate arxml --project swcraft.yaml --out notes/x.arxml",
+    "swcraft generate trace --project swcraft.yaml --output notes/trace.html",
     "swcraft generate arxml --project swcraft.yaml --component ../x",
     "swcraft validate --project swcraft.yaml notes/extra",
     "swcraft validate --project swcraft.yaml > swcraft.yaml",
@@ -1787,6 +1804,7 @@ _BUILDS = [
     "swcraft generate arxml --project swcraft.yaml --component Engine",
     "swcraft generate diagrams --project swcraft.yaml",
     "swcraft generate needs --project=swcraft.yaml",
+    "swcraft generate trace --project swcraft.yaml",
 ]
 
 
@@ -1821,6 +1839,7 @@ class TestCodexBuildsOfTheGuardedManifest:
             "swcraft generate arxml --project swcraft.yaml",
             "swcraft generate diagrams --project swcraft.yaml",
             "swcraft generate needs --project swcraft.yaml",
+            "swcraft generate trace --project swcraft.yaml",
         ],
     )
     def test_a_build_whose_output_is_a_guard_input_is_denied_naming_the_output(
@@ -1899,6 +1918,91 @@ class TestCodexBuildsOfTheGuardedManifest:
 
 #: A link count past every platform's link limit: macOS follows 32 links, Linux 40, Windows 63 reparse points.
 _PAST_EVERY_LINK_LIMIT = 80
+
+
+class TestCodexLinksStore:
+    """The links store is a containment root: a patch or a command naming it outside a read is denied."""
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            [f"*** Update File: {STORE_APPROVALS}"],
+            ["*** Add File: requirement-links/new.approvals.json"],
+            [f"*** Delete File: {STORE_APPROVALS}"],
+            ["*** Update File: notes.md", "*** Move to: requirement-links/notes.approvals.json"],
+        ],
+        ids=["update", "add", "delete", "move-into"],
+    )
+    def test_a_patch_of_the_store_is_denied(self, codex_dir: Path, headers: list[str]) -> None:
+        write_links_store(codex_dir)
+        decision = decide_codex_tool("apply_patch", codex_dir, command=codex_patch(*headers))
+        assert decision == copilot_guard.Decision(allow=False, reason=LINKS_STORE_REASON.format(kind="patch"))
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "rm -rf requirement-links",
+            "rm -rf ./Requirement-Links",
+            f"echo '{{}}' > {STORE_APPROVALS}",
+            "cp notes.md requirement-links/",
+            "rm -rf requirement-*",
+            f"sed -i s/a/b/ {STORE_APPROVALS}",
+        ],
+    )
+    def test_a_command_naming_the_store_outside_a_read_is_denied(self, codex_dir: Path, command: str) -> None:
+        write_links_store(codex_dir)
+        decision = decide_codex_shell(codex_dir, command)
+        assert decision == copilot_guard.Decision(allow=False, reason=LINKS_STORE_REASON.format(kind="command"))
+
+    def test_a_link_to_the_store_is_judged_as_the_store(self, codex_dir: Path) -> None:
+        """The store is judged resolved as well as named, so a link into it from elsewhere reaches no file."""
+        write_links_store(codex_dir)
+        symlink_or_skip(codex_dir / "notes" / "lnk", codex_dir / "requirement-links")
+        patch = codex_patch("*** Update File: notes/lnk/x.approvals.json")
+        assert decide_codex_tool("apply_patch", codex_dir, command=patch) == copilot_guard.Decision(
+            allow=False, reason=LINKS_STORE_REASON.format(kind="patch")
+        )
+        assert decide_codex_shell(codex_dir, "rm -rf notes/lnk/") == copilot_guard.Decision(
+            allow=False, reason=LINKS_STORE_REASON.format(kind="command")
+        )
+
+    def test_an_absent_store_is_judged_by_its_name(self, codex_dir: Path) -> None:
+        decision = decide_codex_shell(codex_dir, "mkdir requirement-links")
+        assert decision == copilot_guard.Decision(allow=False, reason=LINKS_STORE_REASON.format(kind="command"))
+
+    @pytest.mark.parametrize("command", LINKS_APPLY_COMMANDS)
+    def test_links_apply_is_denied_by_the_manifest_rule(self, codex_dir: Path, command: str) -> None:
+        write_links_store(codex_dir)
+        decision = decide_codex_shell(codex_dir, command)
+        assert decision == copilot_guard.Decision(allow=False, reason=GUARD_INPUT_REASON.format(kind="command"))
+
+    @pytest.mark.parametrize("command", LINKS_STORE_READS)
+    def test_a_read_of_the_store_is_allowed(self, codex_dir: Path, command: str) -> None:
+        write_links_store(codex_dir)
+        assert decide_codex_shell(codex_dir, command).allow
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "swcraft links view --project swcraft.yaml --report notes/view.md",
+            "swcraft links --project swcraft.yaml view",
+            "swcraft links view --project swcraft.yaml -o notes/view.json",
+        ],
+        ids=["report", "action-after-an-option", "output"],
+    )
+    def test_links_view_in_another_shape_is_no_read(self, codex_dir: Path, command: str) -> None:
+        """Only the action right after ``links`` and no writing option make the view a reading command."""
+        decision = decide_codex_shell(codex_dir, command)
+        assert decision == copilot_guard.Decision(allow=False, reason=GUARD_INPUT_REASON.format(kind="command"))
+
+    @pytest.mark.parametrize("output", ["arxml", "needs"])
+    def test_a_build_whose_output_is_in_the_store_is_denied(self, codex_dir: Path, output: str) -> None:
+        """The manifest loader refuses such an output itself, so the guard denies the unreadable manifest."""
+        _codex_manifest(codex_dir, outputs={output: f"requirement-links/model.{output}"})
+        decision = decide_codex_shell(codex_dir, "swcraft validate --project swcraft.yaml")
+        assert not decision.allow
+        assert decision.reason is not None
+        assert f"'outputs.{output}' overlaps the links store" in decision.reason
 
 
 def _link_chain(directory: Path, links: int, depth: int) -> str:

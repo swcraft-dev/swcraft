@@ -497,6 +497,12 @@ def _map_layers(decided: _Decided) -> tuple[_Layers, _MappedExport]:
     mapped, composition_skips = map_compositions(
         decisions, imported_swcs, interface_mapping, registry, swc_skip_log=swc_skips
     )
+    # A path two declarations share keeps the UUID of the one imported, never the first one's by default.
+    for path, uuid in mapped.shared_path_uuids.items():
+        if uuid is None:
+            decided.model.source_uuids.pop(path, None)
+        else:
+            decided.model.source_uuids[path] = uuid
     compositions = mapped.compositions
     connectors = mapped.connectors
     layers = _Layers(
@@ -1337,7 +1343,7 @@ def _finish_stubs_and_names(export: _MappedExport, layers: _Layers, placed: _Pla
     # A chained skip line names a stub only when this import writes it.
     unresolved.name_written_stubs(interface_names=written_interface_names, type_names=written_type_names)
     written_composition_names = {
-        reconciled.swc_source_names.get(composition.name, composition.name) for composition in compositions
+        reconciled.composition_source_names.get(composition.name, composition.name) for composition in compositions
     }
 
     # Settled over the final components: the reserved-name pass can rename a component and so its derived
@@ -1473,6 +1479,13 @@ def _build_report(
         access_collapse_lines=access_collapse_lines(imported_swcs),
         # Off the final sets, after every skip.
         package_placement_lines=list(placement.lines),
+        # A notice about a composition the project never receives would be a claim with nothing behind it.
+        shared_path_lines=[
+            line
+            for composition_name, lines in mapped.shared_path_lines.items()
+            if composition_name in final.finished.written_composition_names
+            for line in lines
+        ],
         # Off the final component set; an external stub has no provide port.
         queue_length_lines=[line for imported in imported_swcs for line in imported.queue_length_losses],
         queue_length_keys=[key for imported in imported_swcs for key in imported.queue_length_keys],
@@ -1521,8 +1534,9 @@ def _carried_rename_lines(registry: PathRegistry, layers: _Layers) -> list[str]:
                 for layer in (LAYER_APPLICATION_TYPES, LAYER_IMPLEMENTATION_TYPES, LAYER_BASE_TYPES)
             },
             LAYER_INTERFACES: {i.name for i in layers.interfaces},
-            # The compositions share the component types' namespace, so a renamed one is recorded under `swc`.
-            LAYER_SWC: {imported.swc.name for imported in imported_swcs} | {c.name for c in compositions},
+            # Apart: a rename of one of a component and a composition of one name is recorded under its own layer.
+            LAYER_SWC: {imported.swc.name for imported in imported_swcs},
+            LAYER_COMPOSITIONS: {c.name for c in compositions},
             LAYER_MAPPING_SETS: {s.name for s in layers.mapping_sets},
         }
     )
@@ -1602,7 +1616,7 @@ def _layer_source_paths(results: _MapperResults, layers: _Layers, placed: _Place
         },
         compositions={
             composition.name: results.mapped.composition_source_paths[
-                reconciled.swc_source_names.get(composition.name, composition.name)
+                reconciled.composition_source_names.get(composition.name, composition.name)
             ]
             for composition in layers.compositions
         },

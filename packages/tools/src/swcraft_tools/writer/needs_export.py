@@ -13,8 +13,10 @@ carries it as held. Every need carries ``swcraft_path``, the model-root-relative
 declaring it (a port's is its component's). A requirement-form link is ``satisfies``/``derived_from`` when
 :func:`swcraft_tools.trace.link_confirmed` confirms it, ``*_unconfirmed`` otherwise; an element-form
 ``derived_from`` is confirmed when the element is in the model, and one naming no element is refused when the id it
-would link to is another need's. ``current_version`` is the ``baseline`` the
-non-stub incoming requirements carry, or ``""``. A ``[`` in a link's target id is published as it stands.
+would link to is another need's. ``current_version`` is the ``baseline`` the non-stub incoming requirements carry
+when they all come from one source (their ``import_source``, or none); ``""`` when they carry none, and when they come
+from several sources, each requirement keeping its own ``baseline`` in the model. A ``[`` in a link's target id is
+published as it stands.
 
 **What it never publishes.** An incoming requirement (``source: external``) is named only by its id in the links
 that reach it. No ``source``, ``stub``, ``baseline``, ``revision``, ``document`` or SWCraft ``version`` reaches a
@@ -30,25 +32,24 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 
 from swcraft_tools.element_identity import UUID_FIELD, usable_uuid
-from swcraft_tools.exclusive_create import open_unique_sibling
+from swcraft_tools.exclusive_create import replace_with_text
 from swcraft_tools.model_view import ModelInput, ModelView, as_view
 from swcraft_tools.safety import NO_ASIL, parse_asil
+from swcraft_tools.sphinx_needs_format import SPHINX_NEEDS
 from swcraft_tools.trace import (
+    NEED_PART_SEPARATOR,
     element_link_sites,
-    is_element_form,
-    link_confirmed,
     link_sites,
     parse_element_reference,
-    parse_link,
     requirement_stubs,
     requirement_versions,
+    split_requirement_links,
     unpublishable_link_id,
 )
 
@@ -85,7 +86,15 @@ _LAYER_PREFIX: Mapping[str, str] = {
 _MEMBER_PREFIX: Mapping[str, str] = {"port": "PORT", "runnable": "RUN"}
 
 #: What Sphinx-Needs reads as the start of a dynamic function in a need's title and content.
-_DYNAMIC_FUNCTION = "[["
+_DYNAMIC_FUNCTION = SPHINX_NEEDS.dynamic_function_marker
+
+#: The need keys and the envelope keys the file is written with, from the declared table.
+_ID = SPHINX_NEEDS.identity_keys.id
+_TYPE = SPHINX_NEEDS.identity_keys.type
+_TITLE = SPHINX_NEEDS.written_keys.title
+_TAGS = SPHINX_NEEDS.written_keys.tags
+_BODY = SPHINX_NEEDS.body_key
+_ENVELOPE = SPHINX_NEEDS.envelope
 
 #: How a delivery recorded nowhere is named in the several-deliveries refusal.
 _NO_DELIVERY = "none"
@@ -99,9 +108,9 @@ class NeedsExportRefused(ValueError):
     element, whose id is a published need's or an incoming requirement's, so it would resolve to that need; a title or a
     description holding ``[[`` (:func:`_dynamic_functions`); a link whose target id holds ``.``, which Sphinx-Needs
     reads as an id and a part; a published element more than one file declares, so ``swcraft_path`` would name no one
-    file; and incoming requirements from more than one delivery. Its text names each side by ``requirement <id>`` or
-    ``element <need id>``, a UUID-form id followed by the element's title in parentheses, never a path, and is the CLI's
-    ``Error:`` line as it stands.
+    file; and one source's incoming requirements from more than one delivery. Its text names each side by
+    ``requirement <id>`` or ``element <need id>``, a UUID-form id followed by the element's title in parentheses, and a
+    source by its key or as *without a source*, never a path, and is the CLI's ``Error:`` line as it stands.
     """
 
 
@@ -162,7 +171,8 @@ def _split(
     An id a confirmed member names is not repeated among the unconfirmed. With *held* (every element's
     ``(layer, name)`` with its need id, given for ``derived_from``) an element reference is written by the element's
     need id, confirmed when the element is held. Without it (``satisfies``) an element-form member is skipped. A
-    member that names nothing (``@3``, ``swc:``, ``foo:bar``) writes nothing.
+    requirement-form member is classified by :func:`~swcraft_tools.trace.split_requirement_links`. A member that
+    names nothing (``@3``, ``swc:``, ``foo:bar``) writes nothing.
     """
     confirmed: dict[str, None] = {}
     unconfirmed: dict[str, None] = {}
@@ -175,15 +185,10 @@ def _split(
                 else:
                     unconfirmed.setdefault(_element_id(*reference))
             continue
-        if is_element_form(value):
-            continue
-        target = parse_link(value).id
-        if not target:
-            continue
-        if link_confirmed(value, versions, stubs):
-            confirmed.setdefault(target)
-        else:
-            unconfirmed.setdefault(target)
+        # One member at a time, so a requirement link keeps its place among the element links.
+        requirement_confirmed, requirement_unconfirmed = split_requirement_links((value,), versions, stubs)
+        confirmed.update(dict.fromkeys(requirement_confirmed))
+        unconfirmed.update(dict.fromkeys(requirement_unconfirmed))
     return list(confirmed), [target for target in unconfirmed if target not in confirmed]
 
 
@@ -250,7 +255,7 @@ class _Collector:
         *files* are the storage names declaring the need's element; for more than one, the clause naming *declared* is
         kept aside (:meth:`unplaced_clauses`), because a need refused anyway by its id would repeat that refusal.
         """
-        need_id = str(need["id"])
+        need_id = str(need[_ID])
         if files:
             need[SWCRAFT_PATH] = files[0]
         if len(files) > 1:
@@ -276,7 +281,8 @@ class _Collector:
         for target in (*confirmed, *unconfirmed):
             if unpublishable_link_id(target):
                 self.problems.append(
-                    f"{side} cannot be published: its {field} names {_shown(target)}, an id holding '.', which "
+                    f"{side} cannot be published: its {field} names {_shown(target)}, an id holding "
+                    f"'{NEED_PART_SEPARATOR}', which "
                     "Sphinx-Needs reads as an id and a part under every configuration, so the link would name "
                     "another need or none; SWCraft does not support such an id in a published link"
                 )
@@ -348,13 +354,7 @@ def _side(kind: str, need_id: str, title: str = "", uuid: str | None = None) -> 
 
 def _element_need(need_id: str, title: str, tag: str, description: str, uuid: str | None) -> dict[str, object]:
     """An architecture element's need, before its links: its one field of its own is the *uuid* it holds."""
-    need: dict[str, object] = {
-        "id": need_id,
-        "type": ELEMENT_TYPE,
-        "title": title,
-        "content": description,
-        "tags": [tag],
-    }
+    need: dict[str, object] = {_ID: need_id, _TYPE: ELEMENT_TYPE, _TITLE: title, _BODY: description, _TAGS: [tag]}
     if uuid is not None:
         need[UUID_FIELD] = uuid
     return need
@@ -398,27 +398,37 @@ def _interface_uuid(interface) -> str | None:
     return None if interface.kind == "external_interface" else interface.uuid
 
 
-def _delivery(requirements) -> tuple[str, str | None]:
-    """The delivery the links were set for, and the refusal clause when the model names several.
+def _delivery(requirements) -> tuple[str, list[str]]:
+    """The delivery the links were set for, and one refusal clause per source that names several.
 
-    Over the non-stub incoming *requirements*, an empty ``baseline`` counting as none: none is ``""``; one value is
-    that value; more than one is refused, naming each with its count, the most frequent first.
+    The non-stub incoming *requirements* are grouped by their ``import_source``, those without one forming one group
+    of their own; an ``import_source`` is taken as it stands, since this module reads no ``requirements_import``
+    block (a key no block names is a group under that key). Within a group an empty ``baseline`` counts as none, and
+    more than one value is refused, naming the group's source and each value with its count, the most frequent
+    first. One group gives its one value (``""`` for none); no group, or several, give ``""``: a joined label would be
+    a format of SWCraft's own that no reader understands, and each requirement keeps its own ``baseline``.
     """
-    counts: dict[str | None, int] = {}
+    groups: dict[str | None, dict[str | None, int]] = {}
     for req in requirements:
         if req.source == "external" and not req.stub:
+            counts = groups.setdefault(req.import_source, {})
             counts[req.baseline or None] = counts.get(req.baseline or None, 0) + 1
-    named = [baseline for baseline in counts if baseline is not None]
-    if len(counts) <= 1 or not named:
-        return (named[0] if named else ""), None
-    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0] is None, item[0] or ""))
-    shown = [f"{_shown(baseline) if baseline is not None else _NO_DELIVERY}: {count}" for baseline, count in ranked]
-    first_count = ranked[0][1]
-    shown[0] += " requirement" if first_count == 1 else " requirements"
-    return "", (
-        f"the imported requirements come from more than one delivery ({', '.join(shown)}); "
-        "import the current delivery, then generate"
-    )
+    clauses = []
+    for source, counts in sorted(groups.items(), key=lambda item: (item[0] is None, item[0] or "")):
+        if len(counts) <= 1:
+            continue
+        ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0] is None, item[0] or ""))
+        shown = [f"{_shown(baseline) if baseline is not None else _NO_DELIVERY}: {count}" for baseline, count in ranked]
+        shown[0] += " requirement" if ranked[0][1] == 1 else " requirements"
+        whose = f"of source {_shown(source)}" if source is not None else "without a source"
+        clauses.append(
+            f"the imported requirements {whose} come from more than one delivery ({', '.join(shown)}); "
+            "import the current delivery, then generate"
+        )
+    if clauses or len(groups) != 1:
+        return "", clauses
+    (counts,) = groups.values()
+    return next((baseline for baseline in counts if baseline is not None), ""), clauses
 
 
 def build_needs_json(model_root: ModelInput, project_name: str) -> str:
@@ -462,11 +472,11 @@ def build_needs_json(model_root: ModelInput, project_name: str) -> str:
 
     for req in architecture:
         need: dict[str, object] = {
-            "id": req.id,
-            "type": REQUIREMENT_TYPES[req.req_type],
-            "title": req.title,
-            "content": req.description,
-            "tags": [],
+            _ID: req.id,
+            _TYPE: REQUIREMENT_TYPES[req.req_type],
+            _TITLE: req.title,
+            _BODY: req.description,
+            _TAGS: [],
         }
         # A declared `QM` or `QM(Y)` allocates no ASIL, which the file says by writing nothing.
         if req.asil is not None and parse_asil(req.asil)[0] != NO_ASIL:
@@ -490,22 +500,22 @@ def build_needs_json(model_root: ModelInput, project_name: str) -> str:
             collector.add(side, need, judged, SATISFIES, values, collector.storage_names(layer, element.name))
             collector.place(need_id, layer, element.name)
 
-    current_version, several = _delivery(requirements)
+    current_version, deliveries = _delivery(requirements)
     problems = [
         *collector.problems,
         *collector.collisions(),
         *collector.alias_clauses(),
         *collector.unplaced_clauses(),
-        *([several] if several else []),
+        *deliveries,
     ]
     if problems:
         raise NeedsExportRefused("; ".join(problems))
 
     needs = dict(collector.needs)
     document = {
-        "current_version": current_version,
-        "project": project_name,
-        "versions": {current_version: {"needs": needs, "needs_amount": len(needs)}},
+        _ENVELOPE.current_version: current_version,
+        _ENVELOPE.project: project_name,
+        _ENVELOPE.versions: {current_version: {_ENVELOPE.needs: needs, _ENVELOPE.needs_amount: len(needs)}},
     }
     return json.dumps(document, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
 
@@ -524,17 +534,7 @@ def write_needs_json(text: str, output_file: str) -> str:
         The output file, as given.
     """
     out = Path(output_file)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    temporary, created = open_unique_sibling(out.parent, out.name, ".tmp")
-    try:
-        with created as handle:
-            handle.write(text)
-        os.replace(temporary, out)
-    except BaseException:
-        # A failing cleanup must not mask the error that caused it.
-        with contextlib.suppress(OSError):
-            temporary.unlink(missing_ok=True)
-        raise
+    replace_with_text(out, text)
     return str(out)
 
 

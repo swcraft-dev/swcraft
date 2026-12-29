@@ -151,6 +151,9 @@ def reconcile_elements(
             if registry.resolve(path) is not None:
                 path = f"/Pkg/{layer}/{dt.name}"
             registry.register(path, dt.name, layer)
+    # Beside the hand-built components (`/Pkg/{name}`), as `map_compositions` records every composition's path.
+    for composition in compositions or []:
+        registry.composition_source_paths.setdefault(composition.name, f"/Pkg/{composition.name}")
     return registry, reconcile_reserved_names(
         data_types=data_types,
         interfaces=interfaces or [],

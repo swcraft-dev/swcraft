@@ -1,0 +1,66 @@
+{
+  "approvals": [
+    {
+      "applied": true,
+      "fingerprint": "sha256:febf37c15812d6df350a1e0ce8dd1e78cd00b23314e59c7d4da33e3570cb706f",
+      "proposedBy": "person",
+      "requirement": "PF-1",
+      "target": {
+        "kind": "port",
+        "name": "pFlowIn",
+        "owner": "Valve"
+      },
+      "version": 2
+    },
+    {
+      "applied": true,
+      "fingerprint": "sha256:ec22fddebf9d89b7cd0847b0b72592e4930f6519bc79dd063716cab0d301e2f8",
+      "proposedBy": "person",
+      "requirement": "PF-2",
+      "target": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "version": 2
+    },
+    {
+      "fingerprint": "sha256:14ecb4179005b30d7f556df79c7f0cd70df6e576c101fbcfbb370ccf5a9e4819",
+      "proposedBy": "person",
+      "requirement": "PF-3",
+      "stale": "Memory 'Ram' is declared twice",
+      "target": {
+        "kind": "memory",
+        "name": "Ram",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "applied": true,
+      "fingerprint": "sha256:22762c8be1905b3d74e50f66129db3aba929cff457e5720882c4cfc2d0542d3e",
+      "proposedBy": "person",
+      "requirement": "PF-4",
+      "target": {
+        "kind": "core",
+        "name": "Core0",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "proposedBy": "person",
+      "requirement": "PF-5",
+      "target": {
+        "kind": "processor",
+        "name": "Mcu",
+        "owner": null
+      },
+      "version": 1
+    }
+  ],
+  "document": "Platform Spec",
+  "formatVersion": 1,
+  "kind": "requirement-link-approvals"
+}

@@ -1,0 +1,18 @@
+{
+  "case": "negative-reader-only--needs-amount-wrong",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative-reader-only/needs-amount-wrong.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/needs-amount-wrong.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/needs-amount-wrong.json: /versions/SRS-1/needs_amount: states 2 needs and the version holds 1\n",
+  "written": [],
+  "removed": []
+}

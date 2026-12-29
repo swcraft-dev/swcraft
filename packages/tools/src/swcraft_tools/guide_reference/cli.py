@@ -34,6 +34,7 @@ __all__ = [
     "WRITES_A_PASSPORT",
     "WRITES_NOTHING",
     "WRITES_ONLY_WITH_REPORT",
+    "WRITES_REQUIREMENT_LINKS",
     "WRITES_UUIDS",
     "all_artifacts",
     "cli_page",
@@ -80,12 +81,10 @@ ALWAYS_EXITS_ZERO = ("diff", "impact", "list", "metrics", "resource-report")
 #: the layer slice with the walk, and a ``--request`` beside a slice or walk argument).
 REFUSES_AN_UNANSWERABLE_REQUEST = ("query",)
 
-#: The commands that write an experiment's report and refuse a model the gate refuses (for
-#: ``allocation``; a ``trace`` search refuses only an ambiguous identity, ``trace --apply`` writes into
-#: the model and ``trace --documents`` writes nothing). ``swcraft experiment`` alone, in none of the
-#: tuples above: it writes, and its failures are its own (a model ``check-model`` refuses, a
-#: configuration, name or ``output`` it refuses, the solver absent or failing, a malformed proposals
-#: file, a toolchain-pin mismatch). Its own sentence names what it does not reach: argparse's usage
+#: The commands that write an experiment's report and refuse a model the gate refuses.
+#: ``swcraft experiment`` alone, in none of the tuples above: it writes, and its failures are its own (a
+#: model ``check-model`` refuses, a configuration, name or ``output`` it refuses, the solver absent or
+#: failing, a toolchain-pin mismatch). Its own sentence names what it does not reach: argparse's usage
 #: error, exit 2 before the command runs.
 REFUSES_A_MODEL_CHECK_MODEL_REFUSES = ("experiment",)
 
@@ -113,6 +112,12 @@ WRITES_A_PASSPORT = ("passport",)
 #: through the editing engine without a review prompt and writes nothing on any failure. Its sentence names
 #: what it does not reach: argparse's usage error.
 WRITES_UUIDS = ("uuid",)
+
+#: The commands that work with the links between requirements and the architecture: ``swcraft links``
+#: alone, in none of the tuples above. ``view`` writes nothing, and the command is still not read-only: its
+#: ``apply`` writes the model, so a toolchain-pin mismatch refuses both actions. Its sentence names what it
+#: does not reach: argparse's usage error.
+WRITES_REQUIREMENT_LINKS = ("links",)
 
 _TABLE_HEADERS = ("Option or argument", "Accepted values", "Default", "What it is")
 
@@ -180,9 +185,13 @@ def commands(parser: argparse.ArgumentParser) -> tuple[tuple[str, argparse.Argum
 
 
 def _rendered_actions(parser: argparse.ArgumentParser) -> Iterator[argparse.Action]:
-    """Every action of one parser except the subcommand dispatcher, in declaration order."""
+    """Every action of one parser in declaration order, except the subcommand dispatcher and a suppressed one.
+
+    An action whose help is ``argparse.SUPPRESS`` is a client's channel or a retired option kept to be refused by
+    name; ``--help`` lists neither, and the reference follows it.
+    """
     for action in parser._actions:
-        if isinstance(action, argparse._SubParsersAction):
+        if isinstance(action, argparse._SubParsersAction) or action.help == argparse.SUPPRESS:
             continue
         yield action
 
@@ -318,33 +327,16 @@ def _behaviour_sentence(name: str) -> str:
     if name in REFUSES_A_MODEL_CHECK_MODEL_REFUSES:
         parts.append(
             "This command writes its report under `<dist_root>/experiments/<name>/`, or into the directory its "
-            "configuration's `output` names inside the project: `report.md` and `result.json`, and for `trace` also "
-            "`proposals.json`, which each run rewrites whole. A search writes nothing into the model; `trace "
-            "--apply FILE` is the one form that does: it writes the links decided in that proposals file into the "
-            "model, records the decisions in `trace-decisions.yaml`, marks them done in the file, all or nothing, "
-            "and with `--dry-run` writes nothing; `trace --documents` writes nothing either: it prints each "
-            "document's requirements and links and the pass the configuration gives it. It succeeds on a run that "
-            "could read the project and answer the "
-            "experiment: for `allocation`, no improvement at any number of moves and no component free to move are "
-            "still answers; for `trace`, no requirement in scope and a requirement with no candidate are, and for "
-            "`--apply`, nothing to do and every decision stale. It reports the failures it has, and writes nothing "
-            "on any of them: a flag given to a form it does not apply to, a project it could not read, a "
-            "configuration file or a name in it that it refuses, a "
-            "report directory outside the project, over the model or on a file, a configured one inside `.git` or "
-            "already holding a report another tool or person wrote, and a project pinned to another "
-            "SWCraft release; for `allocation` also a model `check-model` refuses (a warning is not a refusal, and "
-            "`--warnings-as-errors` is `check-model`'s flag, not this command's), the solver absent, an experiment "
-            "the solver's integers cannot represent and a solver that fails to run the experiment; for a `trace` "
-            "search also a model in which a name an element's address or a requirement id is built from is "
-            "declared twice, a malformed or unreadable `trace-decisions.yaml`, and a previous proposals file "
-            "holding decisions not yet applied, one it cannot read as a proposals file or one changed while the "
-            "search ran, unless `--discard-pending` is given, while every other finding, an error included, is "
-            "reported and refuses nothing (`--documents` refuses as a search does, a previous proposals file "
-            "excepted); for `--apply` also a malformed or unreadable proposals or decisions "
-            "file, a proposals file outside the project, a plan that differs from the one `--expect-plan` names, "
-            "a file changed while it ran, and a failed write, which is rolled back, except a file the rollback "
-            "could not restore, which the error names. What this does not reach: a usage error — a missing KIND, "
-            "or a KIND other than `allocation` and `trace` — exits 2 before the command runs."
+            "configuration's `output` names inside the project: `report.md` and `result.json`, and nothing into the "
+            "model. It succeeds on a run that could read the project and answer the experiment: no improvement at "
+            "any number of moves and no component free to move are still answers. It reports the failures it has, "
+            "and writes nothing on any of them: a project it could not read, a model `check-model` refuses (a "
+            "warning is not a refusal, and `--warnings-as-errors` is `check-model`'s flag, not this command's), a "
+            "configuration file or a name in it that it refuses, a report directory outside the project, over the "
+            "model or on a file, a configured one inside `.git` or already holding a report another tool or person "
+            "wrote, the solver absent, an experiment the solver's integers cannot represent, a solver that fails to "
+            "run the experiment, and a project pinned to another SWCraft release. What this does not reach: a usage "
+            "error — a missing KIND, or a KIND other than `allocation` — exits 2 before the command runs."
         )
     if name in ANSWERS_A_HOOK_ON_STDOUT:
         parts.append(
@@ -446,6 +438,32 @@ def _behaviour_sentence(name: str) -> str:
             "names, write a file whole or change a safety check. Its messages name elements by layer and name, "
             "never a path. What this does not reach: which holder keeps a duplicated UUID beyond that rule, and "
             "a usage error, which exits 2 before the command runs."
+        )
+    if name in WRITES_REQUIREMENT_LINKS:
+        parts.append(
+            "`links view` writes no file: it prints each document of the model's requirements with its counts, "
+            "each requirement with its links in the model, each element a requirement can be linked to with its "
+            "label, and the problems of the proposals and approvals kept in `requirement-links/` beside the "
+            "project's `swcraft.yaml` — a file it cannot read, an entry whose requirement is gone or changed or "
+            "whose element is gone or an external stub, and a file of no document — each naming its file. "
+            "`links view` succeeds on a run that could read the project, whatever the store holds. `links apply` "
+            "writes each pending approval that still holds as a `satisfies` member of its element, confirms a "
+            "link held at another version of its requirement, and marks each approval in its approvals file "
+            "applied or stale; `--dry-run` writes nothing. It succeeds on a dry run, an applied run, a run with "
+            "nothing to do and a run whose every approval is stale; an approval whose requirement or element is "
+            "gone or declared twice, or whose requirement the model links to another element only, is reported "
+            "stale and left unmarked, for the next run to check again. It "
+            "fails, and writes nothing, on an approvals file it cannot read, which it names, a planned text that "
+            "does not read back, a plan that moved since `--expect-plan`'s digest, a document whose files another "
+            "write holds, a file it read that changed while it ran, a `--report` whose folder does not exist, and a "
+            "`--report` that names the manifest or a file in the model or in `requirement-links/`; "
+            "a write that fails is undone and fails too. Both actions fail on a project they could not read, two "
+            "documents whose files in `requirement-links/` would have one name, and a project pinned to another "
+            "SWCraft release; `view` also fails on a model in which a name an element's address or a requirement "
+            "id is built from is declared twice, on two elements with one label, such as port `C` of component "
+            "`A.B` and port `B.C` of component `A`, and on an option of `apply`. What this does not reach: a usage "
+            "error — a missing ACTION, or an ACTION other than `view` and `apply` — exits 2 before the command "
+            "runs."
         )
     return " ".join(parts)
 

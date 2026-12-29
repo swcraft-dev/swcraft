@@ -2244,8 +2244,8 @@ class TestALateImplicitReadIsJudgedAgainstItsComSpec:
         refusal = _refusal(_save(tmp_path, text), _target(tmp_path, _sig("a")))
 
         assert any(
-            "R_rSig_a (R4.2.2 [constr_1103]): DATA-READ-ACCESS reads data element 'a' through port 'rSig' "
-            "implicitly, and the port's com-spec states ENABLE-UPDATE true for it" in line
+            "R_rSig_a (R4.2.2 [constr_1103]): an implicit read (DATA-READ-ACCESSS) of data element 'a' through "
+            "port 'rSig', whose com-spec states ENABLE-UPDATE true for it" in line
             for line in refusal.skip_lines
         ), refusal.skip_lines
 

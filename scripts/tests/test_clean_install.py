@@ -51,7 +51,7 @@ _VERSION = "9.9.9"
 #
 # Read from `tool-projections.json`, as `packages/mcp/mcp_tests/test_protocol_surface.py`
 # does (that suite cannot be imported from here), and pinned in the fast gate by
-# `test_the_derived_inventory_is_fourteen_and_the_removed_set_is_thirty_two`.
+# `test_the_derived_inventory_is_fifteen_and_the_removed_set_is_thirty_two`.
 # Scoped to `tools/list`: most removed names are also internal `swcraft_tools`
 # writer functions, so a broader grep would be wrong.
 
@@ -80,7 +80,7 @@ def _withdrawn_tools() -> frozenset[str]:
 REMOVED_TOOLS: frozenset[str] = frozenset(_TOOL_PROJECTIONS["replaced"]) | _withdrawn_tools()
 
 #: The tools registered after the table, each a question of its own with no row.
-ADDED_QUESTIONS: frozenset[str] = frozenset({"architecture_metrics", "change_plan", "guide"})
+ADDED_QUESTIONS: frozenset[str] = frozenset({"architecture_metrics", "change_plan", "guide", "propose_links"})
 
 #: The final surface: protocol tools, retained minus withdrawn, and the added questions.
 EXPECTED_INVENTORY: frozenset[str] = (
@@ -108,11 +108,11 @@ TEMPLATE_CARRIED_FILES = (
 )
 
 
-def test_the_derived_inventory_is_fourteen_and_the_removed_set_is_thirty_two() -> None:
+def test_the_derived_inventory_is_fifteen_and_the_removed_set_is_thirty_two() -> None:
     """The artifact tests' two sets are pinned in the fast gate, where a drifted derivation shows."""
     rows = _TOOL_PROJECTIONS["rows"]
     assert len(rows) == 39, "the decision table is the frozen 39-row disposition of the pre-19.3 surface"
-    assert len(EXPECTED_INVENTORY) == 14
+    assert len(EXPECTED_INVENTORY) == 15
     assert len(REMOVED_TOOLS) == 32
     assert len(_withdrawn_tools()) == 3
     assert EXPECTED_INVENTORY & REMOVED_TOOLS == frozenset()
@@ -1486,14 +1486,14 @@ def test_the_installed_probes_ran_against_the_venv_and_not_the_checkout(
 
 
 @pytest.mark.artifact
-def test_installed_tools_list_returns_the_fourteen_names_and_no_removed_tool(installed_surface: dict) -> None:
+def test_installed_tools_list_returns_the_fifteen_names_and_no_removed_tool(installed_surface: dict) -> None:
     """The MCP surface, driven through the installed ``swcraft_mcp``."""
     registered = set(installed_surface["tools"])
 
     assert registered == set(EXPECTED_INVENTORY), (
         f"missing: {sorted(EXPECTED_INVENTORY - registered)}; unexpected: {sorted(registered - EXPECTED_INVENTORY)}"
     )
-    assert len(registered) == 14
+    assert len(registered) == 15
     # Stated separately: an equality whose expected set drifted would not say which half is wrong.
     assert registered & REMOVED_TOOLS == set(), sorted(registered & REMOVED_TOOLS)
 

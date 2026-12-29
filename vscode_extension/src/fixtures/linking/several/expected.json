@@ -1,0 +1,327 @@
+[
+  {
+    "requirement": "SE-1",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [],
+    "blocking": [],
+    "count": "proposed"
+  },
+  {
+    "requirement": "SE-10",
+    "ai": [
+      "swc:Pump"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "task:Task10ms"
+    ],
+    "own": [],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-11",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [
+      "swc:Pump"
+    ],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-12",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": true,
+    "slots": [],
+    "own": [],
+    "blocking": [
+      "task:Task10ms"
+    ],
+    "count": "proposed"
+  },
+  {
+    "requirement": "SE-13",
+    "ai": [
+      "swc:Pump"
+    ],
+    "whole": true,
+    "slots": [],
+    "own": [],
+    "blocking": [
+      "swc:Pump"
+    ],
+    "count": "proposed"
+  },
+  {
+    "requirement": "SE-14",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [
+      "swc:Pump"
+    ],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-15",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": true,
+    "slots": [],
+    "own": [],
+    "blocking": [
+      "swc:Valve"
+    ],
+    "count": "proposed"
+  },
+  {
+    "requirement": "SE-16",
+    "ai": [
+      "swc:Pump"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump"
+    ],
+    "own": [],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-17",
+    "ai": [],
+    "whole": false,
+    "slots": [],
+    "own": [],
+    "blocking": [],
+    "count": "unclear"
+  },
+  {
+    "requirement": "SE-18",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": true,
+    "slots": [],
+    "own": [],
+    "blocking": [
+      "swc:Pump"
+    ],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-19",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [
+      "swc:Pump"
+    ],
+    "blocking": [],
+    "count": "proposed"
+  },
+  {
+    "requirement": "SE-2",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-20",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [
+      "swc:Pump",
+      "task:Task10ms"
+    ],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-21",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [
+      "task:Task10ms"
+    ],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-22",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": true,
+    "slots": [],
+    "own": [],
+    "blocking": [
+      "task:Task10ms"
+    ],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-23",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-24",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [
+      "swc:Pump"
+    ],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-3",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [],
+    "blocking": [],
+    "count": "proposed"
+  },
+  {
+    "requirement": "SE-6",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": true,
+    "slots": [],
+    "own": [],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-7",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": true,
+    "slots": [],
+    "own": [],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-8",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [],
+    "blocking": [],
+    "count": "approved"
+  },
+  {
+    "requirement": "SE-9",
+    "ai": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "whole": false,
+    "slots": [
+      "swc:Pump",
+      "swc:Valve"
+    ],
+    "own": [],
+    "blocking": [],
+    "count": "approved"
+  }
+]

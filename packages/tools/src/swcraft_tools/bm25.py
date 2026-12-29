@@ -1,12 +1,11 @@
-"""BM25 and BM25F, the one implementation the trace link search and the guide's rankers share.
+"""BM25 and BM25F, the one implementation the guide's rankers use.
 
 A leaf: it imports the standard library alone, so it knows no layer, kind, field or guide page; a
 caller hands it bags of terms it has already tokenised.
 
 Two corpora, one formula:
 
-* :class:`Corpus` -- one bag of terms per document key. :func:`bm25_stats` and
-  :func:`bm25_scores` score a query against it, with an exact leave-one-out (:class:`Removal`).
+* :class:`Corpus` -- one bag of terms per document key; :func:`bm25_scores` scores a query against it.
 * :class:`FieldCorpus` -- one bag per **field** per document key, for BM25F (:func:`bm25f_scores`):
   each field's term frequency is normalised by that field's length against the field's average,
   weighed by the field's boost and summed into one pseudo-frequency, which saturates once through
@@ -33,17 +32,11 @@ from typing import Any
 __all__ = [
     "BM25_B",
     "BM25_K1",
-    "NO_REMOVAL",
-    "Bm25Stats",
     "Corpus",
     "FieldCorpus",
-    "Removal",
     "bm25_scores",
-    "bm25_stats",
     "bm25f_scores",
     "idf",
-    "scores_of",
-    "term_contributions",
 ]
 
 #: BM25's saturation: the standard default.
@@ -87,108 +80,28 @@ class Corpus:
         return len(self.postings.get(term, ()))
 
 
-@dataclass(frozen=True)
-class Removal:
-    """The terms one requirement's text adds to some bags of a corpus, to be left out of them (the leave-one-out)."""
-
-    #: The document keys whose bag holds the text.
-    keys: frozenset[Any]
-    counts: Counter[str]
-
-    @property
-    def length(self) -> int:
-        return sum(self.counts.values())
-
-
-#: No leave-one-out: every bag as it stands.
-NO_REMOVAL = Removal(frozenset(), Counter())
-
-
-@dataclass(frozen=True)
-class Bm25Stats:
-    """A corpus's statistics for one query, the leave-one-out applied: ``N``, ``avgdl`` and each term's ``idf``."""
-
-    corpus: Corpus
-    removal: Removal
-    size: int
-    average: float
-    #: Distinct query term -> its idf over the reduced corpus, for the terms some reduced bag still holds.
-    idf: dict[str, float]
-
-    def frequency(self, key: Any, term: str) -> int:
-        """The term's frequency in *key*'s bag after the leave-one-out."""
-        frequency = self.corpus.frequencies[key].get(term, 0)
-        if key in self.removal.keys:
-            frequency -= self.removal.counts.get(term, 0)
-        return frequency
-
-    def length(self, key: Any) -> int:
-        return self.corpus.lengths[key] - (self.removal.length if key in self.removal.keys else 0)
-
-    def contribution(self, key: Any, term: str) -> float:
-        """One term's BM25 contribution to *key*'s bag; 0 when the bag does not hold it."""
-        idf = self.idf.get(term)
-        if idf is None:
-            return 0.0
-        frequency = self.frequency(key, term)
-        if frequency <= 0:
-            return 0.0
-        norm = frequency + BM25_K1 * (1 - BM25_B + BM25_B * self.length(key) / self.average)
-        return idf * frequency * (BM25_K1 + 1) / norm
-
-
-def bm25_stats(corpus: Corpus, query: Sequence[str], removal: Removal = NO_REMOVAL) -> Bm25Stats | None:
-    """The reduced corpus's statistics for *query*, or ``None`` when it has no bag or only empty ones.
-
-    The leave-one-out is exact: the removed text leaves every bag in
-    ``removal.keys``, a bag left empty leaves the corpus, and ``N``, ``avgdl``
-    and every ``df`` are those of the reduced corpus.
-    """
-    removed_length = removal.length
-    dropped = sum(1 for key in removal.keys if corpus.lengths[key] == removed_length)
-    size = corpus.size - dropped
-    total = corpus.total_length - removed_length * len(removal.keys)
-    if size == 0 or total == 0:
-        return None
-    idfs: dict[str, float] = {}
-    for term in sorted(set(query)):
-        document_frequency = corpus.document_frequency(term)
-        removed = removal.counts.get(term, 0)
-        if removed:
-            document_frequency -= sum(1 for key in removal.keys if corpus.frequencies[key].get(term, 0) == removed)
-        if document_frequency > 0:
-            idfs[term] = idf(size, document_frequency)
-    return Bm25Stats(corpus, removal, size, total / size, idfs)
-
-
-def bm25_scores(corpus: Corpus, query: Sequence[str], removal: Removal = NO_REMOVAL) -> dict[Any, float]:
-    """BM25 of the distinct *query* terms against every document they reach, *removal* left out exactly.
+def bm25_scores(corpus: Corpus, query: Sequence[str]) -> dict[Any, float]:
+    """BM25 of the distinct *query* terms against every document they reach, summed in sorted term order.
 
     A document no query term reaches is absent from the answer, its score 0, and so is every
     document of a corpus with no bag or only empty ones.
     """
-    return scores_of(bm25_stats(corpus, query, removal))
-
-
-def scores_of(stats: Bm25Stats | None) -> dict[Any, float]:
-    """The BM25 score of every document *stats*' query terms reach, summed in sorted term order."""
-    if stats is None:
+    size = corpus.size
+    total = corpus.total_length
+    if size == 0 or total == 0:
         return {}
+    average = total / size
     scores: dict[Any, float] = {}
-    for term in sorted(stats.idf):
-        for key in stats.corpus.postings[term]:
-            contribution = stats.contribution(key, term)
-            if contribution > 0:
-                scores[key] = scores.get(key, 0.0) + contribution
+    for term in sorted(set(query)):
+        keys = corpus.postings.get(term, ())
+        if not keys:
+            continue
+        weight = idf(size, len(keys))
+        for key in keys:
+            frequency = corpus.frequencies[key][term]
+            norm = frequency + BM25_K1 * (1 - BM25_B + BM25_B * corpus.lengths[key] / average)
+            scores[key] = scores.get(key, 0.0) + weight * frequency * (BM25_K1 + 1) / norm
     return scores
-
-
-def term_contributions(stats: Bm25Stats | None, key: Any) -> dict[str, float]:
-    """Each query term's BM25 contribution to the document *key*, the ones above 0, for the text record."""
-    if stats is None:
-        return {}
-    contributions = {term: stats.contribution(key, term) for term in sorted(stats.idf)}
-    return {term: value for term, value in contributions.items() if value > 0}
 
 
 @dataclass

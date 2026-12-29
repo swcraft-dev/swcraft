@@ -157,7 +157,14 @@ FACADES: Mapping[str, Mapping[str, str]] = {
         **dict.fromkeys(("cmd_query",), "query_command"),
         **dict.fromkeys(("cmd_agent", "cmd_mcp_serve"), "handover"),
         **dict.fromkeys(
-            ("cmd_import", "cmd_import_component", "cmd_import_requirements", "UPDATE_RESOLVES_EXIT"),
+            (
+                "cmd_import",
+                "cmd_import_component",
+                "cmd_import_requirements",
+                "UPDATE_RESOLVES_EXIT",
+                "QUESTIONS_OPEN_EXIT",
+                "PLAN_MOVED_EXIT",
+            ),
             "import_commands",
         ),
         **dict.fromkeys(
@@ -282,7 +289,7 @@ FACADES: Mapping[str, Mapping[str, str]] = {
             ),
             "component_readers",
         ),
-        **dict.fromkeys(("read_arxml",), "walk"),
+        **dict.fromkeys(("LIST_READ_FROM_ITS_CONTAINER", "read_arxml"), "walk"),
     },
     "swcraft_tools.writer.arxml_generation": {
         **dict.fromkeys(

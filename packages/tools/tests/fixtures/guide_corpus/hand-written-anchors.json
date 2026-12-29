@@ -1,5 +1,5 @@
 {
-  "about": "Every heading of the guide's hand-written pages at commit 76a5f6532, the base before the pages carried explicit anchors, as its level's hashes and its id: git show 76a5f6532:docs/guide/<page>, read by python-markdown under MkDocs' effective configuration (toc_tokens, flattened, in document order). test_guide_surface.py holds every page to it so that no site URL moves.",
+  "about": "Every heading of the guide's hand-written pages at commit 76a5f6532, the base before the pages carried explicit anchors, as its level's hashes and its id: git show 76a5f6532:docs/guide/<page>, read by python-markdown under MkDocs' effective configuration (toc_tokens, flattened, in document order). test_guide_surface.py holds every page to it so that no site URL moves. A section removed on purpose since leaves the record with its page's change: the trace link search's sections of experiments.md and vscode.md left it when the search was removed.",
   "commit": "76a5f6532",
   "pages": {
     "assistant.md": [
@@ -80,14 +80,7 @@
       "## running-it",
       "## reading-the-report",
       "## what-it-never-does",
-      "## when-it-refuses",
-      "## trace-links-which-elements-could-a-requirement-be-linked-to",
-      "### writing-the-question_1",
-      "### two-passes-review-and-labelling",
-      "### reading-the-report_1",
-      "### deciding-and-applying",
-      "### what-it-never-does_1",
-      "### when-it-refuses_1"
+      "## when-it-refuses"
     ],
     "getting-started.md": [
       "# getting-started",
@@ -194,11 +187,6 @@
       "## importing-requirements",
       "## importing-a-component",
       "## experiments",
-      "## trace-links",
-      "### labelling-and-review",
-      "### reading-the-tree_1",
-      "### deciding",
-      "### applying",
       "## the-full-command-list",
       "## a-note-on-what-has-been-measured"
     ]

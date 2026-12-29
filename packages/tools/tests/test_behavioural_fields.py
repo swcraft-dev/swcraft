@@ -64,13 +64,13 @@ class TestTheContractDeclaresTheFields:
         kinds = [kind for layer in contract["layers"] for kind in layer["kinds"]]
         fields = [field for kind in kinds for field in kind["fields"]]
         # A minor or a major of the contract moves the version.
-        assert contract["contractVersion"] == "12.11.1"
+        assert contract["contractVersion"] == "12.13.0"
         # Layers, kinds and fields the contract declares; a kind or field added or removed moves them.
-        assert (len(contract["layers"]), len(kinds), len(fields)) == (15, 67, 403)
+        assert (len(contract["layers"]), len(kinds), len(fields)) == (15, 67, 405)
         # Every rule the contract declares, by family; a rule added or removed moves them.
-        assert len(contract["rules"]) == 355
+        assert len(contract["rules"]) == 357
         families = [rule["family"] for rule in contract["rules"]]
-        assert (families.count("cross-element"), families.count("element-local")) == (209, 144)
+        assert (families.count("cross-element"), families.count("element-local")) == (209, 146)
 
     @pytest.mark.parametrize("field_id", sorted(ADDED_FIELDS))
     def test_each_is_optional_and_last_in_its_kind(self, field_id: str) -> None:

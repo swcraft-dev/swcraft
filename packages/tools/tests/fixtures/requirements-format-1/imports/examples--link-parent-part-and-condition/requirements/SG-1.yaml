@@ -1,0 +1,7 @@
+id: SG-1
+title: SG-1
+description: Placeholder - named as a parent by SWR-1, not in the import.
+req_type: req
+version: 1
+source: external
+stub: true

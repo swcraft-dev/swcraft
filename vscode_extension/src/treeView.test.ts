@@ -113,14 +113,11 @@ test("buildTree: the Experiments section sits between Model and Setup", () => {
   assert.equal(at("section:setup"), at("section:experiments") + 1);
 });
 
-test("buildTree: the Experiments section holds exactly Allocation (CARMA) and Trace Links", () => {
+test("buildTree: the Experiments section holds exactly Allocation (CARMA)", () => {
   const experiments = sectionOf(buildTree({}, NOW), "experiments");
   assert.deepEqual(
     experiments.items.map((item) => [item.label, item.commandId]),
-    [
-      ["Allocation (CARMA)", "swcraft.experimentAllocation"],
-      ["Trace Links", "swcraft.experimentTrace"],
-    ],
+    [["Allocation (CARMA)", "swcraft.experimentAllocation"]],
   );
 });
 
@@ -131,10 +128,11 @@ test("buildTree: a successful experiment reads 'ran HH:MM'", () => {
   assert.equal(item?.description, "ran 12:39");
 });
 
-test("buildTree: the Model section lists its eleven commands in the decided order", () => {
+test("buildTree: the Model section lists its thirteen commands in the decided order", () => {
   // Named by the want, not by the pipeline step: Build (which ends with `swcraft validate`)
-  // keeps the top, Check Model stays directly under it, and Test Tables sits directly after
-  // Diagrams (the tables are artifacts like the diagrams, and the press behaves like theirs).
+  // keeps the top, Check Model stays directly under it, then Diagrams and Link Requirements, in
+  // sight where the panel is short, and Test Tables after them (the tables are artifacts like the
+  // diagrams, and the press behaves like theirs).
   // Assign UUIDs closes the section, after the three imports: it writes the model too. Impact is
   // asked from the element's file. The ordering comment above
   // TREE_COMMAND_DEFINITIONS says why.
@@ -145,10 +143,12 @@ test("buildTree: the Model section lists its eleven commands in the decided orde
       "swcraft.build",
       "swcraft.checkModel",
       "swcraft.diagrams",
+      "swcraft.linkRequirements",
       "swcraft.testTables",
       "swcraft.changeReport",
       "swcraft.resourceReport",
       "swcraft.metrics",
+      "swcraft.showTraceability",
       "swcraft.exportComponent",
       "swcraft.importComponent",
       "swcraft.importRequirements",
@@ -161,10 +161,12 @@ test("buildTree: the Model section lists its eleven commands in the decided orde
       "Build",
       "Check Model",
       "Diagrams",
+      "Link Requirements",
       "Test Tables",
       "Change Report",
       "Resource Report",
       "Architecture Metrics",
+      "Traceability",
       "Export Component",
       "Import Component",
       "Import Requirements",
@@ -558,7 +560,7 @@ test("buildTree: a workspace with no manifest still offers Onboard Project under
   const sections = buildTree({}, NOW);
   const model = sectionOf(sections, "model");
   const setup = sectionOf(sections, "setup");
-  assert.equal(model.items.length, 11);
+  assert.equal(model.items.length, 13);
   assert.ok(setup.items.some((item) => item.commandId === "swcraft.onboardProject"));
   assert.deepEqual(setup.items.map((item) => item.commandId).slice(0, 2), [
     "swcraft.installToolchain",
@@ -1293,6 +1295,25 @@ test("the Model section's Architecture Metrics item sits under Resource Report, 
   const statuses = { "swcraft.metrics": justRan("success") };
   const item = itemOf(buildTree(statuses, NOW, {}), "swcraft.metrics");
   assert.match(item.description ?? "", /^reported /);
+});
+
+test("the Model section's Traceability item sits under Architecture Metrics", () => {
+  // It opens the last written page; the tab's buttons draw it, and a draw reads `drawn HH:MM`.
+  assert.deepEqual(
+    TREE_COMMAND_DEFINITIONS.find((def) => def.id === "traceability"),
+    {
+      id: "traceability",
+      label: "Traceability",
+      commandId: "swcraft.showTraceability",
+      section: "model",
+      verb: "drawn",
+    },
+  );
+  const ids = TREE_COMMAND_DEFINITIONS.map((def) => def.commandId);
+  assert.equal(ids.indexOf("swcraft.showTraceability"), ids.indexOf("swcraft.metrics") + 1);
+  const statuses = { "swcraft.showTraceability": justRan("success") };
+  const item = itemOf(buildTree(statuses, NOW, {}), "swcraft.showTraceability");
+  assert.match(item.description ?? "", /^drawn /);
 });
 
 // --- the Model section's Resource Report item follows Build and Diagrams ---------

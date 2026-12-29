@@ -148,10 +148,10 @@ class TestTheRules:
     def test_the_contract_counts(self) -> None:
         families = [entry["family"] for entry in load_contract()["rules"]]
         # The contract's rules by family; moves whenever the contract adds or retires a rule.
-        assert len(families) == 355
+        assert len(families) == 357
         assert (families.count("cross-element"), families.count("element-local"), families.count("schema-config")) == (
             209,
-            144,
+            146,
             2,
         )
 

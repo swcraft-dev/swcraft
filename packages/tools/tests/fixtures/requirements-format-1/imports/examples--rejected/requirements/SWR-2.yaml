@@ -1,0 +1,7 @@
+id: SWR-2
+title: Title of SWR-2
+description: The software shall do what SWR-2 says.
+req_type: req
+version: 1
+source: external
+baseline: SRS-1

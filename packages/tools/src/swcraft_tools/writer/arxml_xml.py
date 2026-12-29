@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from os import PathLike
 from pathlib import Path
+from types import MappingProxyType
 
 from lxml import etree
 
@@ -488,6 +489,22 @@ class ShortNameScope:
 # ---------------------------------------------------------------------------
 
 
+#: The model layers by the contract's names, as a placement key names the element's own: a generated form takes
+#: its owner's (``swc`` for ``{name}_Implementation`` and ``{name}_Timing``).
+INTERFACES_LAYER = "interfaces"
+SWC_LAYER = "swc"
+COMPOSITIONS_LAYER = "compositions"
+
+#: The layers each home that is a root holds, by the home's member name; a data description home holds its one
+#: layer, the key of ``DATA_DESCRIPTION_PACKAGE_NAMES`` its package is built from.
+_ROOT_HOME_LAYERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {"PORT_INTERFACES": (INTERFACES_LAYER,), "COMPONENT_TYPES": (SWC_LAYER, COMPOSITIONS_LAYER)}
+)
+
+#: A placement key: ``(home path or root, layer, name)``, the layer ``None`` in a package that is no home.
+PlacementKey = tuple[str, str | None, str]
+
+
 @dataclass(frozen=True)
 class PackagePlacement:
     """Where each root-level element is emitted: its home package, or one sub-package of it.
@@ -499,9 +516,13 @@ class PackagePlacement:
     package, so ``{enum}_CompuMethod`` always sits beside its enum. The default table is empty and puts every element
     in the package it is created in.
 
+    **The layer is part of the key**: ``ComponentTypes`` holds two layers, so a component and a composition of one
+    name are two entries, each placed by its own ``package``. Every other home holds one layer, which a caller
+    leaves implied (:meth:`layer_at`).
+
     Attributes:
-        entries: ``(home path, name) -> package | None`` for every declared element and every generated form the
-            model can produce, ``None`` meaning the home itself (a key may also name a root).
+        entries: ``(home path, layer, name) -> package | None`` for every declared element and every generated form
+            the model can produce, ``None`` meaning the home itself (a key may also name a root, with no layer).
         declared: the keys of :attr:`entries` that are declared non-external elements, all of which must be emitted.
         sub_packages: per home path (and per root), the sub-package names the entries place something in.
     """
@@ -534,26 +555,64 @@ class PackagePlacement:
             _, _, package = self.value.partition("/")
             return package or None
 
+        @property
+        def layers(self) -> tuple[str, ...]:
+            """The model layers whose elements the home holds: one, but two for ``ComponentTypes``."""
+            if self.layer_package is None:
+                return _ROOT_HOME_LAYERS[self.name]
+            return tuple(
+                layer for layer, package in DATA_DESCRIPTION_PACKAGE_NAMES.items() if package == self.layer_package
+            )
+
     #: Every key a table may place under: the three roots and every home path.
     KEYS = frozenset({*ROOT_PACKAGE_NAMES, *(home.value for home in Home)})
 
-    entries: Mapping[tuple[str, str], str | None] = field(default_factory=dict)
-    declared: frozenset[tuple[str, str]] = frozenset()
+    #: The layers each home path holds; a key absent here (the ``DataTypes`` root) holds none.
+    LAYERS = MappingProxyType({home.value: home.layers for home in Home})
+
+    entries: Mapping[PlacementKey, str | None] = field(default_factory=dict)
+    declared: frozenset[PlacementKey] = frozenset()
     sub_packages: Mapping[str, frozenset[str]] = field(init=False)
+
+    @classmethod
+    def layer_at(cls, key: str, layer: str | None = None) -> str | None:
+        """Return the layer an element of the package *key* is placed under: *layer*, or the one layer it holds.
+
+        A package that is no home holds no layer, so its elements are placed under ``None``.
+
+        Raises:
+            TypeError: for a package of two layers asked without *layer* (no side is a default), or a *layer* the
+                package does not hold.
+        """
+        layers = cls.LAYERS.get(key, ())
+        if layer is None:
+            if len(layers) > 1:
+                raise TypeError(f"package {key!r} holds the layers {layers}: name the element's layer")
+            return layers[0] if layers else None
+        if layer not in layers:
+            raise TypeError(f"package {key!r} holds no layer {layer!r}; its layers are {layers}")
+        return layer
 
     def __post_init__(self) -> None:
         """Copy the table, check its keys, and derive :attr:`sub_packages`.
 
         Raises:
-            ValueError: for an entry outside the three roots and the homes, or a declared
-                key the table does not place.
+            ValueError: for an entry outside the three roots and the homes, an entry under a layer its package does
+                not hold, or a declared key the table does not place.
         """
-        foreign = sorted({key for key, _ in self.entries} - self.KEYS)
+        foreign = sorted({key for key, _, _ in self.entries} - self.KEYS)
         if foreign:
             raise ValueError(
                 f"package placement names no root package or home {foreign}; the roots are {ROOT_PACKAGE_NAMES}"
             )
-        unplaced = sorted(self.declared - self.entries.keys())
+        misplaced = sorted(
+            f"{key} {layer} {name}"
+            for key, layer, name in self.entries
+            if layer not in (self.LAYERS.get(key) or (None,))
+        )
+        if misplaced:
+            raise ValueError(f"package placement names a layer its package does not hold: {misplaced}")
+        unplaced = sorted(self.declared - self.entries.keys(), key=str)
         if unplaced:
             raise ValueError(f"package placement declares elements it does not place: {unplaced}")
         object.__setattr__(self, "entries", dict(self.entries))
@@ -562,23 +621,30 @@ class PackagePlacement:
             "sub_packages",
             {
                 key: frozenset(
-                    package for (owner, _), package in self.entries.items() if owner == key and package is not None
+                    package for (owner, _, _), package in self.entries.items() if owner == key and package is not None
                 )
                 for key in sorted(self.KEYS)
             },
         )
 
-    def knows(self, key: str, name: str) -> bool:
-        """Return whether the table has an entry for *name* in the package *key* (a home path or a root)."""
-        return (key, name) in self.entries
+    def knows(self, key: str, name: str, *, layer: str | None = None) -> bool:
+        """Return whether the table has an entry for *name* of *layer* in the package *key* (a home path or a root).
 
-    def package_of(self, key: str, name: str) -> str | None:
-        """Return the sub-package of the package *key* that *name* is emitted in, or ``None`` for *key* itself.
+        Raises:
+            TypeError: as :meth:`layer_at` does.
+        """
+        return (key, self.layer_at(key, layer), name) in self.entries
+
+    def package_of(self, key: str, name: str, *, layer: str | None = None) -> str | None:
+        """Return the sub-package of the package *key* that *name* of *layer* is emitted in, or ``None`` for *key*.
 
         An unknown name is ``None`` too; ``arxml_generation.document._build_document``'s containment check refuses an
         element the table did not expect.
+
+        Raises:
+            TypeError: as :meth:`layer_at` does.
         """
-        return self.entries.get((key, name))
+        return self.entries.get((key, self.layer_at(key, layer), name))
 
 
 class ArxmlPackage:
@@ -627,7 +693,7 @@ class ArxmlPackage:
         self._sub_packages: dict[str, ArxmlPackage] = {}
         # The layer packages opened in this root, in opening order.
         self._layer_packages: dict[str, ArxmlPackage] = {}
-        self._element_claims: list[tuple[str | None, str]] = []
+        self._element_claims: list[tuple[str | None, str | None, str]] = []
         # Only ``claim()`` is used: ``ELEMENTS`` is created lazily, so the scope
         # cannot own the creation call, but it owns the invariant and its message.
         self._scope = ShortNameScope(self._node, f"AR-PACKAGE {name!r}")
@@ -665,8 +731,8 @@ class ArxmlPackage:
         return self._elements
 
     @property
-    def element_claims(self) -> tuple[tuple[str | None, str], ...]:
-        """Every named element created or added here, as ``(sub-package | None, name)``, in order."""
+    def element_claims(self) -> tuple[tuple[str | None, str | None, str], ...]:
+        """Every named element created or added here, as ``(sub-package | None, layer | None, name)``, in order."""
         return tuple(self._element_claims)
 
     @property
@@ -728,40 +794,49 @@ class ArxmlPackage:
         self._sub_packages[name] = package
         return package
 
-    def _home(self, short_name: str) -> ArxmlPackage:
-        """Claim *short_name* where the placement puts it, and return the package that holds it.
+    def _home(self, short_name: str, layer: str | None) -> ArxmlPackage:
+        """Claim *short_name* of *layer* where the placement puts it, and return the package that holds it.
 
         Raises:
+            TypeError: as :meth:`PackagePlacement.layer_at` does.
             ValueError: if that package already holds an element of that name, or the
                 sub-package's own name is already taken in this one.
         """
+        layer = PackagePlacement.layer_at(self._key, layer)
         self._open()
-        placed = self._placement.package_of(self._key, short_name)
+        placed = self._placement.package_of(self._key, short_name, layer=layer)
         home = self if placed is None else self._sub_package(placed)
         home._claim_short_name(short_name)
-        self._element_claims.append((placed, short_name))
+        self._element_claims.append((placed, layer, short_name))
         return home
 
-    def add_element(self, element: etree._Element) -> etree._Element:
-        """Append an already-built element where the placement puts it, and return it.
+    def add_element(self, element: etree._Element, *, layer: str | None = None) -> etree._Element:
+        """Append an already-built element of *layer* where the placement puts it, and return it.
 
-        An element without a ``SHORT-NAME`` is appended here without a uniqueness claim.
+        An element without a ``SHORT-NAME`` is appended here without a uniqueness claim. *layer* is required only in
+        a package of two layers (:meth:`PackagePlacement.layer_at`).
 
         Raises:
+            TypeError: as :meth:`PackagePlacement.layer_at` does.
             ValueError: if that package already holds an element of that name.
         """
         short_name = short_name_of(element)
-        home = self if short_name is None else self._home(short_name)
+        home = self if short_name is None else self._home(short_name, layer)
         home.elements.append(element)
         return element
 
-    def create_element(self, tag: str, short_name: str, uuid: str | None = None) -> etree._Element:
-        """Create a named element where the placement puts it, carrying *uuid* when it is not ``None``; return it.
+    def create_element(
+        self, tag: str, short_name: str, uuid: str | None = None, *, layer: str | None = None
+    ) -> etree._Element:
+        """Create a named element of *layer* where the placement puts it, carrying *uuid* when it is set; return it.
+
+        *layer* is required only in a package of two layers (:meth:`PackagePlacement.layer_at`).
 
         Raises:
+            TypeError: as :meth:`PackagePlacement.layer_at` does.
             ValueError: if that package already holds an element of that name.
         """
-        return named_element(self._home(short_name).elements, tag, short_name, uuid)
+        return named_element(self._home(short_name, layer).elements, tag, short_name, uuid)
 
 
 def _package_name_space_message(path: str, held: tuple[str, bool], claimed: tuple[str, bool]) -> str:

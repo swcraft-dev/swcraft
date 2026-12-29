@@ -248,7 +248,9 @@ Code](vscode.md#the-model-guard-under-claude-code)) and:
   the project — `arch` for a model directory `arch/model` — that folder itself is protected too, as
   under Codex: writing or deleting `arch` is denied, while a file beside the model inside it, such as
   `arch/notes.md`, is not. `delete_file` is also denied on the project folder itself and on every
-  folder holding it (`.`, `..`, the project's full path);
+  folder holding it (`.`, `..`, the project's full path). A write or a deletion in
+  `requirement-links/`, where your link approvals wait, is denied too, as under Codex
+  ([The links store](model-guard.md#the-links-store));
 - **denies** a shell command (`execute_bash`) by Codex's rules, word for word ([The model guard
   under Codex](vscode.md#the-model-guard-under-codex)), from the folder Kiro says it runs in, else the
   project folder; a folder in the model denies it. `execute_pwsh`, Kiro's Windows shell, is denied
@@ -366,9 +368,9 @@ outside the project, and a folder an earlier `cd` in the same command moves into
   agent extension 1.1.939), and it mirrors how those releases, and `kiro-cli` 3.3.0, whose handling of
   paths was read again and found the same, turn a written path into a file: the home folder for a
   leading tilde, the read tried again without its first folder, the files handed to a sub-agent, and
-  the names of a window's folders. How `kiro-cli` 3.5.0 and 3.10.2 and Kiro 1.7.25 (its agent
-  extension 1.1.1442) do it was read too, and for the last two only read, not tried in a running
-  Kiro: they try fewer paths again (none whose shortened form is rooted at the home folder — a
+  the names of a window's folders. How `kiro-cli` 3.5.0, 3.10.2 and 3.14.0 and Kiro 1.7.25 (its
+  agent extension 1.1.1442) do it was read too, and for the last three only read, not tried in a
+  running Kiro: they try fewer paths again (none whose shortened form is rooted at the home folder — a
   tilde alone, or one followed by a slash or a backslash — or at a drive, a letter, a colon and then
   a slash or a backslash,
   and a sub-agent's file under the same rule as a read; a shortened form such as `~alice/x`, or
@@ -428,9 +430,13 @@ tools, committed a change approved through the review, and was refused a direct 
 by the guard, the file unchanged. With the same model, on macOS, **`kiro-cli` 3.5.0** did the same on
 2026-12-11, on a project set up by a build of 0.25.0, and **`kiro-cli` 3.10.2** did it twice on 2026-12-14,
 on projects set up by two builds of the release after it; all three builds were made before their
-release. In the last of these runs the guard also refused to let the assistant read the model file. Each
-is one run of three prompts, and in the checks of 3.5.0 and 3.10.2 a script approved the change through
-the review, not a person.
+release. In the last of these runs the guard also refused to let the assistant read the model file.
+**`kiro-cli` 3.14.0**, on 2026-12-29 with the same model, on a project set up by a build of this
+release made before it, answered the question and committed the change. Asked for the direct edit, the
+assistant first read the model file, the guard refused the read, and the assistant stopped there: a
+refused write was not seen in that run. Given Kiro's own edit of a model file directly, the guard
+refuses it. Each is one run of three prompts, and in the checks from 3.5.0 on a script approved the
+change through the review, not a person.
 
 What was not tried: Windows and Linux; `autoApprove`; `elicit` in Kiro's editor chat; a **Reject**
 through Kiro; a wait longer than 20 minutes; other models and releases; the editor's write tools

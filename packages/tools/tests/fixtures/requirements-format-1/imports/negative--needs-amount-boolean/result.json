@@ -1,0 +1,18 @@
+{
+  "case": "negative--needs-amount-boolean",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/needs-amount-boolean.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/needs-amount-boolean.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/needs-amount-boolean.json: /versions/SRS-1/needs_amount: must be an integer\n",
+  "written": [],
+  "removed": []
+}

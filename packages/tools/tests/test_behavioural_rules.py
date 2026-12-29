@@ -239,8 +239,8 @@ class TestTheRules:
     def test_the_contract_rule_counts_by_family(self) -> None:
         families = [entry["family"] for entry in load_contract()["rules"]]
         # Every rule the contract declares, by family; a rule added or removed moves them.
-        assert len(families) == 355
-        assert (families.count("cross-element"), families.count("element-local")) == (209, 144)
+        assert len(families) == 357
+        assert (families.count("cross-element"), families.count("element-local")) == (209, 146)
 
     def test_the_conversion_field_descriptions_say_a_conversion_needs_a_unit(self) -> None:
         (layer,) = [layer for layer in load_contract()["layers"] if layer["id"] == "layer:application_types"]

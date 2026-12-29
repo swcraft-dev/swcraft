@@ -49,17 +49,21 @@ rules below, and it is denied when any pairing is: which pair the assistant acts
 
 <!-- purpose: What the guard decides for Copilot's file reads and searches, and which project it guards -->
 
-- **A read tool** — `Read`, `read`, `view`, `NotebookRead` and `LS` — with its path under `path`,
-  `file_path` or `notebook_path`: every path written under every one of these keys is judged, never
-  only the first — a non-empty text, or each non-empty text of a list. A null names none; any other
+- **A read tool** — `Read`, `read`, `view`, `NotebookRead`, `LS` and `read_file` — with its path
+  under `path`, `file_path`, `notebook_path` or `filePath`: every path written under every one of
+  these keys is judged, never only the first — a non-empty text, or each non-empty text of a list.
+  A null names none; any other
   value, or a list member that is not text, cannot be judged and is denied. A read is allowed as a
   saved Copilot answer — a file directly in the system's temporary folder whose name ends in
   `-copilot-tool-output-<hex digits>.txt` — only when every path it carries is one; it is denied when
   any path is the model directory or inside it; anything else is allowed.
-- **A search tool** — `Grep`, `Glob`, `grep`, `glob`, `rg` and `search` — with its folders under
-  every one of `path` and `paths`, a text or a list, read as a read tool's path is, else, with no
-  folder or an empty list, the call's `cwd`: denied when a folder cannot be judged, or is the model
-  directory, inside it or a folder above it — searching the project folder reaches the model.
+- **A search tool** — `Grep`, `Glob`, `grep`, `glob`, `rg`, `search`, `grep_search`, `file_search`
+  and `semantic_search` — with its folders under every one of `path` and `paths`, a text or a list,
+  read as a read tool's path is, else, with no folder or an empty list, the call's `cwd`: denied when
+  a folder cannot be judged, or is the model directory, inside it or a folder above it — searching
+  the project folder reaches the model. `grep_search`, `file_search` and `semantic_search` name no
+  folder, so each searches the call's `cwd`, and in a guarded project it is denied whatever it looks
+  for; the file pattern `grep_search` may carry, its `includePattern`, is not read.
 - **A search's file pattern** — the `pattern` and `glob` of `Glob`, `glob` and `search`, and the
   `glob` of `Grep`, `grep` and `rg` — is judged the same way by its literal leading folders, taken
   from each folder of the search, so an absolute pattern — rooted at `/` or at a drive letter, whose
@@ -87,7 +91,7 @@ excepted.
 <!-- purpose: The limits of the model guard under Copilot, and what it denies more than it needs to -->
 
 - **The terminal**: what a command reads cannot be judged from its text. And `Edit` or `Write` on
-  the model.
+  the model, and on [the links store](#the-links-store), `requirement-links/`.
 - **A key or a tool outside the lists above.** A path under another key, or a tool outside the two
   lists, is not judged: the lists are the whole of it, and a new tool or key has to be added there.
 - **Tool names other than the ones seen.** In Agent mode and under the SWCraft Architect agent a read
@@ -97,7 +101,21 @@ excepted.
   their argument keys are not known, so the lists' keys are assumed: a `search`'s `pattern` is
   judged as a file pattern, which can deny a regular expression looking outside the model. The other
   custom-agent names — `execute`, `shell`, `edit`, `web`, `todo` and `agent` — read no file the guard
-  can judge and are allowed.
+  can judge and are allowed. Copilot CLI gives `read_file`, `grep_search`, `file_search` and
+  `semantic_search` to a custom agent whose profile lists them, and to none of the agents it brings
+  with it, under the models tried; they were seen under those names with Copilot CLI 1.0.129,
+  `read_file` with `filePath`, `grep_search` with `query` and `includePattern`, `file_search` with
+  `query`.
+- **A subagent of Copilot CLI, when the folder's only trust is `COPILOT_ALLOW_ALL=true`.** Trust
+  the folder in Copilot CLI once — answer *Yes, and remember this folder*, or start it with
+  `--trust-folder` — and the guard judges the subagents' calls too. With `COPILOT_ALLOW_ALL=true` as
+  the folder's only trust, as in an automated job, Copilot CLI 1.0.129 runs the project's hook for the
+  main agent only: a subagent — the `explore` subagent it starts on its own, or a custom agent it
+  hands a task to — reads and searches the model's files unguarded. Copilot CLI 1.0.114 runs the hook
+  for them in that case too. The cause is in Copilot CLI, not in the project's files. Other releases
+  were not tried, nor whether Copilot in VS Code runs the hook for a subagent's calls.
+- **A folder Copilot CLI does not trust**: it runs no hook of the project at all, `--yolo` included,
+  and says so in a warning; nothing is guarded.
 - **A project other than `<cwd>/swcraft.yaml`.** A workspace whose root is a folder above the project
   guards nothing.
 - **`~` and a `file:` URL.** A path written that way is taken literally, never expanded, so an
@@ -179,6 +197,43 @@ folder the guard runs in — a read or search tool, or a call whose tool cannot 
 anything else is allowed. The error output says which, and names the kind of error but never its
 message, which can carry a path. Only a call that is not JSON at all, or not a JSON object, is
 allowed as naming no tool. Codex, Claude Code and Kiro add their own rules below.
+
+### The links store { #the-links-store }
+
+<!-- purpose: How the guard treats requirement-links/, the approvals kept there, and what it cannot stop -->
+
+`requirement-links/`, beside `swcraft.yaml`, keeps the link proposals and your approvals until
+`swcraft links apply` writes the approved links into the model
+([Requirement links](cli.md#requirement-links)). An approval is your word that a link is right, so an
+assistant never writes one.
+
+- **Under Codex, Claude Code and Kiro** the folder is guarded as the model is: an edit, a patch, a
+  write or a deletion of a path in it, and a shell word naming it or a path in it other than in a
+  reading command (a wildcard and what it really matches included), is denied with a reason of its
+  own: *SWCraft: approvals are made in the Link Requirements tab, never by an assistant*. The folder is
+  never listed, so the number of files in it changes no decision. A reading command may read it
+  (`cat requirement-links/<file>`), and `swcraft links view` shows it. A `swcraft.yaml` whose outputs
+  point into it cannot be read, so every edit and shell command is denied until you fix it by hand. A
+  command run from inside the folder is judged by the words it holds, as any other command.
+- **`swcraft links apply --project swcraft.yaml`** is denied under those three, as every command
+  naming `swcraft.yaml` other than to read it or to build is: you run it yourself, or press
+  **Write** in the editor.
+- **Under Copilot** the folder is not guarded: an edit and a terminal command reach it, as they reach
+  the model ([The limits under Copilot](#copilot-does-not-reach)), and so an assistant could approve
+  its own proposals in your name ([Where the work is kept](vscode.md#where-the-work-is-kept)).
+
+What protects your model under every assistant is the step that writes the links: `swcraft links
+apply` checks each approval again against the model and the requirement's text as you approved it,
+its dry run shows every link it will write, the write refuses when anything changed since that dry
+run, and a failed write is undone. You read that list and press **Write**, and git shows every link
+that reached the model.
+
+**What this does not reach.** Under Copilot, and through the guard's own limits under the others —
+a script, a variable, `$HOME`, an earlier `cd` in the same command — an assistant could edit an
+approvals file, and so approve in your name, or the proposals file. A command that names no path in the folder, such as `git clean -X`, is not refused,
+and it deletes the folder, whose files git ignores. Then only your reading of the list before **Write** protects the model. The folder
+itself is not under git, so git does not show an edit of an approvals file. SWCraft's assistant tool
+that writes the proposals runs in SWCraft's own server, which the guard does not judge.
 
 ## Under Codex { #under-codex }
 
@@ -345,7 +400,8 @@ the assistant names:
 - `cat`, `head`, `tail`, `wc`, `less`, `more`, `file`, `stat`, `ls` and `grep`, which write nothing;
   and `swcraft` with a command that reads or checks and writes nothing, and no output option —
   `check-model`, never `validate` or `generate`, which write the build outputs the manifest names,
-  and a manifest can name `.codex/hooks.json` as one;
+  and a manifest can name `.codex/hooks.json` as one — or `links view`, written right after `links`
+  (`swcraft links --project swcraft.yaml view` is no reading command), with no `--report` word either;
 - named by the bare word: a command word holding a path separator (`notes/cat`, `./ls`) may be any
   program, so it is none;
 - found after unwrapping `command`, `exec`, `builtin`, `env`, `nice`, `nohup`, `stdbuf` and `timeout`,
@@ -382,13 +438,13 @@ allowed, so that `git add .` and `pytest .` run.
 
 <!-- purpose: When Codex may run swcraft validate or generate on the project, and when it is denied -->
 
-`swcraft validate`, or `swcraft generate arxml`, `diagrams` or `needs`, is a reading command when
+`swcraft validate`, or `swcraft generate arxml`, `diagrams`, `needs` or `trace`, is a reading command when
 every `--project` it carries is the guarded `swcraft.yaml` — `--project=`, `./swcraft.yaml`,
 `../swcraft.yaml` from a subfolder, or `SWCRAFT_MANIFEST` set to it first — when it carries no other
 option than `--warnings-as-errors`, `--component` with a component name and `--arxml-version` with a
 release number, and no other word but redirections, and when every output that manifest names keeps
-off the guard's own files and the model. It is denied, the reason naming the output, when one does
-not. The outputs are `outputs.arxml` and the previous ARXML kept beside it
+off the guard's own files, the model and [the links store](#the-links-store). It is denied, the
+reason naming the output, when one does not. The outputs are `outputs.arxml` and the previous ARXML kept beside it
 (`<name>_old.<extension>`), `outputs.needs`, `dist_root` (the component exports' default folder is
 below it) and `views_root`, each resolved as SWCraft resolves it and as written, an overlap in either
 direction counting. The gate must be runnable by the assistant, and the outputs are the manifest's,
@@ -552,6 +608,8 @@ The guard errs towards denial. These are denied:
   own rule. A SWCraft folder that cannot be determined denies every judged call, as for the review's
   folder. The cost: no assistant updates or reinstalls SWCraft; you do. This rule is not part of
   Codex's, whose sandbox confines writes.
+- **The links store**, `requirement-links/`, is guarded as under Codex: a write path in it is
+  denied, and a shell word naming it by Codex's rule ([The links store](#the-links-store)).
 - **The answer** is written as Codex's: `hookSpecificOutput` alone with a non-empty reason, `{}` to
   allow, exit code 0 always. An unexpected failure denies a judged tool, or one that cannot be named,
   in a project.
@@ -568,6 +626,19 @@ recognises a call of Copilot's and answers it by the rules [under Copilot](#unde
 a search of the model is denied, an edit and a terminal command are allowed, and both hooks give one
 answer.
 
+Copilot CLI runs that file's hook too. With Copilot CLI 1.0.129, in a project holding
+`.claude/settings.json` and no hook file of Copilot's, the calls came with Claude Code's tool names
+and keys — `Read`, `Grep`, `Glob`, `Edit`, `Bash` — and Copilot's `timestamp`, and the guard answered
+them as Copilot's: a read, a search and a listing of the model were denied, an edit and a terminal
+command allowed, a read of `README.md` allowed.
+
+**If you open the project with Copilot, set it up for Copilot too** — with Onboard Project, or
+`swcraft init` with `--client copilot` — which writes Copilot's own hook file. Otherwise a custom
+agent's `read_file`, `grep_search` and `file_search` reach no hook: Claude Code's hook file hands the
+guard only Claude Code's own tool names, so with Copilot CLI 1.0.129 those three calls of a custom
+agent read the model's files directly, unguarded. With Copilot's hook file added to the same project,
+Copilot CLI ran that hook alone, and all four of the custom agent's read and search tools were denied.
+
 A call counts as Copilot's only when all of these hold: it carries a `timestamp` that is text, it
 carries neither `transcript_path` nor `permission_mode`, which Claude Code sends, and the variable
 `COPILOT_PROJECT_DIR` is set where the guard runs. With any of them missing the call is judged as
@@ -581,7 +652,10 @@ What this does not reach: it was tried with the Copilot that VS Code 1.150 carri
 and on macOS. With VS Code's own setting for Claude Code's hooks, `chat.useClaudeHooks`, switched on,
 nothing was tried. That Claude Code sends `transcript_path` and `permission_mode` was seen with release
 2.1.319, for its file, notebook and shell tools, an MCP tool and a subagent's read; other releases
-were not looked at.
+were not looked at. Copilot CLI's run of Claude Code's hook was tried with release 1.0.129 alone, on
+macOS, with a local test model in place of GitHub's. In a project holding both files it ran Copilot's
+own hook and not Claude Code's. With `COPILOT_ALLOW_ALL=true` as the folder's only trust, a subagent's
+calls run no hook in that release ([The limits under Copilot](#copilot-does-not-reach)).
 
 ### The limits under Claude Code { #claude-does-not-reach }
 
@@ -644,8 +718,9 @@ were not looked at.
   file tool must not pass unjudged. An unexpected failure follows the same rule.
 - **The guard's own files** (Kiro's three folders among them), the folders holding them
   (`delete_file .kiro`, `rm -rf .kiro`, `mv .github x`) and the folders holding the model directory
-  (`delete_file arch`, `rm -rf arch`), an unreadable manifest, the review's folder and your SWCraft
-  folder are Claude Code's rules, unchanged.
+  (`delete_file arch`, `rm -rf arch`), [the links store](#the-links-store) (every write tool and
+  `delete_file` in it, and `execute_bash`'s words), an unreadable manifest, the review's folder and
+  your SWCraft folder are Claude Code's rules, unchanged.
 
 ### Kiro's judged tools { #kiro-judged-tools }
 
@@ -758,8 +833,8 @@ lines of their own on the error output.
   can age without a word. A later Kiro may resolve paths differently: the leading-`~` expansion, the
   retried reads, the context-file fallback and the workspace-folder names above follow exactly
   kiro-cli 3.1.0 and 3.3.0 (Kiro's tool service 0.66.91 and 0.66.102) and Kiro 1.4.178
-  (`kiro.kiro-agent` 1.1.939). kiro-cli 3.5.0 (0.66.119) and 3.10.2 (0.66.159) and Kiro 1.7.25
-  (`kiro.kiro-agent` 1.1.1442), the last two read and not tried in a running Kiro, retry fewer paths —
+  (`kiro.kiro-agent` 1.1.939). kiro-cli 3.5.0 (0.66.119), 3.10.2 (0.66.159) and 3.14.0 (0.66.182) and Kiro
+  1.7.25 (`kiro.kiro-agent` 1.1.1442), the last three read and not tried in a running Kiro, retry fewer paths —
   none whose shortened form is rooted at the home folder (`~` alone, or a `~` followed by a slash or
   a backslash) or at a drive (a letter, a colon and then a slash or a backslash), and a context file
   under the same rule as a read; a shortened form such as `~alice/x`, or `C:x` relative to a drive, is

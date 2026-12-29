@@ -740,8 +740,8 @@ class TestTheDeclaration:
         families = [rule["family"] for rule in load_contract()["rules"]]
         # The contract's rule count: total, cross-element and element-local. A rule the
         # contract adds or retires moves them.
-        assert len(families) == 355
-        assert (families.count("cross-element"), families.count("element-local")) == (209, 144)
+        assert len(families) == 357
+        assert (families.count("cross-element"), families.count("element-local")) == (209, 146)
 
 
 class TestTheRuleBothDirections:

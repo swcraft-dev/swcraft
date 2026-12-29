@@ -60,7 +60,7 @@ def _samples(annotation: Any) -> Iterator[tuple[str, Any, tuple[str | int, ...]]
             yield from ((kind, {"k": value}, ("k", *place)) for kind, value, place in _samples(get_args(member)[1]))
         elif origin is Literal:
             assert all(isinstance(item, str) for item in get_args(member)), f"a non-text literal {member!r}"
-        elif member is schema.InitValue:
+        elif member is schema.InitValue or member is schema.FieldValue:
             pass  # admits `true` as itself
         else:
             known = (str, int, float, bool, type(None))

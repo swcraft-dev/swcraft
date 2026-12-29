@@ -20,14 +20,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from filesystem_support import case_sensitive_under
-from model_builders import need, needs_document
+from model_builders import need, needs_document, own_names, parse_own_names, read_needs
 from model_files import make_empty_model_root
-from repo_paths import REPO_ROOT
+from repo_paths import REQUIREMENTS_INTERCHANGE_FIXTURES
 from swcraft_tools import requirements_import
 from swcraft_tools.model_state import ElementParseError, ModelRootNotFoundError, RetiredStorageError
+from swcraft_tools.project import RequirementsImportAnswers, SourceAnswers
 from swcraft_tools.requirements_import import (
+    EMPTY_LINE,
+    KEPT_AS_STUB_SECTION,
+    KEYS_SECTION,
+    LINKS_UPDATED_SECTION,
     NO_DELIVERY_VERSION,
+    NONE_SECTION,
+    NOT_KEPT_LINE,
+    NOT_NAMED_LINE,
+    PLAN_LINE,
     DeliveryVersion,
     ImportPlan,
     Removed,
@@ -35,21 +43,23 @@ from swcraft_tools.requirements_import import (
     Stub,
     apply_requirements_import,
     delivery_version,
-    mapping_as_named,
     plan_requirements_import,
+    render_refusal,
     render_report,
 )
-from swcraft_tools.requirements_interchange import Need, SelectedNeeds, parse_needs_text, read_needs_file
-from swcraft_tools.requirements_mapping import parse_mapping_text
+from swcraft_tools.requirements_interchange import (
+    InterchangeError,
+    Need,
+    SelectedNeeds,
+    parse_needs_text,
+)
+from swcraft_tools.requirements_sources import Placing, SourceAnswer
 from swcraft_tools.schema import Requirement
 from swcraft_tools.validator import check_requirement_traceability, check_unknown_keys
 from swcraft_tools.writer.elements import write_element
 from swcraft_tools.yaml_load import load_yaml_document
-from symlink_support import symlink_or_skip
 
-EXAMPLES = (
-    REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "contracts" / "requirements-interchange" / "examples"
-)
+EXAMPLES = REQUIREMENTS_INTERCHANGE_FIXTURES / "examples"
 
 #: A value that would print a summary line of its own, were the report not to escape it.
 INJECTED = "\nSummary: 0 added, 0 changed, 0 removed, 0 stubs created, 0 source updates"
@@ -75,11 +85,23 @@ def put(root: Path, target: str, text: str) -> None:
 
 
 def needs(*items: dict[str, Any], baseline: str = "SRS-1") -> SelectedNeeds:
-    return parse_needs_text(json.dumps(needs_document(*items, baseline=baseline)))
+    return parse_own_names(json.dumps(needs_document(*items, baseline=baseline)))
 
 
-def external(requirement_id: str, version: int = 1, *extra: str, baseline: str = "SRS-1") -> str:
-    """The file text of an external requirement as the import itself would write it from :func:`need`."""
+def external(
+    requirement_id: str,
+    version: int = 1,
+    *extra: str,
+    baseline: str = "SRS-1",
+    kept: tuple[str, ...] = (),
+    source: str = "needs",
+    revision: str | None = None,
+) -> str:
+    """The file text of an external requirement as the import itself would write it from :func:`need`.
+
+    *extra* are the lines between ``source`` and ``baseline``; *kept* the ``delivered`` lines after its ``type``,
+    unindented; *revision* is written quoted.
+    """
     lines = [
         f"id: {requirement_id}",
         f"title: Title of {requirement_id}",
@@ -89,6 +111,11 @@ def external(requirement_id: str, version: int = 1, *extra: str, baseline: str =
         "source: external",
         *extra,
         f"baseline: {baseline}",
+        *([] if revision is None else [f"revision: '{revision}'"]),
+        "delivered:",
+        "  type: req",
+        *(f"  {line}" for line in kept),
+        f"import_source: {source}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -128,6 +155,18 @@ def refusal(root: Path, selected: SelectedNeeds) -> RequirementsImportRefusal:
         plan_requirements_import(root, selected)
     assert tree(root) == before
     return caught.value
+
+
+def without_keys(report: str) -> str:
+    """*report* up to its last two sections, the answers *none* and the key table, which their own tests hold."""
+    for title in (NONE_SECTION, KEYS_SECTION):
+        report = report.partition(f"\n{title}:\n")[0]
+    return report
+
+
+def without_plan(lines: list[str]) -> list[str]:
+    """*lines* without the dry run's ``Plan:`` line."""
+    return [line for line in lines if not line.startswith(PLAN_LINE)]
 
 
 def section(report: str, title: str) -> list[str]:
@@ -171,7 +210,7 @@ class TestANewRequirement:
         # the profile example, with SG-1 brought changed too, so the parent's post-import version is 3
         document = json.loads((EXAMPLES / "profile-example.json").read_text(encoding="utf-8"))
         document["versions"]["SRS-2.3"]["needs"]["SG-1"] = need("SG-1", title="Changed title")
-        changed_parent = parse_needs_text(json.dumps(document))
+        changed_parent = parse_own_names(json.dumps(document), file_name="profile-example.json")
         result = plan(root, changed_parent)
         assert written(result)["requirements/SWR-12.yaml"] == (
             "id: SWR-12\n"
@@ -186,6 +225,10 @@ class TestANewRequirement:
             "document: SRS Brake Control\n"
             "baseline: SRS-2.3\n"
             "revision: '7'\n"
+            "delivered:\n"
+            "  type: req\n"
+            "  status: approved\n"
+            "import_source: profile-example\n"
         )
         assert result.added == (("SWR-12", 1),)
         assert [c.id for c in result.changed] == ["SG-1"]
@@ -198,9 +241,9 @@ class TestANewRequirement:
         assert "baseline: '2026-10-18'\n" in text
         assert "revision: '7'\n" in text
 
-    def test_a_status_other_than_rejected_is_read_and_not_stored(self, root: Path) -> None:
+    def test_a_status_answered_kept_is_kept_as_delivered(self, root: Path) -> None:
         result = plan(root, needs(need("SWR-1", status="approved")))
-        assert written(result) == {"requirements/SWR-1.yaml": external("SWR-1")}
+        assert written(result) == {"requirements/SWR-1.yaml": external("SWR-1", kept=("status: approved",))}
 
     def test_the_architecture_parent_of_a_new_requirement_is_written_at_its_version(self, root: Path) -> None:
         put(root, "requirements/SYS-1.yaml", architecture("SYS-1", 4))
@@ -217,27 +260,34 @@ class TestANewRequirement:
 
 class TestAChange:
     @pytest.mark.parametrize(
-        ("key", "value", "field", "line"),
+        ("key", "value", "fields", "line"),
         [
-            ("title", "New title", "title", "title: New title"),
-            ("content", "New text.", "description", "description: New text."),
-            ("type", "spec", "req_type", "req_type: spec"),
-            ("asil", "B", "asil", None),
+            ("title", "New title", ("title",), "title: New title"),
+            ("content", "New text.", ("description",), "description: New text."),
+            ("type", "spec", ("delivered.type",), "  type: spec"),
+            ("asil", "B", ("asil",), "asil: B"),
         ],
     )
     def test_each_compared_field_bumps_the_version_and_is_named(
-        self, root: Path, key: str, value: str, field: str, line: str | None
+        self, root: Path, key: str, value: str, fields: tuple[str, ...], line: str
     ) -> None:
         put(root, "requirements/SWR-1.yaml", external("SWR-1", 3))
         result = plan(root, needs(need("SWR-1", **{key: value})))
         text = written(result)["requirements/SWR-1.yaml"]
         assert "version: 4\n" in text
-        if line is not None:
-            assert f"{line}\n" in text
-        else:
-            assert "asil: B\n" in text
-        assert [tuple(c)[:4] for c in result.changed] == [("SWR-1", 3, 4, (field,))]
-        assert section(render_report(result, dry_run=False), "Changed") == [f"SWR-1 v3 → v4 ({field})"]
+        assert f"{line}\n" in text
+        assert "req_type: req\n" in text
+        assert [tuple(c)[:4] for c in result.changed] == [("SWR-1", 3, 4, fields)]
+        assert section(render_report(result, dry_run=False), "Changed") == [f"SWR-1 v3 → v4 ({', '.join(fields)})"]
+
+    def test_an_emptied_description_bumps_and_is_named(self, root: Path) -> None:
+        put(root, "requirements/SWR-1.yaml", external("SWR-1", 3))
+        result = plan(root, needs(need("SWR-1", content="")))
+        assert written(result) == {
+            "requirements/SWR-1.yaml": external("SWR-1", 4).replace("description: Text of SWR-1.", "description: ''")
+        }
+        assert [tuple(c)[:4] for c in result.changed] == [("SWR-1", 3, 4, ("description",))]
+        assert section(render_report(result, dry_run=False), "Changed") == ["SWR-1 v3 → v4 (description)"]
 
     def test_an_absent_asil_clears_the_level_and_bumps(self, root: Path) -> None:
         put(root, "requirements/SWR-1.yaml", external("SWR-1", 1, "asil: C"))
@@ -248,7 +298,8 @@ class TestAChange:
     def test_a_parent_set_change_bumps(self, root: Path) -> None:
         put(root, "requirements/SG-1.yaml", architecture("SG-1"))
         put(root, "requirements/SG-2.yaml", architecture("SG-2"))
-        put(root, "requirements/SWR-1.yaml", external("SWR-1", 1, "derived_from:", "- SG-1@1"))
+        held = external("SWR-1", 1, "derived_from:", "- SG-1@1")
+        put(root, "requirements/SWR-1.yaml", held)
         result = plan(root, needs(need("SWR-1", derived_from=["SG-1", "SG-2"])))
         assert written(result) == {
             "requirements/SWR-1.yaml": external("SWR-1", 2, "derived_from:", "- SG-1@1", "- SG-2@1"),
@@ -272,6 +323,7 @@ class TestAChange:
         """
         put(root, "requirements/SG-1.yaml", architecture("SG-1"))
         result = plan(root, needs(need("SWR-1", derived_from=["SG-1", "SG-1"])))
+        # The raw values are kept as delivered, the repeat included.
         assert written(result)["requirements/SWR-1.yaml"] == external("SWR-1", 1, "derived_from:", "- SG-1@1")
         put(root, "requirements/SWR-1.yaml", written(result)["requirements/SWR-1.yaml"])
         records = check_requirement_traceability(str(root)).records
@@ -295,7 +347,8 @@ class TestAChange:
     def test_parents_differing_only_in_order_are_no_change(self, root: Path) -> None:
         put(root, "requirements/A.yaml", architecture("A", 1))
         put(root, "requirements/B.yaml", architecture("B", 1))
-        put(root, "requirements/SWR-1.yaml", external("SWR-1", 1, "derived_from:", "- A@1", "- B@1"))
+        held = external("SWR-1", 1, "derived_from:", "- A@1", "- B@1")
+        put(root, "requirements/SWR-1.yaml", held)
         result = plan(root, needs(need("SWR-1", derived_from=["B", "A"])))
         assert result.writes == ()
         assert result.parent_versions_updated == ()
@@ -336,13 +389,13 @@ class TestProvenance:
         assert result.source_updated == (("SWR-1", ("document",)),)
 
     def test_a_changed_revision_alone_is_a_source_update(self, root: Path) -> None:
-        put(root, "requirements/SWR-1.yaml", external("SWR-1", 2) + "revision: '3'\n")
+        put(root, "requirements/SWR-1.yaml", external("SWR-1", 2, revision="3"))
         result = plan(root, needs(need("SWR-1", revision="4")))
-        assert written(result) == {"requirements/SWR-1.yaml": external("SWR-1", 2) + "revision: '4'\n"}
+        assert written(result) == {"requirements/SWR-1.yaml": external("SWR-1", 2, revision="4")}
         assert section(render_report(result, dry_run=False), "Source information updated") == ["SWR-1 (revision)"]
 
     def test_an_absent_revision_clears_it(self, root: Path) -> None:
-        put(root, "requirements/SWR-1.yaml", external("SWR-1", 2) + "revision: '3'\n")
+        put(root, "requirements/SWR-1.yaml", external("SWR-1", 2, revision="3"))
         result = plan(root, needs(need("SWR-1")))
         assert written(result) == {"requirements/SWR-1.yaml": external("SWR-1", 2)}
         assert result.source_updated == (("SWR-1", ("revision",)),)
@@ -365,9 +418,9 @@ class TestNothingToWrite:
         put(root, "requirements/SWR-1.yaml", external("SWR-1", 7))
         result = plan(root, needs(need("SWR-1")))
         assert result.writes == () and result.removals == ()
-        assert render_report(result, dry_run=False) == (
+        assert without_keys(render_report(result, dry_run=False)) == (
             "Requirements import: baseline SRS-1 (from the file)\n"
-            "Mapping: none (SWCraft's own names)\n"
+            "Removed by status: none, since no status value is answered 'removes'.\n"
             "Summary: 0 added, 0 changed, 0 removed, 0 stubs created, 0 source updates\n"
             "No change.\n"
         )
@@ -435,13 +488,10 @@ class TestRejected:
 # A delivery is a complete set
 # ---------------------------------------------------------------------------
 
-#: A mapping that ignores ``test`` needs and removes by ``obsolete`` as well as ``rejected``.
-COMPLETE_SET_MAPPING = parse_mapping_text("types:\n  req: req\n  test: ignore\nremoved_status: [rejected, obsolete]\n")
-
 
 def delivered(*items: dict[str, Any]) -> SelectedNeeds:
-    """The delivery *items* read through :data:`COMPLETE_SET_MAPPING`."""
-    return parse_needs_text(json.dumps(needs_document(*items)), COMPLETE_SET_MAPPING)
+    """The delivery *items* read through answers that skip ``test`` and remove by ``obsolete`` and ``rejected``."""
+    return parse_own_names(json.dumps(needs_document(*items)), not_imported=("test",), removes=("rejected", "obsolete"))
 
 
 def requirement_tree(root: Path) -> dict[str, str]:
@@ -508,13 +558,13 @@ class TestACompleteSet:
         }
         assert section(report, "Links now needing confirmation") == ["Requirement 'SYS-1' derives from 'SG-1@1'"]
 
-    def test_an_ignored_type_need_s_held_id_is_removed(self, root: Path) -> None:
+    def test_a_skipped_type_need_s_held_id_is_removed(self, root: Path) -> None:
         put(root, "requirements/TC-1.yaml", external("TC-1", 2))
         result, report = applied(root, delivered(need("TC-1", type="test"), need("SWR-1")))
         assert requirement_tree(root) == {"requirements/SWR-1.yaml": external("SWR-1")}
         assert section(report, "Removed") == ["TC-1 (was v2; type 'test' not imported)"]
 
-    def test_an_ignored_type_need_s_held_id_a_delivery_need_derives_from_becomes_a_stub(self, root: Path) -> None:
+    def test_a_skipped_type_need_s_held_id_a_delivery_need_derives_from_becomes_a_stub(self, root: Path) -> None:
         put(root, "requirements/TC-1.yaml", external("TC-1", 2))
         _, report = applied(root, delivered(need("TC-1", type="test"), need("SWR-1", derived_from=["TC-1"])))
         assert requirement_tree(root)["requirements/TC-1.yaml"] == _stub_text("TC-1", "SWR-1").replace(
@@ -546,15 +596,18 @@ class TestACompleteSet:
         assert section(report, "Links now naming no requirement") == ["Requirement 'SWR-1' derives from 'SG-1@4'"]
 
     @pytest.mark.parametrize("named", [True, False], ids=["named", "unnamed"])
-    def test_a_held_stub_whose_status_removes_it_is_removed_by_that_status(self, root: Path, named: bool) -> None:
-        # Case 1 before case 4: a stub a surviving element still names is not kept when its status removes it.
+    def test_a_held_stub_whose_status_removes_it_stays_while_something_names_it(self, root: Path, named: bool) -> None:
+        # Stubs belong to no source: case 4 alone judges them, so a status no longer removes a stub something names.
         put(root, "requirements/SG-9.yaml", _stub_text("SG-9", "SWR-1"))
         if named:
             put(root, "swc/A.yaml", "name: A\ntype: application\nsatisfies:\n- SG-9@1\n")
         result, report = applied(root, delivered(need("SG-9", status="obsolete")))
-        assert requirement_tree(root) == {}
-        assert result.removed == (Removed("SG-9", 1, "status 'obsolete'"),)
-        assert section(report, "Links now naming no requirement") == (["SWC 'A' satisfies 'SG-9@1'"] if named else [])
+        assert requirement_tree(root) == ({"requirements/SG-9.yaml": _stub_text("SG-9", "SWR-1")} if named else {})
+        assert result.removed == (() if named else (Removed("SG-9", 1, "status 'obsolete'"),))
+        assert section(report, KEPT_AS_STUB_SECTION) == (
+            ["SG-9: removed by its status in this file, kept as a stub because SWC 'A' names it"] if named else []
+        )
+        assert section(report, "Links now naming no requirement") == []
 
     @pytest.mark.parametrize("stubbed", [False, True], ids=["removed", "turned-into-a-stub"])
     def test_a_link_from_a_requirement_the_run_removes_or_stubs_does_not_raise_a_new_stub_s_version(
@@ -617,7 +670,7 @@ class TestACompleteSet:
     def test_a_run_that_writes_and_removes_nothing_prints_no_change(self, root: Path) -> None:
         put(root, "requirements/SWR-1.yaml", external("SWR-1", 2))
         _, report = applied(root, delivered(need("SWR-1")))
-        assert report.splitlines()[-1] == "No change."
+        assert without_keys(report).splitlines()[-1] == "No change."
 
     @pytest.mark.parametrize("extra", [{"title": "New"}, {"revision": "9"}], ids=["update", "source-update"])
     def test_a_run_that_adds_or_updates_without_removing_prints_no_no_change_line(
@@ -640,7 +693,12 @@ class TestACompleteSet:
         )
         assert result.added == (("SWR-3", 3),)
         assert section(report, "Added") == ["SWR-3 (v3; links from before its removal stay unconfirmed)"]
-        assert (result.links_confirmed, result.links_needing_confirmation, result.links_dangling) == ((), (), ())
+        # The links left from before the removal were made against an older text: each needs confirming.
+        assert result.links_needing_confirmation == (
+            "SWC 'A' satisfies 'SWR-3@2'",
+            "Requirement 'SYS-1' derives from 'SWR-3@1'",
+        )
+        assert (result.links_confirmed, result.links_dangling) == ((), ())
 
     @pytest.mark.parametrize("pin", ["9", "9" * 5000], ids=["a-pin", "a-pin-past-int-digits"])
     @pytest.mark.parametrize("kept", [False, True], ids=["link-dropped", "link-kept"])
@@ -755,7 +813,7 @@ class TestACompleteSetRefused:
             "the import would turn one into a stub and leave the other",
         )
 
-    def test_an_ignored_type_id_an_architecture_requirement_holds_is_not_refused_and_left_unchanged(
+    def test_a_skipped_type_id_an_architecture_requirement_holds_is_not_refused_and_left_unchanged(
         self, root: Path
     ) -> None:
         put(root, "requirements/TC-1.yaml", architecture("TC-1", 4))
@@ -791,6 +849,220 @@ class TestACompleteSetRefused:
         with pytest.raises(PermissionError, match="injected removal failure"):
             apply_requirements_import(result)
         assert tree(root) == before
+
+
+# ---------------------------------------------------------------------------
+# Several sources: removal by source, the stubs, a shared id, requirements of no source
+# ---------------------------------------------------------------------------
+
+
+#: The two sources of the cases below: a system requirements file and a software requirements file.
+SYS, SW = "sys", "sw"
+
+
+def from_source(key: str, *items: dict[str, Any]) -> SelectedNeeds:
+    """The delivery *items* answered as a new version of *key*, in a block holding :data:`SYS` and :data:`SW`.
+
+    The answers read SWCraft's own names, skip ``test`` and remove by ``rejected``.
+    """
+    text = json.dumps(needs_document(*items))
+    (answers,) = own_names(text, not_imported=("test",)).sources.values()
+    block = RequirementsImportAnswers(
+        sources={name: answers if name == key else SourceAnswers() for name in sorted({SYS, SW, key})}
+    )
+    placing = Placing(answer=SourceAnswer("new version", key))
+    return parse_needs_text(text, block, file_name="needs.json", placing=placing)
+
+
+def sourceless(requirement_id: str, version: int = 1, *extra: str, typed: bool = True) -> str:
+    """The file text of an external requirement of no source: one written by hand, or by 0.26.0 when not *typed*."""
+    text = external(requirement_id, version, *extra).replace("import_source: needs\n", "")
+    return text if typed else text.replace("delivered:\n  type: req\n", "")
+
+
+def lines_of(report: str) -> list[str]:
+    return report.splitlines()
+
+
+class TestSeveralSources:
+    def test_a_second_source_s_import_removes_nothing_of_the_first(self, root: Path) -> None:
+        put(root, "requirements/SYS-1.yaml", external("SYS-1", 2, source=SYS))
+        put(root, "requirements/SYS-2.yaml", external("SYS-2", 1, source=SYS))
+        before = requirement_tree(root)
+        result, report = applied(root, from_source(SW, need("SW-1")))
+        assert requirement_tree(root) == {**before, "requirements/SW-1.yaml": external("SW-1", source=SW)}
+        assert (result.removed, result.stubs, result.changed) == ((), (), ())
+        assert SUMMARY.search(report).groups() == ("1", "0", "0", "0", "0")
+
+    def test_a_requirement_absent_from_its_file_another_source_names_becomes_a_stub(self, root: Path) -> None:
+        put(root, "requirements/SYS-1.yaml", external("SYS-1", 1, source=SYS))
+        put(root, "requirements/SW-1.yaml", external("SW-1", 1, "derived_from:", "- SYS-1@1", source=SW))
+        _, report = applied(root, from_source(SYS, need("SYS-2")))
+        assert requirement_tree(root) == {
+            "requirements/SYS-1.yaml": _stub_text("SYS-1", "SW-1").replace("version: 1", "version: 2"),
+            "requirements/SYS-2.yaml": external("SYS-2", source=SYS),
+            "requirements/SW-1.yaml": external("SW-1", 1, "derived_from:", "- SYS-1@2", source=SW),
+        }
+        assert section(report, "Changed") == ["SYS-1 v1 → v2 (replaced by a stub: absent from this delivery)"]
+        assert section(report, LINKS_UPDATED_SECTION) == ["SW-1 (SYS-1@1 → SYS-1@2)"]
+        assert section(report, "Links now needing confirmation") == []
+
+    @pytest.mark.parametrize("namer", ["another source", "no source"])
+    def test_a_status_removal_another_source_or_none_names_becomes_a_stub_and_is_listed(
+        self, root: Path, namer: str
+    ) -> None:
+        put(root, "requirements/SYS-1.yaml", external("SYS-1", 3, source=SYS))
+        if namer == "another source":
+            put(root, "requirements/SW-1.yaml", external("SW-1", 1, "derived_from:", "- SYS-1@3", source=SW))
+        else:
+            put(root, "requirements/SW-1.yaml", sourceless("SW-1", 1, "derived_from:", "- SYS-1@3"))
+        result, report = applied(root, from_source(SYS, need("SYS-1", status="rejected")))
+        assert requirement_tree(root)["requirements/SYS-1.yaml"] == _stub_text("SYS-1", "SW-1").replace(
+            "version: 1", "version: 4"
+        )
+        assert result.removed == ()
+        assert section(report, "Changed") == ["SYS-1 v3 → v4 (replaced by a stub: status 'rejected')"]
+        assert section(report, KEPT_AS_STUB_SECTION) == [
+            "SYS-1: removed by its status in this file, kept as a stub because SW-1 names it"
+        ]
+        assert result.links_dangling == ()
+
+    def test_a_status_removal_only_the_file_s_own_needs_name_is_removed_and_the_link_dangles(self, root: Path) -> None:
+        put(root, "requirements/SYS-1.yaml", external("SYS-1", 2, source=SYS))
+        put(root, "requirements/SYS-2.yaml", external("SYS-2", 1, "derived_from:", "- SYS-1@2", source=SYS))
+        put(root, "requirements/SW-1.yaml", external("SW-1", 1, source=SW))
+        selected = from_source(SYS, need("SYS-1", status="rejected"), need("SYS-2", derived_from=["SYS-1"]))
+        result, report = applied(root, selected)
+        assert sorted(requirement_tree(root)) == ["requirements/SW-1.yaml", "requirements/SYS-2.yaml"]
+        assert section(report, "Removed") == ["SYS-1 (was v2; status 'rejected')"]
+        assert section(report, "Links now naming no requirement") == ["Requirement 'SYS-2' derives from 'SYS-1@2'"]
+        assert result.kept_as_stub == ()
+
+    @pytest.mark.parametrize("naming_first", [True, False], ids=["naming-first", "rejection-first"])
+    def test_another_source_naming_a_requirement_its_file_rejects_gives_a_stub_in_either_order(
+        self, root: Path, naming_first: bool
+    ) -> None:
+        put(root, "requirements/P.yaml", external("P", 1, source=SYS))
+        put(root, "requirements/SYS-1.yaml", external("SYS-1", 1, source=SYS))
+        put(root, "requirements/SW-1.yaml", external("SW-1", 1, source=SW))
+        naming = from_source(SW, need("SW-1", derived_from=["P"]))
+        rejecting = from_source(SYS, need("P", status="rejected"), need("SYS-1"))
+        for selected in (naming, rejecting) if naming_first else (rejecting, naming):
+            applied(root, selected)
+        files = requirement_tree(root)
+        # Only the stub's version differs with the order: a requirement turned into a stub is raised, a new one
+        # starts at 1; the link naming it follows either way.
+        version = 2 if naming_first else 1
+        assert files["requirements/P.yaml"] == _stub_text("P", "SW-1").replace("version: 1", f"version: {version}")
+        # SW-1 is raised once, for the parent it gains, never for the parent's version.
+        assert files["requirements/SW-1.yaml"] == external("SW-1", 2, "derived_from:", f"- P@{version}", source=SW)
+
+    @pytest.mark.parametrize("naming_first", [True, False], ids=["naming-first", "rejection-first"])
+    def test_a_stub_one_source_names_and_another_rejects_stays_in_either_order(
+        self, root: Path, naming_first: bool
+    ) -> None:
+        naming = from_source(SW, need("SW-1", derived_from=["P"]))
+        rejecting = from_source(SYS, need("P", status="rejected"), need("SYS-1"))
+        reports = [
+            applied(root, selected)[1] for selected in ((naming, rejecting) if naming_first else (rejecting, naming))
+        ]
+        assert requirement_tree(root) == {
+            "requirements/P.yaml": _stub_text("P", "SW-1"),
+            "requirements/SW-1.yaml": external("SW-1", 1, "derived_from:", "- P@1", source=SW),
+            "requirements/SYS-1.yaml": external("SYS-1", source=SYS),
+        }
+        if naming_first:
+            assert section(reports[1], KEPT_AS_STUB_SECTION) == [
+                "P: removed by its status in this file, kept as a stub because SW-1 names it"
+            ]
+            assert section(reports[1], "Links now naming no requirement") == []
+        else:
+            assert section(reports[0], "Removed by status, not in the model") == ["P (status 'rejected')"]
+
+    @pytest.mark.parametrize("key", [SYS, SW])
+    def test_a_stub_no_source_names_any_more_is_removed_by_either_source_s_import(self, root: Path, key: str) -> None:
+        put(root, "requirements/P.yaml", _stub_text("P", "SW-1"))
+        put(root, "requirements/SYS-1.yaml", external("SYS-1", source=SYS))
+        put(root, "requirements/SW-1.yaml", external("SW-1", source=SW))
+        _, report = applied(root, from_source(key, need(f"{key.upper()}-1")))
+        assert "requirements/P.yaml" not in requirement_tree(root)
+        assert section(report, "Removed") == ["P (was v1; stub no longer named)"]
+
+    def test_a_held_stub_is_filled_by_the_source_that_delivers_it(self, root: Path) -> None:
+        put(root, "requirements/P.yaml", _stub_text("P", "SW-1"))
+        put(root, "requirements/SW-1.yaml", external("SW-1", 1, "derived_from:", "- P@1", source=SW))
+        result = plan(root, from_source(SYS, need("P")))
+        assert written(result) == {
+            "requirements/P.yaml": external("P", 2, source=SYS),
+            "requirements/SW-1.yaml": external("SW-1", 1, "derived_from:", "- P@2", source=SW),
+        }
+
+    def test_an_id_another_source_holds_is_refused_naming_both_and_nothing_is_written(self, root: Path) -> None:
+        put(root, "requirements/SYS-1.yaml", external("SYS-1", source=SYS))
+        caught = refusal(root, from_source(SW, need("SW-1"), need("SYS-1")))
+        assert caught.problems == (
+            "'SYS-1' belongs to the source 'sys' (requirements/SYS-1.yaml), and this file, of the source 'sw', "
+            "delivers it too: an id belongs to one source",
+        )
+
+    def test_a_left_out_need_whose_id_another_source_holds_is_untouched_and_counted(self, root: Path) -> None:
+        put(root, "requirements/SYS-1.yaml", external("SYS-1", source=SYS))
+        put(root, "requirements/SYS-2.yaml", external("SYS-2", source=SYS))
+        before = requirement_tree(root)
+        selected = from_source(SW, need("SYS-1", status="rejected"), need("SYS-2", type="test"), need("SW-1"))
+        result, report = applied(root, selected)
+        assert requirement_tree(root) == {**before, "requirements/SW-1.yaml": external("SW-1", source=SW)}
+        assert result.removed == ()
+        assert "2 left-out needs share an id with another source and were not touched." in lines_of(report)
+        assert section(report, "Removed by status, not in the model") == []
+
+    @pytest.mark.parametrize(
+        ("typed", "title", "entry", "version"),
+        [
+            (True, "Source information updated", "SWR-1 (import_source)", 3),
+            (False, "Changed", "SWR-1 v3 → v4 (delivered.type, import_source)", 4),
+        ],
+        ids=["typed", "untyped"],
+    )
+    def test_a_requirement_of_no_source_the_file_delivers_is_taken_over(
+        self, root: Path, typed: bool, title: str, entry: str, version: int
+    ) -> None:
+        put(root, "requirements/SWR-1.yaml", sourceless("SWR-1", 3, typed=typed))
+        result, report = applied(root, from_source(SW, need("SWR-1")))
+        assert requirement_tree(root) == {"requirements/SWR-1.yaml": external("SWR-1", version, source=SW)}
+        assert section(report, title) == [entry]
+        assert result.sources.taken_over == 1
+        assert "1 requirement of no source taken over by sw." in lines_of(report)
+
+    @pytest.mark.parametrize("status", [None, "rejected"], ids=["absent", "removed-by-status"])
+    def test_a_requirement_of_no_source_the_file_does_not_deliver_stays(self, root: Path, status: str | None) -> None:
+        put(root, "requirements/SWR-9.yaml", sourceless("SWR-9"))
+        items = [need("SW-1"), *([need("SWR-9", status=status)] if status else [])]
+        result, report = applied(root, from_source(SW, *items))
+        assert requirement_tree(root)["requirements/SWR-9.yaml"] == sourceless("SWR-9")
+        assert result.removed == ()
+        assert (
+            "1 imported requirement belongs to no source and stays as it is; import the file it came from, or delete "
+            "it by hand."
+        ) in lines_of(report)
+
+    def test_an_import_source_naming_no_source_of_the_block_is_one_of_no_source(self, root: Path) -> None:
+        put(root, "requirements/OLD-1.yaml", external("OLD-1", source="gone"))
+        put(root, "requirements/OLD-2.yaml", external("OLD-2", source="gone"))
+        result, report = applied(root, from_source(SW, need("OLD-2")))
+        assert requirement_tree(root) == {
+            "requirements/OLD-1.yaml": external("OLD-1", source="gone"),
+            "requirements/OLD-2.yaml": external("OLD-2", source=SW),
+        }
+        assert result.sources.orphans == (("gone", 2),)
+        lines = lines_of(report)
+        assert (
+            "Source 'gone' is not in requirements_import: the 2 requirements naming it in import_source belong to no "
+            "source."
+        ) in lines
+        assert sum("'gone'" in line for line in lines) == 1
+        assert section(report, "Source information updated") == ["OLD-2 (import_source)"]
+        assert "1 requirement of no source taken over by sw." in lines
 
 
 # ---------------------------------------------------------------------------
@@ -830,7 +1102,7 @@ class TestRefusals:
     def test_a_lone_surrogate_is_refused_by_the_read_back_naming_the_need_and_its_key(self, root: Path) -> None:
         text = '{"current_version": "S", "versions": {"S": {"needs": {"SWR-1": {"id": "SWR-1", "title": "T", '
         text += '"content": "bad \\ud800 text", "type": "req"}}}}}'
-        caught = refusal(root, parse_needs_text(text))
+        caught = refusal(root, parse_own_names(text))
         assert len(caught.problems) == 1
         assert caught.problems[0].startswith("need 'SWR-1': SWCraft's field 'description' holds text")
 
@@ -856,25 +1128,20 @@ class TestRefusals:
     def test_a_stub_that_would_not_read_back_is_refused_as_a_stub(self, root: Path) -> None:
         # The reader refuses a lone surrogate in a parent id (the report prints it), so the need is
         # built past it: the planner's read-back holds for any caller that hands it a Need.
-        built = Need("SWR-1", "Title of SWR-1", "Text of SWR-1.", "req", derived_from=("SG-\ud800",))
-        caught = refusal(root, SelectedNeeds(baseline="SRS-1", in_file_order=(built,)))
+        built = Need(
+            "SWR-1", "Title of SWR-1", "Text of SWR-1.", "req", derived_from=("SG-\ud800",), delivered={"type": "req"}
+        )
+        answers = own_names(needs_document(need("SWR-1")))
+        selected = SelectedNeeds(
+            baseline="SRS-1", in_file_order=(built,), source="needs", project=None, answers=answers.sources["needs"]
+        )
+        caught = refusal(root, selected)
         assert caught.problems[0] == (
             "need 'SWR-1': SWCraft's field 'derived_from' holds text the model's YAML reader cannot read back "
             "(a lone surrogate?)"
         )
         assert caught.problems[-1] == (
             "stub 'SG-\ud800': 'id' holds text the model's YAML reader cannot read back (a lone surrogate?)"
-        )
-
-    def test_a_need_text_that_would_not_read_back_names_swcraft_s_field_never_a_need_key(self, root: Path) -> None:
-        # Under --mapping the description is read from the team's own key (`body`, say), which the
-        # planner never sees: it names SWCraft's field, never the default source key `content`.
-        text = '{"current_version": "S", "versions": {"S": {"needs": {"SWR-1": {"id": "SWR-1", "title": "T", '
-        text += '"body": "bad \\ud800 text", "type": "req"}}}}}'
-        caught = refusal(root, parse_needs_text(text, parse_mapping_text("fields:\n  description: body\n")))
-        assert caught.problems == (
-            "need 'SWR-1': SWCraft's field 'description' holds text the model's YAML reader cannot read back "
-            "(a lone surrogate?)",
         )
 
     def test_a_rejected_id_two_files_declare_is_refused(self, root: Path) -> None:
@@ -942,7 +1209,7 @@ class TestStubs:
         assert written(result) == {
             "requirements/SG-9.yaml": (
                 "id: SG-9\ntitle: SG-9\ndescription: The real text.\nreq_type: req\nversion: 2\n"
-                "source: external\nbaseline: SRS-1\n"
+                "source: external\nbaseline: SRS-1\ndelivered:\n  type: req\nimport_source: needs\n"
             )
         }
         report = render_report(result, dry_run=False)
@@ -1055,7 +1322,8 @@ class TestLinks:
         put(root, "swc/A.yaml", "name: A\ntype: application\nsatisfies:\n- SWR-1@1\n- hardware:CORE0\n")
         result = plan(root, needs(need("SWR-1")))
         assert result.added == (("SWR-1", 2),)
-        assert (result.links_needing_confirmation, result.links_confirmed, result.links_dangling) == ((), (), ())
+        assert result.links_needing_confirmation == ("SWC 'A' satisfies 'SWR-1@1'",)
+        assert (result.links_confirmed, result.links_dangling) == ((), ())
 
     def test_an_incoming_child_the_run_leaves_unwritten_has_its_link_confirmed(self, root: Path) -> None:
         # SWR-1 already names SG-1@2 while SG-1 is at 1: the import brings SWR-1 unchanged (no
@@ -1112,9 +1380,6 @@ class TestStorage:
 # The delivery's version: --baseline, else the file's, else refused
 # ---------------------------------------------------------------------------
 
-#: A mapping that ignores two need types, for the header's *Not imported* line.
-IGNORING = parse_mapping_text("types:\n  req: req\n  test: ignore\n  review: ignore\n")
-
 
 class TestTheDeliveryVersion:
     def test_the_given_value_wins_over_the_file(self) -> None:
@@ -1124,7 +1389,12 @@ class TestTheDeliveryVersion:
         assert delivery_version(needs(baseline="SRS-1")) == DeliveryVersion("SRS-1", given=False)
 
     def test_neither_is_none(self) -> None:
-        assert delivery_version(read_needs_file(EXAMPLES / "empty-current-version.json")) is None
+        assert (
+            delivery_version(
+                read_needs(EXAMPLES / "empty-current-version.json", own_names(EXAMPLES / "empty-current-version.json"))
+            )
+            is None
+        )
 
     @pytest.mark.parametrize("blank", [" ", "  \t"])
     def test_a_blank_current_version_is_no_version_and_refused(self, tmp_path: Path, blank: str) -> None:
@@ -1141,16 +1411,24 @@ class TestTheDeliveryVersion:
     ) -> None:
         # The model root does not exist: the refusal comes first, so it is the one raised.
         with pytest.raises(RequirementsImportRefusal) as caught:
-            plan_requirements_import(tmp_path / "absent", read_needs_file(EXAMPLES / "empty-current-version.json"))
+            plan_requirements_import(
+                tmp_path / "absent",
+                read_needs(EXAMPLES / "empty-current-version.json", own_names(EXAMPLES / "empty-current-version.json")),
+            )
         assert caught.value.problems == (NO_DELIVERY_VERSION,)
 
     def test_an_empty_current_version_with_a_given_value_writes_it(self, root: Path) -> None:
         given = DeliveryVersion("abc123", given=True)
-        result = plan(root, read_needs_file(EXAMPLES / "empty-current-version.json"), baseline=given)
+        result = plan(
+            root,
+            read_needs(EXAMPLES / "empty-current-version.json", own_names(EXAMPLES / "empty-current-version.json")),
+            baseline=given,
+        )
         assert written(result) == {
             "requirements/SWR-1.yaml": (
                 "id: SWR-1\ntitle: Title of SWR-1\ndescription: The software shall do what SWR-1 says.\n"
-                "req_type: req\nversion: 1\nsource: external\nbaseline: abc123\n"
+                "req_type: req\nversion: 1\nsource: external\nbaseline: abc123\ndelivered:\n  type: req\n"
+                "import_source: empty-current-version\n"
             )
         }
         assert render_report(result, dry_run=False).splitlines()[0] == ("Requirements import: baseline abc123")
@@ -1183,61 +1461,77 @@ class TestTheDeliveryVersion:
         assert "baseline" not in written(result)["requirements/SG-1.yaml"]
 
 
+def skipping(*items: dict[str, Any]) -> SelectedNeeds:
+    """The delivery *items* read through answers that do not import ``test`` and ``review`` needs."""
+    return parse_own_names(json.dumps(needs_document(*items)), not_imported=("test", "review"))
+
+
 class TestTheHeader:
-    def test_the_file_s_version_and_no_mapping(self, root: Path) -> None:
+    def test_no_status_answered_removes_and_the_header_says_so(self, root: Path) -> None:
+        selected = needs(need("SWR-1"), need("SWR-2", status="draft"))
+        lines = render_report(plan(root, selected), dry_run=True).splitlines()
+        assert lines[1:3] == [
+            "Removed by status: none, since no status value is answered 'removes'.",
+            "Dry run: nothing was written.",
+        ]
+
+    def test_a_status_answered_removes_prints_no_line(self, root: Path) -> None:
+        report = render_report(plan(root, needs(need("SWR-1"), need("SWR-2", status="rejected"))), dry_run=True)
+        assert "Removed by status: none" not in report
+
+    def test_content_fills_the_descriptions(self, root: Path) -> None:
+        result = plan(root, needs(need("SWR-1")))
+        assert [load_yaml_document(planned.text)["description"] for planned in result.writes] == ["Text of SWR-1."]
+
+    @pytest.mark.parametrize("blank", ["", " \n"])
+    def test_a_blank_body_is_an_empty_description(self, root: Path, blank: str) -> None:
+        result = plan(root, needs(need("SWR-1", content=blank)))
+        assert written(result) == {
+            "requirements/SWR-1.yaml": external("SWR-1").replace("description: Text of SWR-1.", "description: ''")
+        }
+        assert result.added == (("SWR-1", 1),)
+
+    def test_the_file_s_version(self, root: Path) -> None:
         lines = render_report(plan(root, needs(need("SWR-1"))), dry_run=True).splitlines()
         assert lines[:4] == [
             "Requirements import: baseline SRS-1 (from the file)",
-            "Mapping: none (SWCraft's own names)",
+            "Removed by status: none, since no status value is answered 'removes'.",
             "Dry run: nothing was written.",
             "Summary: 1 added, 0 changed, 0 removed, 0 stubs created, 0 source updates",
         ]
 
-    def test_the_mapping_as_spelled_and_the_needs_it_ignores(self, root: Path) -> None:
-        selected = parse_needs_text(
-            json.dumps(
-                needs_document(
-                    need("TC-2", type="test"), need("SWR-1"), need("RV-1", type="review"), need("TC-1", type="test")
-                )
-            ),
-            IGNORING,
+    def test_the_needs_not_imported(self, root: Path) -> None:
+        selected = skipping(
+            need("TC-2", type="test"), need("SWR-1"), need("RV-1", type="review"), need("TC-1", type="test")
         )
         result = plan(root, selected, baseline=DeliveryVersion("abc", given=True))
-        assert result.ignored_types == ("test", "review", "test")
-        assert render_report(result, dry_run=False, mapping="../team.needs-mapping.yaml") == (
+        assert result.skipped_types == ("test", "review", "test")
+        assert without_keys(render_report(result, dry_run=False)) == (
             "Requirements import: baseline abc\n"
-            "Mapping: ../team.needs-mapping.yaml\n"
-            "Not imported: 3 needs of types the mapping ignores (review, test)\n"
+            "Not imported: 3 needs of types answered not imported (review, test)\n"
+            "Removed by status: none, since no status value is answered 'removes'.\n"
             "Summary: 1 added, 0 changed, 0 removed, 0 stubs created, 0 source updates\n"
             "\n"
             "Added:\n"
             "  SWR-1 (v1)\n"
         )
 
-    def test_two_needs_of_one_ignored_type_name_it_in_the_singular(self, root: Path) -> None:
-        selected = parse_needs_text(
-            json.dumps(needs_document(need("TC-1", type="test"), need("TC-2", type="test"))), IGNORING
+    def test_two_needs_of_one_skipped_type_name_it_in_the_singular(self, root: Path) -> None:
+        report = render_report(
+            plan(root, skipping(need("TC-1", type="test"), need("TC-2", type="test"))), dry_run=False
         )
-        report = render_report(plan(root, selected), dry_run=False, mapping="m.needs-mapping.yaml")
-        assert "Not imported: 2 needs of a type the mapping ignores (test)" in report.splitlines()
+        assert "Not imported: 2 needs of a type answered not imported (test)" in report.splitlines()
 
-    def test_no_not_imported_line_when_the_mapping_ignored_nothing(self, root: Path) -> None:
-        selected = parse_needs_text(json.dumps(needs_document(need("SWR-1"))), IGNORING)
-        report = render_report(plan(root, selected), dry_run=False, mapping="m.needs-mapping.yaml")
+    def test_no_not_imported_line_when_nothing_was_skipped(self, root: Path) -> None:
+        report = render_report(plan(root, skipping(need("SWR-1"))), dry_run=False)
         assert not any(line.startswith("Not imported:") for line in report.splitlines())
 
-    def test_a_mapping_spelled_with_a_control_or_an_undecodable_byte_prints_on_one_line_as_utf8(
-        self, root: Path
-    ) -> None:
-        report = render_report(plan(root, needs()), dry_run=False, mapping="a\nb\udcff.yaml")
-        assert report.splitlines()[1] == "Mapping: a\\nb\\udcff.yaml"
-        report.encode("utf-8")
-
     @pytest.mark.parametrize("dry_run", [False, True], ids=["applied", "dry"])
-    def test_the_summary_line_is_the_header_s_last_and_its_grammar_unchanged(self, root: Path, dry_run: bool) -> None:
-        selected = parse_needs_text(json.dumps(needs_document(need("TC-1", type="test"), need("SWR-1"))), IGNORING)
-        report = render_report(plan(root, selected), dry_run=dry_run, mapping="m.needs-mapping.yaml")
-        header = report.split("\n\n", 1)[0].splitlines()
+    def test_the_summary_line_is_the_header_s_last_but_the_plan_and_its_grammar_unchanged(
+        self, root: Path, dry_run: bool
+    ) -> None:
+        report = render_report(plan(root, skipping(need("TC-1", type="test"), need("SWR-1"))), dry_run=dry_run)
+        header = without_plan(report.split("\n\n", 1)[0].splitlines())
         assert header[-1] == "Summary: 1 added, 0 changed, 0 removed, 0 stubs created, 0 source updates"
         assert SUMMARY.fullmatch(header[-1]) is not None
         assert [line for line in report.splitlines() if line.startswith("Summary:")] == [header[-1]]
@@ -1246,70 +1540,6 @@ class TestTheHeader:
 # ---------------------------------------------------------------------------
 # The report's text
 # ---------------------------------------------------------------------------
-
-
-class TestTheMappingAsNamed:
-    """``mapping_as_named``: the report's mapping inside the project relative to it, else as spelled."""
-
-    @pytest.fixture
-    def project(self, tmp_path: Path) -> Path:
-        project = tmp_path / "project"
-        (project / "conf").mkdir(parents=True)
-        (project / "conf" / "team.needs-mapping.yaml").write_text("{}\n", encoding="utf-8", newline="\n")
-        return project
-
-    def test_an_absolute_spelling_inside_the_project_is_named_relative_to_it(self, project: Path) -> None:
-        spelled = str(project / "conf" / "team.needs-mapping.yaml")
-        assert mapping_as_named(spelled, project) == "conf/team.needs-mapping.yaml"
-
-    def test_a_relative_spelling_inside_the_project_is_named_relative_to_the_project(
-        self, project: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.chdir(project / "conf")
-        assert mapping_as_named("../conf/team.needs-mapping.yaml", project) == "conf/team.needs-mapping.yaml"
-
-    def test_a_project_root_spelled_through_a_symlink_is_the_same_directory(
-        self, project: Path, tmp_path: Path
-    ) -> None:
-        link = tmp_path / "link"
-        symlink_or_skip(link, project)
-        spelled = str(project / "conf" / "team.needs-mapping.yaml")
-        assert mapping_as_named(spelled, link) == "conf/team.needs-mapping.yaml"
-
-    def test_a_mapping_outside_the_project_is_named_as_spelled(self, project: Path, tmp_path: Path) -> None:
-        outside = tmp_path / "team.needs-mapping.yaml"
-        outside.write_text("{}\n", encoding="utf-8", newline="\n")
-        assert mapping_as_named(str(outside), project) == str(outside)
-
-    def test_a_case_differing_spelling_is_inside_where_the_filesystem_folds_case(
-        self, project: Path, tmp_path: Path
-    ) -> None:
-        if case_sensitive_under(tmp_path):
-            pytest.skip("the file system under tmp_path does not fold case")
-        spelled = str(tmp_path / "PROJECT" / "conf" / "team.needs-mapping.yaml")
-        assert mapping_as_named(spelled, project) == "conf/team.needs-mapping.yaml"
-
-    def test_an_os_error_from_the_identity_check_names_the_mapping_as_spelled(
-        self, project: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        def refuse(first: object, second: object) -> bool:
-            raise PermissionError("denied")
-
-        monkeypatch.setattr(requirements_import.os.path, "samefile", refuse)
-        spelled = str(project / "conf" / "team.needs-mapping.yaml")
-        assert mapping_as_named(spelled, project) == spelled
-
-    def test_a_spelling_through_a_missing_folder_is_named_by_its_resolved_path(
-        self, project: Path, tmp_path: Path
-    ) -> None:
-        """The spelled path's check fails on the missing folder, and the resolved one is tried."""
-        spelled = str(tmp_path / "missing" / ".." / "project" / "conf" / "team.needs-mapping.yaml")
-        assert not (tmp_path / "missing").exists()
-        assert mapping_as_named(spelled, project) == "conf/team.needs-mapping.yaml"
-
-    def test_the_report_still_escapes_what_the_helper_returns(self, root: Path) -> None:
-        report = render_report(plan(root, needs()), dry_run=False, mapping=mapping_as_named("a\nb.yaml", root))
-        assert report.splitlines()[1] == "Mapping: a\\nb.yaml"
 
 
 class TestTheReport:
@@ -1338,7 +1568,6 @@ class TestTheReport:
     def test_every_section_in_order(self, root: Path) -> None:
         assert render_report(self._every_section(root), dry_run=False) == (
             "Requirements import: baseline SRS-1 (from the file)\n"
-            "Mapping: none (SWCraft's own names)\n"
             "Summary: 1 added, 1 changed, 1 removed, 1 stubs created, 1 source updates\n"
             "\n"
             "Added:\n"
@@ -1371,13 +1600,24 @@ class TestTheReport:
             "\n"
             "Links now naming no requirement:\n"
             "  SWC 'A' satisfies 'DEL-1@2'\n"
+            "\n"
+            f"{NONE_SECTION}:\n"
+            "  No ASIL: the requirements take no part in the safety checks.\n"
+            "\n"
+            f"{KEYS_SECTION}:\n"
+            "  id: identity (6 of 6 needs)\n"
+            "  type: identity (6 of 6 needs)\n"
+            "  title: title (6 of 6 needs)\n"
+            "  content: description (6 of 6 needs)\n"
+            "  derived_from: read into parent (2 of 6 needs)\n"
+            "  status: read into status (2 of 6 needs)\n"
+            "  document: read into document (1 of 6 needs)\n"
         )
 
     def test_the_dry_run_header(self, root: Path) -> None:
         lines = render_report(self._every_section(root), dry_run=True).splitlines()
-        assert lines[:4] == [
+        assert lines[:3] == [
             "Requirements import: baseline SRS-1 (from the file)",
-            "Mapping: none (SWCraft's own names)",
             "Dry run: nothing was written.",
             "Summary: 1 added, 1 changed, 1 removed, 1 stubs created, 1 source updates",
         ]
@@ -1403,25 +1643,34 @@ class TestTheReport:
             match = SUMMARY.fullmatch(summaries[0])
             assert match is not None and match.groups() == ("2", "1", "1", "2", "1")
             assert summaries[0].isascii()
-            header = report.split("\n\n", 1)[0].splitlines()
+            header = without_plan(report.split("\n\n", 1)[0].splitlines())
             assert header[-1] == summaries[0]
 
     def test_the_summary_grammar_on_a_no_change_run(self, root: Path) -> None:
         result = plan(root, needs())
         for dry_run in (False, True):
-            lines = render_report(result, dry_run=dry_run).splitlines()
+            lines = without_plan(without_keys(render_report(result, dry_run=dry_run)).splitlines())
             assert SUMMARY.fullmatch(lines[-2]) is not None
             assert SUMMARY.fullmatch(lines[-2]).groups() == ("0", "0", "0", "0", "0")
             assert lines[-1] == "No change."
 
     def test_a_dry_run_report_of_nothing(self, root: Path) -> None:
-        assert render_report(plan(root, needs()), dry_run=True) == (
+        result = plan(root, needs())
+        assert render_report(result, dry_run=True) == (
             "Requirements import: baseline SRS-1 (from the file)\n"
-            "Mapping: none (SWCraft's own names)\n"
+            "Removed by status: none, since no status value is answered 'removes'.\n"
             "Dry run: nothing was written.\n"
             "Summary: 0 added, 0 changed, 0 removed, 0 stubs created, 0 source updates\n"
             "No change.\n"
+            f"Plan: {result.digest}\n"
+            "\n"
+            f"{NONE_SECTION}:\n"
+            "  No ASIL: the requirements take no part in the safety checks.\n"
+            "  No parent: there is no chain to the requirements they derive from.\n"
+            "  No document: every requirement is in one group, without a document.\n"
+            "  No status: no requirement is left out because of its status.\n"
         )
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", result.digest or "")
 
     def test_a_baseline_holding_a_summary_line_prints_one_summary(self, root: Path) -> None:
         # Guards the injected line printing ahead of the real one.
@@ -1464,6 +1713,432 @@ class TestTheReport:
 
 
 # ---------------------------------------------------------------------------
+# The key table: every key of the needs file and what becomes of it
+# ---------------------------------------------------------------------------
+
+
+#: A team's answers: the level in ``safety``, the parents in ``derived_from``, ``info`` needs not imported.
+TEAM_ANSWERS = RequirementsImportAnswers(
+    sources={
+        "needs": SourceAnswers(
+            types={"swreq": "requirement", "info": "not imported"},
+            asil={"safety": {}},
+            parent=["derived_from"],
+            document=[],
+            status={},
+        )
+    }
+)
+
+
+def team_need(requirement_id: str, **fields: Any) -> dict[str, Any]:
+    """:func:`need` of type ``swreq``, the type :data:`TEAM_ANSWERS` imports, unless *fields* names another."""
+    return need(requirement_id, type=fields.pop("type", "swreq"), **fields)
+
+
+#: The two fields :data:`TEAM_ANSWERS` names, held and empty: a need of the file must hold each.
+_NO_TEAM_FIELDS = {"safety": None, "derived_from": None}
+
+
+def team_needs(*items: dict[str, Any]) -> str:
+    """The needs file text of *items*."""
+    return json.dumps(needs_document(*items))
+
+
+def parse_team(text: str, *, context: tuple[str, ...] = ()) -> SelectedNeeds:
+    """*text* read through :data:`TEAM_ANSWERS`, with *context* the fields kept for the assistant."""
+    answers = TEAM_ANSWERS.model_copy(deep=True)
+    answers.sources["needs"].context.extend(context)
+    return parse_needs_text(text, answers, file_name="needs.json")
+
+
+class TestTheKeyTable:
+    def test_every_key_of_the_read_needs_is_listed_once_with_its_fate(self, root: Path) -> None:
+        selected = parse_team(
+            team_needs(
+                team_need("SWR-1", safety="B", is_external=False, docname="srs", satisfies=[]),
+                team_need("SWR-2", derived_from=["SWR-1"], derived_from_back=[], satisfies_back=[], lineno=4),
+                team_need("INFO-1", type="info", only_on_info="x"),
+            )
+        )
+        report = render_report(plan(root, selected), dry_run=True)
+        assert section(report, KEYS_SECTION) == [
+            "id: identity (2 of 2 needs)",
+            "type: identity (2 of 2 needs)",
+            "title: title (2 of 2 needs)",
+            "content: description (2 of 2 needs)",
+            "safety: read into asil (1 of 2 needs)",
+            "derived_from: read into parent (1 of 2 needs)",
+            f"{NOT_KEPT_LINE} (3 keys): is_external, docname, lineno",
+            f"{EMPTY_LINE} (1 field): satisfies",
+            "derived_from_back: not kept, the mirror of 'derived_from' (1 of 2 needs)",
+            "satisfies_back: not kept, the mirror of 'satisfies' (1 of 2 needs)",
+        ]
+
+    def test_a_field_no_read_need_fills_stands_on_its_own_line_after_the_build_s_keys(self, root: Path) -> None:
+        selected = parse_team(
+            team_needs(
+                team_need("SWR-1", layout=None, style="", tags=[], owner="", spec={}, lineno=3, **_NO_TEAM_FIELDS),
+                team_need("SWR-2", layout=None, style=[], owner="me", **_NO_TEAM_FIELDS),
+                team_need("INFO-1", type="info", layout="wide"),
+            )
+        )
+        assert section(render_report(plan(root, selected), dry_run=True), KEYS_SECTION)[-3:] == [
+            f"{NOT_NAMED_LINE} (2 fields): owner, spec",
+            f"{NOT_KEPT_LINE} (1 key): lineno",
+            f"{EMPTY_LINE} (3 fields): layout, style, tags",
+        ]
+
+    def test_the_keys_not_kept_stand_in_the_order_the_file_first_holds_them(self, root: Path) -> None:
+        selected = parse_team(
+            team_needs(team_need("SWR-1", lineno=3, **_NO_TEAM_FIELDS), team_need("SWR-2", docname="srs", lineno=4))
+        )
+        report = render_report(plan(root, selected), dry_run=True)
+        assert section(report, KEYS_SECTION)[-1] == f"{NOT_KEPT_LINE} (2 keys): lineno, docname"
+
+    def test_one_key_not_kept_is_counted_as_one_key(self, root: Path) -> None:
+        report = render_report(
+            plan(root, parse_team(team_needs(team_need("SWR-1", lineno=2, **_NO_TEAM_FIELDS)))), dry_run=True
+        )
+        assert section(report, KEYS_SECTION)[-1] == f"{NOT_KEPT_LINE} (1 key): lineno"
+        assert section(report, KEYS_SECTION)[0] == "id: identity (1 of 1 need)"
+
+    def test_a_key_kept_by_context_is_kept(self, root: Path) -> None:
+        answers = own_names(needs_document(need("SWR-1", docname="srs")))
+        answers.sources["needs"].context.append("docname")
+        selected = parse_needs_text(
+            json.dumps(needs_document(need("SWR-1", docname="srs"))), answers, file_name="needs.json"
+        )
+        report = render_report(plan(root, selected), dry_run=True)
+        assert "docname: kept (1 of 1 need)" in section(report, KEYS_SECTION)
+
+    def test_a_delivery_of_no_need_prints_no_key_table(self, root: Path) -> None:
+        report = render_report(plan(root, needs()), dry_run=True)
+        assert f"{KEYS_SECTION}:" not in report.splitlines()
+
+    def test_a_key_with_a_control_character_or_a_lone_surrogate_is_printed_escaped(self, root: Path) -> None:
+        text = team_needs(team_need("SWR-1", **{"a\nb": {"x": 1}, "\udcff": 2}, **_NO_TEAM_FIELDS))
+        report = render_report(plan(root, parse_team(text)), dry_run=True)
+        assert section(report, KEYS_SECTION)[-1] == f"{NOT_NAMED_LINE} (2 fields): a\\nb, \\udcff"
+        report.encode("utf-8")
+
+    def test_a_field_named_by_no_answer_is_listed_and_one_context_names_is_kept(self, root: Path) -> None:
+        text = team_needs(team_need("SWR-1", owner="me", priority="high", **_NO_TEAM_FIELDS))
+        lines = section(render_report(plan(root, parse_team(text, context=("priority",))), dry_run=True), KEYS_SECTION)
+        assert "priority: kept (1 of 1 need)" in lines
+        assert lines[-1] == f"{NOT_NAMED_LINE} (1 field): owner"
+
+
+class TestTheRefusalReport:
+    def test_a_refused_value_is_named_beside_the_key_table(self) -> None:
+        text = team_needs(
+            team_need("SWR-1", owner={"name": "me"}, **_NO_TEAM_FIELDS), team_need("SWR-2", reviewer="you", version=3)
+        )
+        with pytest.raises(InterchangeError) as caught:
+            parse_team(text, context=("owner", "reviewer"))
+        report = render_refusal(caught.value)
+        lines = report.splitlines()
+        assert lines[:3] == ["Requirements import: refused", f"Refused: {caught.value}", "Nothing was written."]
+        assert caught.value.pointer == "/versions/SRS-1/needs/SWR-1/owner"
+        assert section(report, KEYS_SECTION)[-3:] == [
+            "owner: kept (1 of 2 needs)",
+            "reviewer: kept (1 of 2 needs)",
+            f"{NOT_NAMED_LINE} (1 field): version",
+        ]
+
+    def test_a_refusal_of_a_value_carries_the_table_too(self) -> None:
+        with pytest.raises(InterchangeError) as caught:
+            parse_team(team_needs(team_need("SWR-1", safety=7, derived_from=None)))
+        assert caught.value.pointer == "/versions/SRS-1/needs/SWR-1/safety"
+        assert [row.key for row in caught.value.keys or ()] == [
+            "id",
+            "type",
+            "title",
+            "content",
+            "safety",
+            "derived_from",
+        ]
+
+    def test_an_open_question_carries_the_table_too(self) -> None:
+        with pytest.raises(InterchangeError) as caught:
+            parse_team(team_needs(team_need("SWR-1", safety="Z")))
+        assert caught.value.pointer is None
+        assert [row.key for row in caught.value.keys or ()] == ["id", "type", "title", "content", "safety"]
+
+    def test_a_refusal_before_the_needs_carries_no_table(self) -> None:
+        with pytest.raises(InterchangeError) as caught:
+            parse_team(json.dumps({"current_version": "X", "versions": {}}))
+        assert caught.value.keys is None
+
+    def test_a_needs_amount_refusal_carries_the_table(self) -> None:
+        document = needs_document(team_need("SWR-1", safety=None, derived_from=None))
+        document["versions"]["SRS-1"]["needs_amount"] = 2
+        with pytest.raises(InterchangeError) as caught:
+            parse_team(json.dumps(document))
+        assert caught.value.pointer == "/versions/SRS-1/needs_amount"
+        assert [row.key for row in caught.value.keys or ()] == [
+            "id",
+            "type",
+            "title",
+            "content",
+            "safety",
+            "derived_from",
+        ]
+
+    def test_an_entry_that_is_no_object_is_not_counted_as_a_read_need(self) -> None:
+        document = needs_document(team_need("SWR-1", safety=None, derived_from=None))
+        document["versions"]["SRS-1"]["needs"]["SWR-2"] = 7
+        with pytest.raises(InterchangeError) as caught:
+            parse_team(json.dumps(document))
+        assert caught.value.pointer == "/versions/SRS-1/needs/SWR-2"
+        report = render_refusal(caught.value)
+        assert section(report, KEYS_SECTION)[0] == "id: identity (1 of 1 need)"
+
+
+# ---------------------------------------------------------------------------
+# A question answered with no field: the key of SWCraft's name is not kept, never read
+# ---------------------------------------------------------------------------
+
+
+class TestAQuestionAnsweredWithNoField:
+    def test_the_key_is_not_kept_and_the_field_stays_empty(self, root: Path) -> None:
+        selected = parse_own_names(json.dumps(needs_document(need("SWR-1", asil="B"))), none=("asil",))
+        assert (selected.needs[0].asil, selected.needs[0].delivered) == (None, {"type": "req"})
+        report = render_report(plan(root, selected), dry_run=True)
+        assert f"{NOT_NAMED_LINE} (1 field): asil" in section(report, KEYS_SECTION)
+
+    def test_a_parent_key_answered_with_no_field_makes_no_stub(self, root: Path) -> None:
+        selected = parse_own_names(json.dumps(needs_document(need("SWR-1", derived_from=["SG-9"]))), none=("parent",))
+        assert selected.needs[0].derived_from == ()
+        result = plan(root, selected)
+        assert result.stubs == ()
+        assert written(result) == {"requirements/SWR-1.yaml": external("SWR-1", 1)}
+
+    def test_a_status_key_answered_with_no_field_removes_nothing(self, root: Path) -> None:
+        selected = parse_own_names(json.dumps(needs_document(need("SWR-1", status="rejected"))), none=("status",))
+        assert [entry.id for entry in selected.needs] == ["SWR-1"]
+        assert selected.removed == ()
+
+    def test_a_re_import_reports_the_value_lost_as_a_change_before_anything_is_written(self, root: Path) -> None:
+        put(root, "requirements/SWR-1.yaml", external("SWR-1", 1, "asil: C"))
+        selected = parse_own_names(json.dumps(needs_document(need("SWR-1", asil="C"))), none=("asil",))
+        result = plan(root, selected)
+        assert written(result) == {"requirements/SWR-1.yaml": external("SWR-1", 2)}
+        report = render_report(result, dry_run=True)
+        assert section(report, "Changed") == ["SWR-1 v1 → v2 (ASIL cleared)"]
+
+
+# ---------------------------------------------------------------------------
+# The fields kept as delivered: which change bumps, which is a rewrite without a bump, which writes nothing
+# ---------------------------------------------------------------------------
+
+#: A team's answers: the level in ``safety``, the parents in the link ``parent``, the document in ``doc``, the
+#: status in ``state``; nothing kept for the assistant.
+DELIVERED_ANSWERS = RequirementsImportAnswers(
+    sources={
+        "needs": SourceAnswers(
+            types={"req": "requirement", "spec": "requirement"},
+            asil={"safety": {"SAFETY_B": "B"}},
+            parent=["parent"],
+            document=["doc"],
+            status={"state": {"open": "kept", "approved": "kept"}},
+        )
+    }
+)
+
+#: One need of :data:`DELIVERED_ANSWERS`, every answered field filled, and a field no answer names.
+_FILLED = {"safety": "SAFETY_B", "parent": ["SG-1.p1"], "doc": "SRS", "state": "open", "priority": "low"}
+
+
+def team_delivery(context: tuple[str, ...] = (), **fields: Any) -> SelectedNeeds:
+    """One need ``SWR-1`` holding :data:`_FILLED` with *fields* over it, read through :data:`DELIVERED_ANSWERS`.
+
+    *context* is the ``context`` answer.
+    """
+    document = needs_document(need("SG-1"), need("SWR-1", **(_FILLED | fields)))
+    document["versions"]["SRS-1"]["needs_schema"] = {"properties": {"parent": {"field_type": "links"}}}
+    answers = DELIVERED_ANSWERS.model_copy(deep=True)
+    answers.sources["needs"].context.extend(context)
+    return parse_needs_text(json.dumps(document), answers, file_name="needs.json")
+
+
+def imported_once(root: Path, selected: SelectedNeeds) -> None:
+    apply_requirements_import(plan(root, selected))
+
+
+def delivered_of(result: ImportPlan) -> dict[str, Any]:
+    """The ``delivered`` map of ``SWR-1`` as *result* writes it."""
+    return load_yaml_document(written(result)["requirements/SWR-1.yaml"])["delivered"]
+
+
+class TestTheDeliveredFields:
+    def test_the_type_and_the_status_field_are_kept_raw_and_the_other_answered_fields_fill_their_own(
+        self, root: Path
+    ) -> None:
+        requirement = load_yaml_document(written(plan(root, team_delivery()))["requirements/SWR-1.yaml"])
+        assert (requirement["asil"], requirement["document"], requirement["derived_from"]) == ("B", "SRS", ["SG-1@1"])
+        assert requirement["delivered"] == {"type": "req", "state": "open"}
+        assert requirement["import_source"] == "needs"
+
+    def test_a_parent_field_context_names_keeps_its_condition_and_part_raw(self, root: Path) -> None:
+        selected = team_delivery(("parent",), parent=["SG-1.p1", 'SG-1[status=="open"]'])
+        assert delivered_of(plan(root, selected)) == {
+            "type": "req",
+            "parent": ["SG-1.p1", 'SG-1[status=="open"]'],
+            "state": "open",
+        }
+
+    def test_a_chosen_field_keeps_a_value_equal_to_its_declared_default(self, root: Path) -> None:
+        assert delivered_of(plan(root, team_delivery(("collapse",), collapse=False)))["collapse"] is False
+
+    def test_an_unnamed_field_holding_an_object_is_not_kept_and_refuses_nothing(self, root: Path) -> None:
+        assert delivered_of(plan(root, team_delivery(owner={"name": "me"}))) == {"type": "req", "state": "open"}
+
+    def test_a_type_change_bumps(self, root: Path) -> None:
+        imported_once(root, team_delivery())
+        result = plan(root, team_delivery(type="spec"))
+        assert [tuple(change)[:4] for change in result.changed] == [("SWR-1", 1, 2, ("delivered.type",))]
+
+    @pytest.mark.parametrize(
+        ("context", "fields", "moved"),
+        [
+            pytest.param((), {"state": "approved"}, ("delivered.state",), id="status"),
+            pytest.param(("safety",), {"safety": "B"}, ("delivered.safety",), id="same-level-raw-spelling"),
+            pytest.param(("parent",), {"parent": ["SG-1"]}, ("delivered.parent",), id="moved-parent-spelling-same-ids"),
+            pytest.param(("priority",), {"priority": "high"}, ("delivered.priority",), id="context-field"),
+        ],
+    )
+    def test_a_change_of_a_kept_field_alone_is_a_rewrite_without_a_bump(
+        self, root: Path, context: tuple[str, ...], fields: dict[str, Any], moved: tuple[str, ...]
+    ) -> None:
+        imported_once(root, team_delivery(context))
+        result = plan(root, team_delivery(context, **fields))
+        assert result.changed == ()
+        assert result.source_updated == (("SWR-1", moved),)
+        assert load_yaml_document(written(result)["requirements/SWR-1.yaml"])["version"] == 1
+
+    @pytest.mark.parametrize(
+        ("before", "after"),
+        [pytest.param(1, True, id="integer-to-boolean"), pytest.param([0], [False], id="list-member")],
+    )
+    def test_a_kept_value_that_changes_its_kind_alone_is_a_rewrite(self, root: Path, before: Any, after: Any) -> None:
+        imported_once(root, team_delivery(("priority",), priority=before))
+        result = plan(root, team_delivery(("priority",), priority=after))
+        assert (result.changed, result.source_updated) == ((), (("SWR-1", ("delivered.priority",)),))
+        assert delivered_of(result)["priority"] == after
+        assert type(delivered_of(result)["priority"]) is type(after)
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            pytest.param({"priority": "high"}, id="changed"),
+            pytest.param({"owner": "me"}, id="added"),
+            pytest.param({"safety": "B", "parent": ["SG-1"], "doc": "SRS"}, id="answered-raw-spellings"),
+        ],
+    )
+    def test_a_change_only_in_fields_not_kept_changes_no_file(self, root: Path, fields: dict[str, Any]) -> None:
+        imported_once(root, team_delivery())
+        result = plan(root, team_delivery(**fields))
+        assert (written(result), result.changed, result.source_updated) == ({}, (), ())
+
+    def test_a_field_added_to_context_is_added_by_the_next_import_of_the_same_file(self, root: Path) -> None:
+        imported_once(root, team_delivery())
+        result = plan(root, team_delivery(("priority",)))
+        assert (result.changed, result.source_updated) == ((), (("SWR-1", ("delivered.priority",)),))
+        assert delivered_of(result) == {"type": "req", "state": "open", "priority": "low"}
+
+    def test_a_field_taken_out_of_context_is_removed_unless_the_status_answer_names_it(self, root: Path) -> None:
+        imported_once(root, team_delivery(("priority", "state")))
+        result = plan(root, team_delivery())
+        assert (result.changed, result.source_updated) == ((), (("SWR-1", ("delivered.priority",)),))
+        assert delivered_of(result) == {"type": "req", "state": "open"}
+
+    def test_a_kept_field_moving_beside_a_bump_is_named_with_it(self, root: Path) -> None:
+        imported_once(root, team_delivery())
+        result = plan(root, team_delivery(title="New", state="approved"))
+        assert [tuple(change)[:4] for change in result.changed] == [("SWR-1", 1, 2, ("title", "delivered.state"))]
+
+    def test_an_import_from_another_source_rewrites_without_a_bump(self, root: Path) -> None:
+        imported_once(root, team_delivery())
+        answers = RequirementsImportAnswers(sources={"other": DELIVERED_ANSWERS.sources["needs"]})
+        document = needs_document(need("SG-1"), need("SWR-1", **_FILLED))
+        document["versions"]["SRS-1"]["needs_schema"] = {"properties": {"parent": {"field_type": "links"}}}
+        result = plan(root, parse_needs_text(json.dumps(document), answers, file_name="other.json"))
+        assert result.changed == ()
+        assert ("SWR-1", ("import_source",)) in result.source_updated
+
+    @pytest.mark.parametrize("context", [pytest.param([], id="no-answer"), pytest.param(["docname"], id="context")])
+    def test_docname_is_kept_only_when_an_answer_names_it(self, root: Path, context: list[str]) -> None:
+        answers = own_names(needs_document(need("SWR-1", docname="index")))
+        answers.sources["needs"].context.extend(context)
+        selected = parse_needs_text(
+            json.dumps(needs_document(need("SWR-1", docname="index"))), answers, file_name="needs.json"
+        )
+        requirement = load_yaml_document(written(plan(root, selected))["requirements/SWR-1.yaml"])
+        assert ("docname" in requirement["delivered"]) == bool(context)
+        assert "document" not in requirement
+
+    def test_a_held_stub_filled_by_the_import_gets_its_source(self, root: Path) -> None:
+        put(root, "requirements/SG-9.yaml", _stub_text("SG-9", "SWR-1"))
+        text = written(plan(root, needs(need("SG-9"))))["requirements/SG-9.yaml"]
+        assert load_yaml_document(text)["import_source"] == "needs"
+        assert "stub" not in load_yaml_document(text)
+
+    def test_a_new_stub_carries_no_source(self, root: Path) -> None:
+        text = written(plan(root, needs(need("SWR-1", derived_from=["SG-9"]))))["requirements/SG-9.yaml"]
+        assert "import_source" not in load_yaml_document(text)
+
+
+class TestTheDeliveredFieldsInTheReport:
+    def test_a_type_change_is_printed_with_both_types(self, root: Path) -> None:
+        imported_once(root, team_delivery())
+        report = render_report(plan(root, team_delivery(type="spec")), dry_run=True)
+        (entry,) = section(report, "Changed")
+        assert entry == "SWR-1 v1 → v2 (delivered.type)"
+        assert details(report, entry) == ["type: req → spec"]
+
+    def test_a_kept_field_change_names_its_key_under_source_information_updated(self, root: Path) -> None:
+        imported_once(root, team_delivery(("priority",)))
+        report = render_report(
+            plan(root, team_delivery(("priority",), state="approved", priority="high")), dry_run=True
+        )
+        assert section(report, "Source information updated") == ["SWR-1 (delivered.state, delivered.priority)"]
+        assert "Changed:" not in report.splitlines()
+
+    def test_a_context_field_no_need_holds_is_named_once(self, root: Path) -> None:
+        selected = team_delivery(("priority", "reviewer", "owner"))
+        result = plan(root, selected)
+        assert result.absent_context == ("reviewer", "owner")
+        lines = section(render_report(result, dry_run=True), KEYS_SECTION)
+        assert [line for line in lines if "reviewer" in line] == [
+            "Kept by the context answer, held by no need (2 fields): reviewer, owner"
+        ]
+        assert delivered_of(result) == {"type": "req", "state": "open", "priority": "low"}
+
+    def test_a_changed_answer_reads_the_same_delivery_through_the_rules(self, root: Path) -> None:
+        imported_once(root, team_delivery())
+        answers = DELIVERED_ANSWERS.model_copy(deep=True)
+        answers.sources["needs"].asil = {"safety": {"SAFETY_B": "C"}}
+        answers.sources["needs"].status = {"state": {"open": "removes", "approved": "kept"}}
+        document = needs_document(
+            need("SG-1"), need("SWR-1", **_FILLED), need("SWR-2", **(_FILLED | {"state": "approved"}))
+        )
+        document["versions"]["SRS-1"]["needs_schema"] = {"properties": {"parent": {"field_type": "links"}}}
+        result = plan(root, parse_needs_text(json.dumps(document), answers, file_name="needs.json"))
+        assert [entry.id for entry in result.removed] == ["SWR-1"]
+        assert load_yaml_document(written(result)["requirements/SWR-2.yaml"])["asil"] == "C"
+
+    def test_each_question_answered_with_no_field_prints_its_consequence(self, root: Path) -> None:
+        selected = parse_own_names(json.dumps(needs_document(need("SWR-1", asil="B"))), none=("asil",))
+        assert section(render_report(plan(root, selected), dry_run=True), NONE_SECTION) == [
+            "No ASIL: the requirements take no part in the safety checks.",
+            "No parent: there is no chain to the requirements they derive from.",
+            "No document: every requirement is in one group, without a document.",
+            "No status: no requirement is left out because of its status.",
+        ]
+
+
+# ---------------------------------------------------------------------------
 # What changed, printed under each entry of *Changed*
 # ---------------------------------------------------------------------------
 
@@ -1495,7 +2170,7 @@ class TestTheChangedDetail:
             "text: numbers 600 → 650; terms added: overheat; terms removed: temperature",
             "ASIL: B → D",
         )
-        assert render_report(result, dry_run=False).split("\n\n")[1] == (
+        assert without_keys(render_report(result, dry_run=False)).split("\n\n")[1] == (
             "Changed:\n"
             "  SWR-1 v3 → v4 (description, asil)\n"
             "    text: numbers 600 → 650; terms added: overheat; terms removed: temperature\n"
@@ -1726,7 +2401,7 @@ class TestTheApply:
         brings changed, a stub) and the mixed run (a change, a removal, a stub).
         What this does not reach: a need shape none of them holds.
         """
-        result = plan(root, read_needs_file(EXAMPLES / example))
+        result = plan(root, read_needs(EXAMPLES / example, own_names(EXAMPLES / example)))
         assert result.writes
         apply_requirements_import(result)
         assert check_unknown_keys(str(root)).issues == []
@@ -1736,7 +2411,7 @@ class TestTheApply:
         assert check_unknown_keys(str(root)).issues == []
 
     def test_an_imported_file_is_the_bytes_write_element_writes(self, root: Path, tmp_path: Path) -> None:
-        result = plan(root, read_needs_file(EXAMPLES / "profile-example.json"))
+        result = plan(root, read_needs(EXAMPLES / "profile-example.json", own_names(EXAMPLES / "profile-example.json")))
         apply_requirements_import(result)
         other = make_empty_model_root(tmp_path / "other")
         for planned in result.writes:

@@ -153,17 +153,18 @@ function matchersOf(pattern: RegExp): Array<[string, number]> {
   });
 }
 
-test("one views_root queue per window, with two tasks: Build's queueViewsRootWrite member and the Diagrams press's", () => {
-  // Every views_root writer of a window waits its turn in one SerialRunner. What the two queued
-  // tasks run is buildFlow.test.ts's and diagramsPress.test.ts's; that the press spawns nothing
+test("one views_root queue per window, with three tasks: Build's queueViewsRootWrite member, the Diagrams press's and the traceability tab's", () => {
+  // Every views_root writer of a window waits its turn in one SerialRunner; the traceability
+  // tab's runs wait there too, since Build's clean-outputs empties dist_root. What the three queued
+  // tasks run is buildFlow.test.ts's, diagramsPress.test.ts's and tracePageTab.test.ts's; that the press spawns nothing
   // else is its private `runGenerateDiagrams` (tsc), and that a save generates nothing is
   // modelChanges.test.ts's. What this does not reach: two windows on one folder, a terminal run,
   // and which host member each `viewsRootWrites.run(` is (the hosts' one-expression rule).
   assert.deepEqual(writersOf("new SerialRunner("), [["commands.ts", 1]], "one runner per window");
   assert.deepEqual(
     writersOf("viewsRootWrites.run("),
-    [["commands.ts", 2]],
-    "exactly two serialised tasks: Build's run and a Diagrams press's generate diagrams run",
+    [["commands.ts", 3]],
+    "exactly three serialised tasks: Build's run, a Diagrams press's generate diagrams run and the traceability tab's generate trace run",
   );
 });
 
@@ -218,24 +219,30 @@ test("one UriHandler per extension, registered in registerCommands and handed to
   );
 });
 
-test("the Trace Links view's proposals file is the panel's one write site, and no other rename touches a model", () => {
-  // A rename is how a file is replaced whole; the panel renames into place only the proposals
-  // file (traceLinks.test.ts drives the byte check, the exclusive `.partial` and the rename), and
+test("the links store's approvals file is the panel's one write site, and no other rename touches a model", () => {
+  // A rename is how a file is replaced whole; the Link Requirements tab renames into place only a
+  // document's approvals file in the links store (linkingStore.test.ts drives the lock, the byte
+  // check, the exclusive sibling and the rename), and
   // onboarding its agent files, the panel review its own `panel.json` in the user's SWCraft home. What this does not reach: a write through another spelling
   // (`fs.writeFileSync` straight onto a model file), and which file a rename names.
   assert.deepEqual(writersOf("fs.renameSync("), [
+    ["linkingStore.ts", 1],
     ["onboarding.ts", 1],
     ["reviewCore.ts", 1],
-    ["traceLinks.ts", 1],
   ]);
 });
 
-test("no command of the extension splits the editor, the diagrams' tab aside", () => {
-  // Every file the Trace Links view and the Resources view open is the active group's preview
-  // tab (`previewTabOptions`, traceLinks.test.ts); the one split is the diagrams' tab opening a
-  // file beside itself (diagramsTabPanel.test.ts), its column mapped in diagramsAdapter.ts. What
-  // this does not reach: a split through another spelling than `ViewColumn.Beside`.
-  assert.deepEqual(writersOf("ViewColumn.Beside"), [["diagramsAdapter.ts", 1]]);
+test("no command of the extension splits the editor, the diagrams' and the traceability tabs aside", () => {
+  // Every file the Resources view and the Impact view open is the active group's preview tab
+  // (reportViewsAdapter.ts's `showPreviewTab`, `ViewColumn.Active`); the two splits are the diagrams' tab and the
+  // traceability tab opening a file beside themselves (diagramsTabPanel.test.ts,
+  // tracePageTab.test.ts), their columns mapped in diagramsAdapter.ts and in commands.ts's
+  // traceability host. What this does not reach: a split through another spelling than
+  // `ViewColumn.Beside`.
+  assert.deepEqual(writersOf("ViewColumn.Beside"), [
+    ["commands.ts", 1],
+    ["diagramsAdapter.ts", 1],
+  ]);
 });
 
 test("one production module writes a review decision: writeDecision is called in reviewTabs.ts alone", () => {
@@ -505,7 +512,6 @@ test("one diagnostic collection, and the reference table read per run, never at 
     [
       ["commands.ts", "createCheckModelHost", "references"],
       ["commands.ts", "registerNavigation", undefined],
-      ["commands.ts", "createTraceLinksHost", "references"],
       ["commands.ts", "createViewRunHost", "references"],
     ],
     "the table is read in a host's references member or in registerNavigation, never in registerCommands",
@@ -712,7 +718,7 @@ test("only Check Model's recorded outcome is worded for the Problems panel", () 
 
 test("which artifact state is marked, and how, is written in treeView.ts alone", () => {
   // The adapter draws an item's icon from its descriptor (the tree's own read) and decides no
-  // state. `"charts.yellow"` is not swept: resourceCore.ts and traceCore.ts colour their own icons
+  // state. `"charts.yellow"` is not swept: resourceCore.ts colours its own icons
   // with it. The fakes' modules (TEST_SUPPORT_MODULES) are not read: a fake may answer any state.
   for (const literal of ['"circle-filled"', '"outOfDate"']) {
     const writers = sweptModules().filter((module) =>
@@ -722,11 +728,11 @@ test("which artifact state is marked, and how, is written in treeView.ts alone",
   }
 });
 
-test("the Markdown preview is opened in two places: the report runs' host and the trace report's", () => {
+test("the Markdown preview is opened in one place: the report runs' host", () => {
   // The report runs reach the preview through their host's one member (reportRuns.test.ts drives
   // the order and the refused preview); the imports' reports are the import tab's, never a preview.
   // What this does not reach: which host member each spelling is (the one-expression rule).
-  assert.deepEqual(writersOf('"markdown.showPreview"'), [["commands.ts", 2]]);
+  assert.deepEqual(writersOf('"markdown.showPreview"'), [["commands.ts", 1]]);
 });
 
 test("the read-only report document is written nowhere: no content provider, no swcraft-report scheme", () => {
@@ -759,7 +765,7 @@ test("the import report is rendered through one markdown.api.render call", () =>
 test("the extension's one setting writer is exchangeAdapter.ts's rememberWorkspaceSetting", () => {
   // Each setting is written into the workspace folder, never the user's or the workspace file's
   // settings. What this does not reach: the write itself (no fake reaches VS Code's settings
-  // API); the requirements mapping's write through the host is exchangeFlows.test.ts's.
+  // API); the annotations folder's write through the host is testTablesTab.test.ts's.
   assert.deepEqual(writersOf("ConfigurationTarget."), [["exchangeAdapter.ts", 1]]);
   assert.deepEqual(writersOf(".update(setting,"), [["exchangeAdapter.ts", 1]]);
   assert.deepEqual(matchersOf(/\.update\(\s*[A-Z_]+_SETTING/g), []);
@@ -960,9 +966,9 @@ test("the adapter sets a context key in one place, setContextKey", () => {
 });
 
 test("a folder setting is read as the workspace folder's own value, by the one reader", () => {
-  // The annotations folder and the requirements mapping are the workspace folder's own answers:
-  // a user or workspace-file value must not stand in for one. The host members reading them are
-  // the model exchange's `workspaceFolderValue` (the Test Tables pick is built over it,
+  // The annotations folder is the workspace folder's own answer: a user or workspace-file value
+  // must not stand in for it. The host member reading it is the model exchange's
+  // `workspaceFolderValue` (the Test Tables pick is built over it,
   // testTablesTab.test.ts's `annotationsHostOver`); no fake can see which VS Code value a member
   // reads, so its one expression is pinned here. What this does not reach: a setting named
   // through another variable than `setting`, read by another API than `getConfiguration`.
@@ -972,9 +978,7 @@ test("a folder setting is read as the workspace folder's own value, by the one r
   );
   assert.deepEqual(writersOf(".inspect<unknown>(TEST_TABLES_ANNOTATIONS_SETTING)"), []);
   assert.deepEqual(
-    matchersOf(
-      /\.(?:get|inspect)\s*(?:<[^>]*>)?\(\s*(?:TEST_TABLES_ANNOTATIONS_SETTING|REQUIREMENTS_MAPPING_SETTING)\b/g,
-    ),
+    matchersOf(/\.(?:get|inspect)\s*(?:<[^>]*>)?\(\s*TEST_TABLES_ANNOTATIONS_SETTING\b/g),
     [],
   );
 });

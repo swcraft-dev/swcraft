@@ -1,0 +1,18 @@
+{
+  "case": "negative--needs-defaults-removed",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/needs-defaults-removed.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/needs-defaults-removed.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/needs-defaults-removed.json: /versions/SRS-1/needs_defaults_removed: must be false: a file written with its defaults removed cannot tell an omitted key from an absent one\n",
+  "written": [],
+  "removed": []
+}

@@ -95,8 +95,11 @@ from swcraft_tools.writer.arxml_generation.naming import (
     init_constant_name,
 )
 from swcraft_tools.writer.arxml_xml import (
+    COMPOSITIONS_LAYER,
+    SWC_LAYER,
     ArxmlDocument,
     PackagePlacement,
+    PlacementKey,
 )
 from swcraft_tools.writer.composition_structure import check_external_stubs
 
@@ -410,20 +413,27 @@ def generate_component_arxml(
 def _package_placement(space: NameSpaceMembers) -> PackagePlacement:
     """Read the model's package placement into one table, before the first element is created.
 
-    Every declared non-external root-level element enters under its home with its own ``package``, and every
-    generated form it can produce with its owner's home and package, whether or not the emitter will create it; the
-    exception is ``{swc}_Timing``, entered only where emitted. External stubs enter nothing. A declared element wins
-    over a generated form of its name. Nothing is moved to avoid a collision.
+    Every declared non-external root-level element enters under its home and layer with its own ``package``, and
+    every generated form it can produce with its owner's home, layer and package, whether or not the emitter will
+    create it; the exception is ``{swc}_Timing``, entered only where emitted. External stubs enter nothing. A
+    declared element wins over a generated form of its name. Nothing is moved to avoid a collision.
 
     Raises:
-        ValueError: when two declared elements, or two generated forms, of one home name one element in two places
-            (a defect of the table: the up-front guards refuse such a name first).
+        ValueError: when two declared elements, or two generated forms, of one home and layer name one element in two
+            places (a defect of the table: the up-front guards refuse such a name first).
     """
-    entries: dict[tuple[str, str], str | None] = {}
-    declared: set[tuple[str, str]] = set()
+    entries: dict[PlacementKey, str | None] = {}
+    declared: set[PlacementKey] = set()
 
-    def enter(home: PackagePlacement.Home, name: str, package: str | None, *, is_declared: bool = False) -> None:
-        key = (home.value, name)
+    def enter(
+        home: PackagePlacement.Home,
+        name: str,
+        package: str | None,
+        *,
+        layer: str | None = None,
+        is_declared: bool = False,
+    ) -> None:
+        key = (home.value, PackagePlacement.layer_at(home.value, layer), name)
         if key in declared and not is_declared:
             return
         if key in entries and entries[key] != package and (is_declared == (key in declared)):
@@ -459,12 +469,18 @@ def _package_placement(space: NameSpaceMembers) -> PackagePlacement:
     for swc in space.swcs:
         if swc.external:
             continue
-        enter(HOME_PACKAGE.COMPONENT_TYPES, swc.name, swc.package, is_declared=True)
-        enter(HOME_PACKAGE.COMPONENT_TYPES, f"{swc.name}{IMPLEMENTATION_SUFFIX}", swc.package)
+        enter(HOME_PACKAGE.COMPONENT_TYPES, swc.name, swc.package, layer=SWC_LAYER, is_declared=True)
+        enter(HOME_PACKAGE.COMPONENT_TYPES, f"{swc.name}{IMPLEMENTATION_SUFFIX}", swc.package, layer=SWC_LAYER)
         if emits_swc_timing(swc):  # scoped to emission
-            enter(HOME_PACKAGE.COMPONENT_TYPES, f"{swc.name}{TIMING_SUFFIX}", swc.package)
+            enter(HOME_PACKAGE.COMPONENT_TYPES, f"{swc.name}{TIMING_SUFFIX}", swc.package, layer=SWC_LAYER)
     for composition in space.compositions:
-        enter(HOME_PACKAGE.COMPONENT_TYPES, composition.name, composition.package, is_declared=True)
+        enter(
+            HOME_PACKAGE.COMPONENT_TYPES,
+            composition.name,
+            composition.package,
+            layer=COMPOSITIONS_LAYER,
+            is_declared=True,
+        )
     return PackagePlacement(entries=entries, declared=frozenset(declared))
 
 
@@ -489,22 +505,23 @@ def _check_package_containment(document: ArxmlDocument, placement: PackagePlacem
     """
     placement = document.placement if placement is None else placement
     problems: list[str] = []
-    created: set[tuple[str, str]] = set()
+    created: set[PlacementKey] = set()
     for package in document.placed_packages():
         key = package.key
         stray = sorted(set(package.sub_package_claims) - placement.sub_packages[key])
         problems.extend(f"sub-package {key}/{name} is not in the placement table" for name in stray)
-        for placed, name in package.element_claims:
-            created.add((key, name))
-            if not placement.knows(key, name):
+        for placed, layer, name in package.element_claims:
+            created.add((key, layer, name))
+            if not placement.knows(key, name, layer=layer):
                 problems.append(f"{key} element {name!r} is not in the placement table")
-            elif placement.package_of(key, name) != placed:
+            elif placement.package_of(key, name, layer=layer) != placed:
                 problems.append(
                     f"{key} element {name!r} was created in {placed!r}, "
-                    f"the table places it in {placement.package_of(key, name)!r}"
+                    f"the table places it in {placement.package_of(key, name, layer=layer)!r}"
                 )
     problems.extend(
-        f"declared {root} element {name!r} was never created" for root, name in sorted(placement.declared - created)
+        f"declared {root} element {name!r} was never created"
+        for root, _layer, name in sorted(placement.declared - created, key=str)
     )
     if problems:
         raise ValueError("Package placement containment failed: " + "; ".join(problems))

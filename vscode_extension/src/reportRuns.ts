@@ -61,8 +61,6 @@ export interface ReportRunsHost {
   spawn(executable: string, argv: string[], cwd: string): Promise<SpawnCliResult>;
   /** *run*'s outcome on *commandId*'s panel item; whether it succeeded. */
   recordCliOutcome(commandId: string, label: string, run: RunOutput): boolean;
-  /** The Trace Links view's search, the trace kind's flow. */
-  traceSearch(): Promise<void>;
   /** Open *file* in the built-in Markdown preview. */
   showMarkdownPreview(file: string): Promise<void>;
   /** Refresh the Markdown preview, so a report rewritten in place shows its new text. */
@@ -95,10 +93,6 @@ export class ReportRuns {
    * stays a success: the CLI succeeded.
    */
   readonly experiment = async (kind: ExperimentKind): Promise<void> => {
-    // The trace kind's flow is the view's: the documents, the pending question and the search.
-    if (kind === "trace") {
-      return this.host.traceSearch();
-    }
     const resolved = this.host.resolveManifestOrNotify();
     if (resolved === undefined) {
       return;

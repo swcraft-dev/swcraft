@@ -1,0 +1,18 @@
+{
+  "case": "negative-reader-only--parent-with-at",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative-reader-only/parent-with-at.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/parent-with-at.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/parent-with-at.json: /versions/SRS-1/needs/SWR-1/derived_from/0: a parent is a bare requirement id: id must not contain '@': '@' separates a link's version and ':' an element reference\n",
+  "written": [],
+  "removed": []
+}

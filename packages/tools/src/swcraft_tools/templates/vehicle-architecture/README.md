@@ -53,12 +53,12 @@ moon run :build
 That single command is the whole local contract:
 
 ```
-clean-outputs -> check-model -> generate arxml/diagrams/needs -> validate-arxml
+clean-outputs -> check-model -> generate arxml/diagrams/needs/trace -> validate-arxml
 ```
 
 | Outcome | Meaning |
 |---|---|
-| exit 0 | the model is valid; `dist/model.arxml`, the diagrams under `views/` and the Sphinx-Needs `dist/needs.json` are freshly generated, and `dist/build-report.md` says what the build gave — unless a `Warning: the build report was not written:` line says why there is none |
+| exit 0 | the model is valid; `dist/model.arxml`, the diagrams under `views/`, the Sphinx-Needs `dist/needs.json` and the traceability page `dist/trace.html` are freshly generated, and `dist/build-report.md` says what the build gave — unless a `Warning: the build report was not written:` line says why there is none |
 | non-zero exit | the build failed; the failure message names why. A failed model check left no output of its task; a failed `validate-arxml` check leaves `dist/model.arxml` on disk and, unless a `Warning: the build report was not written:` line says why not, `dist/build-report.md` beside it, whose verdict names the failed check |
 
 A `WARNING:` line in `check-model`'s or `validate`'s output is a listed gap, not a failure: the
@@ -68,7 +68,7 @@ named as a parent and never imported; a component that satisfies no requirement 
 A pipeline that must not let one through adds `--warnings-as-errors` to the `check-model` and
 `validate-arxml` tasks' `args`; this project does not.
 
-`validate-arxml`, the gate, runs last: it waits for all three generators and runs
+`validate-arxml`, the gate, runs last: it waits for all four generators and runs
 `swcraft validate --report`, which also writes `dist/build-report.md` once the ARXML
 is generated, whether its check then passes or fails — the verdict and which check
 gave it, what was built, the warnings, the cores and memories, and the ARXML
@@ -92,8 +92,8 @@ own names to be mistaken for fresh ones. `model_old.arxml` is the one copy kept 
 purpose: the previous ARXML that was written, not necessarily one that passed.
 `swcraft generate arxml` and `swcraft validate` make the same move before they write,
 and only when the content differs. What it can leave behind is a *this* run's partial set:
-`generate diagrams` and `generate needs` depend on `check-model` alone, so a build that
-gets past the model gate and fails at `validate-arxml` leaves both of their
+`generate diagrams`, `generate needs` and `generate trace` depend on `check-model` alone,
+so a build that gets past the model gate and fails at `validate-arxml` leaves their
 outputs in place — and `swcraft validate` itself generates `dist/model.arxml`,
 announces it and *then* checks it, so a failing XSD or structural check exits
 non-zero with that file on disk, and `dist/build-report.md` written beside it
@@ -198,6 +198,14 @@ members:
 A connector that names no composition is drawn inside the root, which is why a
 flat project needs nothing else here.
 
+### Bringing in the requirements team's needs
+
+`swcraft import requirements --source needs.json --project swcraft.yaml --dry-run`
+reads the requirements team's Sphinx-Needs `needs.json`. What the team's types and
+fields mean for this project is answered once and kept in `swcraft.yaml` under
+`requirements_import`; until it is, the import lists the lines to add to
+`swcraft.yaml` and imports nothing.
+
 ### The MCP server and the assistants' files
 
 For Copilot the SWCraft VS Code extension registers the server with the editor:
@@ -228,16 +236,17 @@ What each file is for:
 | `.claude/settings.json` | Claude Code's model guard hook, the server's approval and its foreground calls |
 | `.codex/config.toml` | Codex's server line, with the review in the SWCraft review tab, and the size up to which Codex reads `AGENTS.md` |
 | `.codex/hooks.json` | Codex's model guard hook |
-| `AGENTS.md` | the assistant's instructions for Codex and Claude Code: the agent profile's text after a note on file tools |
-| `CLAUDE.md` | the assistant's instructions for Claude Code: one line importing `AGENTS.md` |
+| `AGENTS.md` | the assistant's instructions for Codex, and for Copilot beside Codex or Claude Code: the agent profile's text after a note on file tools |
+| `CLAUDE.md` | the assistant's instructions for Claude Code: the same text as `AGENTS.md` |
 | `.kiro/settings/mcp.json` | Kiro's server line, with the review in the SWCraft review tab |
 | `.kiro/steering/swcraft.md` | the assistant's instructions for Kiro: the agent profile's text after a note on file tools |
 | `.kiro/hooks/swcraft-guard.json` | Kiro's model guard hook |
 
-With Copilot and Codex or Claude Code together, `.vscode/settings.json` also stops
-VS Code from attaching `AGENTS.md` and `CLAUDE.md` to Copilot's requests
-(`"chat.useAgentsMdFile": false`, `"chat.useClaudeMdFile": false`); the Copilot of
-VS Code 1.150 still reads both files by itself. A settings file that already
+With Copilot and Codex or Claude Code together, the SWCraft Architect agent's file
+holds only its name, description and tools, and Copilot reads the instructions from
+`AGENTS.md`, once: `CLAUDE.md` holds the same text, which Copilot's runtime drops as
+identical, and `.vscode/settings.json` stops VS Code's local agent from attaching
+`CLAUDE.md` (`"chat.useClaudeMdFile": false`). A settings file that already
 existed is left as it was. With Copilot and Claude Code together, Copilot also reads `.mcp.json`
 and may list the SWCraft server twice; the user guide says what to do. With Kiro
 and Codex or Claude Code together, Kiro also reads `AGENTS.md`, so it reads the

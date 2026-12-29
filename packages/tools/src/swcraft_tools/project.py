@@ -18,7 +18,7 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Literal
+from typing import Literal, get_args, get_origin
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
@@ -149,6 +149,68 @@ class OutputPaths(BaseModel):
     )
 
 
+class SourceAnswers(BaseModel):
+    """The answers for one source file of `swcraft import requirements`: an answer left out is a question still open.
+
+    `[]` or `{}` answers that the file has no such field.
+    """
+
+    project: str | None = Field(
+        default=None,
+        description="The Sphinx-Needs `project` of the file, which recognises it; null when the file names none.",
+    )
+    file: str | None = Field(
+        default=None,
+        description="The file last imported from this source; shown to the user, never used to recognise it.",
+    )
+    types: dict[str, str] = Field(
+        default_factory=dict,
+        description="Every need type of the file, answered `requirement` or `not imported`.",
+    )
+    asil: dict[str, dict[str, str]] | None = Field(
+        default=None,
+        description=(
+            "Each field that holds the ASIL, with the level each of its values means, or `not set`; `{}` for a "
+            "field whose values are already spelled as levels. `{}` for no field."
+        ),
+    )
+    parent: list[str] | None = Field(
+        default=None, description="The fields naming each requirement's parents; `[]` for none."
+    )
+    document: list[str] | None = Field(
+        default=None, description="The fields naming each requirement's document; `[]` for none."
+    )
+    status: dict[str, dict[str, str]] | None = Field(
+        default=None,
+        description=(
+            "Each field that holds the status, with each value answered `kept` or `removes` (the requirement is "
+            "left out). `{}` for no field."
+        ),
+    )
+    context: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Optional: the other fields kept with each requirement, under `delivered`, shown with it in the Link "
+            "Requirements tab and handed to the AI with its text when links are proposed. `[]` or absent for none."
+        ),
+    )
+
+
+class RequirementsImportAnswers(BaseModel):
+    """The answers `swcraft import requirements` keeps, per source file.
+
+    Only that command judges what they mean, so an answer it would refuse stops no other command.
+    """
+
+    sources: dict[str, SourceAnswers] = Field(
+        default_factory=dict,
+        description=(
+            "The answers per source, under the key each of its requirements' `import_source` holds. Written by "
+            "`swcraft import requirements`; a comment inside this block is not kept."
+        ),
+    )
+
+
 class SwcraftProject(BaseModel):
     """The parsed ``swcraft.yaml``.
 
@@ -203,6 +265,14 @@ class SwcraftProject(BaseModel):
             "is running as: one that writes or gates refuses a mismatch, the read-only ones report it "
             "and answer anyway. `swcraft-mcp`, `swcraft-agent` and `python -m swcraft_mcp.server` read "
             "the same manifest and compare nothing. Leave it out and nothing is compared."
+        ),
+    )
+    requirements_import: RequirementsImportAnswers = Field(
+        RequirementsImportAnswers(),
+        description=(
+            "The answers `swcraft import requirements` asked for once and keeps, per source file. Only that "
+            "command writes them; `swcraft links view` and the `propose_links` MCP tool read them for the team "
+            "fields each requirement hands to the AI."
         ),
     )
     source: Literal["manifest", "env"] = Field(
@@ -272,6 +342,15 @@ class SwcraftProject(BaseModel):
     def resolved_needs_path(self) -> str:
         return _resolved(self._project_dir / self.outputs.needs)
 
+    @property
+    def resolved_trace_path(self) -> str:
+        """The trace page ``generate trace`` writes: :data:`TRACE_PAGE_FILE` in ``dist_root``, a fixed name.
+
+        Only ``dist_root`` is resolved, as for the build report: a link at the page's own name is the name, so a
+        removal or ``os.replace`` takes the link and never reaches what it points to.
+        """
+        return str(Path(self.resolved_dist_root) / TRACE_PAGE_FILE)
+
     # ------------------------------------------------------------------
     # Resolved non-path settings
     # ------------------------------------------------------------------
@@ -290,25 +369,35 @@ class SwcraftProject(BaseModel):
 MANIFEST_RUNTIME_FIELDS: frozenset[str] = frozenset({"source"})
 
 
+#: The step of a :func:`manifest_keys` path that stands for any key of a map of settings (``sources``).
+ANY_KEY = "*"
+
+
 def manifest_keys() -> dict[str, frozenset[str]]:
     """The keys a manifest file declares: the set the editor's manifest schema is rendered from.
 
     Under ``""`` the top-level keys, :class:`SwcraftProject`'s field names without
-    :data:`MANIFEST_RUNTIME_FIELDS`; under each field whose type is itself a model (``outputs``),
-    that model's field names.
+    :data:`MANIFEST_RUNTIME_FIELDS`; under the dotted path of each field whose type is itself a model
+    (``outputs``, ``requirements_import``), that model's field names; and under ``<path>.*`` (:data:`ANY_KEY`)
+    those of the model each value of a map of models holds (``requirements_import.sources.*``).
     """
-    fields = SwcraftProject.model_fields
-    keys: dict[str, frozenset[str]] = {
-        "": frozenset((field.alias or name) for name, field in fields.items() if name not in MANIFEST_RUNTIME_FIELDS)
-    }
-    for name, field in fields.items():
+    keys: dict[str, frozenset[str]] = {}
+    _model_keys(SwcraftProject, "", keys)
+    keys[""] = keys[""] - MANIFEST_RUNTIME_FIELDS
+    return keys
+
+
+def _model_keys(model: type[BaseModel], path: str, keys: dict[str, frozenset[str]]) -> None:
+    keys[path] = frozenset((field.alias or name) for name, field in model.model_fields.items())
+    for name, field in model.model_fields.items():
+        inner = f"{path}.{field.alias or name}" if path else field.alias or name
         annotation = field.annotation
         if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-            nested = annotation.model_fields
-            keys[field.alias or name] = frozenset(
-                (member.alias or member_name) for member_name, member in nested.items()
-            )
-    return keys
+            _model_keys(annotation, inner, keys)
+        elif get_origin(annotation) is dict:
+            value = get_args(annotation)[1]
+            if isinstance(value, type) and issubclass(value, BaseModel):
+                _model_keys(value, f"{inner}.{ANY_KEY}", keys)
 
 
 # ---------------------------------------------------------------------------
@@ -361,25 +450,31 @@ def is_absolute_anywhere(written: str) -> bool:
 def _validate_project_paths(project: SwcraftProject, manifest_path: Path) -> None:
     """Raise ValueError if the manifest's paths are not a safe layout.
 
-    Rules 1, 2 and 4 judge the *resolved* paths (through :func:`_resolved`, so a symlinked
+    Rules 1, 2, 4 and 5 judge the *resolved* paths (through :func:`_resolved`, so a symlinked
     ``dist_root`` into the model is refused); rule 3 judges what the manifest **wrote**:
 
     1. **Nothing escapes the project root** (e.g. ``model_root: ../../etc``).
     2. **No generated path overlaps ``model_root``**, in either direction, judged
        case-insensitively (:func:`_overlaps`): output inside the model would join a scoped
        session's fingerprint, and a model inside ``dist_root``/``views_root`` would be cleaned away.
+       Nor does any of the five overlap the links store (:data:`LINKS_STORE_DIRECTORY`): no clean may
+       reach it, no build may write into it, and its ``.gitignore`` of ``*`` would hide a model from git.
     3. **``dist_root`` and ``views_root`` are written relative**: they are the two directories
        ``swcraft clean-outputs`` removes. The other three fields are not covered.
     4. **``outputs.needs`` names no file the project keeps under another name**
        (:func:`_needs_collision`): ``outputs.arxml``, its ``_old`` sibling, the audit log, the build
-       report, the manifest, a name ``generate diagrams`` writes in ``views_root``
+       report, the trace page, the manifest, a name ``generate diagrams`` writes in ``views_root``
        (``report.txt``, ``.svg``, ``.html``), a report directory in ``dist_root`` or a file below
        it, or ``<dist_root>/components`` or ``<dist_root>/experiments``.
+    5. **``outputs.arxml`` is not the trace page** (:data:`TRACE_PAGE_FILE` in ``dist_root``, compared
+       case-folded): ``generate trace`` replaces that file whole, so the ARXML would be lost.
 
     Not reached: for rule 4, any other project file outside ``dist_root`` and ``views_root``, a
     file kept by hand below ``dist_root``, a file a later release adds, and a name reached only
-    through a link; and a link planted *below* a validated root back into the model (no MCP tool
-    creates one, so only the user can).
+    through a link; for rule 5, any other file the project keeps (the build report refuses the
+    ARXML's name when it is written) and an ``outputs.arxml`` that is a link at the page's name; and
+    a link planted *below* a validated root back into the model (no MCP tool creates one, so only
+    the user can).
     """
     root = project.resolved_project_root
     candidates = {
@@ -410,9 +505,19 @@ def _validate_project_paths(project: SwcraftProject, manifest_path: Path) -> Non
                 model_root,
             )
 
+    store = _resolved(Path(root) / LINKS_STORE_DIRECTORY)
+    for field, path in candidates.items():
+        if _overlaps(store, path):
+            raise ManifestPathOverlapsStoreError(field, path, store)
+
     collision = _needs_collision(project, manifest_path)
     if collision is not None:
         raise ManifestOutputCollisionError("outputs.needs", project.resolved_needs_path, *collision)
+    trace_page = project.resolved_trace_path
+    if project.resolved_arxml_path.casefold() == trace_page.casefold():
+        raise ManifestArxmlCollisionError(
+            "outputs.arxml", project.resolved_arxml_path, "the trace page in 'dist_root'", trace_page
+        )
 
 
 def _parse_manifest(manifest_path: Path, source: Literal["manifest", "env"]) -> SwcraftProject:
@@ -569,6 +674,32 @@ class ManifestPathOverlapsModelError(ManifestPathError):
         )
 
 
+class ManifestPathOverlapsStoreError(ManifestPathError):
+    """A manifest path resolving into, onto or around the links store (:class:`ManifestPathError`)."""
+
+    def __init__(self, field: str, path: str, store: str) -> None:
+        self.store = store
+        super().__init__(field, path)
+
+    def render(self, *, full_path: bool = False) -> str:
+        """The field alone, or both resolved locations for a local terminal, and why the field keeps off the store."""
+        where = (
+            f" resolves to '{self.path}', which overlaps the links store ('{self.store}')."
+            if full_path
+            else f" overlaps the links store '{LINKS_STORE_DIRECTORY}/'."
+        )
+        if self.field == "model_root":
+            reason = "The model must be outside it: the store's own .gitignore would hide the model from git."
+        elif self.field in ("dist_root", "views_root"):
+            reason = (
+                "The two roots `swcraft clean-outputs` removes must be outside it: cleaning them would delete the "
+                "proposals and approvals not yet written to the model."
+            )
+        else:
+            reason = "A build must not write into it: it holds the proposals and approvals alone."
+        return f"Manifest field '{self.field}'{where} {reason}"
+
+
 def experiment_output_directory(project: SwcraftProject, written: str) -> Path:
     """The directory an experiment's configuration names as its ``output``, resolved, or a refusal.
 
@@ -721,11 +852,14 @@ paths_overlap = _overlaps
 
 
 class ManifestOutputCollisionError(ManifestPathError):
-    """``outputs.needs`` naming a file the project keeps under another name (:class:`ManifestPathError`).
+    """An ``outputs`` field naming a file the project keeps under another name (:class:`ManifestPathError`).
 
     *what* names that file in the shared form, never a location; *other* is its resolved location,
     shown only on a local terminal.
     """
+
+    #: The command that would overwrite the file, and the output the sentence asks a file of its own for.
+    writer, output = "`swcraft generate needs`", "the needs.json"
 
     def __init__(self, field: str, path: str, what: str, other: str) -> None:
         self.what, self.other = what, other
@@ -737,16 +871,23 @@ class ManifestOutputCollisionError(ManifestPathError):
             f" resolves to '{self.path}', which is {self.what} ('{self.other}')" if full_path else f" names {self.what}"
         )
         return (
-            f"Manifest field '{self.field}'{where}. `swcraft generate needs` would overwrite that file: give the "
-            "needs.json a file of its own."
+            f"Manifest field '{self.field}'{where}. {self.writer} would overwrite that file: give {self.output} a "
+            "file of its own."
         )
+
+
+class ManifestArxmlCollisionError(ManifestOutputCollisionError):
+    """``outputs.arxml`` naming the trace page (rule 5 of :func:`_validate_project_paths`)."""
+
+    writer, output = "`swcraft generate trace`", "the ARXML"
 
 
 def _needs_collision(project: SwcraftProject, manifest_path: Path) -> tuple[str, str] | None:
     """What ``outputs.needs`` names besides itself, and where, or ``None`` (rule 4 of :func:`_validate_project_paths`).
 
-    In this order: the five files (the ARXML ``outputs.arxml`` names, its ``<stem>_old<suffix>``
-    sibling, :data:`AUDIT_LOG_FILE` and :data:`BUILD_REPORT_FILE` in ``dist_root``, the manifest);
+    In this order: the six files (the ARXML ``outputs.arxml`` names, its ``<stem>_old<suffix>``
+    sibling, :data:`AUDIT_LOG_FILE`, :data:`BUILD_REPORT_FILE` and :data:`TRACE_PAGE_FILE` in ``dist_root``, the
+    manifest);
     a name ``generate diagrams`` writes directly in ``views_root`` (:data:`DIAGRAM_REPORT_FILE` or a
     suffix in :data:`DIAGRAM_FILE_SUFFIXES`; a view's name comes from the model, so the suffix is
     what a manifest can be judged by); a directory of :data:`REPORT_DIRECTORIES` or any file below
@@ -760,6 +901,7 @@ def _needs_collision(project: SwcraftProject, manifest_path: Path) -> tuple[str,
         ("the previous ARXML kept beside 'outputs.arxml'", str(arxml.with_name(f"{arxml.stem}_old{arxml.suffix}"))),
         ("the audit log in 'dist_root'", str(dist / AUDIT_LOG_FILE)),
         ("the build report in 'dist_root'", str(dist / BUILD_REPORT_FILE)),
+        ("the trace page in 'dist_root'", str(dist / TRACE_PAGE_FILE)),
         ("the manifest", _resolved(manifest_path)),
     )
     needs = project.resolved_needs_path.casefold()
@@ -785,11 +927,16 @@ def _needs_collision(project: SwcraftProject, manifest_path: Path) -> tuple[str,
     return None
 
 
+#: The links store's directory beside the manifest: the requirement-link proposals and approvals, local working
+#: state that no clean removes (``requirement_links.py``).
+LINKS_STORE_DIRECTORY = "requirement-links"
 #: The audit log every model write appends to in ``dist_root`` (``editing.audit.AUDIT_FILENAME``).
 AUDIT_LOG_FILE = "audit.jsonl"
 #: The build report ``validate --report`` writes in ``dist_root``, restated because this module
 #: imports no writer.
 BUILD_REPORT_FILE = "build-report.md"
+#: The trace page ``generate trace`` writes in ``dist_root``, under a name no manifest key moves.
+TRACE_PAGE_FILE = "trace.html"
 #: The diagram report ``generate diagrams`` writes in ``views_root``.
 DIAGRAM_REPORT_FILE = "report.txt"
 #: The suffixes of every other file ``generate diagrams`` writes or removes in ``views_root``:

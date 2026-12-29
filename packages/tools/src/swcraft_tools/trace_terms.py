@@ -1,10 +1,8 @@
-"""The terms of a text, shared by the trace link search and the requirements import's report.
+"""The terms of a text, for the requirements import's report.
 
-A leaf: it imports nothing from :mod:`swcraft_tools`, so ``swcraft import requirements`` names terms exactly as
-the search counts them without loading the search.
+A leaf: it imports nothing from :mod:`swcraft_tools`.
 
-- :func:`tokens` and :data:`STOP_WORDS` are the search's tokeniser;
-- :func:`words` is the same split with nothing dropped, so a ``not`` or a ``shall`` that moved is named;
+- :func:`words` is a text's words, nothing dropped, so a ``not`` or a ``shall`` that moved is named;
 - :func:`is_reported_term` is which of those words the import's report names when it moved;
 - :func:`numbers` is the numbers a text writes, as written.
 
@@ -19,8 +17,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-#: The stop words, requirement boilerplate included: dropped from every bag and every query, never from the
-#: exact name match.
+#: The stop words, requirement boilerplate included: words the import's report does not name when they moved,
+#: but the ones in :data:`REPORTED_STOP_WORDS`.
 STOP_WORDS: frozenset[str] = frozenset(
     (
         "all also an and any are as at be been being both but by can could each every for from has have if "
@@ -35,8 +33,6 @@ STOP_WORDS: frozenset[str] = frozenset(
 REPORTED_STOP_WORDS: frozenset[str] = frozenset(
     "can could may might must no not only shall should will without would".split()
 )
-#: The shortest token kept: a single letter or digit is dropped.
-MIN_TOKEN_LENGTH = 2
 
 _LETTER_DIGIT_RUNS = re.compile(r"[^\W_]+")
 
@@ -52,23 +48,10 @@ def _split_run(run: str) -> Iterator[str]:
     yield run[start:]
 
 
-def tokens(text: str) -> list[str]:
-    """The terms of *text*, in order and with repeats: split, lower-cased, short tokens and stop words dropped.
-
-    ``BrakeTemp2Sensor`` -> ``brake``, ``temp``, ``sensor`` (the ``2`` is too
-    short). No stemming and no lemmatisation.
-    """
-    terms: list[str] = []
-    for run in _LETTER_DIGIT_RUNS.findall(text):
-        for part in _split_run(run):
-            term = part.lower()
-            if len(term) >= MIN_TOKEN_LENGTH and term not in STOP_WORDS:
-                terms.append(term)
-    return terms
-
-
 def words(text: str) -> list[str]:
-    """Every word of *text*, in order and with repeats: :func:`tokens`' split, lower-cased, nothing dropped.
+    """Every word of *text*, in order and with repeats, lower-cased, nothing dropped.
+
+    A run of letters and digits is split at every lower-to-upper and letter-digit boundary.
 
     ``The brake shall not be applied`` -> ``the``, ``brake``, ``shall``,
     ``not``, ``be``, ``applied``; ``SR600`` -> ``sr``, ``600``.

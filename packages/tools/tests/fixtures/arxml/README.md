@@ -11,6 +11,8 @@ from any real export: nothing is copied. Each file opens with a comment saying w
 | `data_types.arxml` | application and implementation types with a mapping set, and the two bare-name collisions |
 | `init_values.arxml` | the four value-specification shapes and their lexical spellings |
 | `unsupported_content.arxml` | the skip-and-report shapes, among them an invented vendor element (`ACME-EXPORT-METADATA`) outside the AUTOSAR schema |
+| `one_name_in_two_packages.arxml` | a component and the root composition of one name, each in its own package, the composition placing the component with one delegation |
+| `one_name_generated_form.arxml` | a composition named like the `_Implementation` SWCraft generates for a component of another package |
 | `minimal_swc_4_3_0.arxml`, `data_types_4_3_0.arxml` | the 4.3.0-labelled twins of two files above; `test_arxml_fixtures.py::TestVersionTwins` holds their content equal |
 
 The shapes were chosen from what tool exports carry, so the files mirror a structure, never a

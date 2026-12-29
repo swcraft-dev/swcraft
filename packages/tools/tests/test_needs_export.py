@@ -546,7 +546,8 @@ class TestTheDelivery:
 
         _incoming(tmp_path, "SR-2", baseline="2.3")
         assert _refusal(tmp_path) == (
-            "the imported requirements come from more than one delivery (2.3: 1 requirement, none: 1); "
+            "the imported requirements without a source come from more than one delivery "
+            "(2.3: 1 requirement, none: 1); "
             "import the current delivery, then generate"
         )
 
@@ -993,7 +994,8 @@ class TestSeveralDeliveries:
         _incoming(tmp_path, "SR-9", baseline="2.2")
 
         assert _refusal(tmp_path) == (
-            "the imported requirements come from more than one delivery (2.3: 3 requirements, 2.2: 1); "
+            "the imported requirements without a source come from more than one delivery "
+            "(2.3: 3 requirements, 2.2: 1); "
             "import the current delivery, then generate"
         )
 
@@ -1002,8 +1004,97 @@ class TestSeveralDeliveries:
         _incoming(tmp_path, "SR-2", baseline=None)
 
         assert _refusal(tmp_path) == (
-            "the imported requirements come from more than one delivery (2.3: 1 requirement, none: 1); "
+            "the imported requirements without a source come from more than one delivery "
+            "(2.3: 1 requirement, none: 1); "
             "import the current delivery, then generate"
+        )
+
+
+class TestSeveralSources:
+    """The delivery is judged per source (``import_source``), the requirements without one forming one group."""
+
+    def test_one_source_is_the_current_version_as_one_delivery_is(self, tmp_path):
+        _incoming(tmp_path, "SYS-1", baseline="SYS-2.1", import_source="system")
+        _incoming(tmp_path, "SYS-2", baseline="SYS-2.1", import_source="system")
+        _incoming(tmp_path, "SYS-9", baseline=None, stub=True)
+
+        document = json.loads(_build(tmp_path))
+
+        assert (document["current_version"], list(document["versions"])) == ("SYS-2.1", ["SYS-2.1"])
+
+    def test_two_sources_name_the_empty_version_and_each_keeps_its_baseline(self, tmp_path):
+        _incoming(tmp_path, "SYS-1", baseline="SYS-2.1", import_source="system")
+        _incoming(tmp_path, "SW-1", baseline="SW-0.4", import_source="software")
+        _req_file(tmp_path, "AR_1", "AR-1", derived_from=["SYS-1@1", "SW-1@1"])
+
+        document = json.loads(_build(tmp_path))
+
+        assert (document["current_version"], list(document["versions"])) == ("", [""])
+        assert document["versions"][""]["needs"]["AR-1"]["derived_from"] == ["SYS-1", "SW-1"]
+        requirements = ModelView(tmp_path).requirements
+        assert {req.id: req.baseline for req in requirements if req.source == "external"} == {
+            "SYS-1": "SYS-2.1",
+            "SW-1": "SW-0.4",
+        }
+
+    def test_two_sources_of_one_baseline_still_name_the_empty_version(self, tmp_path):
+        _incoming(tmp_path, "SYS-1", baseline="2.3", import_source="system")
+        _incoming(tmp_path, "SW-1", baseline="2.3", import_source="software")
+
+        assert json.loads(_build(tmp_path))["current_version"] == ""
+
+    def test_two_baselines_inside_one_source_are_refused_naming_it_and_nothing_is_written(self, tmp_path):
+        _incoming(tmp_path, "SYS-1", baseline="SYS-2.1", import_source="system")
+        _incoming(tmp_path, "SYS-2", baseline="SYS-2.1", import_source="system")
+        _incoming(tmp_path, "SYS-3", baseline="SYS-2.0", import_source="system")
+        _incoming(tmp_path, "SW-1", baseline="SW-0.4", import_source="software")
+        _incoming(tmp_path, "SW-2", baseline="SW-0.4", import_source="software")
+        output = tmp_path / "dist" / "needs.json"
+
+        with pytest.raises(NeedsExportRefused) as refused:
+            generate_needs(str(tmp_path), str(output), "Demo")
+
+        assert str(refused.value) == (
+            "the imported requirements of source system come from more than one delivery "
+            "(SYS-2.1: 2 requirements, SYS-2.0: 1); import the current delivery, then generate"
+        )
+        assert not output.exists()
+
+    def test_every_source_naming_several_deliveries_is_one_clause_in_key_order_the_group_without_one_last(
+        self, tmp_path
+    ):
+        _incoming(tmp_path, "OLD-1", baseline="1.0")
+        _incoming(tmp_path, "OLD-2", baseline=None)
+        _incoming(tmp_path, "SYS-1", baseline="SYS-2.1", import_source="system")
+        _incoming(tmp_path, "SYS-2", baseline="SYS-2.0", import_source="system")
+        _incoming(tmp_path, "SW-1", baseline="SW-0.4", import_source="software")
+        _incoming(tmp_path, "SW-2", baseline="", import_source="software")
+
+        assert _refusal(tmp_path) == (
+            "the imported requirements of source software come from more than one delivery "
+            "(SW-0.4: 1 requirement, none: 1); import the current delivery, then generate; "
+            "the imported requirements of source system come from more than one delivery "
+            "(SYS-2.0: 1 requirement, SYS-2.1: 1); import the current delivery, then generate; "
+            "the imported requirements without a source come from more than one delivery "
+            "(1.0: 1 requirement, none: 1); import the current delivery, then generate"
+        )
+
+    def test_the_group_without_a_source_is_a_source_of_its_own(self, tmp_path):
+        _incoming(tmp_path, "OLD-1", baseline="1.0")
+        _incoming(tmp_path, "OLD-2", baseline="1.0")
+        assert json.loads(_build(tmp_path))["current_version"] == "1.0"
+
+        _incoming(tmp_path, "SYS-1", baseline="1.0", import_source="system")
+        assert json.loads(_build(tmp_path))["current_version"] == ""
+
+    def test_a_source_key_no_block_names_is_a_group_under_that_key(self, tmp_path):
+        """The export reads no ``requirements_import`` block: an orphan key groups as it stands."""
+        _incoming(tmp_path, "SYS-1", baseline="SYS-2.1", import_source="gone")
+        _incoming(tmp_path, "SYS-2", baseline="SYS-2.0", import_source="gone")
+
+        assert _refusal(tmp_path) == (
+            "the imported requirements of source gone come from more than one delivery "
+            "(SYS-2.0: 1 requirement, SYS-2.1: 1); import the current delivery, then generate"
         )
 
 
@@ -1019,7 +1110,7 @@ class TestOneRefusalForTheWholeModel:
             f"requirement AR-1 cannot be published: its title {_DYNAMIC}; "
             f"requirement AR-1 cannot be published: its derived_from names SR.1, {_SEPARATOR}; "
             "the id SWC-Brake would be taken by more than one need: requirement SWC-Brake, element SWC-Brake; "
-            "the imported requirements come from more than one delivery (2.2: 1 requirement, 2.3: 1); "
+            "the imported requirements without a source come from more than one delivery (2.2: 1 requirement, 2.3: 1); "
             "import the current delivery, then generate"
         )
 
@@ -1034,7 +1125,7 @@ class TestOneRefusalForTheWholeModel:
         assert _refusal(tmp_path) == (
             "the id SWC-Brake would be taken by more than one need: requirement SWC-Brake, element SWC-Brake; "
             f"element HW-Cpu cannot be published: more than one file declares it, {_UNPLACED}; "
-            "the imported requirements come from more than one delivery (2.2: 1 requirement, 2.3: 1); "
+            "the imported requirements without a source come from more than one delivery (2.2: 1 requirement, 2.3: 1); "
             "import the current delivery, then generate"
         )
 
@@ -1058,7 +1149,8 @@ class TestOneRefusalForTheWholeModel:
         assert "\n" not in message and "\r" not in message
         assert message == (
             f"element SWC-Brake cannot be published: its satisfies names SR.1\\nX, {_SEPARATOR}; "
-            "the imported requirements come from more than one delivery (2.2: 1 requirement, 2.3\\n: 1); "
+            "the imported requirements without a source come from more than one delivery "
+            "(2.2: 1 requirement, 2.3\\n: 1); "
             "import the current delivery, then generate"
         )
 
@@ -1203,7 +1295,7 @@ class TestAFailedWriteKeepsThePreviousFile:
             raise OSError(28, "No space left on device")
 
         if failing == "replace":
-            monkeypatch.setattr("swcraft_tools.writer.needs_export.os.replace", _refuse)
+            monkeypatch.setattr("swcraft_tools.exclusive_create.os.replace", _refuse)
         else:
             original_open = open
 

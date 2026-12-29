@@ -21,9 +21,11 @@ import {
   parseHelpUri,
   RULES_PAGE,
   type RuleLinkResolver,
+  traceLinkAction,
   type UriParts,
   uriRoute,
 } from "./helpLinks";
+import { TRACE_TAB_COMMAND } from "./tracePageTab";
 import type { ViewMethodReach } from "./viewRunHost";
 
 /** The guide's own output channel: the server's log, and a refused link's line. */
@@ -226,11 +228,20 @@ export class ExtensionLinks<U extends MappedLink> {
 
   /**
    * The extension's `UriHandler`: VS Code hands it a URI of its own scheme naming this
-   * extension (a rule link, a guide section link from the assistant, a model link). The link's
-   * path picks the route first, so a model link opens with no guide session.
+   * extension (a rule link, a guide section link from the assistant, a model link, the trace
+   * link). The link's path picks the route first, so a model or trace link opens with no guide
+   * session.
    */
-  readonly handleUri = (uri: UriParts): Promise<void> =>
-    uriRoute(uri) === "model" ? this.handleModelUri(uri) : this.handleHelpUri(uri);
+  readonly handleUri = (uri: UriParts): Promise<void> => {
+    switch (uriRoute(uri)) {
+      case "model":
+        return this.handleModelUri(uri);
+      case "trace":
+        return this.handleTraceUri(uri);
+      default:
+        return this.handleHelpUri(uri);
+    }
+  };
 
   /**
    * The links of *rules* for one run: each rule's link through `ruleLinkMapper()`. On the
@@ -275,6 +286,20 @@ export class ExtensionLinks<U extends MappedLink> {
         }
         return;
     }
+  }
+
+  /**
+   * The trace route: `vscode://<extension id>/trace` runs *SWCraft: Show Traceability*, which
+   * opens the tab on the page last written and spawns nothing. A link naming another extension
+   * is one channel line.
+   */
+  private async handleTraceUri(uri: UriParts): Promise<void> {
+    const action = traceLinkAction(uri, this.host.extensionId);
+    if (action.kind === "log") {
+      this.host.sharedChannelLine(action.line);
+      return;
+    }
+    await this.host.executeCommand(TRACE_TAB_COMMAND, []);
   }
 
   /**

@@ -5,7 +5,13 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { type ClientTable, clientInUse, clientNamed, loadClientTable } from "./agentClients";
+import {
+  type ClientTable,
+  clientInUse,
+  clientNamed,
+  clientsSetUp,
+  loadClientTable,
+} from "./agentClients";
 import {
   checkClientSwcraft,
   clientSwcraftTrigger,
@@ -38,6 +44,7 @@ import {
   agentProfileNoticeAction,
   agentProfilePath,
   applyAgentProfilePlan,
+  companionProfileFor,
   DISMISS_AGENT_PROFILE_CHOICE,
   entryExists,
   HOOK_ASSET_NAME,
@@ -125,6 +132,11 @@ export function agentProfileFailedMessage(detail: string): string {
   return `SWCraft: the SWCraft Architect agent could not be added (${detail}).`;
 }
 
+/** The channel line when the bundled client table cannot be read for a health reading or the notice. */
+export function clientTableUnreadableLine(detail: string): string {
+  return `SWCraft: the bundled client table could not be read (${detail}), so the Copilot rows were judged without it. Reinstall the extension.`;
+}
+
 /** The notice's information when *Add* found every file present. */
 export const AGENT_PROFILE_NOTHING_WRITTEN_MESSAGE =
   "SWCraft: nothing was written — the files already exist.";
@@ -195,7 +207,7 @@ export const EDITOR_HEALTH_REACH: Readonly<Record<keyof EditorHealth, ViewMethod
 };
 
 /** Whether the entry *relative* (POSIX, from *projectDir*) is present; an unreadable one counts as present. */
-function projectEntryPresent(projectDir: string, relative: string): boolean {
+export function projectEntryPresent(projectDir: string, relative: string): boolean {
   try {
     return entryExists(path.join(projectDir, ...relative.split("/")));
   } catch {
@@ -338,6 +350,8 @@ export class EditorHealth {
     // `readToolchainHealth()` the toolchain commands report with) and the model guard's (the
     // `swcraft` on PATH the project's hook runs), sharing one `readToolchainOnce()`.
     const commandId = "swcraft.checkEditorTooling";
+    // The bundled client table, read once for the report's two Copilot rows.
+    const table = this.readTableSaying();
     const [toolchain, modelGuard] = await this.host.withRunIndicator(
       commandId,
       describeRunning(commandId),
@@ -345,7 +359,7 @@ export class EditorHealth {
         const reading = this.readToolchainOnce();
         return [
           await this.readToolchainHealth(this.host.executableSetting(), reading),
-          await this.readModelGuardHealth(reading),
+          await this.readModelGuardHealth(reading, table),
         ] as const;
       },
     );
@@ -355,7 +369,7 @@ export class EditorHealth {
       installed,
       toolchain,
       schemas: checkBundledSchemas(readSchemaInventory(schemasDir), schemasDir, declaredSchemas),
-      agentProfile: this.readAgentProfileHealth(),
+      agentProfile: this.readAgentProfileHealth(table),
       modelGuard,
     };
 
@@ -401,7 +415,8 @@ export class EditorHealth {
     const dismissed = this.host.noticeDismissed();
     // A table that cannot be read leaves the notice as without one; *Add* then reports the
     // failure.
-    const copilotInUse = projectDir !== undefined && this.copilotUnused(projectDir) === undefined;
+    const copilotInUse =
+      projectDir !== undefined && this.copilotUnused(projectDir, this.readTable()) === undefined;
     if (
       projectDir === undefined ||
       !shouldOfferAgentProfile({ projectDir, profileExists, dismissed, copilotInUse })
@@ -424,10 +439,9 @@ export class EditorHealth {
     let written: string[];
     try {
       const assetsDir = this.assetsDir;
-      written = applyAgentProfilePlan(
-        planAgentProfileNotice(projectDir, loadClientTable(assetsDir)),
-        assetsDir,
-      );
+      const table = loadClientTable(assetsDir);
+      const setUp = clientsSetUp(table, (relative) => projectEntryPresent(projectDir, relative));
+      written = applyAgentProfilePlan(planAgentProfileNotice(projectDir, table, setUp), assetsDir);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       this.host.showError(agentProfileFailedMessage(detail));
@@ -441,20 +455,24 @@ export class EditorHealth {
 
   /**
    * The "Copilot agent profile" row: the project's profile against this install's bundled
-   * one, or `undefined` (no row) when the window holds no SWCraft project.
+   * one for the clients set up, the one *Onboard Project* would write
+   * (`companionProfileFor()`), or `undefined` (no row) when the window holds no SWCraft
+   * project. With no readable client table (*table* `undefined`) the bundled profile it should
+   * hold is not known, so the row says the bundled profile cannot be read and counts it.
    */
-  private readAgentProfileHealth(): ResourceHealth | undefined {
+  private readAgentProfileHealth(table: ClientTable | undefined): ResourceHealth | undefined {
     const projectDir = this.host.projectDir();
     if (projectDir === undefined) {
       return undefined;
     }
-    const copilot = this.copilotUnused(projectDir);
+    const copilot = this.copilotUnused(projectDir, table);
     if (copilot !== undefined) {
       return copilotNotUsed("Copilot agent profile", copilot);
     }
+    const asset = table === undefined ? undefined : this.profileAssetName(projectDir, table);
     return checkAgentProfile(
       readBytesOrUndefined(agentProfilePath(projectDir)),
-      readBytesOrUndefined(path.join(this.assetsDir, AGENT_ASSET_NAME)),
+      asset === undefined ? undefined : readBytesOrUndefined(path.join(this.assetsDir, asset)),
     );
   }
 
@@ -466,12 +484,13 @@ export class EditorHealth {
    */
   private async readModelGuardHealth(
     reading: ToolchainReading,
+    table: ClientTable | undefined,
   ): Promise<ResourceHealth | undefined> {
     const projectDir = this.host.projectDir();
     if (projectDir === undefined) {
       return undefined;
     }
-    const copilot = this.copilotUnused(projectDir);
+    const copilot = this.copilotUnused(projectDir, table);
     if (copilot !== undefined) {
       return copilotNotUsed("Copilot model guard", copilot);
     }
@@ -486,15 +505,54 @@ export class EditorHealth {
   }
 
   /**
-   * Whether the project in *projectDir* uses Copilot: `undefined` when it does, or when the
-   * bundled table cannot be read (Copilot's rows are then judged without it); otherwise the
-   * row's label, for `copilotNotUsed()`.
+   * The bundled client table, or `undefined` when it cannot be read, without a word: the notice
+   * reads it so, as its *Add* reports the failure itself.
    */
-  private copilotUnused(projectDir: string): string | undefined {
-    let table: ClientTable;
+  private readTable(): ClientTable | undefined {
     try {
-      table = loadClientTable(this.assetsDir);
+      return loadClientTable(this.assetsDir);
     } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The bundled client table, or `undefined` when it cannot be read, its error then a line in the
+   * output channel, so a health row judged without it is never judged silently.
+   */
+  private readTableSaying(): ClientTable | undefined {
+    try {
+      return loadClientTable(this.assetsDir);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.host.sharedChannelLine(clientTableUnreadableLine(detail));
+      return undefined;
+    }
+  }
+
+  /**
+   * The bundled profile the project in *projectDir* should hold: the one *Onboard Project*
+   * writes for the clients set up beside Copilot (`companionProfileFor()`, which also reads the
+   * project's `AGENTS.md` and settings; this check writes no `AGENTS.md`).
+   */
+  private profileAssetName(projectDir: string, table: ClientTable): string {
+    const setUp = clientsSetUp(table, (relative) => projectEntryPresent(projectDir, relative));
+    const choice = companionProfileFor(
+      projectDir,
+      table,
+      [AGENT_PROFILE_NOTICE_CLIENT, ...setUp],
+      [],
+    );
+    return choice?.kind === "companion" ? choice.profile.asset : AGENT_ASSET_NAME;
+  }
+
+  /**
+   * Whether the project in *projectDir* uses Copilot: `undefined` when it does, or when the
+   * bundled *table* could not be read (Copilot's rows are then judged without it, its error in
+   * the channel by {@link readTableSaying}); otherwise the row's label, for `copilotNotUsed()`.
+   */
+  private copilotUnused(projectDir: string, table: ClientTable | undefined): string | undefined {
+    if (table === undefined) {
       return undefined;
     }
     return clientInUse(table, AGENT_PROFILE_NOTICE_CLIENT, (relative) =>

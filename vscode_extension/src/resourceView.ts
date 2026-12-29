@@ -1,9 +1,10 @@
-// The Resources view's state and flows: `swcraft resource-report --format json` drawn as a
-// tree, in the Trace Links view's manner: one preview tab per click, nothing re-run on its own
-// but the one refresh after a green Build. Every label, icon, colour and click target is
-// resourceCore.ts's; this half runs the report through its host and keeps the last document.
-// vscode-free: reportViewsAdapter.ts draws the tree, commands.ts builds the host.
+// The Resources view's state and flows: `swcraft resource-report --format json` drawn as a tree:
+// one preview tab per click, nothing re-run on its own but the one refresh after a green Build.
+// Every label, icon, colour and click target is resourceCore.ts's; this half runs the report
+// through its host and keeps the last document. vscode-free: reportViewsAdapter.ts draws the tree,
+// commands.ts builds the host.
 
+import { BUSY_REFUSAL } from "./busyRefusal";
 import { buildCliArgv, COMMAND_IDS, resourceReportJsonArgv } from "./commandCore";
 import { placeSubject } from "./diagnosticsCore";
 import { resolveElement } from "./navigationCore";
@@ -20,7 +21,6 @@ import {
   resourceNotFoundMessage,
   resourceRunLine,
 } from "./resourceCore";
-import { BUSY_REFUSAL } from "./traceCore";
 import { type ArtifactState, decideResourceReportState, isOutOfDate } from "./treeView";
 import type { NodeCommand, RunProject, ViewMethodReach, ViewRunHost } from "./viewRunHost";
 
@@ -275,7 +275,7 @@ export class ResourceView {
     void this.host.setContext("swcraft.resources.busy", busy);
   }
 
-  /** Run *flow* holding busy for its whole length, as the Trace Links view does. */
+  /** Run *flow* holding busy for its whole length. */
   private async withBusy(flow: () => Promise<void>): Promise<void> {
     if (this.state.busy) {
       this.host.warn(BUSY_REFUSAL);

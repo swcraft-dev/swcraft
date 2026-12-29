@@ -283,12 +283,6 @@ EXPECTED: dict[str, Any] = {
         "stale": [("REQ_EXAMPLE_002", "swc", "LocalConsumerSWC", "rLocal", 1, 2)],
     },
     "Requirements about a topic": ["REQ_EXAMPLE_002", "REQ_EXAMPLE_003"],
-    # ``LocalConsumerSWC`` alone shares ``local``, ``provider`` and ``next`` with the
-    # requirement, so it is first; the order of the other two is the search's, pinned as it is.
-    "Elements that could realise a requirement": {
-        "places": ["LocalConsumerSWC", "IDiagnosticService", "UnplacedSWC"],
-        "first_terms": ["local", "provider", "next", "value"],
-    },
     # Everything that references ``IExample``, transitively, by the dependent's layer. The
     # requirement the components satisfy is not a dependent: the component depends on it.
     "What a change affects": {

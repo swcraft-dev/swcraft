@@ -1243,8 +1243,9 @@ def test_no_refusal_at_a_set_address_of_the_wide_fixture_ends_with_an_empty_chai
     # named once per kind); `collection` the same over each layer's first two
     # elements of the wide fixture. A collection field declared on a top-level
     # kind moves `slice`, and `collection` too where the wide fixture populates
-    # that kind.
-    assert inventory == {"layer": 15, "slice": 32, "collection": 23}, inventory
+    # that kind. `requirements.requirement.delivered` is the 33rd slice; the
+    # wide fixture fills no `delivered`, so `collection` does not move.
+    assert inventory == {"layer": 15, "slice": 33, "collection": 23}, inventory
 
     refused: list[tuple[str, str | None]] = []
     for name, request in requests:

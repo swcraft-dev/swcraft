@@ -330,7 +330,7 @@ def test_the_leaf_imports_the_schema_the_step_constructors_and_the_model_view_an
     """The leaf's ``swcraft_tools`` imports, pinned as a set (standard-library imports are not collected).
 
     ``schema.Requirement`` is here so the Sphinx-Needs writer reads the confirmation without importing the
-    validator.
+    validator; the declared Sphinx-Needs table gives the part separator.
     """
     tree = ast.parse(LEAF_SOURCE.read_text(encoding="utf-8"))
     imported: set[str] = set()
@@ -356,6 +356,7 @@ def test_the_leaf_imports_the_schema_the_step_constructors_and_the_model_view_an
         "swcraft_tools.schema.SRInterface",
         "swcraft_tools.schema.SWComponent",
         "swcraft_tools.schema.Task",
+        "swcraft_tools.sphinx_needs_format.SPHINX_NEEDS",
     }
 
 
@@ -463,29 +464,13 @@ def test_the_site_kind_layer_is_the_inverse_of_site_kind() -> None:
         leaf.site_kind_layer("connector")
 
 
-def test_a_site_target_names_a_members_component_as_its_owner() -> None:
-    """``trace_search.site_target``: the one builder of a link site's address, for the search and the confirmation."""
+def test_the_link_targets_site_kinds_are_the_leafs() -> None:
+    """``link_identity.site_target`` spells each site's ``kind`` through :func:`trace.site_kind`, one vocabulary."""
+    from swcraft_tools.link_identity import site_target
     from swcraft_tools.model_state import load_model_state
-    from swcraft_tools.trace_search import TargetAddress, site_target
 
     state = load_model_state(AGENT_TASK_BENCH / "model")
-    for layer, element, site in leaf.link_sites_of_state(state.layers):
-        target = site_target(layer, element, site)
-        kind = leaf.site_kind(layer, element, site)
-        if site.owner is None:
-            assert target == TargetAddress(kind, None, element.name)
-        else:
-            assert target == TargetAddress(kind, element.name, site.owner[1])
-        assert leaf.site_kind_layer(target.kind) == layer
-
-
-def test_the_searchs_site_kinds_are_the_leafs() -> None:
-    """``trace_search._all_link_sites`` spells each site's ``kind`` through :func:`trace.site_kind`, one vocabulary."""
-    from swcraft_tools.model_state import load_model_state
-    from swcraft_tools.trace_search import _all_link_sites
-
-    state = load_model_state(AGENT_TASK_BENCH / "model")
-    kinds = [address.kind for address, _value in _all_link_sites(state)]
+    kinds = [site_target(*record).kind for record in leaf.link_sites_of_state(state.layers)]
     assert kinds == [leaf.site_kind(*record) for record in leaf.link_sites_of_state(state.layers)]
     assert set(kinds) >= {"swc", "port", "runnable", "interface", "task", "processor", "core"}
 
@@ -570,3 +555,57 @@ def test_a_link_check_model_warns_about_is_never_confirmed() -> None:
         assert leaf.stale_link(value, CONFIRMATION_VERSIONS) is not None
         assert leaf.link_confirmed(value, CONFIRMATION_VERSIONS, frozenset()) is False
     assert leaf.stale_link("REQ-A@2", CONFIRMATION_VERSIONS) is None
+
+
+# ---------------------------------------------------------------------------
+# split_requirement_links: the one classification of a holder's list
+# ---------------------------------------------------------------------------
+
+
+def test_the_split_gives_each_id_once_in_file_order_confirmed_and_unconfirmed_apart() -> None:
+    values = ["REQ-X@1", "REQ-A@2", "REQ-D@1", "REQ-A@2", "REQ-X"]
+
+    assert leaf.split_requirement_links(values, CONFIRMATION_VERSIONS, CONFIRMATION_STUBS) == (
+        ["REQ-A"],
+        ["REQ-X", "REQ-D"],
+    )
+
+
+def test_an_id_a_confirmed_member_names_is_not_repeated_among_the_unconfirmed() -> None:
+    """A bare member before the confirmed one, and a stale one after it: the id is confirmed, once."""
+    values = ["REQ-A", "REQ-A@2", "REQ-A@1"]
+
+    assert leaf.split_requirement_links(values, CONFIRMATION_VERSIONS, CONFIRMATION_STUBS) == (["REQ-A"], [])
+
+
+def test_the_split_skips_the_element_form_and_a_member_naming_no_id() -> None:
+    values = ["swc:Brake", "foo:bar", "@3", "REQ-S@1"]
+
+    assert leaf.split_requirement_links(values, CONFIRMATION_VERSIONS, CONFIRMATION_STUBS) == ([], ["REQ-S"])
+
+
+def test_each_member_of_the_split_is_classified_as_link_confirmed_classifies_it() -> None:
+    values = ["REQ-A@2", "REQ-A@1", "REQ-S@1", "REQ-D@1", "REQ-X@1", "REQ-A@x", "REQ-A@01"]
+    for value in values:
+        confirmed, unconfirmed = leaf.split_requirement_links([value], CONFIRMATION_VERSIONS, CONFIRMATION_STUBS)
+        # The one member naming an id declared once, not a stub, at its version.
+        expected = value == "REQ-A@2"
+        assert leaf.link_confirmed(value, CONFIRMATION_VERSIONS, CONFIRMATION_STUBS) is expected
+        assert (confirmed, unconfirmed) == (
+            ([leaf.parse_link(value).id], []) if expected else ([], [leaf.parse_link(value).id])
+        )
+
+
+def test_the_element_kind_is_the_site_kind_of_the_element_s_own_list() -> None:
+    from swcraft_tools.schema import Core, Task
+
+    component = SWComponent.model_validate({"name": "C", "satisfies": ["R@1"]})
+    core = Core.model_validate({"name": "Core0", "kind": "core", "threshold": 0.8, "satisfies": ["R@1"]})
+    task = Task.model_validate({"name": "T", "period": 0.01, "priority": 1, "partition": "P", "satisfies": ["R@1"]})
+    for layer, element in (("swc", component), ("hardware", core), ("tasks", task)):
+        own = next(iter(leaf.link_sites(element) if layer == "swc" else leaf.element_link_sites(element)))
+        assert leaf.element_kind(layer, element) == leaf.site_kind(layer, element, own)
+    assert [leaf.element_kind(layer, element) for layer, element in (("swc", component), ("hardware", core))] == [
+        "swc",
+        "core",
+    ]

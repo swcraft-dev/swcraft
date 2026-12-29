@@ -2,17 +2,17 @@
 
 # Experiments: where could a component move?
 
-<!-- purpose: When you want to know where a component could move, or which elements a requirement fits -->
+<!-- purpose: When you want to know where a component could move, and what the move would buy -->
 
 Some questions about an architecture are ones you ask yourself rather than ones a check can
-answer. The first one SWCraft answers is about allocation: **which components could move to
+answer. The one SWCraft answers is about allocation: **which components could move to
 another partition, and what would the move buy?** You run one command — with a small file that
 narrows the question, or without one — and read a report. Your model is never changed — the experiment proposes, you decide, and
 if you want a move you make it the way you make any other change.
 
-A second experiment is about traceability: **which elements could each requirement be linked to?**
-It is described in [Trace links](#trace-links-which-elements-could-a-requirement-be-linked-to)
-below.
+Which element each requirement belongs to is not an experiment: you approve it in the editor's
+[Link Requirements](vscode.md#linking-requirements) tab, where your AI agent can propose it, and
+write the approved links into the model from there.
 
 ## What it reads from your model { #what-it-reads-from-your-model }
 
@@ -261,233 +261,8 @@ value out of range, a name your model does not declare, an `output` it refuses �
 is not installed or cannot be loaded, the numbers in the model are too large for the solver to
 represent exactly, the solver fails to run the experiment, or the project is pinned to another
 SWCraft release. A refusal names the key as the file nests it, never where your project is stored.
-A missing kind, or a kind other than `allocation` and `trace`, is a usage error and exits 2 before
+A missing kind, or a kind other than `allocation`, is a usage error and exits 2 before
 anything is read. Every option is on [The command line](reference/cli.md); what the checks require is on
 [The checks](reference/rules.md), and the safety levels the freedom table reads are explained in
 [Safety levels](safety.md). In VS Code the panel's **Experiments** section runs the same command —
 [In VS Code](vscode.md#experiments) says how.
-
-## Trace links: which elements could a requirement be linked to? { #trace-links-which-elements-could-a-requirement-be-linked-to }
-
-<!-- purpose: Finding which elements a requirement could be linked to with the trace link search -->
-
-`swcraft experiment trace` reads your requirements and every element that can carry `satisfies` —
-components, ports, runnables, interfaces, compositions, tasks and hardware elements — and proposes,
-for each requirement, a short ranked list of elements it could be linked to, each with the reasons
-it was proposed. The search never changes your model: you decide which links to make, and a
-separate command, `--apply`, writes the ones you accepted (see
-[Deciding and applying](#deciding-and-applying)).
-
-```sh
-swcraft experiment trace --project swcraft.yaml
-swcraft experiment trace --project swcraft.yaml --config experiments/trace.yaml
-```
-
-It writes three files under `dist/experiments/trace/` (or under its configuration's `name` or
-`output`): `report.md` to read, `result.json` with the same content, and `proposals.json`, the list
-of proposals in a form tools can read. **Each search rewrites `proposals.json` whole, unless it holds
-decisions not applied** — then the search refuses, as *When it refuses* below says.
-
-### Writing the question { #writing-the-question_1 }
-
-<!-- purpose: Writing the trace link search's configuration: candidates, passes, documents and element kinds -->
-
-Every key is optional; without a file the search runs on its defaults and reviews every requirement.
-
-```yaml
-# experiments/trace.yaml
-name: trace
-search:
-  candidates: 5                # how many places each requirement gets
-  labelling: [Brake spec]      # documents given the labelling pass; `all` for every one
-  labelling_share: 0.05        # how many of a labelled document's unlinked requirements come first
-constraints:
-  documents: [Brake spec]      # only these documents
-  without_document: true       # whether requirements with no document are searched
-  requirements: [SR-12]        # only these requirements
-  target_kinds: [swc, port]    # only these kinds of element are proposed
-  exclude: [DiagManager]       # never propose these elements (a component's ports and runnables too)
-```
-
-The assistant can ask the same search for one requirement. It always uses the default
-configuration — never one you pass with `--config` — so a project that searches with its own
-configuration can see a different ranking from the assistant than from the command line. It keeps
-out what `trace-decisions.yaml` rejects and drops the project's name words, as the command does,
-writes no report or proposals file, and a link you accept from it is an ordinary proposal you
-review.
-
-To see the documents before you choose, `swcraft experiment trace --documents` prints each document
-with its requirements in scope, how many are linked, awaiting confirmation or without a link, how many
-pairs were rejected earlier, and the pass this configuration gives it; it writes nothing. To label other
-documents for one search without editing the file, pass `--labelling` as JSON — `--labelling='"all"'`,
-`--labelling='["Brake spec"]'` or `--labelling='[]'`; it replaces `search.labelling` for that run, is
-checked like the key, and the report's *Fingerprint* marks it *from the command line*. The editor's
-Trace Links panel starts its searches this way ([In VS Code](vscode.md#trace-links)).
-
-A requirement's `document` groups it with the other requirements of the same source document, and
-the links those already have are the strongest evidence the search has. A requirement with no
-document, or whose document has no other linked requirement, is ranked from its text alone and is
-marked *low accuracy: text evidence only*.
-
-### Two passes: review and labelling { #two-passes-review-and-labelling }
-
-<!-- purpose: Choosing a document's pass: review its existing links, or label requirements not yet linked -->
-
-Each document gets one pass.
-
-- **Review** (the default) lists every requirement of the document with its candidates — linked
-  requirements too, which may need further links.
-- **Labelling** is for a document whose requirements are mostly unlinked. It lists every requirement
-  of the document, in the order that teaches the search the most: first a few to link first
-  (`labelling_share` of its unlinked requirements, at least one) — one for each element the document's
-  requirements point at most clearly, then the ones the search is least sure about, each saying why —
-  then the rest of its unlinked requirements in the same order, then its linked ones. Link the first
-  ones, run the search again, and the links you made strengthen the evidence for the rest.
-
-### Reading the report { #reading-the-report_1 }
-
-<!-- purpose: Reading the trace link report: each requirement's places, their scores and their reasons -->
-
-Each requirement shows its existing links and up to five **places**. A place is one element — or one
-component together with its ports and runnables, of which at most three are listed — with its score
-and its reasons. Every listed element has its own score, its reasons and a **band**:
-
-- **strong** — its name is in the requirement's text, or most of the document's linked requirements
-  are linked to it;
-- **medium** — at least three other requirements of the document are linked to it (fewer count when
-  its own text supports it too), linked requirements with similar text are, or it is the
-  requirement's best text match;
-- **weak** — it shares only some words with the requirement.
-
-A band says how strong the evidence is. It is not a probability of being right.
-
-The report also lists the document groups with how many requirements are linked, awaiting
-confirmation or without a link; the model's findings by rule (the search runs even when
-`swcraft check-model` has errors, and lists them); the requirements nothing was found for; and
-**Recovering the existing links**: how often the search finds the links your model already holds
-when each requirement's own links are hidden. That is a measure on requirements someone already
-linked, which tend to be the easy ones — not a promise about the others.
-
-### Deciding and applying { #deciding-and-applying }
-
-<!-- purpose: Accepting or rejecting proposed links in proposals.json, and applying them to the model -->
-
-You decide in `proposals.json` itself — by hand, or in the editor's **Trace Links** panel, which ticks,
-rejects and applies for you ([In VS Code](vscode.md#trace-links)). Each candidate
-of a requirement has a `decision` that starts as `null`:
-
-- set it to `"accept"` to link the requirement to that element, or to `"reject"` to say it does not
-  belong there; a tool that ticks rows for you in bulk adds `"preselected": true` beside an accept it
-  made, so the decisions file can tell it from one you made one by one — it belongs on an accept
-  only, and a file with it on a rejected or an undecided row is refused;
-- to link an element the search did not list, add `{"target": {"kind": "port", "owner": "Ctl",
-  "name": "pT"}}` to the requirement's `chosen` list (`owner` is the component of a port or a
-  runnable, and `null` for every other kind);
-- a link listed as awaiting confirmation (its requirement changed since the link was made) has a
-  `decision` too: set it to `"confirm"` once you have checked the link still holds.
-
-Apply marks what it did in the same file: `"applied": true` on a decision it carried out (or found
-already done), and `"stale": "<reason>"` on one it could not. Leave the marks as they are: a marked
-decision is never applied again, a mark sits only on a decided item and never both on one, and a
-file that breaks either rule is refused. To decide a stale item again, search again: the next
-search writes a fresh file.
-
-Then look at what would be written, and write it:
-
-```sh
-swcraft experiment trace --project swcraft.yaml --apply dist/experiments/trace/proposals.json --dry-run
-swcraft experiment trace --project swcraft.yaml --apply dist/experiments/trace/proposals.json --expect-plan sha256:...
-```
-
-The dry run writes nothing. It prints what the applied run would do, ending its header in one line
-of counts and a `Plan:` line:
-
-```text
-Trace apply: proposals of the search 'trace'
-Dry run: nothing was written.
-Summary: 3 written, 1 confirmed, 2 rejected, 0 already done, 1 stale, 0 not written, 40 undecided; 3 files
-Plan: sha256:…
-```
-
-and below it the links to write, the links to confirm, the rejections to record, what was already
-done, what could not be applied and why, every component whose allocated safety level the new links
-raise, and every link it leaves for you to add by hand. Apply adds only the `satisfies` lines to a
-file — every other line, your comments, your key order and your quoting included, stays as it was —
-and a `satisfies` list written in a form it does not edit (a list in brackets over several lines, a
-value with an anchor or a tag, a member listed twice, a file with Windows line ends) is left
-alone: its links are listed under *Links not written (edit by hand)* with the reason, neither
-written nor marked, so they stay in the file until you add them and Apply again. Pass the `Plan:` value to `--expect-plan` on the
-applied run: if anything changed in between, it refuses and writes nothing, so what you previewed is
-what is written. The applied run writes everything or nothing.
-
-To keep the report, add `--report PATH` to either run. It is written after the run: a `PATH` ending
-in `.md` gets the report as a document with a table per group, any other `PATH` what the run printed —
-the text, or with `--format json` the JSON document.
-
-Every decision is checked against your model as it is now, not as the search read it. A decision
-whose requirement or element has changed, been renamed or been removed since the search is not
-applied: it is listed under *Stale* with its reason, marked in the file, and the next search proposes
-the requirement afresh. A link already present is counted as *already done*, and so is a rejection
-already recorded in `trace-decisions.yaml` for the requirement's current version (*already rejected*).
-Running Apply twice
-writes nothing the second time, and it never writes back a link you removed by hand after an Apply.
-
-**The decisions file.** Apply records every decision it carries out in `trace-decisions.yaml` beside
-`swcraft.yaml`. Keep it in version control: it is how a reviewer can tell a link accepted one by one
-from one accepted from a preselection. A **reject** keeps that element off the requirement's list for
-as long as the requirement stays at the version you rejected it at; when the requirement changes, the
-pair is proposed again, because you judged the old text. Deleting a reject from the file by hand
-proposes the pair again too.
-
-**Re-confirming after an import.** When `swcraft import requirements` changes a requirement, the
-links made against its old version await confirmation. The import's report says what changed in each
-requirement — the numbers before and after, the terms added and removed, the safety level — which is
-what you confirm against (see [Importing requirements](cli.md#importing-requirements)). Set those
-links' `decision` to `"confirm"` in the next search's `proposals.json` and apply: the link moves to
-the requirement's new version. The assistant can do the same in one proposal: it updates the
-requirement's `version` and asks SWCraft to confirm the links, and every link that moves is shown to
-you before anything is written.
-
-Apply each portion of decisions before searching again: a new search refuses to overwrite a
-`proposals.json` that holds decisions not yet applied, or one it cannot read as a proposals file,
-and refuses too when that file changed while it ran (a tick saved meanwhile); `--discard-pending`
-makes it overwrite it. `swcraft clean-outputs` and a build empty the two
-output folders `swcraft.yaml` names — `dist_root` (`dist/` by default, where the report folder is
-unless a configuration's `output` names another) and `views_root` (`views/` by default) — so a
-report folder inside either goes without asking, decisions not yet applied included: the default
-`dist/experiments/<name>/`, and an `output` such as `views/trace` too. A folder an `output` names
-elsewhere in the project (`reports/trace`) is left alone.
-
-### What it never does { #what-it-never-does_1 }
-
-<!-- purpose: What the trace link search never does to your model or your requirements -->
-
-- A search never writes a link into your model, and nothing it does changes a requirement; only
-  `--apply` writes links, and only the ones you decided.
-- It never proposes an element that only stands for something outside your model (an external stub),
-  nor its ports and runnables.
-- It is not a check: `swcraft check-model` and `swcraft validate` decide whether a model is allowed
-  out.
-
-### When it refuses { #when-it-refuses_1 }
-
-<!-- purpose: When the trace link search refuses to run, and what each refusal means -->
-
-The command exits with an `Error:` line and writes nothing when the project cannot be read, when two
-elements of the same kind share a name or two requirements share an id (a proposal could not say
-which one it means), when the configuration file cannot be read or is refused — a key it does not
-know, a value out of range, a document, requirement or element name your model does not have, an
-`output` it refuses — when a `--labelling` value is not JSON, holds a number too long to read, is
-neither `"all"` nor a list of documents, or names a document the model or the configuration's `documents` does not have, when
-`trace-decisions.yaml` is malformed or cannot be read, when the previous
-`proposals.json` holds decisions not yet applied or cannot be read as a proposals file (unless you
-pass `--discard-pending`), or when the project is pinned
-to another SWCraft release. Every other finding is listed in the report and does not stop the search.
-
-`--apply` exits with an `Error:` line and writes nothing when the proposals file or
-`trace-decisions.yaml` is malformed or cannot be read (naming the place in the file), when the proposals file is
-outside the project, when the project cannot be read, when the plan differs from the one
-`--expect-plan` names, when a file changed while it ran, or when the project is pinned to another
-SWCraft release, the dry run included. If writing fails part way, the files already replaced are put
-back, and the error names any file that could not be. A dry run, an applied run, a run with nothing
-to do and a run whose every decision is stale all succeed.

@@ -1,36 +1,41 @@
-"""Apply for the trace link search, ``swcraft experiment trace --apply``: the decisions become links.
+"""Apply: approved links become ``satisfies`` members of the model, in one staged write.
 
-``swcraft experiment trace`` writes ``proposals.json`` and nothing into the model; the architect decides in
-that file; this module carries the decisions out. :func:`plan_apply` decides **everything** first and writes
-nothing: it re-checks every decided item against a fresh read of the model by the fingerprints the search
-recorded, builds every planned file's text and reads it back, and computes the report and the plan digest. The
-staged write (:func:`apply_plan`) is a separate step, and a dry run stops before it.
+``swcraft links apply`` takes every approvals file of the links store as one plan (:func:`plan_links_apply`). The
+source re-checks its items against a fresh read of the model (:func:`read_context`) and hands them to :func:`settle`,
+which builds every planned file's text and reads it back.
+The plan carries the digest and every file it read; the staged write (:func:`apply_plan`) is a separate step, and a
+dry run stops before it.
 
-**The re-check**, for each decided item not yet ``applied`` and not ``stale``, the first that holds deciding:
-the requirement is declared by no file or by two; its fingerprint differs; the target resolves to no element or
-to two; an accept or a ``chosen`` entry names an external stub; a row's target fingerprint differs; the link
-or the reject record is already there (*already done*); a confirm finds neither its member nor the current form
-(stale); otherwise it is planned. The proposals file records a stale reason (``stale``) or ``applied``.
+**The approvals' re-check**, for each approval naming an element and neither ``applied`` nor ``stale``, the first
+that holds deciding: the requirement is declared by no file or by two, is a stub, or has moved to another
+document; its link fingerprint differs (*changed since you approved it*); the element is a composition, which
+is never linked (:data:`~swcraft_tools.link_identity.NEVER_LINKED_KINDS`); it resolves to none or to two; it is an
+external stub; the link is already there at the requirement's version (*already done*), or at another (a
+confirm: the member moves to the current version, the link stays); the model links the requirement to an element that
+is not its own (:func:`~swcraft_tools.requirement_links.requirement_slots`, over the document's approvals and
+proposals files), so a second link the store owns is written beside the first. An ``applied`` approval whose link the
+model does not hold is re-checked the same way. An approval of *no element* is no item. Apply marks each approval it
+decided ``applied`` or ``stale``, but leaves a stale one unmarked whose cause may pass (a requirement or an element
+absent or declared twice, a link that is not the requirement's own), and writes no decisions record.
 
-**What one Apply writes**: each target's declaring file, edited in its ``satisfies`` lines by
-:mod:`swcraft_tools.trace_satisfies_text` and read back equal; ``trace-decisions.yaml`` when a record is new or
-changed; and the proposals file with its marks. It imports neither ``editing``, ``allocation`` nor ``scipy``.
+It imports neither ``editing``, ``allocation`` nor ``scipy``.
 
-**What it does not reach.** A ``chosen`` entry and a row's neighbour evidence carry no fingerprint; a link
-already present is marked applied and recorded nowhere; a hand-formatted model file is rewritten in the
-writer's form (the report lists it). A target file edited between the two model reads is checked against the
-first and written from the second. The staged write holds no lock, and a run killed between two renames leaves
-the renames done so far (the next Apply marks those links applied).
+**What it does not reach.** An element edited since its approval is linked anyway: its fingerprint is not compared.
+A ``satisfies`` list in a form :func:`~swcraft_tools.trace_satisfies_text.edit_satisfies` does not edit is not
+written: its approvals stay approved and the report lists them under *not written*. A target file edited between
+the two model reads is checked against the first and written from the second. A proposal saved between the plan and
+the renames is not seen: the proposals file is read once and not compared. A run killed between two renames
+leaves the renames done so far and the store's locks, which refuse the next write of their documents until they
+are ten minutes old and are then taken over; the next Apply marks the links already written.
 """
 
 from __future__ import annotations
 
-import copy
 import dataclasses
 import hashlib
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -38,14 +43,24 @@ from typing import Any, NamedTuple
 import yaml
 from pydantic import TypeAdapter, ValidationError
 
-from swcraft_tools import experiment_frame
+from swcraft_tools import requirement_links
+from swcraft_tools.link_identity import (
+    NEVER_LINKED,
+    NEVER_LINKED_KINDS,
+    PROPOSED_KINDS,
+    canonical_digest,
+    document_of,
+    linkable_targets,
+    requirement_link_sites,
+)
 from swcraft_tools.markdown_cells import heading_text, inline_literal, table
 from swcraft_tools.model_registry import ModelRegistry, current_registry
 from swcraft_tools.model_state import ModelState, load_model_state, stored_element_files
-from swcraft_tools.project import SwcraftProject, project_relative_name
+from swcraft_tools.project import LINKS_STORE_DIRECTORY, SwcraftProject
 from swcraft_tools.requirements_import import create_staging, visible
 from swcraft_tools.safety import asil_rank, max_asil
 from swcraft_tools.schema import ExternalInterface, Requirement, SWComponent
+from swcraft_tools.strict_json import pointer
 from swcraft_tools.trace import (
     LINKABLE_LABELS,
     LinkSite,
@@ -54,77 +69,50 @@ from swcraft_tools.trace import (
     link_site_where,
     parse_link,
 )
-from swcraft_tools.trace_records import (
+from swcraft_tools.trace_address import (
     ACCEPT,
     CONFIRM,
-    DECISIONS_FILE,
-    DECISIONS_FORMAT_VERSION,
-    REJECT,
-    Candidate,
-    Chosen,
-    DecisionRecord,
-    Decisions,
-    Linked,
-    decision_of,
-    decisions_text,
-    entry_items,
-    merge_decisions,
-    read_decisions_bytes,
-    read_proposals,
-)
-from swcraft_tools.trace_satisfies_text import HolderChange, edit_satisfies
-from swcraft_tools.trace_search import (
+    LAYER_OF_KIND,
     TargetAddress,
     TraceExperimentError,
     address_order_key,
-    dump_json,
     exact_decimal,
     id_order_key,
-    proposals_json,
-    requirement_fingerprint,
-    target_fingerprint,
 )
+from swcraft_tools.trace_satisfies_text import HolderChange, edit_satisfies
 from swcraft_tools.yaml_load import load_yaml_document
 
 __all__ = [
     "ACCEPT",
+    "ALREADY_DONE",
+    "APPLIED_EARLIER",
     "APPLY_SCHEMA_VERSION",
     "CONFIRM",
-    "DECISIONS_FILE",
-    "DECISIONS_FORMAT_VERSION",
-    "REJECT",
+    "NOT_WRITTEN",
+    "PLANNED",
+    "STALE",
+    "VERSION_MOVED",
     "ApplyPlan",
     "ApplyRun",
     "Item",
-    "PlannedText",
-    "RaisedLevel",
     "TraceApplyError",
     "apply_plan",
-    "plan_apply",
+    "plan_links_apply",
     "render_report",
     "render_report_markdown",
     "report_document",
-    "run_apply",
+    "run_links_apply",
     "run_time_text",
-    "summary_line",
 ]
 
 #: The JSON report's own version.
 APPLY_SCHEMA_VERSION = 1
-
-#: The layer that declares each target kind's element (a port's and a runnable's: its component's).
-_LAYER_OF_KIND: Mapping[str, str] = {
-    "swc": "swc",
-    "port": "swc",
-    "runnable": "swc",
-    "interface": "interfaces",
-    "composition": "compositions",
-    "task": "tasks",
-    "processor": "hardware",
-    "core": "hardware",
-    "memory": "hardware",
-    "partition": "hardware",
-}
+#: The JSON report's ``kind``.
+_REPORT_KIND = "link-apply"
+#: The text and the Markdown reports' title.
+_REPORT_TITLE = "Write links to the model"
+#: What to do about a stale approval, after its reason.
+_STALE_HINT = "approve it again"
 
 #: The kind of the top-level element each linkable layer but ``hardware`` declares (a hardware element names its own).
 _KIND_OF_LAYER: Mapping[str, str] = {
@@ -144,9 +132,6 @@ NOT_WRITTEN = "not written"
 
 #: The reason an item marked ``applied`` by an earlier Apply is counted *already done*.
 APPLIED_EARLIER = "applied by an earlier Apply"
-#: The reason a reject whose record the decisions file already holds is counted *already done*: another
-#: proposals file, or an Apply of this one, recorded it.
-ALREADY_REJECTED = "already rejected"
 
 
 class TraceApplyError(TraceExperimentError):
@@ -164,31 +149,37 @@ class TraceApplyError(TraceExperimentError):
 
 @dataclass(frozen=True)
 class Item:
-    """One decided item of the proposals file and what the re-check made of it.
+    """One decided item of a source and what the re-check made of it.
 
-    ``slot`` is ``candidates``, ``chosen`` or ``linked``; ``pointer`` is the item's RFC 6901 pointer in the file.
+    ``pointer`` is the item's RFC 6901 pointer in its source file, and ``file`` that file's project-relative name
+    for an approval.
     ``member`` is the member an accept writes or a confirm writes in place of ``replaced``; ``reason`` is why an
-    item is stale or already done; ``form`` is the ``satisfies`` form Apply does not edit, on a not-written item
-    only.
+    item is stale or already done, or what a confirm means; ``form`` is the ``satisfies`` form Apply does not
+    edit, on a not-written item only. ``unmarked`` is a stale item whose cause may pass: reported, never marked.
     """
 
     requirement: str
     version: int
     target: TargetAddress
-    slot: str
     pointer: str
     decision: str
     outcome: str
     member: str | None = None
     replaced: str | None = None
     reason: str | None = None
-    preselected: bool = False
     form: str | None = None
+    file: str | None = None
+    unmarked: bool = False
 
     @property
     def marked(self) -> bool:
-        """Whether this run marks the item in the proposals file: every item but one an earlier Apply marked."""
-        return self.reason != APPLIED_EARLIER and self.outcome != NOT_WRITTEN
+        """Whether this run marks the item in its source file: not one an earlier Apply marked, nor unmarked."""
+        return self.reason != APPLIED_EARLIER and self.outcome != NOT_WRITTEN and not self.unmarked
+
+    @property
+    def mark(self) -> dict[str, Any]:
+        """The mark the item writes into its source when :attr:`marked`: ``stale: <reason>`` or ``applied: true``."""
+        return {"stale": self.reason} if self.outcome == STALE else {"applied": True}
 
 
 @dataclass(frozen=True)
@@ -215,31 +206,22 @@ class RaisedLevel:
 class ApplyPlan:
     """Everything one Apply would do, decided; nothing written.
 
-    ``model_files`` are in the address order of the element each declares; ``decisions`` and ``proposals`` are
-    ``None`` when the run writes no such file. ``proposals_prior`` and ``decisions_prior`` are the two files' bytes
-    as read (``None``: the decisions file is absent), which the staged write compares even when the run does not
-    rewrite them. ``consulted`` is every model file the re-check read, ``(project-relative target, path, bytes)``
-    in the target order -- every file whose content decided an outcome -- which the staged write compares too.
+    ``model_files`` are in the address order of the element each declares; ``store_files`` are the source's own
+    files written after them. ``consulted`` is every model file the re-check read and ``watched`` every file of the
+    source it read, ``(project-relative name, path, bytes)`` (``None``: absent), which the staged write compares
+    even when it rewrites none of them. ``locks`` are the store documents whose lock the write holds, ``(stem,
+    file)``.
     """
 
     project_root: Path
-    name: str
-    model_changed: bool
-    proposals_file: str
-    proposals_target: str
-    proposals_location: Path
-    proposals_prior: bytes
-    decisions_location: Path
-    decisions_prior: bytes | None
     consulted: tuple[tuple[str, Path, bytes], ...]
+    watched: tuple[tuple[str, Path, bytes | None], ...]
     items: tuple[Item, ...]
-    undecided: int
     model_files: tuple[PlannedText, ...]
-    decisions: PlannedText | None
-    proposals: PlannedText | None
-    records: tuple[DecisionRecord, ...]
+    store_files: tuple[PlannedText, ...]
     raised_levels: tuple[RaisedLevel, ...]
     digest: str
+    locks: tuple[tuple[str, str], ...]
 
     def _of(self, decision: str | None, outcome: str) -> list[Item]:
         return [
@@ -248,16 +230,12 @@ class ApplyPlan:
 
     @property
     def writes(self) -> list[Item]:
-        """The planned accepts, a row's or a ``chosen`` entry's."""
+        """The planned accepts."""
         return self._of(ACCEPT, PLANNED)
 
     @property
     def confirms(self) -> list[Item]:
         return self._of(CONFIRM, PLANNED)
-
-    @property
-    def rejects(self) -> list[Item]:
-        return self._of(REJECT, PLANNED)
 
     @property
     def already_done(self) -> list[Item]:
@@ -274,21 +252,17 @@ class ApplyPlan:
 
     @property
     def marks(self) -> int:
-        """The marks this run writes into the proposals file: every item planned, found done or found stale now."""
+        """The marks this run writes into its source: every item planned, found done or found stale now."""
         return sum(1 for item in self.items if item.marked)
 
     @property
     def changes_nothing(self) -> bool:
-        """Whether the plan holds no operation: no model file, no decisions record and no mark."""
-        return not self.model_files and not self.records and self.marks == 0
+        """Whether the plan writes no file: no model file and no file of its source."""
+        return not self.model_files and not self.store_files
 
     def files(self) -> tuple[PlannedText, ...]:
-        """Every file the apply writes, in the rename order: the model files, the decisions file, the proposals file."""
-        return (
-            *self.model_files,
-            *((self.decisions,) if self.decisions is not None else ()),
-            *((self.proposals,) if self.proposals is not None else ()),
-        )
+        """Every file the apply writes, in the rename order: the model files, then the source's files."""
+        return (*self.model_files, *self.store_files)
 
 
 # ---------------------------------------------------------------------------
@@ -307,14 +281,14 @@ class _Declared:
 
 
 @dataclass
-class _Match:
+class Match:
     """A target found in one file: the file and the element holding ``satisfies`` (the top-level one or a member)."""
 
     declared: _Declared
     holder: Any
 
 
-class _ModelFiles:
+class ModelFiles:
     """The linkable layers' files, listed once per layer and each read and parsed at most once.
 
     A file is the one :func:`~swcraft_tools.model_state.stored_element_files` says declares the identity --
@@ -327,6 +301,13 @@ class _ModelFiles:
         self.registry = registry
         self._stored: dict[str, dict[str, list[Any]]] = {}
         self._read: dict[Path, _Declared] = {}
+        self._links: dict[str, list[TargetAddress]] | None = None
+
+    def _listing(self, layer: str) -> dict[str, list[Any]]:
+        stored = self._stored.get(layer)
+        if stored is None:
+            stored = self._stored[layer] = stored_element_files(self.model_root, layer, registry=self.registry)
+        return stored
 
     def _declared(self, layer: str, path: Path) -> _Declared:
         found = self._read.get(path)
@@ -341,24 +322,43 @@ class _ModelFiles:
         """Every file read so far, in the order read."""
         return list(self._read.values())
 
-    def matches(self, address: TargetAddress) -> list[_Match]:
+    def matches(self, address: TargetAddress) -> list[Match]:
         """Every element *address* names, stubs included, one per declaring file."""
-        layer = _LAYER_OF_KIND[address.kind]
-        stored = self._stored.get(layer)
-        if stored is None:
-            stored = self._stored[layer] = stored_element_files(self.model_root, layer, registry=self.registry)
+        layer = LAYER_OF_KIND[address.kind]
         identity = address.owner if address.owner is not None else address.name
-        found: list[_Match] = []
-        for entry in stored.get(identity, ()):
+        found: list[Match] = []
+        for entry in self._listing(layer).get(identity, ()):
             declared = self._declared(layer, entry.path)
             element = declared.element
             if layer == "hardware" and element.kind != address.kind:
                 continue
             if address.owner is None:
-                found.append(_Match(declared, element))
+                found.append(Match(declared, element))
                 continue
-            found.extend(_Match(declared, member) for member in _members(element, address))
+            found.extend(Match(declared, member) for member in _members(element, address))
         return found
+
+    def linked_elements(self, identifier: str) -> list[TargetAddress]:
+        """Every element whose ``satisfies`` names the requirement *identifier*, in the address order.
+
+        The elements ``swcraft links view`` lists as the requirement's links: a member at any version, one held by
+        an external stub too, an element-form member naming none. The first call reads every file of every linkable
+        layer, so the staged write compares each of them before it renames.
+        """
+        if self._links is None:
+            layers = {
+                layer: [
+                    self._declared(layer, entry.path).element
+                    for entries in self._listing(layer).values()
+                    for entry in entries
+                ]
+                for layer in LINKABLE_LABELS
+            }
+            self._links = {
+                identifier: sorted({address for address, _version in sites}, key=address_order_key)
+                for identifier, sites in requirement_link_sites(layers).items()
+            }
+        return self._links.get(identifier, [])
 
 
 def _members(element: Any, address: TargetAddress) -> list[Any]:
@@ -367,10 +367,73 @@ def _members(element: Any, address: TargetAddress) -> list[Any]:
     return [member for member in members if member.name == address.name]
 
 
-def _is_stub(match: _Match) -> bool:
+def is_stub(match: Match) -> bool:
     """Whether the target is an external stub: a stub component (its ports and runnables too) or an interface stub."""
     element = match.declared.element
     return isinstance(element, ExternalInterface) or (isinstance(element, SWComponent) and element.external)
+
+
+def held_link(match: Match, identifier: str) -> str | None:
+    """The first ``satisfies`` member of the target that names the requirement *identifier*, at any version."""
+    for value in match.holder.satisfies:
+        if not is_element_form(value) and parse_link(value).id == identifier:
+            return str(value)
+    return None
+
+
+@dataclass
+class ApplyContext:
+    """One fresh read of the model: its state, its linkable files, its requirements by id and its linkable elements.
+
+    ``held`` is every element the AI may propose, stubs excepted: what a proposal may name and still hold.
+    """
+
+    state: ModelState
+    files: ModelFiles
+    requirements: dict[str, list[Requirement]]
+    held: frozenset[TargetAddress]
+
+
+def read_context(model_root: Path, registry: ModelRegistry) -> ApplyContext:
+    """Read the model under *model_root* for one Apply's re-check."""
+    state = load_model_state(model_root, registry=registry)
+    requirements: dict[str, list[Requirement]] = {}
+    for requirement in state["requirements"]:
+        requirements.setdefault(requirement.id, []).append(requirement)
+    held = frozenset(target.address for target in linkable_targets(state) if target.address.kind in PROPOSED_KINDS)
+    return ApplyContext(state, ModelFiles(model_root, registry), requirements, held)
+
+
+def held_requirement(context: ApplyContext, identifier: str) -> Requirement | str:
+    """The one requirement *identifier* names in the model, or the stale reason: declared by no file or by two."""
+    held = context.requirements.get(identifier, [])
+    if not held:
+        return f"{identifier} is no longer in the model"
+    if len(held) > 1:
+        return f"{identifier} is declared twice"
+    return held[0]
+
+
+def current_version(context: ApplyContext, identifier: str, recorded: int) -> int:
+    """The version of the one requirement *identifier* names, or *recorded* when there is not exactly one."""
+    held = context.requirements.get(identifier, [])
+    return held[0].version if len(held) == 1 else recorded
+
+
+def changed_since(requirement: Requirement, recorded: int, clause: str) -> str:
+    """The stale reason of a changed *requirement*: its id, *clause*, then ``same version`` or ``now version N``."""
+    when = "same version" if requirement.version == recorded else f"now version {exact_decimal(requirement.version)}"
+    return f"{requirement.id} {clause} ({when})"
+
+
+def resolved_match(context: ApplyContext, address: TargetAddress) -> Match | str:
+    """The one element *address* names, stubs included, or the stale reason: found in no file or in two."""
+    found = context.files.matches(address)
+    if not found:
+        return f"{element_words(address)} is no longer in the model"
+    if len(found) > 1:
+        return f"{element_words(address)} is declared twice"
+    return found[0]
 
 
 # ---------------------------------------------------------------------------
@@ -380,11 +443,11 @@ def _is_stub(match: _Match) -> bool:
 
 def _kind_label(address: TargetAddress) -> str:
     """``Interface``, ``SWC``, ``Core``: a top-level target's kind as the report names it."""
-    layer = _LAYER_OF_KIND[address.kind]
+    layer = LAYER_OF_KIND[address.kind]
     return address.kind.capitalize() if layer == "hardware" else LINKABLE_LABELS[layer]
 
 
-def _element_words(address: TargetAddress) -> str:
+def element_words(address: TargetAddress) -> str:
     """``port 'pBrakeTemp' of SWC 'BrakeController'``, ``Interface 'IBrake'``, ``Core 'Core0'``: a target named."""
     if address.owner is not None:
         return f"{address.kind} '{address.name}' of SWC '{address.owner}'"
@@ -400,7 +463,7 @@ def _element_cell(address: TargetAddress) -> str:
 
 def _site_words(address: TargetAddress) -> str:
     """The link site as :func:`~swcraft_tools.trace.link_site_where` names it."""
-    layer = _LAYER_OF_KIND[address.kind]
+    layer = LAYER_OF_KIND[address.kind]
     if address.owner is not None:
         site = LinkSite((), "", (address.kind, address.name))
         return link_site_where(LINKABLE_LABELS[layer], address.owner, site)
@@ -414,86 +477,9 @@ def _top_address(declared: _Declared) -> TargetAddress:
     return TargetAddress(kind, None, element.name)
 
 
-def _member(identifier: str, version: int) -> str:
+def member_text(identifier: str, version: int) -> str:
+    """The ``satisfies`` member naming *identifier* at *version*: ``REQ@2``."""
     return f"{identifier}@{exact_decimal(version)}"
-
-
-def _linked(item: Candidate | Chosen | Linked, identifier: str) -> Linked:
-    """*item* as the linked pair a confirm decision is read off.
-
-    Raises:
-        TypeError: *item* is another kind of item.
-    """
-    if not isinstance(item, Linked):
-        raise TypeError(f"a confirm decision is read off a linked pair; {identifier} is not one")
-    return item
-
-
-# ---------------------------------------------------------------------------
-# The re-check
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class _Context:
-    state: ModelState
-    files: _ModelFiles
-    requirements: dict[str, list[Requirement]] = field(default_factory=dict)
-
-
-def _classify(
-    context: _Context,
-    entry: Any,
-    slot: str,
-    item: Candidate | Chosen | Linked,
-    held_rejects: frozenset[tuple[str, int, TargetAddress]],
-) -> tuple[str, str | None]:
-    """``(outcome, reason)`` of one decided item, by the re-check's table in its order.
-
-    *held_rejects* are the keys of the rejections the decisions file holds. A reject whose key it holds -- keyed by
-    the version of the requirement the model holds, never the entry's own ``version`` -- is *already done*, after
-    the *already linked* check: a link that stands still wins. A reject held at another version is not (a version
-    re-opens the pair), nor is a held accept.
-    """
-    identifier = entry.id
-    held = context.requirements.get(identifier, [])
-    if not held:
-        return STALE, f"{identifier} is no longer in the model"
-    if len(held) > 1:
-        return STALE, f"{identifier} is declared twice"
-    requirement = held[0]
-    if requirement_fingerprint(requirement) != entry.fingerprint:
-        when = (
-            "same version"
-            if requirement.version == entry.version
-            else f"now version {exact_decimal(requirement.version)}"
-        )
-        return STALE, f"{identifier} changed since the search ({when})"
-    address = item.target.target()
-    found = context.files.matches(address)
-    if not found:
-        return STALE, f"{_element_words(address)} is no longer in the model"
-    if len(found) > 1:
-        return STALE, f"{_element_words(address)} is declared twice"
-    match = found[0]
-    decision = decision_of(item)
-    if decision == ACCEPT and _is_stub(match):
-        return STALE, "an external stub is never linked"
-    if isinstance(item, Candidate) and target_fingerprint(context.state, address) != item.fingerprint:
-        return STALE, f"{_element_words(address)} changed since the search"
-    held_members = list(match.holder.satisfies)
-    if decision in (ACCEPT, REJECT):  # a reject of a pair linked since the search judges a link that stands
-        for value in held_members:
-            if not is_element_form(value) and parse_link(value).id == identifier:
-                return ALREADY_DONE, f"already linked as {value}"
-    if decision == REJECT and (identifier, requirement.version, address) in held_rejects:
-        return ALREADY_DONE, ALREADY_REJECTED
-    if decision == CONFIRM:
-        if _linked(item, identifier).member not in held_members:
-            if _member(identifier, requirement.version) in held_members:
-                return ALREADY_DONE, "already confirmed"
-            return STALE, "the link changed since the search"
-    return PLANNED, None
 
 
 # ---------------------------------------------------------------------------
@@ -516,7 +502,7 @@ def _member_of(address: TargetAddress) -> tuple[str, str] | None:
 
 
 def _planned_texts(
-    context: _Context, items: Sequence[Item], registry: ModelRegistry
+    context: ApplyContext, items: Sequence[Item], registry: ModelRegistry
 ) -> tuple[list[tuple[_Declared, str, Any]], dict[int, str]]:
     """``[(file, planned text, planned element)]`` in the address order, and the items whose holder is refused.
 
@@ -547,8 +533,7 @@ def _planned_texts(
             for _number, item in holders[address]:
                 if item.decision == CONFIRM:
                     assert item.replaced is not None and item.member is not None
-                    if (item.replaced, item.member) not in change.confirms:  # one member confirmed twice: once
-                        change.confirms.append((item.replaced, item.member))
+                    change.confirms.append((item.replaced, item.member))
             for _number, item in sorted(
                 (pair for pair in holders[address] if pair[1].decision == ACCEPT),
                 key=lambda pair: id_order_key(pair[1].requirement),
@@ -574,7 +559,7 @@ def _planned_texts(
                     satisfies.insert(position, change_new)
             satisfies.extend(changes[addresses.index(address)].appends)
         adapter = TypeAdapter(registry.layer(declared.layer).element_annotation)
-        where = _element_words(_top_address(declared))
+        where = element_words(_top_address(declared))
         try:
             read_back = adapter.validate_python(load_yaml_document(text))
         except (ValidationError, yaml.YAMLError) as exc:
@@ -585,7 +570,7 @@ def _planned_texts(
     return planned, refused
 
 
-def _raised_levels(context: _Context, planned: Sequence[tuple[_Declared, str, Any]]) -> list[RaisedLevel]:
+def _raised_levels(context: ApplyContext, planned: Sequence[tuple[_Declared, str, Any]]) -> list[RaisedLevel]:
     """Each component whose maximum allocated level rises under the plan (``trace.component_requirement_ids``)."""
     levels = {identifier: held[0].asil for identifier, held in context.requirements.items() if held and held[0].asil}
 
@@ -604,50 +589,45 @@ def _raised_levels(context: _Context, planned: Sequence[tuple[_Declared, str, An
     return raised
 
 
-def _records(items: Sequence[Item]) -> list[DecisionRecord]:
-    """The decisions records the planned items make: each accept, reject and confirm, at the current version.
+class Settled(NamedTuple):
+    """A source's items once their texts are planned: the items, the model files, the files read, the levels."""
 
-    One record per ``(requirement, version, target)``, the later replacing the earlier: two confirms of one
-    requirement's two links on one target make one record.
+    items: tuple[Item, ...]
+    model_files: tuple[PlannedText, ...]
+    consulted: tuple[tuple[str, Path, bytes], ...]
+    raised_levels: tuple[RaisedLevel, ...]
+
+
+def settle(context: ApplyContext, items: Sequence[Item], project_root: Path) -> Settled:
+    """Plan every model file *items* write and read it back; a planned item whose holder is refused is not written.
+
+    Raises:
+        TraceApplyError: a planned text does not read back.
     """
-    records: dict[tuple[str, int, TargetAddress], DecisionRecord] = {}
-    for item in items:
-        if item.outcome != PLANNED:
-            continue
-        document: dict[str, Any] = {
-            "requirement": item.requirement,
-            "version": item.version,
-            "target": item.target.to_json(),
-            "decision": item.decision,
-        }
-        if item.preselected:
-            document["preselected"] = True
-        if item.decision == CONFIRM:
-            document["from"] = item.replaced
-        record = DecisionRecord.model_validate(document)
-        records[record.key] = record
-    return list(records.values())
-
-
-def _new_records(held: Decisions, records: Sequence[DecisionRecord]) -> list[DecisionRecord]:
-    """The records that are new to *held* or replace a different one: the ones that move the file."""
-    present = {record.key: record.to_document() for record in held.decisions}
-    return [record for record in records if present.get(record.key) != record.to_document()]
-
-
-def _marked_document(document: Mapping[str, Any], items: Sequence[Item]) -> dict[str, Any]:
-    """The proposals document with ``applied: true`` or ``stale: <reason>`` on each item this run marks."""
-    marked = copy.deepcopy(dict(document))
-    for item in items:
-        if not item.marked:
-            continue
-        _, _, number, slot, index = item.pointer.split("/")
-        target = marked["requirements"][int(number)][slot][int(index)]
-        if item.outcome == STALE:
-            target["stale"] = item.reason
-        else:
-            target["applied"] = True
-    return marked
+    planned, refused = _planned_texts(context, items, context.files.registry)
+    settled = list(items)
+    for number, form in refused.items():
+        unwritten = settled[number]
+        settled[number] = dataclasses.replace(
+            unwritten,
+            outcome=NOT_WRITTEN,
+            form=form,
+            reason=_not_written_sentence(unwritten, form, element_words(unwritten.target)),
+        )
+    model_files = tuple(
+        PlannedText(declared.path.relative_to(project_root).as_posix(), declared.path, declared.prior, text)
+        for declared, text, _ in planned
+    )
+    consulted = tuple(
+        sorted(
+            (
+                (declared.path.relative_to(project_root).as_posix(), declared.path, declared.prior)
+                for declared in context.files.consulted()
+            ),
+            key=lambda read: read[0],
+        )
+    )
+    return Settled(tuple(settled), model_files, consulted, tuple(_raised_levels(context, planned)))
 
 
 # ---------------------------------------------------------------------------
@@ -655,150 +635,12 @@ def _marked_document(document: Mapping[str, Any], items: Sequence[Item]) -> dict
 # ---------------------------------------------------------------------------
 
 
-def _canonical(value: Any) -> str:
-    return dump_json(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-
-
-def plan_digest(model_files: Sequence[PlannedText], records: Sequence[DecisionRecord], items: Sequence[Item]) -> str:
-    """``sha256:`` over the canonical JSON of the planned operations: the files, the records and the marks."""
-    operations = {
-        "files": [
-            {"target": planned.target, "sha256": hashlib.sha256(planned.text.encode("utf-8")).hexdigest()}
-            for planned in model_files
-        ],
-        "records": [record.to_document() for record in records],
-        "marks": [
-            {"pointer": item.pointer, **({"stale": item.reason} if item.outcome == STALE else {"applied": True})}
-            for item in items
-            if item.marked
-        ],
-    }
-    return f"sha256:{hashlib.sha256(_canonical(operations).encode('utf-8')).hexdigest()}"
-
-
-# ---------------------------------------------------------------------------
-# The plan
-# ---------------------------------------------------------------------------
-
-
-def plan_apply(project: SwcraftProject, proposals_path: str | Path, *, file: str | None = None) -> ApplyPlan:
-    """Decide everything one Apply of the proposals file at *proposals_path* would write; write nothing.
-
-    In this order: refuse a file outside the project before reading it (Apply marks that file); read and validate
-    it; read the decisions file or its absence; read the model; classify every decided item; build every planned
-    text and read it back; compute the digest. *file* is how a refusal names the proposals file, the path as given
-    by default.
-
-    Raises:
-        TraceApplyError: the file lies outside the project, or a planned text does not read back.
-        TraceRecordsError: the proposals or the decisions file is malformed or cannot be read.
-    """
-    name = str(proposals_path) if file is None else file
-    relative = project_relative_name(project, proposals_path)
-    if relative is None:
-        raise TraceApplyError(
-            f"{name} lies outside the project: Apply marks the decisions it carries out in that file, "
-            "so it must be inside the project directory"
-        )
-    project_root = Path(project.resolved_project_root)
-    location = project_root / relative
-    proposals = read_proposals(location, name)
-    held_path, held_prior, held = read_decisions_bytes(project)
-
-    model_root = Path(project.resolved_model_root)
-    registry = current_registry()
-    state = load_model_state(model_root, registry=registry)
-    context = _Context(state, _ModelFiles(model_root, registry))
-    for requirement in state["requirements"]:
-        context.requirements.setdefault(requirement.id, []).append(requirement)
-    held_rejects = frozenset(record.key for record in held.decisions if record.decision == REJECT)
-
-    items: list[Item] = []
-    undecided = 0
-    for entry, number, slot, index, item in entry_items(proposals.model):
-        if isinstance(item, Linked) and item.confirmed:
-            continue  # a link at its requirement's version: nothing to decide, so not undecided either
-        decision = decision_of(item)
-        if decision is None:
-            undecided += 1
-            continue
-        pointer = f"/requirements/{number}/{slot}/{index}"
-        address = item.target.target()
-        base: dict[str, Any] = {
-            "requirement": entry.id,
-            "target": address,
-            "slot": slot,
-            "pointer": pointer,
-            "decision": decision,
-            "preselected": decision == ACCEPT and isinstance(item, Candidate) and item.preselected is True,
-        }
-        if item.stale is not None:
-            continue  # terminal: reported by the Apply that marked it
-        if item.applied is not None:
-            items.append(Item(version=entry.version, outcome=ALREADY_DONE, reason=APPLIED_EARLIER, **base))
-            continue
-        outcome, reason = _classify(context, entry, slot, item, held_rejects)
-        held_requirements = context.requirements.get(entry.id, [])
-        current = held_requirements[0].version if len(held_requirements) == 1 else entry.version
-        member = replaced = None
-        if outcome == PLANNED and decision != REJECT:
-            member = _member(entry.id, current)
-            if decision == CONFIRM:
-                replaced = _linked(item, entry.id).member
-        items.append(Item(version=current, outcome=outcome, reason=reason, member=member, replaced=replaced, **base))
-
-    planned, refused = _planned_texts(context, items, registry)
-    for number, form in refused.items():
-        unwritten = items[number]
-        items[number] = dataclasses.replace(
-            unwritten,
-            outcome=NOT_WRITTEN,
-            form=form,
-            reason=_not_written_sentence(unwritten, form, _element_words(unwritten.target)),
-        )
-    model_files = tuple(
-        PlannedText(declared.path.relative_to(project_root).as_posix(), declared.path, declared.prior, text)
-        for declared, text, _ in planned
-    )
-    new_records = _new_records(held, _records(items))
-    decisions = None
-    if new_records:
-        text = decisions_text(merge_decisions(held, new_records))
-        decisions = PlannedText(DECISIONS_FILE, held_path, held_prior, text)
-    proposals_text = None
-    if any(item.marked for item in items):
-        proposals_text = PlannedText(
-            relative, location, proposals.data, proposals_json(_marked_document(proposals.document, items))
-        )
-    digest = plan_digest(model_files, new_records, items)
-    return ApplyPlan(
-        project_root=project_root,
-        name=proposals.model.name,
-        model_changed=experiment_frame.model_digest(model_root)[0] != proposals.model.model.digest,
-        proposals_file=name,
-        proposals_target=relative,
-        proposals_location=location,
-        proposals_prior=proposals.data,
-        decisions_location=held_path,
-        decisions_prior=held_prior,
-        consulted=tuple(
-            sorted(
-                (
-                    (declared.path.relative_to(project_root).as_posix(), declared.path, declared.prior)
-                    for declared in context.files.consulted()
-                ),
-                key=lambda read: read[0],
-            )
-        ),
-        items=tuple(items),
-        undecided=undecided,
-        model_files=model_files,
-        decisions=decisions,
-        proposals=proposals_text,
-        records=tuple(new_records),
-        raised_levels=tuple(_raised_levels(context, planned)),
-        digest=digest,
-    )
+def file_operations(model_files: Sequence[PlannedText]) -> list[dict[str, str]]:
+    """The digest's entry of each planned model file: its target and the SHA-256 of its text."""
+    return [
+        {"target": planned.target, "sha256": hashlib.sha256(planned.text.encode("utf-8")).hexdigest()}
+        for planned in model_files
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -807,11 +649,14 @@ def plan_apply(project: SwcraftProject, proposals_path: str | Path, *, file: str
 
 
 def summary_line(plan: ApplyPlan) -> str:
-    """The fixed line the panel parses: the seven counts and the file count, always present, in this order, ASCII."""
+    """The fixed line the panel parses: the seven counts and the file count, always present, in this order, ASCII.
+
+    No approval is rejected or left undecided, so those two counts are always 0; the line keeps them for its parsers.
+    """
     return (
-        f"Summary: {len(plan.writes)} written, {len(plan.confirms)} confirmed, {len(plan.rejects)} rejected, "
+        f"Summary: {len(plan.writes)} written, {len(plan.confirms)} confirmed, 0 rejected, "
         f"{len(plan.already_done)} already done, {len(plan.stale)} stale, {len(plan.not_written)} not written, "
-        f"{plan.undecided} undecided; "
+        "0 undecided; "
         f"{len(plan.model_files)} files"
     )
 
@@ -825,7 +670,8 @@ class _Section(NamedTuple):
     """One section of the report, one item per entry: its titles, the text's entries, the table's rows.
 
     A section has as many table rows as printed lines; neither is escaped yet. The section's row count is its line
-    of the Markdown form's *Result* table unless ``counted`` is false.
+    of the Markdown form's *Result* table unless ``counted`` is false, and that line is shown at zero only when
+    ``always_counted`` is true.
     """
 
     title: str
@@ -837,6 +683,7 @@ class _Section(NamedTuple):
     preview_title: str | None = None
     applied_title: str | None = None
     counted: bool = True
+    always_counted: bool = False
 
     def heading(self, *, dry_run: bool) -> str:
         """The Markdown form's title of this section, and its *Result* table label."""
@@ -898,6 +745,16 @@ def _version_text(member: str | None) -> str:
     return "none" if suffix is None else suffix
 
 
+def _clause(reason: str | None) -> str:
+    """A confirm's meaning after its members: ``: <reason>``, or nothing for a confirm that carries none."""
+    return "" if reason is None else f": {reason}"
+
+
+def _hint(item: Item) -> str:
+    """What to do about a stale *item*: approve it again, or, for one left unmarked, that it stays approved."""
+    return "left as it is, checked again by the next Apply" if item.unmarked else _STALE_HINT
+
+
 def _report_parts(plan: ApplyPlan, *, dry_run: bool) -> _ReportParts:
     """The facts :func:`render_report` and :func:`render_report_markdown` both print, in the report's order.
 
@@ -921,30 +778,24 @@ def _report_parts(plan: ApplyPlan, *, dry_run: bool) -> _ReportParts:
             [f"{_site_words(item.target)} satisfies '{item.member}'" for item in plan.writes],
             [(_element_cell(item.target), item.requirement, exact_decimal(item.version)) for item in plan.writes],
             applied_title="Links written",
+            always_counted=True,
         ),
         _Section(
             "Links to confirm",
             linked,
-            [f"{_site_words(item.target)} satisfies '{item.replaced}' → '{item.member}'" for item in plan.confirms],
+            [
+                f"{_site_words(item.target)} satisfies '{item.replaced}' → '{item.member}'{_clause(item.reason)}"
+                for item in plan.confirms
+            ],
             [
                 (
                     _element_cell(item.target),
                     item.requirement,
-                    f"{_version_text(item.replaced)} → {_version_text(item.member)}",
+                    f"{_version_text(item.replaced)} → {_version_text(item.member)}{_clause(item.reason)}",
                 )
                 for item in plan.confirms
             ],
             applied_title="Links confirmed",
-        ),
-        _Section(
-            "Rejections to record",
-            ("Element (kind)", "Requirement"),
-            [
-                f"{_member(item.requirement, item.version)} rejected for {_site_words(item.target)}"
-                for item in plan.rejects
-            ],
-            [(_element_cell(item.target), item.requirement) for item in plan.rejects],
-            applied_title="Rejections recorded",
         ),
         _Section(
             "Already done",
@@ -955,8 +806,8 @@ def _report_parts(plan: ApplyPlan, *, dry_run: bool) -> _ReportParts:
         _Section(
             "Stale",
             reasoned,
-            [f"{item.requirement} on {_site_words(item.target)}: {item.reason}; search again" for item in plan.stale],
-            [(_element_cell(item.target), item.requirement, f"{item.reason}; search again") for item in plan.stale],
+            [f"{item.requirement} on {_site_words(item.target)}: {item.reason}; {_hint(item)}" for item in plan.stale],
+            [(_element_cell(item.target), item.requirement, f"{item.reason}; {_hint(item)}") for item in plan.stale],
             preview_title="Stale (skipped)",
         ),
         _Section(
@@ -974,29 +825,24 @@ def _report_parts(plan: ApplyPlan, *, dry_run: bool) -> _ReportParts:
             preview_title="Not written (edit by hand)",
         ),
     ]
-    counts = [
-        (section.heading(dry_run=True), section.heading(dry_run=False), len(section.rows))
+    rows = [
+        (section.heading(dry_run=True), section.heading(dry_run=False), len(section.rows), section.always_counted)
         for section in sections
         if section.counted
     ]
-    counts += [
-        ("Still undecided", "Still undecided", plan.undecided),
-        ("Files to change", "Files changed", len(plan.model_files)),
-    ]
+    rows.append(("Files to change", "Files changed", len(plan.model_files), True))
+    counts = [(preview, applied, count) for preview, applied, count, always in rows if always or count > 0]
     return _ReportParts(header=header, counts=counts, sections=[section for section in sections if section.printed])
 
 
 def render_report(plan: ApplyPlan, *, dry_run: bool) -> str:
     """The report: the header ending in the summary and plan lines, then each section that counts, in order.
 
-    Every value taken from the file or the model is printed through the requirements import's visible-escape rule,
-    so only the report's own lines start a line; no storage name and no path is printed.
+    Every value taken from a source file or the model is printed through the requirements import's visible-escape
+    rule, so only the report's own lines start a line; no storage name and no path is printed.
     """
     parts = _report_parts(plan, dry_run=dry_run)
-    title = f"Trace apply: proposals of the search '{plan.name}'"
-    if plan.model_changed:
-        title += " (the model has changed since the search)"
-    lines = [visible(title), *parts.header]
+    lines = [visible(_REPORT_TITLE), *parts.header]
     for section in parts.sections:
         lines.extend(["", f"{section.title}:"])
         lines.extend(f"  {visible(entry)}" for entry in section.printed)
@@ -1016,24 +862,20 @@ def _cell(value: str) -> str:
 
 
 def render_report_markdown(plan: ApplyPlan, *, dry_run: bool, now: datetime) -> str:
-    """The report document (``experiment trace --apply FILE --report PATH.md``), from the same facts.
+    """The report document (``--report PATH.md``), from the same facts.
 
-    The title *Trace Apply Report — search '<name>'*; the time line -- *Applied <time>.* or *Preview made <time> —
-    nothing was written.*, *now* being the run's own clock (:func:`run_time_text`), the one fact the text form
-    does not print; *The model has changed since the search.* when it has; *No change.* when nothing would be
-    written; the *Result* table of the summary's counts, in the future tense for a dry run and the past for an
-    applied run; then a table per section that counts, one row per entry the text form prints; the plan digest
-    last, small, for ``--expect-plan``. Every value taken from the file or the model is :func:`visible`, then
-    literal Markdown. The text form's ``Summary:`` and ``Plan:`` lines, which the panel reads from stdout, are not
-    repeated here. Newline-terminated.
+    The report's title; the time line -- *Applied <time>.* or *Preview made <time> — nothing was written.*, *now* being
+    the run's own clock (:func:`run_time_text`), the one fact the text form does not print; *No change.* when nothing
+    would be written; the *Result* table of the summary's counts, in the future tense for a dry run and the past for an
+    applied run; then a table per section that counts, one row per entry the text form prints; the plan digest last,
+    small, for ``--expect-plan``. Every value taken from a source file or the model is :func:`visible`, then literal
+    Markdown. The text form's ``Summary:`` and ``Plan:`` lines, which the panel reads from stdout, are not repeated
+    here. Newline-terminated.
     """
     parts = _report_parts(plan, dry_run=dry_run)
     when = run_time_text(now)
-    title = f"Trace Apply Report — search '{plan.name}'"
-    lines = [f"# {heading_text(visible(title))}", ""]
+    lines = [f"# {heading_text(visible(_REPORT_TITLE))}", ""]
     lines.append(f"Preview made {when} — nothing was written." if dry_run else f"Applied {when}.")
-    if plan.model_changed:
-        lines += ["", "The model has changed since the search."]
     if plan.changes_nothing:
         lines += ["", "No change."]
     counts = [(preview if dry_run else applied, str(count)) for preview, applied, count in parts.counts]
@@ -1057,8 +899,6 @@ def _item_document(item: Item) -> dict[str, Any]:
         document["member"] = item.member
     if item.reason is not None:
         document["reason"] = item.reason
-    if item.decision == ACCEPT and item.preselected:
-        document["preselected"] = True
     return document
 
 
@@ -1066,23 +906,23 @@ def report_document(plan: ApplyPlan, *, dry_run: bool) -> dict[str, Any]:
     """The ``--format json`` document: the summary's counts and every section's items; no path."""
     return {
         "schemaVersion": APPLY_SCHEMA_VERSION,
-        "kind": "trace-apply",
+        "kind": _REPORT_KIND,
         "dryRun": dry_run,
         "plan": plan.digest,
         "summary": {
             "written": len(plan.writes),
             "confirmed": len(plan.confirms),
-            "rejected": len(plan.rejects),
+            "rejected": 0,
             "alreadyDone": len(plan.already_done),
             "stale": len(plan.stale),
             "notWritten": len(plan.not_written),
-            "undecided": plan.undecided,
+            "undecided": 0,
             "files": len(plan.model_files),
             "noChange": plan.changes_nothing,
         },
         "write": [_item_document(item) for item in plan.writes],
         "confirm": [_item_document(item) for item in plan.confirms],
-        "reject": [_item_document(item) for item in plan.rejects],
+        "reject": [],
         "alreadyDone": [_item_document(item) for item in plan.already_done],
         "stale": [_item_document(item) for item in plan.stale],
         "raisedLevels": [
@@ -1098,37 +938,11 @@ def report_document(plan: ApplyPlan, *, dry_run: bool) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def apply_plan(plan: ApplyPlan) -> list[str]:
-    """Write every file of *plan*, all or nothing; audit nothing.
-
-    Every text is written to a ``.tmp`` sibling created exclusively; then the current bytes of every file the plan
-    read -- each model file the re-check read, the decisions file or its absence, the proposals file -- are
-    compared with the bytes the plan was computed from, and a difference refuses the run (*the file X changed
-    while Apply ran; run it again*); then each staging file is renamed onto its target in :meth:`ApplyPlan.files`'
-    order. On any failure every replaced path gets its recorded bytes back (a created one is removed), every
-    ``.tmp`` is removed, and the original error is re-raised with a note naming each project-relative path the
-    rollback could not restore.
-
-    **What it does not reach.** Nothing is locked: a write between the comparison and the renames is overwritten;
-    the requirement files the plan read are not compared, since it rewrites none of them; a target found in no file
-    is stale, and a file declaring it saved after the re-check is not seen; and the rollback runs inside this
-    process, so a run killed between two renames leaves the renames done so far and a ``.tmp`` or two, which git
-    shows.
-
-    Returns:
-        The project-relative targets written, in the rename order.
-    """
-    files = plan.files()
-    if not files:
-        return []
+def _stage_compare_rename(plan: ApplyPlan, files: Sequence[PlannedText]) -> None:
+    """Stage every file of *files*, compare every file *plan* read, rename each staged file; roll back on failure."""
     root = plan.project_root
-    read: list[tuple[str, Path, bytes | None]] = [
-        *plan.consulted,
-        (DECISIONS_FILE, plan.decisions_location, plan.decisions_prior),
-        (plan.proposals_target, plan.proposals_location, plan.proposals_prior),
-    ]
+    read: list[tuple[str, Path, bytes | None]] = [*plan.consulted, *plan.watched]
     prior = {planned.path: planned.prior for planned in files}
-
     staged: list[tuple[Path, Path]] = []
     done: list[Path] = []
     try:
@@ -1166,6 +980,42 @@ def apply_plan(plan: ApplyPlan) -> list[str]:
         if unrestored:
             exc.add_note(f"the rollback could not restore: {', '.join(unrestored)}")
         raise
+
+
+def apply_plan(plan: ApplyPlan) -> list[str]:
+    """Write every file of *plan*, all or nothing; audit nothing.
+
+    The lock of every store document the plan read is taken first (a dead one taken over), and held until the write
+    and any rollback are over. Every text is written to a ``.tmp`` sibling created exclusively; then the current
+    bytes of every file the plan read -- each model file the re-check read and each file of its source, or its
+    absence -- are compared with the bytes the plan was computed from, and a difference refuses the run (*the file X
+    changed while Apply ran; run it again*); then each staging file is renamed onto its target in
+    :meth:`ApplyPlan.files`' order. On any failure every replaced path gets its recorded bytes back (a created one is
+    removed), every ``.tmp`` is removed, and the original error is re-raised with a note naming each
+    project-relative path the rollback could not restore.
+
+    **What it does not reach.** A writer that ignores the store's locks, and every writer of a model file, can write
+    between the comparison and the renames, and is overwritten; the requirement files the plan read are not
+    compared, since it rewrites none of them; a target found in no file is stale, and a new file declaring it, or
+    linking an approval's requirement to another element, saved after the re-check is not seen; and the rollback
+    runs inside this process, so a run killed between two renames leaves the renames done so far, a ``.tmp`` or two,
+    which git shows, and the store's locks, taken over once dead.
+
+    Raises:
+        StoreWriteRefusal: a store document's lock is held, nothing written.
+        TraceApplyError: a file changed while Apply ran.
+
+    Returns:
+        The project-relative targets written, in the rename order.
+    """
+    files = plan.files()
+    if not files:
+        return []
+    store = plan.project_root / LINKS_STORE_DIRECTORY
+    if plan.locks:
+        requirement_links.ensure_ignored(store)  # every store writer puts the folder's .gitignore back
+    with requirement_links.held_locks(store, plan.locks):
+        _stage_compare_rename(plan, files)
     return [planned.target for planned in files]
 
 
@@ -1190,32 +1040,238 @@ def _clock() -> datetime:
     return datetime.now().astimezone()
 
 
-def run_apply(
+# ---------------------------------------------------------------------------
+# The links store's approvals as Apply's source
+# ---------------------------------------------------------------------------
+
+
+#: What a planned confirm of an approval means: the member moves to the requirement's current version.
+VERSION_MOVED = "the requirement's version moved, the link stays"
+
+
+class _Outcome(NamedTuple):
+    """One approval's re-check: its outcome, why, the held member a confirm replaces, and whether it is marked."""
+
+    outcome: str
+    reason: str | None = None
+    replaced: str | None = None
+    unmarked: bool = False
+
+
+class _Source(NamedTuple):
+    """One approvals file as read, and its document's store entries by requirement id, its proposals file's too.
+
+    A proposals file that is absent or cannot be read names no proposal.
+    """
+
+    stored: requirement_links.Stored[requirement_links.ApprovalsFile]
+    entries: dict[str, requirement_links.StoredRequirement]
+
+
+def _source(
+    project: SwcraftProject, stem: str, stored: requirement_links.Stored[requirement_links.ApprovalsFile]
+) -> _Source:
+    """The source *stored*, the document *stem*'s approvals file, makes beside its proposals file.
+
+    The proposals file is read strictly without its lock, a rename puts it in place whole, and it is not among the
+    files the staged write compares: an agent at work never refuses a Write.
+    """
+    try:
+        proposals = requirement_links.read_proposals(project, stem)
+    except requirement_links.StoreFileError:
+        proposals = None
+    content = None if proposals is None else proposals.content
+    return _Source(stored, requirement_links.stored_requirements(content, stored.content))
+
+
+def linked_elsewhere(identifier: str, elements: Sequence[TargetAddress]) -> str:
+    """The stale reason of an approval whose requirement the model links to *elements*, none its own.
+
+    ``PL-3 is linked in the model to SWC 'Pump'``, the elements joined by commas and a last ``and``.
+    """
+    words = [element_words(element) for element in elements]
+    named = words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+    return f"{identifier} is linked in the model to {named}"
+
+
+def _blocking(context: ApplyContext, source: _Source, requirement: Requirement) -> tuple[TargetAddress, ...]:
+    """The model links of *requirement* that are not its own (:func:`~requirement_links.requirement_slots`)."""
+    identifier = requirement.id
+    entries = source.entries.get(identifier, requirement_links.StoredRequirement())
+    fingerprint = requirement_links.link_fingerprint(requirement)
+    linked = context.files.linked_elements(identifier)
+    return requirement_links.requirement_slots(entries, fingerprint, context.held, linked).blocking
+
+
+def _approval_outcome(
+    context: ApplyContext, approval: requirement_links.Approval, source: _Source, address: TargetAddress
+) -> _Outcome:
+    """The re-check of one approval of *source*, in its order.
+
+    A stale cause that may pass -- a requirement or an element absent or declared twice, or a model link of the
+    requirement that is not its own -- is left unmarked, so a later Apply checks the approval again; a stub
+    requirement, a moved document, a changed requirement, a composition and an external stub are marked.
+    """
+    identifier = approval.requirement
+    document = source.stored.content.document
+    requirement = held_requirement(context, identifier)
+    if isinstance(requirement, str):
+        return _Outcome(STALE, requirement, unmarked=True)
+    if requirement.stub:
+        return _Outcome(STALE, f"{identifier} is a stub requirement, which is never linked")
+    if document_of(requirement) != document:
+        return _Outcome(STALE, f"{identifier} moved to another document since you approved it")
+    if requirement_links.link_fingerprint(requirement) != approval.fingerprint:
+        return _Outcome(STALE, changed_since(requirement, approval.version, "changed since you approved it"))
+    if address.kind in NEVER_LINKED_KINDS:
+        return _Outcome(STALE, NEVER_LINKED)
+    match = resolved_match(context, address)
+    if isinstance(match, str):
+        return _Outcome(STALE, match, unmarked=True)
+    if is_stub(match):
+        return _Outcome(STALE, "an external stub is never linked")
+    linked = held_link(match, identifier)
+    if linked is None:
+        blocking = _blocking(context, source, requirement)
+        if blocking:
+            # Writing it would add a link beside one the store does not own (one that came through git, say, or one
+            # a person moved away); the approval waits unmarked until that link goes.
+            return _Outcome(STALE, linked_elsewhere(identifier, blocking), unmarked=True)
+        return _Outcome(PLANNED)
+    if linked == member_text(identifier, requirement.version):
+        return _Outcome(ALREADY_DONE, f"already linked as {linked}")
+    # The person approved the requirement as it reads now; the link names another version of it.
+    return _Outcome(PLANNED, VERSION_MOVED, replaced=linked)
+
+
+def _approval_item(context: ApplyContext, source: _Source, index: int) -> Item | None:
+    """The item the approval *index* of *source* makes, or ``None`` for an approval of *no element* or one stale."""
+    stored = source.stored
+    approval = stored.content.approvals[index]
+    if approval.target is None or approval.stale is not None:
+        return None
+    identifier = approval.requirement
+    address = approval.target.target()
+    base: dict[str, Any] = {
+        "requirement": identifier,
+        "target": address,
+        "pointer": pointer("approvals", index),
+        "file": stored.file,
+    }
+    if approval.applied is not None:
+        found = context.files.matches(address)
+        if len(found) == 1 and held_link(found[0], identifier) is not None:
+            return Item(version=approval.version, decision=ACCEPT, outcome=ALREADY_DONE, reason=APPLIED_EARLIER, **base)
+    checked = _approval_outcome(context, approval, source, address)
+    current = current_version(context, identifier, approval.version)
+    return Item(
+        version=current,
+        decision=ACCEPT if checked.replaced is None else CONFIRM,
+        outcome=checked.outcome,
+        reason=checked.reason,
+        member=member_text(identifier, current) if checked.outcome == PLANNED else None,
+        replaced=checked.replaced,
+        unmarked=checked.unmarked,
+        **base,
+    )
+
+
+def _marked(approval: requirement_links.Approval, item: Item | None) -> requirement_links.Approval:
+    """*approval* with the mark *item* gives it: ``stale: <reason>`` or ``applied: true``; unchanged without one."""
+    if item is None or not item.marked:
+        return approval
+    return approval.model_copy(update={"applied": None, "stale": None, **item.mark})
+
+
+def _marked_file(
+    project_root: Path, stored: requirement_links.Stored[requirement_links.ApprovalsFile], items: Sequence[Item]
+) -> PlannedText | None:
+    """The approvals file *stored* with this run's marks, or ``None`` when no mark moves an approval.
+
+    A file whose approvals the marks leave as they were is not rewritten, whatever its bytes' form.
+    """
+    by_pointer = {item.pointer: item for item in items if item.file == stored.file}
+    approvals = [
+        _marked(approval, by_pointer.get(pointer("approvals", index)))
+        for index, approval in enumerate(stored.content.approvals)
+    ]
+    if approvals == stored.content.approvals:
+        return None
+    data = requirement_links.approvals_bytes(stored.content.model_copy(update={"approvals": approvals}))
+    return PlannedText(stored.file, project_root / stored.file, stored.data, data.decode("utf-8"))
+
+
+def plan_links_apply(project: SwcraftProject) -> ApplyPlan:
+    """Decide everything one ``swcraft links apply`` would write; write nothing.
+
+    Every ``*.approvals.json`` of the store, in the stem order, is one source of one plan: the model is read, two
+    documents with one stem are refused, each approvals file is read strictly and each approval re-checked, every
+    planned text is built and read back, and the digest is computed over the model files and the marks. An absent
+    store, or one without an approvals file, plans nothing.
+
+    Raises:
+        StemCollisionError: two documents of the model have one stem.
+        StoreFileError: an approvals file is malformed or cannot be read, naming it.
+        TraceApplyError: a planned text does not read back.
+    """
+    project_root = Path(project.resolved_project_root)
+    context = read_context(Path(project.resolved_model_root), current_registry())
+    requirement_links.model_stems(context.state)  # raises StemCollisionError: the store could not tell them apart
+    read_files = {
+        stem: requirement_links.read_approvals(project, stem)
+        for stem in requirement_links.store_stems(project, requirement_links.APPROVALS_SUFFIX)
+    }
+    stored = {stem: read for stem, read in read_files.items() if read is not None}
+    items: list[Item] = []
+    for stem, read in stored.items():
+        source = _source(project, stem, read)
+        for index in range(len(read.content.approvals)):
+            item = _approval_item(context, source, index)
+            if item is not None:
+                items.append(item)
+    settled = settle(context, items, project_root)
+    marks = [{"file": item.file, "pointer": item.pointer, **item.mark} for item in settled.items if item.marked]
+    store_files = tuple(
+        planned for planned in (_marked_file(project_root, read, settled.items) for read in stored.values()) if planned
+    )
+    return ApplyPlan(
+        project_root=project_root,
+        consulted=settled.consulted,
+        watched=tuple((read.file, project_root / read.file, read.data) for read in stored.values()),
+        items=settled.items,
+        model_files=settled.model_files,
+        store_files=store_files,
+        raised_levels=settled.raised_levels,
+        digest=canonical_digest({"files": file_operations(settled.model_files), "marks": marks}),
+        locks=tuple((stem, read.file) for stem, read in stored.items()),
+    )
+
+
+def run_links_apply(
     project: SwcraftProject,
-    proposals_path: str | Path,
     *,
     dry_run: bool,
     expect_plan: str | None = None,
-    file: str | None = None,
     now: datetime | None = None,
     markdown: bool = False,
 ) -> ApplyRun:
-    """Plan, render, check ``--expect-plan``, and write unless *dry_run*, in that order.
+    """``swcraft links apply``: :func:`plan_links_apply`, render, check ``--expect-plan``, and write unless *dry_run*.
 
     The report is rendered **before** the write and handed back for the caller to print **after** it, so a
-    rolled-back run prints no report of a change that did not happen. *file* is how a refusal names the proposals
-    file. *markdown* asks for the Markdown form as well (``--report PATH.md``), rendered before the write too;
-    without it :attr:`ApplyRun.markdown` is ``None``. *now* is the time the Markdown form names, read only with
-    *markdown*; ``None`` reads the run's own clock once, as the run starts.
+    rolled-back run prints no report of a change that did not happen. *markdown* asks for the Markdown form as well
+    (``--report PATH.md``), rendered before the write too; without it :attr:`ApplyRun.markdown` is ``None``. *now*
+    is the time the Markdown form names, read only with *markdown*; ``None`` reads the run's own clock once, as the
+    run starts.
 
     Raises:
-        TraceApplyError: a refusal of :func:`plan_apply`, a plan whose digest differs from *expect_plan*, or a file
-            changed while Apply ran.
-        TraceRecordsError: the proposals or the decisions file is malformed.
+        StemCollisionError: two documents of the model have one stem.
+        StoreFileError: an approvals file is malformed or cannot be read.
+        StoreWriteRefusal: a store document's lock is held.
+        TraceApplyError: a planned text that does not read back, a moved plan, or a file changed while Apply ran.
         OSError: a failed write, rolled back (its note names what was not restored).
     """
     when = (now if now is not None else _clock()) if markdown else None
-    plan = plan_apply(project, proposals_path, file=file)
+    plan = plan_links_apply(project)
     report = render_report(plan, dry_run=dry_run)
     markdown_text = None if when is None else render_report_markdown(plan, dry_run=dry_run, now=when)
     document = report_document(plan, dry_run=dry_run)

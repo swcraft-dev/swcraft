@@ -4,25 +4,25 @@ The table is ``templates/clients.json``: package data shipped beside the ``vehic
 template it describes, never inside it, so ``swcraft init`` does not copy it into a project. It is
 the one client table every consumer reads, so a further client is one row plus its files.
 
-Each row: ``name`` (the CLI's ``--client`` value), ``label`` (the quick pick's), ``files`` (paths
-relative to the template), ``hook`` and ``server`` (one of ``files`` or ``null``) and
-``guideSection`` (``<page>#<anchor>`` in the user guide), and optionally ``preselectInHosts``: the
-editor hosts in which Onboard Project pre-picks this row instead of the table's ``default`` (a
-non-empty list of non-empty strings, matched against the host's ``vscode.env.uriScheme``; Kiro's row
-names ``kiro``, its ``product.json`` ``urlProtocol``; one row at most names a given host), and
-``hookNotice``: one line, for a row with a ``hook``, printed whenever that hook file was written (by
-``swcraft init`` as a ``Note:`` line on stderr). Codex's row holds one: until a person trusts the
-hook, Codex skips it without a word. ``default``
-names the clients chosen when the user names none, and the ones Onboard Project pre-picks in a host
-no row names (VS Code among them). ``swcraft init`` has no host: it reads ``preselectInHosts`` only
-to check it and always keeps ``default``. ``conflicts`` lists the choices that work but are known to
-clash: when every client of an entry's ``clients`` is chosen, its one-line ``warning`` is shown (by
-``swcraft init`` as a ``Warning:`` line on stderr, by Onboard Project in its report; a line two met
-entries share is shown once) and nothing is asked -- the choice is the confirmation.
-``copilotCompanionSettings`` is the one combination rule: when ``with`` is chosen together with any
-of ``anyOf``, the ``settings`` keys go into ``file`` (VS Code 1.145.2 attaches a workspace-root
-``AGENTS.md``/``CLAUDE.md`` to every Copilot local-agent request unless these keys turn it off; the
-Copilot runtime of VS Code 1.150 reads the files by itself, whatever the keys say).
+Each row: ``name`` (the CLI's ``--client`` value), ``label`` (the quick pick's), ``files`` (paths relative
+to the template), ``hook`` and ``server`` (one of ``files`` or ``null``) and ``guideSection``
+(``<page>#<anchor>`` in the user guide), and optionally ``preselectInHosts``: the editor hosts in which
+Onboard Project pre-picks this row instead of the table's ``default`` (a non-empty list of non-empty
+strings, matched against the host's ``vscode.env.uriScheme``; Kiro's row names ``kiro``, its
+``product.json`` ``urlProtocol``; one row at most names a given host), and ``hookNotice``: one line, for a
+row with a ``hook``, printed whenever that hook file was written (by ``swcraft init`` as a ``Note:`` line on
+stderr; Codex's: until trusted, Codex skips the hook silently), and ``handshakeNames``: the names the client
+gives itself in the MCP handshake, as observed, so a reader can show the row's label for them (one row at
+most names a given one). ``default`` names the clients chosen when the user names none and those Onboard
+Project pre-picks in a host no row names (VS Code too). ``swcraft init`` has no host: it reads
+``preselectInHosts`` only to check it and always keeps ``default``. ``conflicts`` lists the choices that
+work but are known to clash: when every client of an entry's ``clients`` is chosen, its one-line ``warning``
+is shown (by ``swcraft init`` as a ``Warning:`` line on stderr, by Onboard Project in its report; a line two
+met entries share is shown once) and nothing is asked -- the choice is the confirmation.
+``copilotCompanionSettings`` is the one combination rule: when ``with`` is chosen together with any of
+``anyOf``, the ``settings`` keys go into ``file`` and the ``profile``'s ``asset`` (beside the table, alike
+in the extension's assets) replaces its ``file``, one of ``with``'s: Copilot then reads the instructions
+once, from ``AGENTS.md``, whatever VS Code's settings say.
 
 It imports the standard library alone and names no layer, kind or field. What the checks here do
 not reach: whether a listed file exists in the template, whether a guide anchor exists, and whether
@@ -42,8 +42,9 @@ from typing import Any
 CLIENT_TABLE_RESOURCE = ("templates", "clients.json")
 
 _ROW_KEYS = frozenset({"name", "label", "files", "hook", "server", "guideSection"})
-_OPTIONAL_ROW_KEYS = frozenset({"preselectInHosts", "hookNotice"})
-_COMPANION_KEYS = frozenset({"file", "with", "anyOf", "settings"})
+_OPTIONAL_ROW_KEYS = frozenset({"preselectInHosts", "hookNotice", "handshakeNames"})
+_COMPANION_KEYS = frozenset({"file", "with", "anyOf", "settings", "profile"})
+_PROFILE_KEYS = frozenset({"file", "asset"})
 _CONFLICT_KEYS = frozenset({"clients", "warning", "guideSection"})
 _TABLE_KEYS = frozenset({"$comment", "template", "default", "clients", "conflicts", "copilotCompanionSettings"})
 
@@ -64,16 +65,19 @@ class AgentClient:
     guide_section: str
     preselect_in_hosts: tuple[str, ...] = ()
     hook_notice: str | None = None
+    handshake_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class CompanionSettings:
-    """The combination rule: ``settings`` into ``file`` when ``with`` and any of ``any_of`` are chosen."""
+    """The combination rule: ``settings`` into ``file``, ``profile_asset`` to ``profile_file``, when it applies."""
 
     file: str
     with_client: str
     any_of: tuple[str, ...]
     settings: dict[str, Any]
+    profile_file: str
+    profile_asset: str
 
     def applies(self, chosen: Iterable[str]) -> bool:
         chosen_set = set(chosen)
@@ -198,6 +202,7 @@ def _row(value: object, index: int) -> AgentClient:
     section = _guide_section(value["guideSection"], f"{where}.guideSection")
     hosts = _string_list(value["preselectInHosts"], f"{where}.preselectInHosts") if "preselectInHosts" in value else ()
     notice = _line(value["hookNotice"], f"{where}.hookNotice") if "hookNotice" in value else None
+    handshakes = _string_list(value["handshakeNames"], f"{where}.handshakeNames") if "handshakeNames" in value else ()
     if notice is not None and hook is None:
         raise ClientTableError(f"{where}.hookNotice needs a hook")
     return AgentClient(
@@ -209,7 +214,18 @@ def _row(value: object, index: int) -> AgentClient:
         guide_section=section,
         preselect_in_hosts=hosts,
         hook_notice=notice,
+        handshake_names=handshakes,
     )
+
+
+def _companion_profile(value: object) -> tuple[str, str]:
+    where = "copilotCompanionSettings.profile"
+    if not isinstance(value, dict) or set(value) != _PROFILE_KEYS:
+        raise ClientTableError(f"{where} must hold exactly the keys {sorted(_PROFILE_KEYS)}")
+    asset = _string(value["asset"], f"{where}.asset")
+    if "/" in asset or "\\" in asset or asset in (".", ".."):
+        raise ClientTableError(f"{where}.asset must be a bare file name: {asset!r}")
+    return _relative(_string(value["file"], f"{where}.file"), f"{where}.file"), asset
 
 
 def parse_client_table(text: str) -> ClientTable:
@@ -235,6 +251,10 @@ def parse_client_table(text: str) -> ClientTable:
     for host in hosts:
         if hosts.count(host) > 1:
             raise ClientTableError(f"preselectInHosts names the host {host!r} in two rows")
+    handshakes = [name for client in clients for name in client.handshake_names]
+    for name in handshakes:
+        if handshakes.count(name) > 1:
+            raise ClientTableError(f"handshakeNames names {name!r} in two rows")
     default = _string_list(document["default"], "default")
     raw_conflicts = document["conflicts"]
     if not isinstance(raw_conflicts, list):
@@ -246,6 +266,7 @@ def parse_client_table(text: str) -> ClientTable:
     settings = companion_value["settings"]
     if not isinstance(settings, dict) or not settings:
         raise ClientTableError("copilotCompanionSettings.settings must be a non-empty object")
+    profile_file, profile_asset = _companion_profile(companion_value["profile"])
     companion = CompanionSettings(
         file=_relative(
             _string(companion_value["file"], "copilotCompanionSettings.file"), "copilotCompanionSettings.file"
@@ -253,11 +274,15 @@ def parse_client_table(text: str) -> ClientTable:
         with_client=_string(companion_value["with"], "copilotCompanionSettings.with"),
         any_of=_string_list(companion_value["anyOf"], "copilotCompanionSettings.anyOf"),
         settings=dict(settings),
+        profile_file=profile_file,
+        profile_asset=profile_asset,
     )
     conflict_names = (name for conflict in conflicts for name in conflict.clients)
     for name in (*default, *conflict_names, companion.with_client, *companion.any_of):
         if name not in names:
             raise ClientTableError(f"{name!r} names no client of the table")
+    if companion.profile_file not in clients[names.index(companion.with_client)].files:
+        raise ClientTableError("copilotCompanionSettings.profile.file must be one of its client's files")
     return ClientTable(
         template=_string(document["template"], "template"),
         default=default,

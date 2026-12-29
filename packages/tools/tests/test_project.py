@@ -7,6 +7,7 @@ import os
 import re
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -20,8 +21,11 @@ from swcraft_tools.project import (
     DIAGRAM_REPORT_FILE,
     NAMED_OUTPUT_DIRECTORIES,
     REPORT_DIRECTORIES,
+    ManifestArxmlCollisionError,
     ManifestOutputCollisionError,
+    ManifestPathOverlapsStoreError,
     OutputPaths,
+    RequirementsImportAnswers,
     SwcraftProject,
     experiment_default_directory,
     experiment_output_directory,
@@ -233,6 +237,8 @@ def test_an_outputs_needs_outside_the_project_or_over_the_model_is_refused(tmp_p
         pytest.param({"needs": "swcraft.yaml"}, "the manifest", id="the-manifest"),
         pytest.param({"needs": "dist/build-report.md"}, "the build report in 'dist_root'", id="the-build-report"),
         pytest.param({"needs": "Dist/Build-Report.MD"}, "the build report in 'dist_root'", id="report-case-folded"),
+        pytest.param({"needs": "dist/trace.html"}, "the trace page in 'dist_root'", id="the-trace-page"),
+        pytest.param({"needs": "DIST/Trace.HTML"}, "the trace page in 'dist_root'", id="trace-case-folded"),
         *(
             pytest.param({"needs": needs}, "a file `swcraft generate diagrams` writes in 'views_root'", id=needs)
             for needs in ("views/index.html", "views/report.txt", "views/ibd-Chassis.svg", "Views/needs.HTML")
@@ -286,6 +292,46 @@ def test_an_outputs_needs_naming_a_file_the_project_keeps_is_refused(
     assert refused.value.render(full_path=True).startswith(
         f"Manifest field 'outputs.needs' resolves to '{(tmp_path / outputs['needs']).resolve()}', which is {what} ('"
     )
+
+
+@pytest.mark.parametrize("arxml", ["dist/trace.html", "DIST/Trace.HTML"])
+def test_an_outputs_arxml_on_the_trace_page_is_refused(tmp_path: Path, arxml: str) -> None:
+    """Rule 5: ``generate trace`` replaces the trace page whole, so it is never the ARXML's file."""
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"arxml": arxml}})
+
+    with pytest.raises(ManifestArxmlCollisionError) as refused:
+        require_project(str(tmp_path / "swcraft.yaml"))
+
+    assert str(refused.value) == (
+        "Manifest field 'outputs.arxml' names the trace page in 'dist_root'. `swcraft generate trace` would overwrite "
+        "that file: give the ARXML a file of its own."
+    )
+    assert str(tmp_path) not in str(refused.value)
+    assert refused.value.render(full_path=True).startswith(
+        f"Manifest field 'outputs.arxml' resolves to '{(tmp_path / arxml).resolve()}', which is the trace page in "
+        "'dist_root' ('"
+    )
+
+
+def test_rule_5_follows_dist_root_and_comes_after_rule_4(tmp_path: Path) -> None:
+    """The page is judged in the ``dist_root`` the manifest names; a needs.json on it is rule 4's refusal first."""
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "dist_root": "out", "outputs": {"arxml": "out/trace.html"}})
+    with pytest.raises(ManifestArxmlCollisionError):
+        require_project(str(tmp_path / "swcraft.yaml"))
+
+    both = {"arxml": "dist/trace.html", "needs": "dist/trace.html"}
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": both})
+    with pytest.raises(ManifestOutputCollisionError) as refused:
+        require_project(str(tmp_path / "swcraft.yaml"))
+    assert refused.value.field == "outputs.needs"
+
+
+@pytest.mark.parametrize("arxml", ["dist/trace.arxml", "dist/trace.html.arxml", "dist/sub/trace.html", "trace.html"])
+def test_an_outputs_arxml_beside_the_trace_page_loads(tmp_path: Path, arxml: str) -> None:
+    """Rule 5 compares the whole name in ``dist_root``: a neighbour of the page is a file of its own."""
+    write_project_manifest(tmp_path, {**MINIMAL_MANIFEST, "outputs": {"arxml": arxml}})
+
+    assert require_project(str(tmp_path / "swcraft.yaml")).resolved_arxml_path == str(tmp_path / arxml)
 
 
 @pytest.mark.parametrize(
@@ -556,6 +602,66 @@ def test_a_generated_root_symlinked_into_the_model_is_rejected(tmp_path: Path) -
 
     with pytest.raises(ValueError, match="dist_root.*overlaps 'model_root'"):
         require_project(str(manifest))
+
+
+@pytest.mark.parametrize(
+    ("field", "written"),
+    [
+        ("dist_root", "requirement-links"),
+        ("views_root", "requirement-links/views"),
+        ("dist_root", "Requirement-Links/dist"),
+    ],
+)
+def test_a_cleaned_root_overlapping_the_links_store_is_rejected(tmp_path: Path, field: str, written: str) -> None:
+    """No clean may reach the links store, so neither root may be, lie inside or contain ``requirement-links/``."""
+    manifest = tmp_path / "swcraft.yaml"
+    manifest.write_text(
+        yaml.safe_dump({**FULL_MANIFEST, "model_root": "src/model", field: written}), encoding="utf-8", newline="\n"
+    )
+
+    with pytest.raises(ManifestPathOverlapsStoreError) as refused:
+        require_project(str(manifest))
+
+    assert refused.value.field == field
+    assert str(refused.value).startswith(f"Manifest field '{field}' overlaps the links store 'requirement-links/'.")
+    assert str(tmp_path) not in str(refused.value) and str(tmp_path) in refused.value.render(full_path=True)
+
+
+@pytest.mark.parametrize(
+    ("manifest_fields", "field", "reason"),
+    [
+        ({"model_root": "requirement-links"}, "model_root", "hide the model from git"),
+        ({"model_root": "Requirement-Links/model"}, "model_root", "hide the model from git"),
+        ({"outputs": {"arxml": "requirement-links/model.arxml"}}, "outputs.arxml", "must not write into it"),
+        ({"outputs": {"needs": "requirement-links/needs.json"}}, "outputs.needs", "must not write into it"),
+    ],
+)
+def test_a_model_or_an_output_overlapping_the_links_store_is_rejected(
+    tmp_path: Path, manifest_fields: dict[str, Any], field: str, reason: str
+) -> None:
+    """The model may not lie in the store, nor a build write into it: what the guard refuses, the loader does too."""
+    manifest = tmp_path / "swcraft.yaml"
+    written = {**FULL_MANIFEST, **manifest_fields}
+    if "outputs" in manifest_fields:
+        written["outputs"] = {**FULL_MANIFEST["outputs"], **manifest_fields["outputs"]}
+    manifest.write_text(yaml.safe_dump(written), encoding="utf-8", newline="\n")
+
+    with pytest.raises(ManifestPathOverlapsStoreError) as refused:
+        require_project(str(manifest))
+
+    assert refused.value.field == field
+    assert str(refused.value).startswith(f"Manifest field '{field}' overlaps the links store 'requirement-links/'.")
+    assert reason in str(refused.value)
+
+
+def test_a_root_beside_the_links_store_is_still_accepted(tmp_path: Path) -> None:
+    """A name that only starts like the store is no overlap."""
+    manifest = tmp_path / "swcraft.yaml"
+    manifest.write_text(
+        yaml.safe_dump({**FULL_MANIFEST, "dist_root": "requirement-links-dist"}), encoding="utf-8", newline="\n"
+    )
+
+    assert require_project(str(manifest)).resolved_dist_root == str(tmp_path / "requirement-links-dist")
 
 
 def test_a_link_below_a_generated_root_is_outside_the_validated_surface(tmp_path: Path) -> None:
@@ -1373,3 +1479,61 @@ class TestTheProjectRelativeName:
         symlink_or_skip(tmp_path / "project" / "linked", tmp_path / "elsewhere")
 
         assert project_relative_name(project, tmp_path / "project" / "linked" / "x.yaml") is None
+
+
+class TestTheRequirementsImportBlock:
+    """The answers block's shape: an empty default, the answers keyed by source, a wrong shape refused on load."""
+
+    def test_no_block_means_no_answers(self, tmp_path: Path) -> None:
+        project = require_project(str(write_project_manifest(tmp_path)))
+
+        assert project.requirements_import == RequirementsImportAnswers()
+        assert project.requirements_import.sources == {}
+
+    def test_a_block_loads_keyed_by_source_with_the_answers_not_given_left_none(self, tmp_path: Path) -> None:
+        block = {
+            "sources": {
+                "brake": {
+                    "project": "brake",
+                    "file": "brake-needs.json",
+                    "types": {"sysreq": "requirement", "test": "not imported"},
+                    "parent": [],
+                    "asil": {"safety": {"S_B": "B"}, "sys_level": {}},
+                }
+            }
+        }
+        project = require_project(
+            str(write_project_manifest(tmp_path, {**FULL_MANIFEST, "requirements_import": block}))
+        )
+
+        source = project.requirements_import.sources["brake"]
+        assert source.types == {"sysreq": "requirement", "test": "not imported"}
+        assert source.parent == [] and source.document is None and source.status is None
+        assert source.asil == {"safety": {"S_B": "B"}, "sys_level": {}}
+        assert source.context == []
+
+    def test_a_meaning_error_is_no_load_refusal(self, tmp_path: Path) -> None:
+        """A type answered with another word loads: only the import judges what an answer means."""
+        block = {"sources": {"brake": {"types": {"sysreq": "maybe"}, "parent": ["id", "id"]}}}
+        project = require_project(
+            str(write_project_manifest(tmp_path, {**FULL_MANIFEST, "requirements_import": block}))
+        )
+
+        assert project.requirements_import.sources["brake"].types == {"sysreq": "maybe"}
+
+    @pytest.mark.parametrize(
+        "block",
+        [
+            {"sources": [{"brake": {}}]},
+            {"sources": {"brake": {"parent": "derives"}}},
+            {"sources": {"brake": {"types": ["sysreq"]}}},
+            {"sources": {"brake": {"asil": {"safety": ["B"]}}}},
+        ],
+        ids=["sources-a-list", "parent-a-string", "types-a-list", "asil-values-a-list"],
+    )
+    def test_a_wrong_shape_is_a_load_refusal(self, tmp_path: Path, block: dict[str, Any]) -> None:
+        manifest = write_project_manifest(tmp_path, {**FULL_MANIFEST, "requirements_import": block})
+
+        with pytest.raises(ValidationError) as info:
+            require_project(str(manifest))
+        assert info.value.errors()[0]["loc"][0] == "requirements_import"

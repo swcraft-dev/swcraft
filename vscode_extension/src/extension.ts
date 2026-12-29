@@ -17,10 +17,10 @@
 // `activateWith`; this module builds its host, one expression per member.
 import * as vscode from "vscode";
 
-import { type ActivationHost, activateWith, deactivateWith, inertMcpProvider } from "./activation";
+import { type ActivationHost, activateWith, inertMcpProvider } from "./activation";
 import {
   checkClientSwcraftOnPath,
-  flushTraceWrites,
+  flushLinkingWrites,
   offerAgentProfile,
   registerCommands,
   registerImpactView,
@@ -29,7 +29,6 @@ import {
   registerNavigation,
   registerResourceView,
   registerReviewView,
-  registerTraceView,
   registerTreeView,
 } from "./commands";
 import type { SwcraftMcpServerProvider } from "./mcpProvider";
@@ -47,7 +46,6 @@ function createActivationHost(
     inertMcpProvider: () => inertMcpProvider(),
     registerCommands: (provider) => registerCommands(context, provider),
     registerTreeView: () => registerTreeView(context),
-    registerTraceView: () => registerTraceView(context),
     registerResourceView: () => registerResourceView(context),
     registerImpactView: () => registerImpactView(context),
     registerReviewView: () => registerReviewView(context),
@@ -62,7 +60,10 @@ export function activate(context: vscode.ExtensionContext): void {
   activateWith(createActivationHost(context));
 }
 
-/** VS Code awaits this; activation.ts's `deactivateWith` says why the flush is here. */
-export function deactivate(): Promise<void> {
-  return deactivateWith({ flushTraceWrites });
+/**
+ * VS Code runs `deactivate()` and not an asynchronous disposal, so the Link Requirements tab's
+ * queued approvals are written here: the flush cancels its queue's timer and writes what it held.
+ */
+export function deactivate(): void {
+  flushLinkingWrites();
 }

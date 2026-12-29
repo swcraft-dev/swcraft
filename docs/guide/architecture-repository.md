@@ -85,19 +85,19 @@ moon run :build
 That one command is the whole local build:
 
 ```text
-clean-outputs -> check-model -> generate arxml/diagrams/needs -> validate-arxml
+clean-outputs -> check-model -> generate arxml/diagrams/needs/trace -> validate-arxml
 ```
 
 | Outcome | Meaning |
 |---|---|
-| exit 0 | the model is valid; the ARXML, the diagrams and the `needs.json` declared in `swcraft.yaml` are freshly generated, and `dist/build-report.md` says what the build gave — unless a `Warning: the build report was not written:` line says why there is none |
+| exit 0 | the model is valid; the ARXML, the diagrams and the `needs.json` declared in `swcraft.yaml` and the traceability page `dist/trace.html` are freshly generated, and `dist/build-report.md` says what the build gave — unless a `Warning: the build report was not written:` line says why there is none |
 | non-zero exit | the build failed, and the message names why. A failed model check left no output of its own task; a failed `validate-arxml` leaves the ARXML on disk and, unless a `Warning:` line says otherwise, `dist/build-report.md` beside it, whose verdict names the failed check |
 
 A `WARNING:` line in the output is a listed gap, not a failure: the build goes on and exits 0. A
 pipeline that must not let a warning through adds `--warnings-as-errors` to the `check-model` and
 `validate-arxml` tasks' `args` in `moon.yml`; the scaffold does not.
 
-`validate-arxml` is the last task and the one that decides. It waits for all three generators and
+`validate-arxml` is the last task and the one that decides. It waits for all four generators and
 runs `swcraft validate --report`, so the build report never reads an output while it is being
 written, and a failing generator stops it. It is never served from moon's cache — its verdict
 depends on the licensed schema on the machine and on the kept previous ARXML, which no declared

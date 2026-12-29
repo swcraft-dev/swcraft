@@ -1,0 +1,229 @@
+{
+  "kind": "requirements-summary",
+  "schemaVersion": 1,
+  "source": {
+    "key": "Brake system requirements",
+    "file": "needs.json",
+    "project": "Brake system requirements 2",
+    "heldRequirements": 4,
+    "recognisedBy": "new version",
+    "recordedFile": "needs.json",
+    "rename": {
+      "from": "Brake system requirements",
+      "to": "Brake system requirements 2"
+    },
+    "keptAsStub": 0,
+    "leftOutShared": 0,
+    "takenOver": 0,
+    "withoutSource": 0,
+    "orphanKeys": []
+  },
+  "answersChange": false,
+  "delivery": {
+    "version": "SYS-2.1",
+    "origin": "file"
+  },
+  "imported": [
+    {
+      "code": "swreq",
+      "typeNames": [
+        "Software Requirement"
+      ],
+      "count": 3
+    },
+    {
+      "code": "sysreq",
+      "typeNames": [
+        "System Requirement"
+      ],
+      "count": 1
+    }
+  ],
+  "leftOut": {
+    "types": [
+      {
+        "code": "test",
+        "typeNames": [
+          "Test Case"
+        ],
+        "count": 1
+      }
+    ],
+    "statuses": [
+      {
+        "value": "obsolete",
+        "count": 1
+      }
+    ]
+  },
+  "consequences": [],
+  "asil": {
+    "levels": [
+      {
+        "level": "QM",
+        "count": 1,
+        "spellings": [
+          {
+            "field": "safety",
+            "value": "QM",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "level": "C",
+        "count": 1,
+        "spellings": [
+          {
+            "field": "safety",
+            "value": "C",
+            "count": 1
+          }
+        ]
+      },
+      {
+        "level": "B(C)",
+        "count": 1,
+        "spellings": [
+          {
+            "field": "safety",
+            "value": "B(C)",
+            "count": 1
+          }
+        ]
+      }
+    ],
+    "notSet": {
+      "count": 0,
+      "spellings": []
+    }
+  },
+  "emptyFields": [
+    {
+      "answer": "asil",
+      "code": "swreq",
+      "count": 1
+    },
+    {
+      "answer": "parent",
+      "code": "sysreq",
+      "count": 1
+    }
+  ],
+  "answers": {
+    "types": {
+      "swreq": "requirement",
+      "sysreq": "requirement",
+      "test": "not imported"
+    },
+    "asil": {
+      "safety": {}
+    },
+    "parent": [
+      "parent"
+    ],
+    "document": [
+      "docname"
+    ],
+    "status": {
+      "status": {
+        "approved": "kept",
+        "open": "kept",
+        "obsolete": "removes"
+      }
+    },
+    "context": [
+      "rev",
+      "reviewer"
+    ]
+  },
+  "kept": [
+    "type",
+    "rev",
+    "reviewer"
+  ],
+  "notKept": {
+    "names": [
+      "tags"
+    ],
+    "count": 1
+  },
+  "builtKeys": {
+    "names": [
+      "arch",
+      "constraints_error",
+      "constraints_passed",
+      "constraints_results",
+      "doctype",
+      "external_css",
+      "external_url",
+      "has_dead_links",
+      "has_forbidden_dead_links",
+      "is_external",
+      "is_import",
+      "is_modified",
+      "jinja_content",
+      "lineno",
+      "modifications",
+      "parent_need",
+      "parent_needs",
+      "parts",
+      "post_content",
+      "pre_content",
+      "section_name",
+      "sections",
+      "signature",
+      "type_name"
+    ],
+    "count": 24
+  },
+  "emptyKeys": {
+    "names": [
+      "completion",
+      "constraints",
+      "duration",
+      "layout",
+      "links",
+      "post_template",
+      "pre_template",
+      "style",
+      "template",
+      "verifies"
+    ],
+    "count": 10
+  },
+  "absentContext": [],
+  "example": {
+    "need": "SW_001",
+    "delivered": {
+      "content": "The software shall forward a brake request within 10 ms, as :need:`SYS_001` requires.",
+      "docname": "index",
+      "id": "SW_001",
+      "parent": [
+        "SYS_001.p1"
+      ],
+      "rev": "2",
+      "reviewer": null,
+      "safety": "B(C)",
+      "status": "approved",
+      "tags": [],
+      "title": "Brake request latency",
+      "type": "swreq"
+    },
+    "leftOut": 28,
+    "leftOutEmpty": 10,
+    "stored": "id: SW_001\ntitle: Brake request latency\ndescription: The software shall forward a brake request within 10 ms, as :need:`SYS_001`\n  requires.\nreq_type: req\nversion: 1\nsource: external\nderived_from:\n- SYS_001@1\nasil: B(C)\ndocument: index\nbaseline: SYS-2.1\ndelivered:\n  rev: '2'\n  status: approved\n  type: swreq\nimport_source: Brake system requirements\n"
+  },
+  "plan": {
+    "counts": {
+      "added": 0,
+      "changed": 0,
+      "removed": 0,
+      "stubsCreated": 0,
+      "sourceUpdates": 0
+    },
+    "report": "# Requirements import\\: baseline SYS-2\\.1 (from the file)\n\nNot imported\\: 1 need of a type answered not imported (test)\n\nAnswers\\: the import, applied, stores them in swcraft\\.yaml under requirements\\_import\\.\n\nSource\\: the import, applied, recognises Brake system requirements by project 'Brake system requirements 2'\\.\n\nDry run\\: nothing was written\\.\n\n**Summary\\: 0 added, 0 changed, 0 removed, 0 stubs created, 0 source updates**\n\nPlan\\: sha256\\:fcc9cf009d0d55626ba6c6059d96e1008e70e4037848293ea1a9ef109a510d98\n\n## Removed by status, not in the model\n\n- SYS\\_002 (status 'obsolete')\n\n## Keys of the needs file\n\n- id\\: identity (5 of 5 needs)\n- type\\: identity (5 of 5 needs)\n- title\\: title (5 of 5 needs)\n- content\\: description (5 of 5 needs)\n- docname\\: read into document (5 of 5 needs)\n- parent\\: read into parent (5 of 5 needs)\n- safety\\: read into asil (5 of 5 needs)\n- status\\: read into status (5 of 5 needs)\n- rev\\: kept (5 of 5 needs)\n- reviewer\\: kept (5 of 5 needs)\n- Named by no answer, not kept (1 field)\\: tags\n- Written by Sphinx-Needs, not kept (24 keys)\\: arch, constraints\\_error, constraints\\_passed, constraints\\_results, doctype, external\\_css, external\\_url, has\\_dead\\_links, has\\_forbidden\\_dead\\_links, is\\_external, is\\_import, is\\_modified, jinja\\_content, lineno, modifications, parent\\_need, parent\\_needs, parts, post\\_content, pre\\_content, section\\_name, sections, signature, type\\_name\n- Empty in every need, not kept (10 fields)\\: completion, constraints, duration, layout, links, post\\_template, pre\\_template, style, template, verifies\n- links\\_back\\: not kept, the mirror of 'links' (5 of 5 needs)\n- parent\\_back\\: not kept, the mirror of 'parent' (5 of 5 needs)\n- parent\\_needs\\_back\\: not kept, the mirror of 'parent\\_needs' (5 of 5 needs)\n- verifies\\_back\\: not kept, the mirror of 'verifies' (5 of 5 needs)\n",
+    "digest": "sha256:fcc9cf009d0d55626ba6c6059d96e1008e70e4037848293ea1a9ef109a510d98",
+    "changesNothing": false
+  }
+}

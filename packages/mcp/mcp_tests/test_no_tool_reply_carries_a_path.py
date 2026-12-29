@@ -65,7 +65,8 @@ from swcraft_tools.editing.change_plans import PlanBook
 from swcraft_tools.editing.plan_review import ReviewLimit
 from swcraft_tools.editing.read import compact_json
 from swcraft_tools.model_state import ElementParseError, ModelRootNotFoundError, RetiredStorageError
-from swcraft_tools.project import ManifestPathError
+from swcraft_tools.project import LINKS_STORE_DIRECTORY, ManifestPathError
+from swcraft_tools.requirement_links import APPROVALS_SUFFIX, PROPOSALS_SUFFIX, lock_name
 from swcraft_tools.session import CommitPreflightError
 from swcraft_tools.swcraft_home import swcraft_home
 
@@ -277,38 +278,6 @@ def _break_a_file(project: Path) -> None:
     target.write_text("name: [oops\n", encoding="utf-8", newline="\n")
 
 
-def _plant_a_decision_quoting_the_project(where: str) -> Callable[[Path], None]:
-    """A ``trace-decisions.yaml`` whose one record quotes the project's own location, *where* in it.
-
-    ``from``: a confirm's replaced member, which the reader's refusal quotes; ``key``: a key the
-    format does not hold, which the refusal's pointer names. ``find`` ``for_requirement`` reads it.
-    """
-
-    def plant(project: Path) -> None:
-        location = project.as_posix()
-        extra = f"  from: '{location}'\n" if where == "from" else f"  '{location}': 1\n"
-        decision = "confirm" if where == "from" else "reject"
-        (project / "trace-decisions.yaml").write_text(
-            "formatVersion: 1\ndecisions:\n- requirement: REQ_EXAMPLE_001\n  version: 1\n"
-            f"  target:\n    kind: swc\n    owner: null\n    name: ExampleSWC\n  decision: {decision}\n{extra}",
-            encoding="utf-8",
-            newline="\n",
-        )
-
-    return plant
-
-
-def _declare_a_requirement_twice(project: Path) -> None:
-    """A second file declaring ``REQ_EXAMPLE_001``: the trace search's ambiguous-identity refusal.
-
-    ``find`` ``for_requirement`` forwards :class:`~swcraft_tools.trace_search.AmbiguousIdentityError`'s
-    sentence, composed from the stopping rules' names and a count.
-    """
-    requirements = project / "model" / "requirements"
-    text = (requirements / "REQ_EXAMPLE_001.yaml").read_text(encoding="utf-8")
-    (requirements / "REQ_EXAMPLE_001_twice.yaml").write_text(text, encoding="utf-8", newline="\n")
-
-
 def _remove_the_model_root(project: Path) -> None:
     (project / "model").rename(project / "model-moved-away")
 
@@ -501,6 +470,9 @@ def _plain(project: Path, monkeypatch: pytest.MonkeyPatch, *, elicit: bool = Fal
 #: ``swc_name``). Its probes are ``tool/<mode>-<form>``, so they collide with none of the first's.
 EVERY_COMPONENT = "export_component/every-component"
 
+#: The label of ``build``'s trace page alone (``outputs: ["trace"]``), which runs no model check.
+TRACE_PAGE = "build/trace-page"
+
 
 #: A plan of one item with two new files, so that a write can fail between them.
 PLANNED_NAMES = ("REQ_PLAN_A", "REQ_PLAN_B")
@@ -519,7 +491,10 @@ SUCCESS_ARGUMENTS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "impact_of": lambda _project: {"name": "IExample"},
     "resource_report": lambda _project: {},
     "architecture_metrics": lambda _project: {},
+    # The example's one requirement is linked in the model, so nothing is left to propose: `done`.
+    "propose_links": lambda _project: {"document": "no-document"},
     "build": lambda _project: {},
+    TRACE_PAGE: lambda _project: {"outputs": ["trace"]},
     "validate": lambda _project: {},
     "export_component": lambda _project: {"swc_name": "ExampleSWC"},
     EVERY_COMPONENT: lambda _project: {},
@@ -1607,45 +1582,6 @@ def _probes() -> tuple[Probe, ...]:
             {"names": ["ExampleSWC"], "text": "example"},
             _protocol_error("schema-violation"),
         ),
-        # The trace search's ranking for one requirement, an unknown id and `candidates` out of range.
-        _with("find", "for-requirement", {"for_requirement": "REQ_EXAMPLE_001"}, _answered_ok("find")),
-        _with(
-            "find",
-            "for-an-unknown-requirement",
-            {"for_requirement": "REQ_EXAMPLE_00X"},
-            _protocol_error("broken-reference"),
-        ),
-        _with(
-            "find",
-            "too-many-candidates",
-            {"for_requirement": "REQ_EXAMPLE_001", "candidates": 11},
-            _protocol_error("schema-violation"),
-        ),
-        # A decisions file quoting the project's location, in a value and in a key.
-        *(
-            Probe(
-                "find",
-                f"decisions-file-quotes-a-location-in-{where}",
-                lambda project, _monkeypatch, where=where: (
-                    _plant_a_decision_quoting_the_project(where)(project)
-                    or Setup({"for_requirement": "REQ_EXAMPLE_001"})
-                ),
-                _protocol_error("consistency-violation"),
-            )
-            for where in ("from", "key")
-        ),
-        # The ambiguous-identity refusal `for_requirement` forwards.
-        Probe(
-            "find",
-            "for-a-requirement-declared-twice",
-            lambda project, _monkeypatch: (
-                _declare_a_requirement_twice(project) or Setup({"for_requirement": "REQ_EXAMPLE_001"})
-            ),
-            lambda reply: (
-                _protocol_error("consistency-violation")(reply)
-                and "ambiguous identity (name.duplicate-requirement)" in (reply.structured or {}).get("message", "")
-            ),
-        ),
         *_change_set_modes(),
         *_change_plan_modes(),
         *_model_diff_modes(),
@@ -1666,7 +1602,10 @@ def _probes() -> tuple[Probe, ...]:
         _over_budget("resource_report", {"memory": "RAM0"}, _refused, mode="a-memory-over-budget"),
         *_architecture_metrics_modes(),
         *_guide_modes(),
+        *_propose_links_modes(),
         _after("build", "model-refused", _refuse_the_model),
+        _after(TRACE_PAGE, "model-refused", _refuse_the_model, _answered_ok(TRACE_PAGE)),
+        Probe(TRACE_PAGE, "model-file-unreadable", _unreadable_model_file(TRACE_PAGE), _refused),
         _after("validate", "model-refused", _refuse_the_model),
         _after("build", "base-type-without-native-declaration", _withhold_native_declarations),
         _after("validate", "base-type-without-native-declaration", _withhold_native_declarations),
@@ -1707,6 +1646,95 @@ def _probes() -> tuple[Probe, ...]:
         *_impl_composite_modes(),
     ]
     return tuple(probes)
+
+
+def _tool_error(fragment: str) -> Callable[[Reply], bool]:
+    """A deliberate refusal: a tool error whose text holds *fragment*, never a masked one."""
+    return lambda reply: reply.is_error and fragment in reply.text
+
+
+def _propose_links_modes() -> tuple[Probe, ...]:
+    """A part, a page of the elements, a hand-in saved, and each kind of refusal: every answer names no location."""
+
+    def an_open_part(project: Path, _monkeypatch: pytest.MonkeyPatch) -> Setup:
+        _unlink_the_example_requirement(project)
+        return Setup({"document": "no-document"})
+
+    def a_hand_in(project: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
+        an_open_part(project, monkeypatch)
+        part = call_the_tool("propose_links", {"document": "no-document"}, None).structured["part"]
+        group = {"element": "swc:ExampleSWC", "requirements": [part["requirements"][0]["id"]], "reason": "it does"}
+        hand_in = {"token": part["token"], "model": "unknown", "groups": [group], "unclear": []}
+        return Setup({"document": "no-document", "hand_in": hand_in})
+
+    def a_faulty_hand_in(project: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
+        named = a_hand_in(project, monkeypatch).arguments
+        named["hand_in"]["groups"][0]["element"] = "swc:NoSuchSWC"
+        return Setup(named)
+
+    def a_store_fault(name: str, data: bytes) -> Callable[[Path, pytest.MonkeyPatch], Setup]:
+        def prepare(project: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
+            setup = an_open_part(project, monkeypatch)
+            (project / LINKS_STORE_DIRECTORY).mkdir(exist_ok=True)
+            (project / LINKS_STORE_DIRECTORY / name).write_bytes(data)
+            return setup
+
+        return prepare
+
+    def a_manifest_gone_after_the_load(project: Path, monkeypatch: pytest.MonkeyPatch) -> Setup:
+        setup = an_open_part(project, monkeypatch)
+        call_the_tool("propose_links", {"document": "no-document"}, None)
+        (project / "swcraft.yaml").rename(project / "aside.yaml")
+        return setup
+
+    nothing_open = {"token": "0" * 32, "model": "unknown", "groups": [], "unclear": []}
+    return (
+        Probe("propose_links", "a-part", an_open_part, lambda reply: "part" in (reply.structured or {})),
+        Probe("propose_links", "a-hand-in", a_hand_in, lambda reply: "handed_in" in (reply.structured or {})),
+        Probe("propose_links", "a-faulty-hand-in", a_faulty_hand_in, _tool_error("swc:NoSuchSWC")),
+        _success_variant("propose_links", "elements", {"document": "no-document", "elements_after": ""}),
+        Probe(
+            "propose_links",
+            "manifest-gone-after-the-load",
+            a_manifest_gone_after_the_load,
+            _tool_error("the import's answers cannot be read from the project's manifest (FileNotFoundError)"),
+        ),
+        _with("propose_links", "unknown-document", {"document": "Nowhere"}, _tool_error("is no document")),
+        _with(
+            "propose_links",
+            "no-part-open",
+            {"document": "no-document", "hand_in": nothing_open},
+            _tool_error("no part of this document is open"),
+        ),
+        *(
+            Probe("propose_links", mode, a_store_fault(name, data), _names_the_document_not_the_store("no-document"))
+            for mode, name, data in (
+                ("held-proposals-lock", lock_name("no-document", PROPOSALS_SUFFIX), b""),
+                ("unreadable-proposals-file", f"no-document{PROPOSALS_SUFFIX}", b"{not json"),
+                ("unreadable-approvals-file", f"no-document{APPROVALS_SUFFIX}", b"[]"),
+            )
+        ),
+    )
+
+
+def _names_the_document_not_the_store(stem: str) -> Callable[[Reply], bool]:
+    """A refusal of the links store naming the document, and neither a store file nor a lock."""
+
+    def reached(reply: Reply) -> bool:
+        named = _tool_error(f"document '{stem}'")(reply)
+        return named and f"{LINKS_STORE_DIRECTORY}/" not in reply.text and ".lock" not in reply.text
+
+    return reached
+
+
+def _unlink_the_example_requirement(project: Path) -> None:
+    """Take the example's two ``satisfies`` links out, so its one requirement is left to propose."""
+    link = "satisfies:\n- REQ_EXAMPLE_001@1\n"
+    for name in ("ExampleSWC", "ExampleConsumerSWC"):
+        component = project / "model" / "swc" / "example" / f"{name}.yaml"
+        text = component.read_text(encoding="utf-8")
+        assert text.count(link) == 1, "the premise: one link each"
+        component.write_text(text.replace(link, ""), encoding="utf-8", newline="\n")
 
 
 def _success_variant(tool: str, mode: str, named: dict[str, Any]) -> Probe:
@@ -1766,8 +1794,10 @@ NO_REPOSITORY_REPLY = (
 WHAT_EACH_REPLY_SAYS: dict[str, tuple[str, ...]] = {
     "build/success": (
         "ARXML generated: dist/model.arxml (AUTOSAR 4.2.2)\n",
-        "\nDiagrams generated: views (5 views, report views/report.txt)\nneeds.json generated: dist/needs.json",
+        "\nDiagrams generated: views (5 views, report views/report.txt)\nneeds.json generated: dist/needs.json\n",
+        "\ntrace.html generated: dist/trace.html\nOpen it in VS Code: vscode://",
     ),
+    "build/success-trace-page": ("trace.html generated: dist/trace.html\nOpen it in VS Code: vscode://",),
     "validate/success": ("ARXML generated: dist/model.arxml (AUTOSAR 4.2.2)\n",),
     "export_component/success": ("\nOUTPUT dist/components/ExampleSWC.arxml\n",),
     "export_component/success-every-component": (

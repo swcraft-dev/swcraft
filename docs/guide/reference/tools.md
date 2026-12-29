@@ -16,7 +16,7 @@ They are listed in the order the server offers them, each with the arguments the
 |---|---|
 | [`discover`](#discover) | Describe the model schema, with the baseline token — use when you need a field's meaning or a baseline token. |
 | [`read`](#read) | Read the model map, a layer, elements or a field — use when asked what exists or what the model holds. |
-| [`find`](#find) | Find addresses by name, requirements by topic, or a requirement's candidates — use when unsure of a name. |
+| [`find`](#find) | Find addresses by name, or requirements by topic — use when unsure of a name. |
 | [`change_set`](#change_set) | Create, update or remove model elements — use when the user asks to add, change, connect, move, delete or link. |
 | [`change_plan`](#change_plan) | Ask the user to approve a plan for a large change, item by item — use when a change needs over 10 elements. |
 | [`model_diff`](#model_diff) | Summarise, then show, what changed between two model revisions — use when the user asks what changed. |
@@ -24,7 +24,8 @@ They are listed in the order the server offers them, each with the arguments the
 | [`resource_report`](#resource_report) | Report core and memory load, one resource's consumers, or whether an amount fits — use when asked about room. |
 | [`architecture_metrics`](#architecture_metrics) | Report the architecture's state and where it is heading — use when asked about coupling, cohesion or trends. |
 | [`guide`](#guide) | Read the SWCraft user guide — use when asked how something is done in SWCraft, or what a refusal means. |
-| [`build`](#build) | Build the ARXML, diagrams and needs.json outputs — use when the user asks to generate or build the outputs. |
+| [`propose_links`](#propose_links) | Propose requirement links for one document, part by part — use when asked to propose requirement links. |
+| [`build`](#build) | Build the ARXML, diagrams, needs.json and trace page — use when the user asks to generate or build the outputs. |
 | [`validate`](#validate) | Validate the model and its ARXML (by XSD if configured) — use when asked to check, validate or run check-model. |
 | [`export_component`](#export_component) | Export one component, or every component, as ARXML — use when the user asks to export a component or all of them. |
 | [`import_component`](#import_component) | Plan the import of a component from an ARXML export — use when the user asks to import a component. |
@@ -62,14 +63,12 @@ Read the model map, a layer, elements or a field — use when asked what exists 
 
 <!-- purpose: What the `find` tool does, and the arguments the assistant fills in to call it -->
 
-Find addresses by name, requirements by topic, or a requirement's candidates — use when unsure of a name.
+Find addresses by name, or requirements by topic — use when unsure of a name.
 
 | Argument | Accepted value | Required |
 |---|---|---|
 | `names` | a list, each entry text | optional |
 | `text` | text | optional |
-| `for_requirement` | text | optional |
-| `candidates` | a whole number | optional |
 
 ## `change_set` { #change_set }
 
@@ -161,13 +160,27 @@ Read the SWCraft user guide — use when asked how something is done in SWCraft,
 | `section` | text | optional — `""` when you leave it out |
 | `part` | a whole number | optional |
 
+## `propose_links` { #propose_links }
+
+<!-- purpose: What the `propose_links` tool does, and the arguments the assistant fills in to call it -->
+
+Propose requirement links for one document, part by part — use when asked to propose requirement links.
+
+| Argument | Accepted value | Required |
+|---|---|---|
+| `document` | text | required |
+| `hand_in` | a structured value | optional |
+| `elements_after` | text | optional |
+
 ## `build` { #build }
 
 <!-- purpose: What the `build` tool does, and the arguments the assistant fills in to call it -->
 
-Build the ARXML, diagrams and needs.json outputs — use when the user asks to generate or build the outputs.
+Build the ARXML, diagrams, needs.json and trace page — use when the user asks to generate or build the outputs.
 
-This tool takes no arguments.
+| Argument | Accepted value | Required |
+|---|---|---|
+| `outputs` | a list, each entry text | optional |
 
 ## `validate` { #validate }
 

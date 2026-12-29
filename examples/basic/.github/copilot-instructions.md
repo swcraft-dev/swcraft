@@ -8,7 +8,8 @@ and any generic Copilot Chat session alike.
 
 This project's architecture model is a set of YAML files under the `model_root`
 declared in `swcraft.yaml` (by default `model/`). The model is the source of
-truth for generated artifacts (ARXML, diagrams, the Sphinx-Needs `needs.json`), so changes
+truth for generated artifacts (ARXML, diagrams, the Sphinx-Needs `needs.json`, the
+traceability page `trace.html`), so changes
 to it must be validated, auditable, and reviewable.
 
 **AI-assisted changes to the architecture model must go through the `swcraft` MCP
@@ -215,7 +216,8 @@ never report one as another.
   - `<model_root>/data_types/constraints/<name>.yaml` — scaffolded when the project is created
   <!-- END GENERATED: model layers -->
 - Generated, gitignored artifacts: `<dist_root>/model.arxml`, the Sphinx-Needs
-  `<dist_root>/needs.json` the requirements team loads, and the diagrams under
+  `<dist_root>/needs.json` the requirements team loads, the traceability page
+  `<dist_root>/trace.html`, and the diagrams under
   `<views_root>/` (an SVG and an HTML page per view, `index.html` and `report.txt`).
 - `<dist_root>/audit.jsonl` — the append-only audit log of every MCP write. It is
   history, not a build artifact, and the build's clean step deliberately

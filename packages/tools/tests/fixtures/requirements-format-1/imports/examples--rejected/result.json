@@ -1,0 +1,20 @@
+{
+  "case": "examples--rejected",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/examples/rejected.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/rejected.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 0,
+  "stdout": "Requirements import: baseline SRS-1 (from the file)\nMapping: none (SWCraft's own names)\nSummary: 1 added, 0 changed, 0 removed, 0 stubs created, 0 source updates\n\nAdded:\n  SWR-2 (v1)\n\nRemoved by status, not in the model:\n  SWR-1 (status 'rejected')\n",
+  "stderr": "",
+  "written": [
+    "SWR-2.yaml"
+  ],
+  "removed": []
+}

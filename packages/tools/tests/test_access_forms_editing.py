@@ -8,9 +8,8 @@ component keeping every form; the editing protocol's acts: a ``call_returned`` e
 removed at its whole-value address (a lone remove refused at 4.2.2 with nothing written, committed at
 4.3.0), a member or field ``update`` of it refused as ``immutable-field``, a field ``update`` of a
 read's or a write's ``by`` and of a call's ``asynchronous``, ``poll``, ``result`` and ``timeout``
-committed, and an event left dangling by removing its call refused as ``broken-reference``; an empty
-safety verdict for each act while the ordinary scope review applies; and the trace link search's
-content fingerprint moving with each new field.
+committed, and an event left dangling by removing its call refused as ``broken-reference``; and an empty
+safety verdict for each act while the ordinary scope review applies.
 
 What this module does **not** reach: the ARXML the writer emits for the forms, the importer, component
 exchange; pass D's codes per rule (``test_async_call_validator.py``,
@@ -35,8 +34,7 @@ from repo_paths import REPO_ROOT
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.engine import HostChannel, handle_request
 from swcraft_tools.reader import read_swc_model
-from swcraft_tools.schema import Runnable, SWComponent
-from swcraft_tools.trace_search import content_fingerprint
+from swcraft_tools.schema import Runnable
 from swcraft_tools.validator import check_cross_layer_consistency
 from swcraft_tools.writer.write_checks import check_runnable_access_names
 
@@ -643,50 +641,3 @@ class TestNoSafetyQuestionAndTheOrdinaryReview:
 
         assert response.get("error") == "unauthorized-delta", response
         assert model_tree(project / "model") == before
-
-
-# The trace link search's content fingerprint
-
-
-def _controller_with(model_root: Path, mutate: Any) -> SWComponent:
-    document = _load(model_root)
-    mutate(document)
-    return SWComponent.model_validate(document)
-
-
-def _runnable_of(document: dict[str, Any], name: str) -> dict[str, Any]:
-    return _entry(document["runnables"], name=name)
-
-
-#: Each change of one new field, or of the event, on the fixture's controller.
-FINGERPRINT_CHANGES: dict[str, Any] = {
-    "a read's by": lambda d: _entry(_runnable_of(d, DIAGNOSE)["reads"], port="rPedal").update(by="implicit"),
-    "a write's by": lambda d: _entry(_runnable_of(d, COMPUTE)["writes"], port="pBrakeTorque").pop("by"),
-    "a call's asynchronous": lambda d: _entry(_runnable_of(d, DIAGNOSE)["calls"], operation="GetVersion").update(
-        asynchronous=True
-    ),
-    "a call's poll": lambda d: _entry(_runnable_of(d, COMPUTE)["calls"], operation="ReadBlock").pop("poll"),
-    "a call's result": lambda d: _entry(_runnable_of(d, COMPUTE)["calls"], operation="ReadBlock").update(
-        result="Result_Calib"
-    ),
-    "a call's timeout": lambda d: _entry(_runnable_of(d, COMPUTE)["calls"], operation="ReadBlock").update(timeout=1.0),
-    "the call_returned event removed": lambda d: _runnable_of(d, ON_WRITTEN).update(events=[]),
-    "the call_returned event's result stated": lambda d: _runnable_of(d, ON_WRITTEN).update(
-        events=[{**RETURNED, "result": "Result_Stored"}]
-    ),
-}
-
-
-class TestTheContentFingerprintMoves:
-    @pytest.mark.parametrize("case", sorted(FINGERPRINT_CHANGES))
-    def test_changing_the_field_changes_the_component_s_fingerprint(self, model: Path, case: str) -> None:
-        unchanged = _controller_with(model, lambda _document: None)
-        changed = _controller_with(model, FINGERPRINT_CHANGES[case])
-
-        assert changed != unchanged
-        assert content_fingerprint(changed, {}) != content_fingerprint(unchanged, {})
-
-    def test_an_unchanged_component_keeps_its_fingerprint(self, model: Path) -> None:
-        assert content_fingerprint(_controller_with(model, lambda _d: None), {}) == content_fingerprint(
-            _controller_with(model, lambda _d: None), {}
-        )

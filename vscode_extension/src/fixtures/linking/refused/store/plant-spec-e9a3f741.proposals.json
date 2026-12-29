@@ -1,0 +1,169 @@
+{
+  "document": "Plant Spec",
+  "formatVersion": 1,
+  "kind": "requirement-link-proposals",
+  "openPart": null,
+  "parts": [
+    {
+      "client": "Some Client",
+      "model": "unknown",
+      "requirements": [
+        "PL-1",
+        "PL-2",
+        "PL-3",
+        "PL-4",
+        "PL-5",
+        "PL-6",
+        "PL-7",
+        "PL-8"
+      ],
+      "token": "cccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "proposals": [
+    {
+      "by": "ai",
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "fingerprint": "sha256:070a6321889e4dd366c0bf203d4677786c2916642d29551d5455ab9766c3dd99",
+      "group": {
+        "reason": "it carries this behaviour",
+        "target": {
+          "kind": "swc",
+          "name": "Pump",
+          "owner": null
+        }
+      },
+      "requirement": "PL-1",
+      "version": 2.0
+    },
+    {
+      "by": "ai",
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "fingerprint": "sha256:af5b5fdad0a4c0f36d2f7d7b4a0701fe2fff25f5606bd388473379c5c8465984",
+      "requirement": "PL-2",
+      "unclear": [
+        {
+          "reason": "it offers the reset",
+          "target": {
+            "kind": "port",
+            "name": "pService",
+            "owner": "Pump"
+          }
+        },
+        {
+          "reason": "it runs the pump",
+          "target": {
+            "kind": "runnable",
+            "name": "Run_Pump",
+            "owner": "Pump"
+          }
+        }
+      ],
+      "version": 1
+    },
+    {
+      "by": "ai",
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "fingerprint": "sha256:544485619d2f2badf19b699dcdd5781aa18bd7de54a59ba39835585571afc850",
+      "group": {
+        "reason": "it carries this behaviour",
+        "target": {
+          "kind": "swc",
+          "name": "Valve",
+          "owner": null
+        }
+      },
+      "requirement": "PL-3",
+      "version": 1
+    },
+    {
+      "by": "ai",
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "fingerprint": "sha256:293adcce9dec413ae7ffea8441518d30d163770596a9fb4bcbb0f9f182b5f516",
+      "requirement": "PL-4",
+      "unclear": [
+        {
+          "reason": "it takes the flow in",
+          "target": {
+            "kind": "port",
+            "name": "pFlowIn",
+            "owner": "Valve"
+          }
+        },
+        {
+          "reason": "it is one of the units",
+          "target": {
+            "kind": "swc",
+            "name": "Pump",
+            "owner": null
+          }
+        },
+        {
+          "reason": "it is the other unit",
+          "target": {
+            "kind": "swc",
+            "name": "Valve",
+            "owner": null
+          }
+        }
+      ],
+      "version": 1
+    },
+    {
+      "by": "ai",
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "fingerprint": "sha256:221dde4552c9b9680d78dcff604164a9decce3a6e4f7b7f3ea51a49373e7cf56",
+      "group": {
+        "reason": "it carries this behaviour",
+        "target": {
+          "kind": "swc",
+          "name": "Pump",
+          "owner": null
+        }
+      },
+      "requirement": "PL-5",
+      "version": 1
+    },
+    {
+      "by": "ai",
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "fingerprint": "sha256:9224d3b33d8bde064ba39884cf12e43f473945d544107efc96ed80d1385277ac",
+      "group": {
+        "reason": "it carries this behaviour",
+        "target": {
+          "kind": "swc",
+          "name": "Pump",
+          "owner": null
+        }
+      },
+      "requirement": "PL-6",
+      "version": 1
+    },
+    {
+      "by": "ai",
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "fingerprint": "sha256:0d1b21e2263c14b05af6f219d6d292780bdc9419833c06f44b81fff3bb734691",
+      "group": {
+        "reason": "it is not software",
+        "target": null
+      },
+      "requirement": "PL-7",
+      "version": 1
+    },
+    {
+      "by": "ai",
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "fingerprint": "sha256:0a8f161abc80ea880a699ce75301b04ba7b5bd2cb81320c0a129d8074a7bd090",
+      "group": {
+        "reason": "it shuts the valve",
+        "target": {
+          "kind": "swc",
+          "name": "Valve",
+          "owner": null
+        }
+      },
+      "requirement": "PL-8",
+      "version": 1
+    }
+  ]
+}

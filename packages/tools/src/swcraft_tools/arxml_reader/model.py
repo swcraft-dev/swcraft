@@ -238,7 +238,7 @@ class StandardRule(StrEnum):
     #: ``DATA-RECEIVE-POINT-BY-VALUE`` on a queued data element.
     NO_QUEUED_RECEIVE_BY_VALUE = "constr_1277"
     #: "The swImplPolicy of the VariableDataPrototype referenced by a VariableAccess in role dataReadAccess shall
-    #: not be set to queued." -- SWCT R4.2.2 :25331, R4.3.0 :28449. Cited for a ``DATA-READ-ACCESS`` (an implicit
+    #: not be set to queued." -- SWCT R4.2.2 :25331, R4.3.0 :28449. Cited for a ``DATA-READ-ACCESSS`` entry (an implicit
     #: read) of a queued data element.
     NO_QUEUED_IMPLICIT_READ = "constr_2020"
     #: A non-queued receiver com-spec with ``enableUpdate`` true must not reference a data element that a variable
@@ -1501,6 +1501,9 @@ class CompositionInfo:
     long_name: str | None = None
     #: The element's ``UUID`` attribute as written, ``None`` when absent or empty (:func:`source_uuid`).
     uuid: str | None = None
+    #: Its ``PORTS``, ``COMPONENTS`` and ``CONNECTORS`` blocks in the order the file writes them; empty when built
+    #: by hand, read then as the schema's order. Two declarations of one name in two blocks keep the earlier one.
+    block_order: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -1729,6 +1732,19 @@ class ImportModel:
     #: carrying it (``reporting.UUID_CARRYING_TAGS``), in document order. The importer reports each value the
     #: model it writes does not hold (``arxml_import/identities.py``); the reader reports every other ``UUID``.
     source_uuids: dict[str, str] = field(default_factory=dict)
+    #: AUTOSAR path -> every declaration at it, in document order, where the declarations belong to two different
+    #: lists of one component or composition that their mappers read straight from the container (ports, members,
+    #: connectors, the internal behaviour). :attr:`path_index` holds the first; each is judged and walked like any
+    #: element, and no line is recorded for the repeat: which one the model holds is the mapper's decision, so
+    #: the report says it there. :attr:`source_uuids` holds the first ``UUID`` stated by one of them.
+    shared_paths: dict[str, list[RawElement]] = field(default_factory=dict)
+
+    def declarations_at(self, path: str) -> list[RawElement]:
+        """Return every declaration at *path* in document order: the indexed one, and any other one sharing it."""
+        if path in self.shared_paths:
+            return self.shared_paths[path]
+        raw = self.path_index.get(path)
+        return [raw] if raw is not None else []
 
     @property
     def declared_release(self) -> ArxmlVersion | None:

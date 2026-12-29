@@ -753,7 +753,7 @@ def test_the_collection_identifier_pattern_matches_the_identifiers_it_is_for() -
         for field in kind["fields"]
         if "collection" in field
     ]
-    assert len(identifiers) == 47, identifiers
+    assert len(identifiers) == 48, identifiers
     for identifier in identifiers:
         assert pattern.fullmatch(identifier), f"collectionId does not match {identifier}"
     for rejected in ("collection:swc.swc", "swc.swc.ports", "collection:SWC.swc.ports", "collection:swc.swc.ports.x"):
@@ -900,7 +900,7 @@ def test_the_contract_declares_the_major_the_layer_retirement_arrives_in() -> No
     values of `[TPS_SAFEX_00201]`.
     """
     # The SHIPPED version: moves with every bump, not only with a major.
-    assert load_contract()["contractVersion"] == "12.11.1"
+    assert load_contract()["contractVersion"] == "12.13.0"
     assert SUPPORTED_CONTRACT_MAJORS == frozenset({12})
 
 

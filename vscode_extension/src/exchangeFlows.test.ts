@@ -2,7 +2,7 @@
 // Component (the name prompt, the run, the record, then the exported file or a notification
 // naming it), Import Component and Import Requirements through the real importTabCore.ts flows and
 // tabs (the dialog, the questions, the dry run and the applied run, Check Model), and the
-// imports' tab panels over a fake webview.
+// imports' tab panels over a fake webview, and the requirements form's quiet run.
 //
 // What these do not reach: the host's VS Code implementation in commands.ts (one expression per
 // member: which dialog, which quick pick, which setting scope, which Markdown command), the
@@ -15,24 +15,23 @@ import * as path from "node:path";
 import { test } from "node:test";
 
 import {
-  BASELINE_PROMPT_TEXT,
   buildExportComponentArgv,
   buildImportComponentArgv,
-  buildImportRequirementsArgv,
   buildListArgv,
+  buildRequirementsApplyArgv,
+  buildRequirementsQuestionsArgv,
+  buildRequirementsSummaryArgv,
   COMPONENT_IMPORT_REPORT_TITLE,
   decideCliUnavailablePrompt,
   decideExportComponentPrompt,
   describeRunning,
   EXPORT_COMPONENT_PROMPT_TEXT,
-  IMPORT_REPORT_TITLE,
+  formStepOf,
   LISTING_SCHEMA_VERSION,
-  MAPPING_DIALOG_TITLE,
-  MAPPING_PICK_TEXT,
-  type MappingPickItem,
-  mappingPickItems,
+  PLAN_MOVED_EXIT,
   parseListJson,
-  REQUIREMENTS_MAPPING_SETTING,
+  QUESTIONS_OPEN_EXIT,
+  REQUIREMENTS_IMPORT_TITLE,
   SPAWNING_COMMAND_LABELS,
   SWC_LAYER,
 } from "./commandCore";
@@ -46,16 +45,20 @@ import {
   exportedNoPathMessage,
   exportedToMessage,
   exportNotOpenedLine,
+  failedApply,
   importTabPanels,
   LIST_FALLBACK_LINE,
   LIST_UNANSWERED_LINE,
   NO_OUTPUT_PATH_LINE,
   namePromptDecision,
+  quietRun,
   REQUIREMENTS_DIALOG_TITLE,
+  requirementsSummaryRun,
+  requirementsSurveyRun,
 } from "./exchangeFlows";
 import { FAKE_IMPORT_TOKEN, FakeExchangeFlowsHost, temporaryDirectories } from "./hostFakes";
 import { IMPORT_TAB_VIEW_TYPE, importBusyMessage } from "./importTabCore";
-import { exited, FakeTabPanel, ran, settle } from "./testSupport";
+import { exited, FakeTabPanel, PROJECT_ROOT, ran, settle } from "./testSupport";
 import type { TabPanel } from "./viewRunHost";
 
 const MANIFEST = "swcraft.yaml";
@@ -323,7 +326,7 @@ test("namePromptDecision: an unavailable CLI never reaches the model's decision"
 
 // --- The imports ------------------------------------------------------------------
 
-test("importTabPanels: the review tab's webview in the active column, its listeners, a focused reveal and a fresh nonce", () => {
+test("importTabPanels: the review tab's webview kept while hidden, in the active column, its listeners, its posts, a focused reveal and a fresh nonce", () => {
   const events: string[] = [];
   const panels: FakeTabPanel[] = [];
   const created: unknown[][] = [];
@@ -346,11 +349,15 @@ test("importTabPanels: the review tab's webview in the active column, its listen
       IMPORT_TAB_VIEW_TYPE,
       "Report",
       { viewColumn: -1, preserveFocus: false },
-      { enableScripts: true, localResourceRoots: [] },
+      { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: true },
     ],
   ]);
   panel.setHtml("<p>page</p>");
   assert.equal(panels[0].webview.html, "<p>page</p>");
+  panel.postMessage({ type: "render", generation: 1, body: "<p>next</p>" });
+  assert.deepEqual(panels[0].posts, [{ type: "render", generation: 1, body: "<p>next</p>" }]);
+  assert.equal(panels[0].webview.html, "<p>page</p>", "a post leaves the page in place");
+  events.length = 0;
   panel.reveal();
   assert.deepEqual(events, ["reveal undefined false"]);
   panels[0].receive({ action: "apply" });
@@ -416,7 +423,7 @@ test("importComponent: the ARXML dialog, the dry run, Write, the applied run, it
     `indicator ${id} ${describeRunning(id)}`,
     run(true, reports[0]),
     `indicator end ${id}`,
-    `create ${IMPORT_TAB_VIEW_TYPE} ${COMPONENT_IMPORT_REPORT_TITLE} -1 false {"enableScripts":true,"localResourceRoots":[]}`,
+    `create ${IMPORT_TAB_VIEW_TYPE} ${COMPONENT_IMPORT_REPORT_TITLE} -1 false {"enableScripts":true,"localResourceRoots":[],"retainContextWhenHidden":true}`,
     "channel shown",
     `indicator ${id} ${describeRunning(id)}`,
     run(false, reports[1]),
@@ -460,97 +467,305 @@ test("importComponent: a cancelled dialog runs and records nothing", async () =>
   ]);
 });
 
-/** *items*' labels, as the fake's pick event joins them. */
-function labels(items: readonly { label: string }[]): string {
-  return items.map((item) => item.label).join(",");
+/** The committed survey or summary vector *name* of the requirements form, as the CLI printed it. */
+function formFixture(kind: "questions" | "summary", name: string): string {
+  return fs.readFileSync(
+    path.join(PROJECT_ROOT, "src", "fixtures", "requirements-import", kind, `${name}.json`),
+    { encoding: "utf8" },
+  );
 }
 
-/** The requirements import's pick answering the item of *choice*. */
-function choose(choice: MappingPickItem["choice"]) {
-  return (items: readonly { label: string }[]) =>
-    (items as MappingPickItem[]).find((item) => item.choice === choice);
+/** Post *message* on the form page *panel* shows, as its script posts it on a page just set. */
+function formPost(panel: FakeTabPanel, message: Record<string, unknown>): void {
+  panel.receive({ ...message, token: FAKE_IMPORT_TOKEN, generation: 0 });
 }
 
-test("importRequirements: the JSON dialog, the mapping and the version, both runs in one root with the same answers", async () => {
+test("importRequirements: the JSON dialog, the survey and the summary quiet, then Import with the draft's stdin and the digest, the channel not revealed, and Link Requirements", async () => {
   const { root, host, flows } = setup();
   const needs = path.join(root, "needs.json");
-  fs.writeFileSync(needs, JSON.stringify({ current_version: "1.2" }), { encoding: "utf8" });
   host.dialogAnswers.push([needs]);
-  host.pickAnswer = choose("none");
-  host.inputAnswers.push("2.0");
   const reports: string[] = [];
-  host.onSpawn = (argv) => reports.push(reportOf(argv));
-  host.runs.push(ran("1 need created\n"), ran("written\n"));
+  const argvs: string[][] = [];
+  host.onSpawn = (argv) => {
+    argvs.push(argv);
+    if (argv.some((arg) => arg.startsWith("--report="))) {
+      reports.push(reportOf(argv));
+    }
+  };
+  const summary = formFixture("summary", "first-import");
+  host.runs.push(ran(formFixture("questions", "drafted")), ran(summary), ran("written\n"));
   const press = flows.importRequirements();
-  await click(host, press, IMPORT_REPORT_TITLE, "apply");
-  (await pageOffering(host, press, IMPORT_REPORT_TITLE, "checkModel")).close();
+  formPost(await host.formOffering(REQUIREMENTS_IMPORT_TITLE, "import"), {
+    type: "import",
+    version: null,
+  });
+  formPost(await host.formOffering(REQUIREMENTS_IMPORT_TITLE, "link"), { type: "link" });
   await press;
 
   const id = "swcraft.importRequirements";
-  const answers = { mapping: undefined, baseline: "2.0" };
-  const run = (dryRun: boolean, report: string) =>
-    `spawn ${EXECUTABLE} ${buildImportRequirementsArgv(MANIFEST, needs, { dryRun, ...answers, report }).join(" ")} @ ${root} quiet`;
-  const flow = host.events.filter(
-    (event) => !/^(post|reveal|render|create|dispose|channel shown|indicator)\b/.test(event),
-  );
+  const digest = JSON.parse(summary).plan.digest as string;
+  const questions = buildRequirementsQuestionsArgv(MANIFEST, needs, { draft: false });
+  const summaryArgv = buildRequirementsSummaryArgv(MANIFEST, needs, { draft: false });
+  const apply = buildRequirementsApplyArgv(MANIFEST, needs, {
+    draft: false,
+    expectPlan: digest,
+    report: reports[0],
+  });
+  const flow = host.events.filter((event) => !/^(post|reveal|render|create|dispose)\b/.test(event));
   assert.deepEqual(flow, [
     `dialog ${REQUIREMENTS_DIALOG_TITLE} ${root} ${JSON.stringify({ JSON: ["json"] })}`,
-    `pick ${MAPPING_PICK_TEXT.title} ${labels(mappingPickItems(undefined))}`,
-    `remember ${root} ${REQUIREMENTS_MAPPING_SETTING} undefined`,
-    `input ${BASELINE_PROMPT_TEXT.title} = 1.2`,
-    run(true, reports[0]),
-    run(false, reports[1]),
+    `spawn ${EXECUTABLE} ${questions.join(" ")} @ ${root} quiet`,
+    `spawn ${EXECUTABLE} ${summaryArgv.join(" ")} @ ${root} quiet`,
+    `indicator ${id} ${describeRunning(id)}`,
+    `spawn ${EXECUTABLE} ${apply.join(" ")} @ ${root} quiet`,
+    `indicator end ${id}`,
     `outcome ${id} ${SPAWNING_COMMAND_LABELS[id]} 0`,
+    "linkRequirements",
   ]);
-  // Resolved once: the applied run runs where the dry run ran.
+  assert.ok(apply.includes(`--expect-plan=${digest}`));
+  assert.ok(argvs.every((argv) => !argv.some((arg) => arg.startsWith("--mapping"))));
+  assert.equal(reports.length, 1, "only the applied run writes a report file");
+  assert.equal(fs.existsSync(path.dirname(reports[0])), false, "and it is removed");
+  // Resolved once: the applied run runs where the summary ran.
   assert.equal(host.queries.get("resolveManifestOrNotify"), 1);
   assert.equal(host.queries.get("executable"), 1);
 });
 
-test("importRequirements: the mapping is the workspace folder's setting, stored relative to the project; its dialog filters YAML; a pick runs nothing", async () => {
-  // A project below the workspace folder: the setting belongs to the folder, the dialog and the
-  // stored path to the manifest's directory.
-  const root = tempDir();
-  const projectDir = path.join(root, "arch");
-  const host = new FakeExchangeFlowsHost({
-    workspaceRoot: root,
-    manifestPath: path.join(projectDir, MANIFEST),
-    manifestRelPath: `arch/${MANIFEST}`,
-  });
-  const flows = new ExchangeFlows(host);
+/** Run *body* with the OS temporary directory moved to *dir* (`TMPDIR`, `TMP`, `TEMP`), restored after. */
+async function withTemporaryDirectory(dir: string, body: () => Promise<void>): Promise<void> {
+  const names = ["TMPDIR", "TMP", "TEMP"] as const;
+  const saved = names.map((name) => process.env[name]);
+  for (const name of names) {
+    process.env[name] = dir;
+  }
+  try {
+    await body();
+  } finally {
+    names.forEach((name, index) => {
+      const value = saved[index];
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    });
+  }
+}
+
+test("importRequirements: a successful Import still writes its lines to the channel and does not reveal it", async () => {
+  const { root, host, flows } = setup();
   const needs = path.join(root, "needs.json");
-  host.settings.set(REQUIREMENTS_MAPPING_SETTING, "old.yaml");
-  host.dialogAnswers.push([needs], [path.join(projectDir, "maps", "team.yaml")]);
-  host.pickAnswer = choose("choose");
-  // Esc at the version: the flow ends after the pick and its write, before any run.
-  await flows.importRequirements();
-  assert.equal(host.queries.get(`setting ${root} ${REQUIREMENTS_MAPPING_SETTING}`), 1);
-  assert.deepEqual(host.events, [
-    `dialog ${REQUIREMENTS_DIALOG_TITLE} ${root} ${JSON.stringify({ JSON: ["json"] })}`,
-    `pick ${MAPPING_PICK_TEXT.title} ${labels(mappingPickItems("old.yaml"))}`,
-    `dialog ${MAPPING_DIALOG_TITLE} ${projectDir} ${JSON.stringify({ YAML: ["yaml", "yml"] })}`,
-    `remember ${root} ${REQUIREMENTS_MAPPING_SETTING} maps/team.yaml`,
-    `input ${BASELINE_PROMPT_TEXT.title} = `,
+  host.dialogAnswers.push([needs]);
+  const summary = formFixture("summary", "first-import");
+  host.runs.push(ran(formFixture("questions", "drafted")), ran(summary), ran("written\n"));
+  // The OS temporary directory inside the workspace folder: the applied run goes ahead without
+  // a report file, and says why in a line of the channel.
+  const inside = path.join(root, "tmp");
+  fs.mkdirSync(inside);
+  await withTemporaryDirectory(inside, async () => {
+    const press = flows.importRequirements();
+    formPost(await host.formOffering(REQUIREMENTS_IMPORT_TITLE, "import"), {
+      type: "import",
+      version: null,
+    });
+    formPost(await host.formOffering(REQUIREMENTS_IMPORT_TITLE, "link"), { type: "link" });
+    await press;
+  });
+
+  const id = "swcraft.importRequirements";
+  const apply = buildRequirementsApplyArgv(MANIFEST, needs, {
+    draft: false,
+    expectPlan: JSON.parse(summary).plan.digest as string,
+  });
+  const flow = host.events.filter((event) => /^(channel|indicator|outcome|spawn)\b/.test(event));
+  assert.deepEqual(flow.slice(-5), [
+    `indicator ${id} ${describeRunning(id)}`,
+    "channel SWCraft: the temporary directory lies in the workspace folder, so the import writes no report file there; the report is the CLI's printed text",
+    // The host's spawn: its command line and its stderr reach the channel, as the component
+    // import's do.
+    `spawn ${EXECUTABLE} ${apply.join(" ")} @ ${root} quiet`,
+    `indicator end ${id}`,
+    `outcome ${id} ${SPAWNING_COMMAND_LABELS[id]} 0`,
+  ]);
+  assert.ok(!host.events.includes("channel shown"), "a successful import reveals no channel");
+});
+
+test("importRequirements: a failed Import reveals the channel once, after its run, and records it", async () => {
+  const { root, host, flows } = setup();
+  host.dialogAnswers.push([path.join(root, "needs.json")]);
+  host.runs.push(
+    ran(formFixture("questions", "drafted")),
+    ran(formFixture("summary", "first-import")),
+    exited(1, { stderr: "Error: refused\n" }),
+  );
+  const press = flows.importRequirements();
+  formPost(await host.formOffering(REQUIREMENTS_IMPORT_TITLE, "import"), {
+    type: "import",
+    version: null,
+  });
+  await press;
+
+  const id = "swcraft.importRequirements";
+  const flow = host.events.filter((event) => /^(channel shown|indicator|outcome)\b/.test(event));
+  assert.deepEqual(flow, [
+    `indicator ${id} ${describeRunning(id)}`,
+    `indicator end ${id}`,
+    "channel shown",
+    `outcome ${id} ${SPAWNING_COMMAND_LABELS[id]} 1`,
   ]);
 });
 
-test("importRequirements: the mapping setting is read once, when the mapping is asked: an edit while the file dialog is open is seen", async () => {
-  const { root, host, flows } = setup();
-  host.settings.set(REQUIREMENTS_MAPPING_SETTING, "before.yaml");
-  host.dialogAnswers.push([path.join(root, "needs.json")]);
-  const release = host.hold("openDialog");
-  const press = flows.importRequirements();
-  await settle();
-  assert.equal(host.queries.get(`setting ${root} ${REQUIREMENTS_MAPPING_SETTING}`), undefined);
-  host.settings.set(REQUIREMENTS_MAPPING_SETTING, "after.yaml");
-  release();
-  // Esc at the mapping pick: the flow ends there.
-  await press;
-  assert.equal(host.queries.get(`setting ${root} ${REQUIREMENTS_MAPPING_SETTING}`), 1);
-  assert.equal(
-    host.events.at(-1),
-    `pick ${MAPPING_PICK_TEXT.title} ${labels(mappingPickItems("after.yaml"))}`,
+test("importRequirements: an Import that exits 3 or 4 carries on in the form and reveals no channel", async () => {
+  // Exit 4: the plan moved; the summary is run again (here refused, so the form stops there).
+  const moved = setup();
+  moved.host.dialogAnswers.push([path.join(moved.root, "needs.json")]);
+  const summary = formFixture("summary", "first-import");
+  moved.host.runs.push(
+    ran(formFixture("questions", "drafted")),
+    ran(summary),
+    exited(PLAN_MOVED_EXIT, { stderr: "Error: the plan moved\n" }),
+    exited(1, { stderr: "Error: refused\n" }),
   );
+  const press = moved.flows.importRequirements();
+  formPost(await moved.host.formOffering(REQUIREMENTS_IMPORT_TITLE, "import"), {
+    type: "import",
+    version: null,
+  });
+  await press;
+  assert.equal(moved.host.runs.length, 0, "the summary was run again");
+  assert.ok(!moved.host.events.includes("channel shown"), "exit 4 reveals no channel");
+
+  // Exit 3: questions open; the survey is run again (here it asks nothing, so the form stops).
+  const open = setup();
+  open.host.dialogAnswers.push([path.join(open.root, "needs.json")]);
+  open.host.runs.push(
+    ran(formFixture("questions", "drafted")),
+    ran(summary),
+    exited(QUESTIONS_OPEN_EXIT, { stderr: "Error: questions open\n" }),
+    ran(formFixture("questions", "drafted")),
+  );
+  const again = open.flows.importRequirements();
+  formPost(await open.host.formOffering(REQUIREMENTS_IMPORT_TITLE, "import"), {
+    type: "import",
+    version: null,
+  });
+  await again;
+  assert.equal(open.host.runs.length, 0, "the survey was run again");
+  assert.ok(!open.host.events.includes("channel shown"), "exit 3 reveals no channel");
+});
+
+test("failedApply: a run that did not start or exited other than 0, 3 or 4; formStepOf: the page 3 and 4 carry on to", () => {
+  const run = (exitCode: number | null, spawnFailed = false) => ({
+    exitCode,
+    spawnFailed,
+    stdout: "",
+    stderr: "",
+  });
+  assert.equal(failedApply(run(0)), false);
+  assert.equal(failedApply(run(QUESTIONS_OPEN_EXIT)), false);
+  assert.equal(failedApply(run(PLAN_MOVED_EXIT)), false);
+  for (const failed of [run(1), run(2), run(null), run(null, true)]) {
+    assert.equal(failedApply(failed), true, JSON.stringify(failed));
+  }
+  assert.equal(formStepOf(run(QUESTIONS_OPEN_EXIT)), "questions");
+  assert.equal(formStepOf(run(PLAN_MOVED_EXIT)), "summary");
+  for (const other of [run(0), run(1), run(QUESTIONS_OPEN_EXIT, true), run(null, true)]) {
+    assert.equal(formStepOf(other), undefined, JSON.stringify(other));
+  }
+});
+
+test("importRequirements: no input box, no pick and no setting: an old value of the retired mapping setting is neither read nor written", async () => {
+  const { root, host, flows } = setup();
+  const retired = "swcraft.requirementsImport.mapping";
+  host.settings.set(retired, "old.yaml");
+  host.dialogAnswers.push([path.join(root, "needs.json")]);
+  host.runs.push(exited(1, { stderr: "Error: refused\n" }));
+  await flows.importRequirements();
+  assert.ok(!host.events.some((event) => /^(input|pick) /.test(event)), "no box, no pick");
+  assert.equal(host.queries.get(`setting ${root} ${retired}`), undefined);
+  assert.equal(host.settings.get(retired), "old.yaml");
+});
+
+test("requirementsSummaryRun: --dry-run --summary over the project, quiet, the draft on stdin, the source answer and --baseline in the argv", async () => {
+  const { root, host } = setup();
+  const needs = path.join(root, "needs.json");
+  const summary = requirementsSummaryRun(host, EXECUTABLE, root, MANIFEST);
+  const before = snapshot(root);
+  await summary(needs, {});
+  await summary(needs, {
+    draft: '{"context":[]}',
+    source: { kind: "new source", name: "Steering" },
+    baseline: "1.1",
+  });
+  const plain = buildRequirementsSummaryArgv(MANIFEST, needs, { draft: false });
+  const full = buildRequirementsSummaryArgv(MANIFEST, needs, {
+    draft: true,
+    source: { kind: "new source", name: "Steering" },
+    baseline: "1.1",
+  });
+  assert.deepEqual(host.events, [
+    `spawn ${EXECUTABLE} ${plain.join(" ")} @ ${root} quiet`,
+    `spawn ${EXECUTABLE} ${full.join(" ")} @ ${root} quiet stdin`,
+  ]);
+  assert.ok(full.includes("--baseline=1.1") && full.includes("--new-source=Steering"));
+  assert.ok(full.includes("--dry-run") && full.includes("--summary"));
+  assert.deepEqual(host.inputs, ['{"context":[]}']);
+  assert.deepEqual(snapshot(root), before, "nothing written: no report file");
+});
+
+test("quietRun: the form's run shows no channel, no indicator, no report file and records nothing", async () => {
+  const { root, host } = setup();
+  const before = snapshot(root);
+  const needs = path.join(root, "needs.json");
+  const argv = buildRequirementsQuestionsArgv(MANIFEST, needs, { draft: true });
+  host.runs.push(ran('{"kind": "requirements-questions"}'));
+  const run = await quietRun(host, EXECUTABLE, root, argv, '{"types": {}}');
+  assert.equal(run.stdout, '{"kind": "requirements-questions"}');
+  assert.deepEqual(host.events, [`spawn ${EXECUTABLE} ${argv.join(" ")} @ ${root} quiet stdin`]);
+  assert.deepEqual(host.inputs, ['{"types": {}}']);
+  assert.deepEqual(snapshot(root), before);
+});
+
+test("requirementsSurveyRun: --questions over the project, quiet, the draft on stdin and the source answer in the argv", async () => {
+  const { root, host } = setup();
+  const needs = path.join(root, "needs.json");
+  const survey = requirementsSurveyRun(host, EXECUTABLE, root, MANIFEST);
+  const before = snapshot(root);
+  await survey(needs, {});
+  await survey(needs, {
+    draft: '{"parent":[]}',
+    source: { kind: "new version", key: "Brake system requirements" },
+  });
+  await survey(needs, { source: { kind: "new source", name: "Steering" } });
+  const plain = buildRequirementsQuestionsArgv(MANIFEST, needs, { draft: false });
+  const drafted = buildRequirementsQuestionsArgv(MANIFEST, needs, {
+    draft: true,
+    source: { kind: "new version", key: "Brake system requirements" },
+  });
+  const named = buildRequirementsQuestionsArgv(MANIFEST, needs, {
+    draft: false,
+    source: { kind: "new source", name: "Steering" },
+  });
+  assert.deepEqual(host.events, [
+    `spawn ${EXECUTABLE} ${plain.join(" ")} @ ${root} quiet`,
+    `spawn ${EXECUTABLE} ${drafted.join(" ")} @ ${root} quiet stdin`,
+    `spawn ${EXECUTABLE} ${named.join(" ")} @ ${root} quiet`,
+  ]);
+  assert.ok(drafted.includes("--answers-on-stdin"));
+  assert.ok(drafted.includes("--as-source=Brake system requirements"));
+  assert.ok(named.includes("--new-source=Steering"));
+  assert.deepEqual(host.inputs, ['{"parent":[]}']);
+  assert.deepEqual(snapshot(root), before, "nothing written: no report file");
+});
+
+test("quietRun: a run with no draft gives the child no stdin", async () => {
+  const { root, host } = setup();
+  const argv = buildRequirementsQuestionsArgv(MANIFEST, path.join(root, "needs.json"), {
+    draft: false,
+  });
+  await quietRun(host, EXECUTABLE, root, argv);
+  assert.deepEqual(host.events, [`spawn ${EXECUTABLE} ${argv.join(" ")} @ ${root} quiet`]);
+  assert.deepEqual(host.inputs, []);
 });
 
 /** Every file under *dir* with its bytes, as one sorted listing. */
@@ -611,10 +826,17 @@ test("every public method reaches what EXCHANGE_FLOWS_REACH says", async () => {
     },
     importRequirements: async (flows, host, root) => {
       host.dialogAnswers.push([path.join(root, "needs.json")]);
-      host.pickAnswer = choose("none");
-      host.inputAnswers.push("1.0");
-      host.runs.push(exited(1, { stderr: "refused" }));
-      await flows.importRequirements();
+      host.runs.push(
+        ran(formFixture("questions", "drafted")),
+        ran(formFixture("summary", "first-import")),
+        exited(1, { stderr: "refused" }),
+      );
+      const press = flows.importRequirements();
+      formPost(await host.formOffering(REQUIREMENTS_IMPORT_TITLE, "import"), {
+        type: "import",
+        version: null,
+      });
+      await press;
     },
     importComponent: async (flows, host, root) => {
       host.dialogAnswers.push([path.join(root, "A.arxml")]);

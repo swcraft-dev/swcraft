@@ -17,6 +17,8 @@ import {
   AGENT_PROFILE_NOTICE,
   AGENT_PROFILE_NOTICE_DISMISSED_KEY,
   AGENTS_MD_ASSET_NAME,
+  AGENTS_MD_RELATIVE_PATH,
+  AGENTS_MD_SETTING,
   agentProfileNoticeAction,
   applyAgentProfilePlan,
   applyCompanionSettings,
@@ -32,10 +34,12 @@ import {
   CONTAINED_PROJECT_SKIPPED_DIRS,
   codexHookOutsideGitMessage,
   codexHookPath,
+  companionProfileFor,
   containedProject,
   containedProjectMessage,
   DISMISS_AGENT_PROFILE_CHOICE,
   enclosingProject,
+  fullProfileMessage,
   GUIDE_SECTION_TITLES,
   HOOK_ASSET_NAME,
   hasOnboardMarker,
@@ -222,8 +226,8 @@ test("planOnboarding: the plan carries the copies and the target, and nothing ab
   assert.equal(plan.targetDir, "/some/target");
   assert.equal(
     planOnboarding.length,
-    2,
-    "planOnboarding takes the target directory and the chosen clients' files",
+    3,
+    "planOnboarding takes the target directory, the chosen clients' files and the companion profile",
   );
 });
 
@@ -869,6 +873,153 @@ test("applyAgentProfilePlan: the notice writes nothing into .codex, linked or no
     cleanup(dir);
     cleanup(outside);
   }
+});
+
+test("planOnboarding: the companion profile's file takes its asset, every other its own", () => {
+  const { profile } = TABLE.copilotCompanionSettings;
+  const plan = planOnboarding("/some/target", EVERY_CLIENT_FILE, profile);
+  const own = planOnboarding("/some/target", EVERY_CLIENT_FILE);
+  const changed = plan.fileCopies.filter(
+    (copy, index) => copy.assetName !== own.fileCopies[index].assetName,
+  );
+  assert.deepEqual(
+    changed.map((copy) => copy.assetName),
+    [profile.asset],
+  );
+  assert.equal(changed[0].destPath, path.join("/some/target", ...profile.file.split("/")));
+});
+
+/** A project folder holding *files* (POSIX paths from it) with their texts. */
+function projectWith(files: Record<string, string>): string {
+  const dir = mkWorkspace();
+  for (const [relative, text] of Object.entries(files)) {
+    const file = path.join(dir, ...relative.split("/"));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text, "utf8");
+  }
+  return dir;
+}
+
+const SWCRAFT_AGENTS_MD = `${MARKDOWN_MARKER_LINE}\n# SWCraft\n`;
+
+test("planAgentProfileNotice: the companion profile beside Codex or Claude Code set up and SWCraft's AGENTS.md, else the whole one", () => {
+  const { profile } = TABLE.copilotCompanionSettings;
+  const profileAsset = (dir: string, setUp: string[]) =>
+    planAgentProfileNotice(dir, TABLE, setUp).fileCopies.find((copy) =>
+      copy.destPath.endsWith(AGENT_ASSET_NAME),
+    )?.assetName;
+  const ours = projectWith({ [AGENTS_MD_RELATIVE_PATH]: SWCRAFT_AGENTS_MD });
+  const theirs = projectWith({ [AGENTS_MD_RELATIVE_PATH]: "# Our own agents\n" });
+  const none = projectWith({});
+  try {
+    assert.equal(profileAsset(ours, []), AGENT_ASSET_NAME);
+    assert.equal(profileAsset(ours, ["kiro"]), AGENT_ASSET_NAME);
+    assert.equal(profileAsset(ours, ["codex"]), profile.asset);
+    assert.equal(profileAsset(ours, ["claude", "kiro"]), profile.asset);
+    // The notice writes Copilot's files alone, so an AGENTS.md it does not find is not SWCraft's.
+    assert.equal(profileAsset(theirs, ["codex"]), AGENT_ASSET_NAME);
+    assert.equal(profileAsset(none, ["claude"]), AGENT_ASSET_NAME);
+  } finally {
+    for (const dir of [ours, theirs, none]) {
+      cleanup(dir);
+    }
+  }
+});
+
+test("companionProfileFor: the companion profile only over SWCraft's AGENTS.md, read and not turned off", () => {
+  const { profile } = TABLE.copilotCompanionSettings;
+  const chosen = ["copilot", "codex"];
+  const planned = clientFilesFor(TABLE, chosen);
+  const settings = (value: unknown) =>
+    JSON.stringify({ "chat.useClaudeMdFile": false, [AGENTS_MD_SETTING]: value });
+  const dirs = {
+    absent: projectWith({}),
+    ours: projectWith({ [AGENTS_MD_RELATIVE_PATH]: SWCRAFT_AGENTS_MD }),
+    theirs: projectWith({ [AGENTS_MD_RELATIVE_PATH]: "# Our own agents\n" }),
+    off: projectWith({
+      [AGENTS_MD_RELATIVE_PATH]: SWCRAFT_AGENTS_MD,
+      [TABLE.copilotCompanionSettings.file]: settings(false),
+    }),
+    on: projectWith({
+      [AGENTS_MD_RELATIVE_PATH]: SWCRAFT_AGENTS_MD,
+      [TABLE.copilotCompanionSettings.file]: settings(true),
+    }),
+  };
+  try {
+    const companion = { kind: "companion", profile };
+    // Absent and planned: this run writes SWCraft's AGENTS.md.
+    assert.deepEqual(companionProfileFor(dirs.absent, TABLE, chosen, planned), companion);
+    assert.deepEqual(companionProfileFor(dirs.absent, TABLE, chosen, []), {
+      kind: "full",
+      reason: "agents-md-not-swcraft",
+    });
+    assert.deepEqual(companionProfileFor(dirs.ours, TABLE, chosen, planned), companion);
+    assert.deepEqual(companionProfileFor(dirs.ours, TABLE, chosen, []), companion);
+    assert.deepEqual(companionProfileFor(dirs.theirs, TABLE, chosen, planned), {
+      kind: "full",
+      reason: "agents-md-not-swcraft",
+    });
+    assert.deepEqual(companionProfileFor(dirs.off, TABLE, chosen, planned), {
+      kind: "full",
+      reason: "agents-md-off",
+    });
+    assert.deepEqual(companionProfileFor(dirs.on, TABLE, chosen, planned), companion);
+    // The rule does not apply: no choice at all.
+    assert.equal(companionProfileFor(dirs.ours, TABLE, ["copilot"], planned), undefined);
+  } finally {
+    for (const dir of Object.values(dirs)) {
+      cleanup(dir);
+    }
+  }
+});
+
+test("companionProfileFor: an AGENTS.md that is a symbolic link to SWCraft's file is not SWCraft's", (t) => {
+  const dir = projectWith({ "elsewhere.md": SWCRAFT_AGENTS_MD });
+  try {
+    if (
+      !fileLinkOrSkip(t, path.join(dir, "elsewhere.md"), path.join(dir, AGENTS_MD_RELATIVE_PATH))
+    ) {
+      return;
+    }
+    assert.deepEqual(
+      companionProfileFor(dir, TABLE, ["copilot", "claude"], clientFilesFor(TABLE, ["claude"])),
+      { kind: "full", reason: "agents-md-not-swcraft" },
+    );
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("companionProfileFor: a settings file that is a symbolic link is read through it, as swcraft init reads it", (t) => {
+  const dir = projectWith({
+    [AGENTS_MD_RELATIVE_PATH]: SWCRAFT_AGENTS_MD,
+    "elsewhere.json": `${JSON.stringify({ "chat.useAgentsMdFile": false })}\n`,
+    ".vscode/keep": "",
+  });
+  try {
+    const link = path.join(dir, ...TABLE.copilotCompanionSettings.file.split("/"));
+    if (!fileLinkOrSkip(t, path.join(dir, "elsewhere.json"), link)) {
+      return;
+    }
+    assert.deepEqual(
+      companionProfileFor(dir, TABLE, ["copilot", "claude"], clientFilesFor(TABLE, ["claude"])),
+      { kind: "full", reason: "agents-md-off" },
+    );
+  } finally {
+    cleanup(dir);
+  }
+});
+
+test("fullProfileMessage: one line naming why Copilot keeps the full profile", () => {
+  const { file, profile } = TABLE.copilotCompanionSettings;
+  assert.equal(
+    fullProfileMessage(TABLE, "agents-md-not-swcraft"),
+    `SWCraft: AGENTS.md is not SWCraft's, so ${profile.file} keeps SWCraft's instructions for Copilot in full.`,
+  );
+  assert.equal(
+    fullProfileMessage(TABLE, "agents-md-off"),
+    `SWCraft: ${file} holds "${AGENTS_MD_SETTING}": false, which keeps Copilot off AGENTS.md, so ${profile.file} keeps SWCraft's instructions for Copilot in full.`,
+  );
 });
 
 test("keptCodexHookMessage: a kept .codex folder is named as a link nothing was written into", () => {
@@ -2623,10 +2774,26 @@ test("keptCompanionMessage: one line naming the file, the keys to add by hand an
     assert.ok(message.includes(`"${key}": ${JSON.stringify(value)}`), message);
   }
   assert.match(message, /by hand/);
+  // The reason the setting is there: one copy of the instructions, from AGENTS.md (the line once gave
+  // the old one, the Codex and Claude Code files kept out of Copilot).
+  assert.ok(
+    message.includes("so VS Code's local agent reads SWCraft's instructions once, from AGENTS.md"),
+    message,
+  );
+  assert.doesNotMatch(message, /attach|Copilot's requests/);
+  assert.deepEqual(Object.keys(COMPANION.settings), ["chat.useClaudeMdFile"]);
   assert.ok(message.includes(`"${CLIENT_FILES_GUIDE_SECTION}"`), message);
   const folder = keptCompanionMessage(target, COMPANION, path.join(target, ".vscode"));
   assert.match(folder, /kept the existing \.vscode, which is a symbolic link or not a folder/);
   assert.ok(folder.includes(`to ${COMPANION.file} by hand`), folder);
+  // A kept file holding the old key: the line names it to remove, and a second run.
+  const off = keptCompanionMessage(target, COMPANION, companionPath(target), "agents-md-off");
+  assert.ok(
+    off.includes(
+      `kept the existing ${COMPANION.file}; remove "chat.useAgentsMdFile": false from it and add "chat.useClaudeMdFile": false by hand, then run Onboard Project again, so VS Code's local agent reads SWCraft's instructions once, from AGENTS.md`,
+    ),
+    off,
+  );
 });
 
 // --- Copilot's three files are written link-safe too --------------------------------

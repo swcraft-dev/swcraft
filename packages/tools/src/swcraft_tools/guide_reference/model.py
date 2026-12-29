@@ -54,6 +54,10 @@ _VALUE_TYPE = "value"
 #: nested past CPython's recursion limit raises ``RecursionError``.
 _VALUE_LABEL = "a scalar, a list, or a mapping, which may nest"
 
+#: The contract spelling of a value a requirements tool delivered, a map's value only. Kept byte-identical with
+#: ``editor_schema._FIELD_VALUE_TYPE``.
+_FIELD_VALUE_TYPE = "field_value"
+
 _LIST_TYPE = re.compile(r"^list\[(?P<members>.+)\]$")
 #: ``map[<key>, <value>]`` with the grammar's exact ``, `` separator, so a re-spelling is refused here as
 #: in the contract.
@@ -105,6 +109,8 @@ def type_label(field: FieldFacts) -> str:
     if (match := _MAP_TYPE.match(field.type)) is not None:
         if match.group("key") == "string" and match.group("value") in _SCALAR_TYPES:
             return f"a mapping from a name to {match.group('value')} values"
+        if match.group("key") == "string" and match.group("value") == _FIELD_VALUE_TYPE:
+            return "a mapping from a name to a scalar or a list of scalars"
         raise UnrenderableFieldType(field.id, field.type)
     raise UnrenderableFieldType(field.id, field.type)
 

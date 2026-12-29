@@ -1,6 +1,6 @@
 {
-  "contractVersion": "12.11.1",
-  "swcraftVersion": "0.26.0",
+  "contractVersion": "12.13.0",
+  "swcraftVersion": "0.27.0",
   "layers": [
     {
       "id": "layer:swc",
@@ -272,7 +272,7 @@
               "required": false,
               "default": null,
               "immutable": false,
-              "description": "The one sub-package of `/ComponentTypes` this component is emitted in, a single SHORT-NAME segment: the component and the forms generated from it and every reference to it take `/ComponentTypes/{package}/`. Absent means `/ComponentTypes` itself. SWCraft's importers record it for an element whose source path is exactly `/ComponentTypes/{package}/{name}`, SWCraft's own layout, so a project's export imports back placed; and for an element that would otherwise share `/ComponentTypes` with a name differing from its own only in case. An author may set it to place an element or to resolve such a collision. It is held to the AUTOSAR Identifier rule. An external stub emits no component type, so it may not declare one."
+              "description": "The one sub-package of `/ComponentTypes` this component is emitted in, a single SHORT-NAME segment: the component and the forms generated from it and every reference to it take `/ComponentTypes/{package}/`. Absent means `/ComponentTypes` itself. SWCraft's importers record it for an element whose source path is exactly `/ComponentTypes/{package}/{name}`, SWCraft's own layout, so a project's export imports back placed; for an element that would otherwise share `/ComponentTypes` with a name differing from its own only in case; and for a component that would otherwise share it with a composition of its own name, or with a composition named like one of its generated forms. An author may set it to place an element or to resolve such a collision. It is held to the AUTOSAR Identifier rule. An external stub emits no component type, so it may not declare one."
             },
             {
               "id": "field:swc.swc.satisfies",
@@ -3766,7 +3766,7 @@
               "required": false,
               "default": "req",
               "immutable": false,
-              "description": "`req` for a requirement, `spec` for a specification item; an architecture requirement is published as the need type `arch_req` or `arch_spec`.",
+              "description": "`req` for a requirement, `spec` for a specification item; an architecture requirement is published as the need type `arch_req` or `arch_spec`. The requirements import does not set it: an imported requirement keeps `req`, and the type its requirements tool gave it is kept in `delivered` under `type`.",
               "enum": [
                 "req",
                 "spec"
@@ -3879,6 +3879,28 @@
               "omitAtDefault": true,
               "immutable": false,
               "description": "True for a placeholder the import created for a parent requirement that `derived_from` names but that neither the import file nor the model holds. Every other field is still required: its title and description are placeholders the import writes, not the parent's requirement text, and it is replaced when an import brings the parent, and removed when nothing in the model names it any longer; every stub is reported as a warning. Only a YAML boolean loads, and YAML itself reads an unquoted `yes`, `on`, `no` or `off` as one; a quoted `'true'` or a `1` is refused. Absent on every real requirement."
+            },
+            {
+              "id": "field:requirements.requirement.delivered",
+              "name": "delivered",
+              "type": "map[string, field_value]",
+              "required": false,
+              "default": {},
+              "immutable": false,
+              "description": "What the requirements tool delivered for this requirement, under the tool's own names: the team's own type under `type`, the raw values of the fields the import's status answer names, and the fields its `context` answer names, as spelled. A field no answer names is not kept. A value is a string, an integer, a number or a boolean, or a list of those; a mapping, a nested list or a date is refused, and an empty value is never stored. A change of `type` raises `version`; a change of any other entry never does, and no check reads them. Omitted while empty; absent on an architecture requirement and on a stub.",
+              "collection": {
+                "kind": "map",
+                "memberIdentity": "whole_value"
+              }
+            },
+            {
+              "id": "field:requirements.requirement.import_source",
+              "name": "import_source",
+              "type": "string",
+              "required": false,
+              "default": null,
+              "immutable": false,
+              "description": "The key of the source, in the `requirements_import` block of `swcraft.yaml`, that the requirements import last wrote this requirement from. The import writes it on every requirement it writes. Absent on an architecture requirement and on a stub, where it is refused, and on a requirement imported before the field existed or written by hand. It is not `source`, which says who owns the file."
             }
           ]
         }
@@ -4000,7 +4022,7 @@
               "required": false,
               "default": null,
               "immutable": false,
-              "description": "The one sub-package of `/ComponentTypes` this composition is emitted in, a single SHORT-NAME segment: the composition and every reference to it take `/ComponentTypes/{package}/`. Absent means `/ComponentTypes` itself. SWCraft's importers record it for an element whose source path is exactly `/ComponentTypes/{package}/{name}`, SWCraft's own layout, so a project's export imports back placed; and for an element that would otherwise share `/ComponentTypes` with a name differing from its own only in case. An author may set it to place an element or to resolve such a collision. It is held to the AUTOSAR Identifier rule."
+              "description": "The one sub-package of `/ComponentTypes` this composition is emitted in, a single SHORT-NAME segment: the composition and every reference to it take `/ComponentTypes/{package}/`. Absent means `/ComponentTypes` itself. SWCraft's importers record it for an element whose source path is exactly `/ComponentTypes/{package}/{name}`, SWCraft's own layout, so a project's export imports back placed; for an element that would otherwise share `/ComponentTypes` with a name differing from its own only in case; and for a composition that would otherwise share it with a component of its own name, or with one of a component's generated forms. An author may set it to place an element or to resolve such a collision. It is held to the AUTOSAR Identifier rule."
             },
             {
               "id": "field:compositions.composition.satisfies",
@@ -8272,9 +8294,11 @@
       "family": "cross-element",
       "appliesTo": [
         "field:compositions.composition.name",
-        "field:swc.swc.name"
+        "field:swc.swc.name",
+        "field:compositions.composition.package",
+        "field:swc.swc.package"
       ],
-      "summary": "A composition name also declared as an SWC."
+      "summary": "A composition and a component of one name written in one package of the generated ARXML (`/ComponentTypes`, or one sub-package both name in `package`)."
     },
     {
       "id": "rule:name.duplicate-requirement",
@@ -8290,9 +8314,11 @@
       "appliesTo": [
         "field:compositions.composition.name",
         "field:swc.swc.name",
-        "field:swc.swc.external"
+        "field:swc.swc.external",
+        "field:compositions.composition.package",
+        "field:swc.swc.package"
       ],
-      "summary": "A composition name colliding with a component's generated `_Implementation`."
+      "summary": "A composition name colliding with a component's generated `_Implementation` in the package both are written in."
     },
     {
       "id": "rule:name.composition-timing-collision",
@@ -8302,9 +8328,11 @@
         "field:swc.swc.name",
         "field:swc.swc.external",
         "field:swc.swc.runnables",
-        "field:swc.runnable.wcet"
+        "field:swc.runnable.wcet",
+        "field:compositions.composition.package",
+        "field:swc.swc.package"
       ],
-      "summary": "A composition name colliding with the generated `_Timing` of a component one of whose runnables declares a `wcet`."
+      "summary": "A composition name colliding with the generated `_Timing` of a component one of whose runnables declares a `wcet`, in the package both are written in."
     },
     {
       "id": "rule:interface.init-constant-name-collision",
@@ -8944,6 +8972,22 @@
         "kind:requirements.requirement"
       ],
       "summary": "A requirement must not carry `status`, the field contract 11.0.0 retired: the refusal says an external tool owns the lifecycle and the key is to be deleted."
+    },
+    {
+      "id": "rule:requirements.requirement.delivered.encodable",
+      "family": "element-local",
+      "appliesTo": [
+        "field:requirements.requirement.delivered"
+      ],
+      "summary": "A requirement's `delivered` must hold no lone surrogate in a key or in a text value, which no UTF-8 file can carry; the refusal names the key."
+    },
+    {
+      "id": "rule:requirements.requirement.import_source.imported-only",
+      "family": "element-local",
+      "appliesTo": [
+        "kind:requirements.requirement"
+      ],
+      "summary": "A requirement's `import_source` must be absent on an architecture requirement and on a stub, which no import writes from a source; the refusal names the requirement."
     },
     {
       "id": "rule:base_types.base_type.name.not-blank",

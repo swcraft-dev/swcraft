@@ -29,6 +29,8 @@ from swcraft_tools.validator import (
     SEVERITY_ERROR,
     application_type_double_mappings,
     check_operation_events,
+    component_type_claims,
+    component_types_package,
     conversion_unit_records,
     data_description_element_records,
     data_description_element_texts,
@@ -55,9 +57,7 @@ from swcraft_tools.writer.arxml_generation.data_types import refuse_unrepresenta
 from swcraft_tools.writer.arxml_generation.init_values import init_type_resolves, init_value_refusals
 from swcraft_tools.writer.arxml_generation.naming import (
     IMPLEMENTATION_SUFFIX,
-    TIMING_SUFFIX,
     check_identifiers,
-    emits_swc_timing,
     package_candidate,
     prototype_type,
     referenced_type,
@@ -241,44 +241,47 @@ def check_component_type_names(
     swcs: list[SWComponent],
     compositions: list[Composition],
 ) -> None:
-    """Reject a composition name that another declaration already claims in ``/ComponentTypes``.
+    """Reject a composition name that a component, or its generated form, claims in the package both are written in.
 
-    ``APPLICATION-SW-COMPONENT-TYPE``, ``SWC-IMPLEMENTATION`` and ``COMPOSITION-SW-COMPONENT-TYPE`` are siblings in
-    one ``AR-PACKAGE``, so the ``swc`` and ``compositions`` layers are **one** ``SHORT-NAME`` namespace. An
-    ``external: true`` component emits nothing and still claims its name; its ``{name}_Implementation`` is **not**
-    claimed.
+    ``APPLICATION-SW-COMPONENT-TYPE``, ``SWC-IMPLEMENTATION``, ``SWC-TIMING`` and ``COMPOSITION-SW-COMPONENT-TYPE``
+    written in one ``AR-PACKAGE`` share its ``SHORT-NAME`` name space (``[TPS_GST_00018]``, ``[constr_2508]``); in two
+    packages they share none. The claims are ``validator.component_type_claims``, the ones
+    ``rule:name.duplicate-component-type`` judges, so an external stub claims its own name in ``/ComponentTypes``
+    itself and no ``{name}_Implementation``.
 
     **What this does not reach**: a duplicate *within* one layer (:func:`naming.check_component_names`,
-    ``check_composition_consistency``), and every sibling scope below the package.
+    ``check_composition_consistency``), a case-only pair (``rule:name.name-space-collision``), and every sibling scope
+    below the package.
 
     Raises:
-        ValueError: naming every offending composition and what claims its name
+        ValueError: naming every offending composition, what claims its name and the package both are written in
             (``rule:name.duplicate-component-type``, ``rule:name.composition-implementation-collision`` and
             ``rule:name.composition-timing-collision``).
     """
-    declared_components = {swc.name for swc in swcs}
-    implementations = {f"{swc.name}{IMPLEMENTATION_SUFFIX}": swc.name for swc in swcs if not swc.external}
-    timings = {f"{swc.name}{TIMING_SUFFIX}": swc.name for swc in swcs if emits_swc_timing(swc)}
+    claims = component_type_claims(swcs)
     collisions: list[str] = []
     for composition in compositions:
-        if composition.name in declared_components:
-            collisions.append(f"composition '{composition.name}' and the component of that name in swc/")
-        elif composition.name in implementations:
-            collisions.append(
-                f"composition '{composition.name}' and the SWC-IMPLEMENTATION generated for component "
-                f"'{implementations[composition.name]}'"
-            )
-        elif composition.name in timings:
-            collisions.append(
-                f"composition '{composition.name}' and the SWC-TIMING generated for component "
-                f"'{timings[composition.name]}'"
-            )
+        claim = claims.get((composition.package, composition.name))
+        if claim is None:
+            continue
+        if claim.stub:
+            what = "the external component stub of that name in swc/, which claims it there whatever its package"
+        elif claim.form is None:
+            what = "the component of that name in swc/"
+        elif claim.form == IMPLEMENTATION_SUFFIX:
+            what = f"the SWC-IMPLEMENTATION generated for component '{claim.component}'"
+        else:
+            what = f"the SWC-TIMING generated for component '{claim.component}'"
+        collisions.append(
+            f"composition '{composition.name}' and {what}, both in '{component_types_package(composition.package)}'"
+        )
     if collisions:
         raise ValueError(
             "Colliding /ComponentTypes SHORT-NAME(s) declared in compositions/: "
             + "; ".join(collisions)
-            + ". A composition, a component and a component's generated SWC-IMPLEMENTATION and "
-            "SWC-TIMING are siblings in one AR-PACKAGE and cannot share a name."
+            + ". A composition, a component and a component's generated SWC-IMPLEMENTATION and SWC-TIMING written "
+            "in one package cannot share a name ([constr_2508]): set package on one of them (on the composition "
+            "beside an external component stub) to write it in another sub-package, or rename one."
         )
 
 

@@ -817,37 +817,6 @@ class TestEveryVersionReadingCallerPassesTheManifestsVersion:
             allocation.run_allocation(_manifest_project(tmp_path, None), None)
 
     @pytest.mark.parametrize(("version", "expected", "fires"), _CALLER_VERSIONS)
-    def test_the_trace_search(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version, expected, fires) -> None:
-        from swcraft_tools import trace_search
-
-        seen = _observe(monkeypatch, trace_search, "check_cross_layer_consistency")
-
-        with pytest.raises(_Stop):
-            trace_search.run_trace(_manifest_project(tmp_path, version), None)
-
-        _assert_judged(seen, expected, fires)
-
-    @pytest.mark.parametrize(("version", "expected", "fires"), _CALLER_VERSIONS)
-    def test_the_trace_candidates(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version, expected, fires
-    ) -> None:
-        from swcraft_tools.editing import trace_candidates
-
-        project = _project(tmp_path, version)
-        requirement = project / "model" / "requirements" / "REQ_BRAKE.yaml"
-        requirement.parent.mkdir(parents=True, exist_ok=True)
-        requirement.write_text(
-            "id: REQ_BRAKE\ntitle: Brake\ndescription: The brake.\nversion: 1\nsource: architecture\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        seen = _observe(monkeypatch, trace_candidates, "check_cross_layer_consistency", stop=False)
-
-        handle_request({"operation": "find", "for_requirement": "REQ_BRAKE"}, project=project)
-
-        _assert_judged(seen, expected, fires)
-
-    @pytest.mark.parametrize(("version", "expected", "fires"), _CALLER_VERSIONS)
     def test_the_change_report(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version, expected, fires) -> None:
         from scratch_git import git as _git
         from swcraft_tools import change_report

@@ -48,6 +48,7 @@ from swcraft_tools.validator import emits_swc_timing as validator_emits_swc_timi
 from swcraft_tools.writer import generate_arxml
 from swcraft_tools.writer.arxml_generation import emits_swc_timing
 from swcraft_tools.writer.arxml_generation.document import _package_placement
+from swcraft_tools.writer.arxml_xml import SWC_LAYER
 from swcraft_tools.writer.elements import write_element
 from swcraft_tools.writer.write_checks import ReservedNameError
 
@@ -289,9 +290,9 @@ class TestTheStructure:
                 compositions=read_compositions(str(model_root)),
             )
         )
-        assert placement.package_of("ComponentTypes", "ActuatorSwc_Timing") == PACKAGE
-        assert placement.knows("ComponentTypes", "SensorSwc_Timing")
-        assert placement.package_of("ComponentTypes", "SensorSwc_Timing") is None
+        assert placement.package_of("ComponentTypes", "ActuatorSwc_Timing", layer=SWC_LAYER) == PACKAGE
+        assert placement.knows("ComponentTypes", "SensorSwc_Timing", layer=SWC_LAYER)
+        assert placement.package_of("ComponentTypes", "SensorSwc_Timing", layer=SWC_LAYER) is None
 
     def test_a_component_without_a_budget_emits_no_timing(self, tmp_path: Path) -> None:
         root = _generate(_plain_model_root(tmp_path), tmp_path / "out.arxml")
@@ -442,9 +443,9 @@ class TestTheTimingNameIsReservedWhereItIsEmitted:
             )
         )
 
-        assert placement.knows("ComponentTypes", "ActuatorSwc_Timing")
-        assert placement.package_of("ComponentTypes", "ActuatorSwc_Timing") == PACKAGE
-        assert not placement.knows("ComponentTypes", "SensorSwc_Timing")
+        assert placement.knows("ComponentTypes", "ActuatorSwc_Timing", layer=SWC_LAYER)
+        assert placement.package_of("ComponentTypes", "ActuatorSwc_Timing", layer=SWC_LAYER) == PACKAGE
+        assert not placement.knows("ComponentTypes", "SensorSwc_Timing", layer=SWC_LAYER)
 
 
 class TestTheBudgetNameIsChargedWhereWcetIsStated:

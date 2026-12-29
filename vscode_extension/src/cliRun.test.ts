@@ -1,6 +1,6 @@
 // The CLI's spawn (cliRun.ts), run against real children (`process.execPath -e …`): what the
-// channel is shown, what is captured, the exit code, a launch failure and the environment the
-// child sees, and the toolchain installer's streamed run (`spawnStreaming`: both pipes, stderr
+// channel is shown, what is captured, the exit code, a launch failure, the input written to the
+// child's stdin and the environment the child sees, and the toolchain installer's streamed run (`spawnStreaming`: both pipes, stderr
 // kept apart, the ending signal). What these tests do not reach: which executable is resolved and
 // passed (editorHealth.ts' `resolutionOf`, its one `resolveSwcraft()` call site), and the VS Code
 // output channel behind `RunChannel`. The version
@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -149,6 +150,48 @@ test("spawnCli reports a launch failure as spawnFailed, with one channel line na
   const lines = channel.calls.slice(1).filter(([kind]) => kind === "appendLine");
   assert.equal(lines.length, 1);
   assert.ok(lines[0][1].includes(missing), "the launch failure names the executable it tried");
+});
+
+// --- spawnCli's input: the draft answers a requirements import reads on stdin ----------
+
+/** About 1 MiB of text, multi-byte characters included: far more than any pipe buffer holds. */
+const LARGE_INPUT = `{"answers": "${"é ü ✓ ascii ".repeat(70_000)}"}`;
+
+test("spawnCli's input of 1 MiB to a child that exits without reading raises nothing", async () => {
+  assert.ok(Buffer.byteLength(LARGE_INPUT, "utf8") > 1024 * 1024);
+  const argv = nodeScript("process.exit(3)");
+  const result = await spawnCli(process.execPath, argv, os.tmpdir(), new RecordingChannel(), {
+    echoStdout: false,
+    input: LARGE_INPUT,
+  });
+  assert.deepEqual(result, { exitCode: 3, spawnFailed: false, stdout: "", stderr: "" });
+});
+
+test("spawnCli's input arrives whole, as UTF-8, and the stdin is then closed", async () => {
+  // The child answers only once its stdin ends, so a pipe left open would hang the test.
+  const argv = nodeScript(
+    "const chunks = [];" +
+      "process.stdin.on('data', (chunk) => chunks.push(chunk));" +
+      "process.stdin.on('end', () => { const all = Buffer.concat(chunks);" +
+      " process.stdout.write(all.length + ' ' + require('node:crypto').createHash('sha256')" +
+      ".update(all).digest('hex')); });",
+  );
+  const result = await spawnCli(process.execPath, argv, os.tmpdir(), new RecordingChannel(), {
+    echoStdout: false,
+    input: LARGE_INPUT,
+  });
+  const sent = Buffer.from(LARGE_INPUT, "utf8");
+  const digest = createHash("sha256").update(sent).digest("hex");
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout, `${sent.length} ${digest}`);
+});
+
+test("spawnCli's input to an executable that cannot start is a launch failure and raises nothing", async () => {
+  const missing = path.join(os.tmpdir(), "swcraft-cliRun-test-missing", "swcraft");
+  const result = await spawnCli(missing, ["import"], os.tmpdir(), new RecordingChannel(), {
+    input: LARGE_INPUT,
+  });
+  assert.deepEqual(result, { exitCode: null, spawnFailed: true, stdout: "", stderr: "" });
 });
 
 test("the child's environment is the parent's plus PYTHONUTF8=1, for spawnCli and spawnCliCapture", async () => {

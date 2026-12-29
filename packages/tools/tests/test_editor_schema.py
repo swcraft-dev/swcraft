@@ -44,11 +44,10 @@ from swcraft_tools.editor_schema import (
     DIAGRAM_PAGE_SCRIPT_ARTIFACT,
     MANIFEST_ARTIFACT_PATH,
     MANIFEST_FILE_MATCH,
-    MAPPING_ARTIFACT_PATH,
-    MAPPING_FILE_MATCH,
     REFERENCES_ARTIFACT,
     SCHEMA_DIALECT,
     SCHEMA_ID_PREFIX,
+    TRACE_PAGE_SCRIPT_ARTIFACT,
     UnreachableReference,
     UnsupportedFieldType,
     _key_paths,
@@ -60,9 +59,9 @@ from swcraft_tools.editor_schema import (
     layer_schema,
     main,
     manifest_schema,
-    mapping_schema,
     references_artifact,
     render,
+    trace_page_script_artifact,
     write_yaml_validation,
     yaml_validation_entries,
 )
@@ -83,9 +82,18 @@ from swcraft_tools.model_registry import (
     use_registry,
 )
 from swcraft_tools.model_state import load_layer
-from swcraft_tools.project import MANIFEST_RUNTIME_FIELDS, OutputPaths, SwcraftProject, manifest_keys
+from swcraft_tools.project import (
+    ANY_KEY,
+    MANIFEST_RUNTIME_FIELDS,
+    OutputPaths,
+    RequirementsImportAnswers,
+    SourceAnswers,
+    SwcraftProject,
+    manifest_keys,
+)
 from swcraft_tools.safety import ASIL_LEVELS, ASIL_VALUES
 from swcraft_tools.schema import ModelElement
+from swcraft_tools.writer import trace_page
 from swcraft_tools.writer.diagrams.page import PAGE_SCRIPT, page_script_sha256, render_view_page
 from synthetic_support import SIBLING_NESTED_LAYERS, nested_registry
 from windows_newline_support import assert_no_crlf, windows_newline_translation
@@ -511,6 +519,8 @@ def test_the_none_default_fields_render_nullable_with_no_default_key(registry: M
         "field:requirements.requirement.document",
         "field:requirements.requirement.baseline",
         "field:requirements.requirement.revision",
+        # The requirement's source, null on a requirement no import wrote.
+        "field:requirements.requirement.import_source",
         "field:compositions.composition.package",
         "field:compositions.composition.uuid",
         "field:compositions.composition_port.uuid",
@@ -860,7 +870,7 @@ def test_scalar_collections_resolve_through_the_declared_type_without_member_kin
     }
 
 
-def test_the_thirty_one_type_spellings_of_the_shipped_contract_all_render(registry: ModelRegistry) -> None:
+def test_the_forty_three_type_spellings_of_the_shipped_contract_all_render(registry: ModelRegistry) -> None:
     """Every spelling the contract uses has a rendering; the count is measured, not remembered.
 
     The figure counts the distinct field `type` spellings of the shipped contract and moves
@@ -868,7 +878,7 @@ def test_the_thirty_one_type_spellings_of_the_shipped_contract_all_render(regist
     generator raises on a spelling it has no case for rather than rendering an empty schema.
     """
     spellings = {field.type for layer in registry.layers for kind in layer.kinds for field in kind.fields}
-    assert len(spellings) == 42
+    assert len(spellings) == 43
     for layer in registry.layers:
         layer_schema(layer)
 
@@ -1065,13 +1075,10 @@ def test_the_single_kind_layers_render_no_branch_construct(registry: ModelRegist
 
 def test_all_artifacts_covers_every_layer_in_both_directions(registry: ModelRegistry) -> None:
     artifacts = all_artifacts()
-    expected = [MANIFEST_ARTIFACT_PATH] + [artifact_path(layer) for layer in registry.layers] + [MAPPING_ARTIFACT_PATH]
-    assert list(artifacts) == expected, (
-        "the manifest, then one artifact per layer in registry order, then the needs mapping; none extra"
-    )
-    assert len(artifacts) == len(registry.layers) + 2
+    expected = [MANIFEST_ARTIFACT_PATH] + [artifact_path(layer) for layer in registry.layers]
+    assert list(artifacts) == expected, "the manifest, then one artifact per layer in registry order; none extra"
+    assert len(artifacts) == len(registry.layers) + 1
     assert artifacts[MANIFEST_ARTIFACT_PATH] == render(manifest_schema())
-    assert artifacts[MAPPING_ARTIFACT_PATH] == render(mapping_schema())
     for layer in registry.layers:
         assert artifacts[artifact_path(layer)] == render(layer_schema(layer)), layer.name
     for path, text in artifacts.items():
@@ -1091,11 +1098,9 @@ def test_a_synthetic_layer_bound_with_use_registry_gains_an_artifact_and_an_asso
     with use_registry(merged):
         artifacts = all_artifacts()
         entries = yaml_validation_entries()
-    assert list(artifacts) == (
-        [MANIFEST_ARTIFACT_PATH] + [artifact_path(layer) for layer in merged.layers] + [MAPPING_ARTIFACT_PATH]
-    )
+    assert list(artifacts) == [MANIFEST_ARTIFACT_PATH] + [artifact_path(layer) for layer in merged.layers]
     assert artifacts["synthetic.schema.json"] == render(layer_schema(synthetic))
-    assert entries[-2] == {"fileMatch": ["**/synthetic/*.yaml"], "url": "./schemas/synthetic.schema.json"}
+    assert entries[-1] == {"fileMatch": ["**/synthetic/*.yaml"], "url": "./schemas/synthetic.schema.json"}
     assert "synthetic.schema.json" not in all_artifacts(), "outside the block the production registry is back"
     assert all_artifacts(registry=merged) == artifacts, "an explicit registry is the same seam"
 
@@ -1526,11 +1531,12 @@ def test_a_planted_layers_collection_appears_through_use_registry(registry: Mode
 def test_editor_artifacts_are_the_schemas_plus_the_reference_table_and_the_page_script_hash() -> None:
     artifacts = editor_artifacts()
     schemas = all_artifacts()
-    assert list(artifacts) == [*schemas, REFERENCES_ARTIFACT, DIAGRAM_PAGE_SCRIPT_ARTIFACT]
+    assert list(artifacts) == [*schemas, REFERENCES_ARTIFACT, DIAGRAM_PAGE_SCRIPT_ARTIFACT, TRACE_PAGE_SCRIPT_ARTIFACT]
     assert {path: artifacts[path] for path in schemas} == schemas
     assert artifacts[REFERENCES_ARTIFACT] == references_artifact()
     assert REFERENCES_ARTIFACT not in schemas, "all_artifacts() stays the schema set"
     assert DIAGRAM_PAGE_SCRIPT_ARTIFACT not in schemas, "all_artifacts() stays the schema set"
+    assert TRACE_PAGE_SCRIPT_ARTIFACT not in schemas, "all_artifacts() stays the schema set"
 
 
 def test_the_page_script_hash_is_the_csp_hash_of_the_page_script_as_every_view_page_writes_it() -> None:
@@ -1546,6 +1552,19 @@ def test_the_page_script_hash_is_the_csp_hash_of_the_page_script_as_every_view_p
     expected = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
     assert document["sha256"] == expected == page_script_sha256()
     assert diagram_page_script_artifact().endswith("}\n")
+
+
+def test_the_trace_page_hash_is_the_csp_hash_of_the_script_every_trace_page_inlines(tmp_path: Path) -> None:
+    """The trace tab allows the page's one executable script by this hash: the text a written page holds."""
+    document = json.loads(trace_page_script_artifact())
+    assert list(document) == ["sha256"]
+    (tmp_path / "model").mkdir()
+    page = trace_page.render_trace_page(tmp_path / "model", "P")
+    (script,) = [part.split("</script>", 1)[0] for part in page.split("<script>")[1:]]
+    assert script == trace_page.page_script()
+    expected = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
+    assert document["sha256"] == expected == trace_page.page_script_sha256()
+    assert document["sha256"] != page_script_sha256(), "the two tabs' scripts are two scripts"
 
 
 def test_the_reference_table_sees_a_synthetic_layer_bound_with_use_registry() -> None:
@@ -1782,6 +1801,7 @@ _MANIFEST_FIELDS = (
     "outputs",
     "arxml_version",
     "toolchain_version",
+    "requirements_import",
 )
 
 
@@ -1792,7 +1812,8 @@ def test_manifest_schema_carries_the_document_header_and_the_dialects_container(
     assert document["$id"] == f"{SCHEMA_ID_PREFIX}{MANIFEST_ARTIFACT_PATH}"
     assert document["title"] == "SWCraft project manifest"
     assert document["description"].startswith("The `swcraft.yaml` at a project's root")
-    assert "$defs" not in document and list(document["definitions"]) == ["OutputPaths"]
+    assert "$defs" not in document
+    assert list(document["definitions"]) == ["OutputPaths", "RequirementsImportAnswers", "SourceAnswers"]
     assert document["properties"]["outputs"]["$ref"] == "#/definitions/OutputPaths", (
         "the `$ref` was rewritten with the container"
     )
@@ -1817,6 +1838,9 @@ def test_manifest_schema_has_the_declared_fields_and_the_nested_outputs_with_def
             # type the layer documents use, with the `null` default dropped rather
             # than rendered as a value an architect could write.
             assert prop["type"] == ["string", "null"] and "default" not in prop
+        elif name == "requirements_import":
+            assert prop["$ref"] == "#/definitions/RequirementsImportAnswers"
+            assert prop["default"] == {"sources": {}}, "no block means no answers"
         else:
             assert prop["type"] == "string" and prop["default"] == defaults[name].default, name
     outputs = document["definitions"]["OutputPaths"]
@@ -1835,23 +1859,53 @@ def test_manifest_schema_drops_the_source_provenance_field() -> None:
     assert "source" in SwcraftProject.model_fields, "the runtime marker still exists on the class"
     document = manifest_schema()
     assert "source" not in document["properties"]
-    assert "source" not in render(document)
+    # As a key: the answers block's `sources` and its prose say the word.
+    assert '"source"' not in render(document)
+
+
+def _schema_object(document: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]:
+    """The object definition *node* points at through a `$ref`, or *node* itself."""
+    reference = node.get("$ref")
+    return document["definitions"][reference.rsplit("/", 1)[-1]] if reference else node
 
 
 def test_manifest_keys_are_the_manifest_schema_s_properties() -> None:
-    """``check-model``'s declared manifest keys are the editor's ``properties``, at every level."""
+    """``check-model``'s declared manifest keys are the editor's ``properties``, at every level, maps of models too."""
     document = manifest_schema()
     keys = manifest_keys()
-    assert keys[""] == frozenset(document["properties"])
     assert MANIFEST_RUNTIME_FIELDS.isdisjoint(keys[""])
-    referenced = {
-        name: prop["$ref"].rsplit("/", 1)[-1]
-        for name, prop in document["properties"].items()
-        if isinstance(prop, dict) and "$ref" in prop
-    }
-    assert set(keys) - {""} == set(referenced)
-    for name, definition in referenced.items():
-        assert keys[name] == frozenset(document["definitions"][definition]["properties"]), name
+    found: dict[str, frozenset[str]] = {}
+    waiting: list[tuple[str, dict[str, Any]]] = [("", document)]
+    while waiting:
+        path, node = waiting.pop()
+        found[path] = frozenset(node["properties"])
+        for name, prop in node["properties"].items():
+            inner = f"{path}.{name}" if path else name
+            if "$ref" in prop:
+                waiting.append((inner, _schema_object(document, prop)))
+            elif isinstance(prop.get("additionalProperties"), dict) and "$ref" in prop["additionalProperties"]:
+                waiting.append((f"{inner}.{ANY_KEY}", _schema_object(document, prop["additionalProperties"])))
+    assert found == keys
+    assert set(keys) == {"", "outputs", "requirements_import", f"requirements_import.sources.{ANY_KEY}"}
+
+
+def test_the_answers_block_renders_its_nullable_answers_and_closes_each_source() -> None:
+    """An answer not given is `null`, a given one a list or a map; a source's keys are closed like `outputs`'."""
+    document = manifest_schema()
+    source = document["definitions"]["SourceAnswers"]
+    assert source["additionalProperties"] is False
+    assert source["properties"]["parent"]["type"] == ["array", "null"]
+    assert source["properties"]["parent"]["items"] == {"type": "string"}
+    assert source["properties"]["asil"]["type"] == ["object", "null"]
+    assert source["properties"]["context"]["type"] == "array"
+    assert "anyOf" not in render(document)
+    validator = Draft7Validator(document)
+    block = {"sources": {"brake": {"types": {"sysreq": "requirement"}, "parent": None, "asil": {"safety": {}}}}}
+    assert validator.is_valid({"name": "p", "requirements_import": block})
+    (misspelt,) = validator.iter_errors({"name": "p", "requirements_import": {"sources": {"brake": {"parents": []}}}})
+    assert misspelt.validator == "additionalProperties" and "'parents'" in misspelt.message
+    (wrong,) = validator.iter_errors({"name": "p", "requirements_import": {"sources": {"brake": {"parent": "x"}}}})
+    assert list(wrong.absolute_path) == ["requirements_import", "sources", "brake", "parent"]
 
 
 def test_manifest_schema_closes_both_objects() -> None:
@@ -1938,7 +1992,7 @@ def test_a_nullable_manifest_field_that_is_not_one_scalar_is_refused() -> None:
     with pytest.raises(UnsupportedFieldType) as info:
         manifest_schema(Extended)
     assert info.value.field_id == "Extended.more"
-    assert "only scalar-or-null" in info.value.type_name
+    assert "only a scalar, a list or a map or null" in info.value.type_name
 
 
 def test_a_non_object_definition_is_refused_rather_than_closed() -> None:
@@ -1975,12 +2029,18 @@ def test_the_manifest_descriptions_are_metadata_only() -> None:
         assert SwcraftProject.model_fields[name].default == default, name
     assert SwcraftProject.model_fields["name"].is_required()
     assert SwcraftProject.model_fields["outputs"].default == OutputPaths()
+    assert SwcraftProject.model_fields["requirements_import"].default == RequirementsImportAnswers()
     assert SwcraftProject(name="p").model_dump() == {
         "name": "p",
         "outputs": OutputPaths().model_dump(),
+        "requirements_import": {"sources": {}},
         **expected_defaults,
     }
-    for name, field in [*SwcraftProject.model_fields.items(), *OutputPaths.model_fields.items()]:
+    nested = (OutputPaths, RequirementsImportAnswers, SourceAnswers)
+    for name, field in [
+        *SwcraftProject.model_fields.items(),
+        *(item for model in nested for item in model.model_fields.items()),
+    ]:
         assert field.description, name
         assert field.alias is None and field.validation_alias is None and field.serialization_alias is None, name
 
@@ -1997,12 +2057,6 @@ def test_the_manifest_entry_is_first_and_matches_the_bare_basename() -> None:
     entries = yaml_validation_entries()
     assert entries[0] == {"fileMatch": [MANIFEST_FILE_MATCH], "url": f"./schemas/{MANIFEST_ARTIFACT_PATH}"}
     assert MANIFEST_FILE_MATCH == "swcraft.yaml", "a basename pattern matches at any depth"
-
-
-def test_the_mapping_entry_is_last_and_matches_any_name_ending_in_needs_mapping_yaml() -> None:
-    entries = yaml_validation_entries()
-    assert entries[-1] == {"fileMatch": [MAPPING_FILE_MATCH], "url": f"./schemas/{MAPPING_ARTIFACT_PATH}"}
-    assert MAPPING_FILE_MATCH == "**/*needs-mapping.yaml"
 
 
 def test_a_flat_layer_matches_one_level_below_its_directory(registry: ModelRegistry) -> None:
@@ -2034,7 +2088,7 @@ def test_a_layer_in_a_two_segment_directory_matches_one_level_below_it() -> None
 def test_every_glob_is_left_for_the_client_to_prefix(registry: ModelRegistry) -> None:
     """No glob starts with `/` or a scheme: the bundled client prefixes `/` itself."""
     entries = yaml_validation_entries()
-    assert len(entries) == len(registry.layers) + 2, "the manifest, one per layer, the needs mapping"
+    assert len(entries) == len(registry.layers) + 1, "the manifest, then one per layer"
     for entry in entries:
         (glob,) = entry["fileMatch"]
         assert not glob.startswith("/") and "://" not in glob, entry
@@ -2061,8 +2115,8 @@ def test_main_writes_every_artifact_byte_identically_to_editor_artifacts(tmp_pat
     _assert_written_byte_identically(output_dir)
     summary = capsys.readouterr().out
     assert (
-        f"wrote {len(all_artifacts())} schema files, {REFERENCES_ARTIFACT} and {DIAGRAM_PAGE_SCRIPT_ARTIFACT} to "
-        in summary
+        f"wrote {len(all_artifacts())} schema files, {REFERENCES_ARTIFACT}, {DIAGRAM_PAGE_SCRIPT_ARTIFACT} and "
+        f"{TRACE_PAGE_SCRIPT_ARTIFACT} to " in summary
     )
     assert "removed 0 stale" in summary
 

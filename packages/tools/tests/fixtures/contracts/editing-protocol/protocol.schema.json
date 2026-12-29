@@ -149,18 +149,15 @@
     },
 
     "findRequest": {
-      "description": "The `find` request, in exactly one of its forms. `names`: each name resolved across every layer's identities and the member names of components (ports, runnables), interfaces (data elements, operations) and compositions (ports, members, delegations) — exact, then case-insensitive, then by its words, then a near spelling — answered with up to five candidates per name — fewer when the request carries more than three names (four for four, three for five, two for six to eight, one for nine to sixteen), sixteen in all; bounded by the number of names, never by the model. The sixteen-in-all bound is the server's behaviour: this schema checks the per-name ceiling of five alone. `text`: the requirements whose `id`, `title` and `description` hold every word of the phrase — each query word equal to or a prefix of a distinct word of that text, never a substring — answered with up to sixteen in `id` order and `more` counting the rest; the requirements layer alone, so element names never take its places. `for_requirement`: the trace search's ranking for that one requirement — the ranking `swcraft experiment trace` computes under its default configuration, the project's rejected decisions and its name words — with `candidates` places (1 to 10, default 3), never re-ordered; `candidates` belongs to this form alone.",
+      "description": "The `find` request, in exactly one of its forms. `names`: each name resolved across every layer's identities and the member names of components (ports, runnables), interfaces (data elements, operations) and compositions (ports, members, delegations) — exact, then case-insensitive, then by its words, then a near spelling — answered with up to five candidates per name — fewer when the request carries more than three names (four for four, three for five, two for six to eight, one for nine to sixteen), sixteen in all; bounded by the number of names, never by the model. The sixteen-in-all bound is the server's behaviour: this schema checks the per-name ceiling of five alone. `text`: the requirements whose `id`, `title` and `description` hold every word of the phrase — each query word equal to or a prefix of a distinct word of that text, never a substring — answered with up to sixteen in `id` order and `more` counting the rest; the requirements layer alone, so element names never take its places.",
       "type": "object",
       "properties": {
         "operation": { "const": "find" },
         "names": { "type": "array", "items": { "type": "string", "minLength": 1, "pattern": "\\S" }, "minItems": 1, "maxItems": 16 },
-        "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
-        "for_requirement": { "type": "string", "minLength": 1, "pattern": "\\S" },
-        "candidates": { "type": "integer", "minimum": 1, "maximum": 10 }
+        "text": { "type": "string", "minLength": 1, "pattern": "\\S" }
       },
       "required": ["operation"],
-      "oneOf": [{ "required": ["names"] }, { "required": ["text"] }, { "required": ["for_requirement"] }],
-      "dependentRequired": { "candidates": ["for_requirement"] },
+      "oneOf": [{ "required": ["names"] }, { "required": ["text"] }],
       "additionalProperties": false
     },
 
@@ -439,7 +436,6 @@
         { "$ref": "#/$defs/modelMapResponse" },
         { "$ref": "#/$defs/findResponse" },
         { "$ref": "#/$defs/findTextResponse" },
-        { "$ref": "#/$defs/findCandidatesResponse" },
         { "$ref": "#/$defs/countResponse" },
         { "$ref": "#/$defs/changeSetResponse" },
         { "$ref": "#/$defs/errorResult" }
@@ -547,150 +543,6 @@
       },
       "required": ["response", "baseline", "text", "candidates"],
       "additionalProperties": false
-    },
-
-    "findCandidatesResponse": {
-      "description": "The answer to a `findRequest` in its `for_requirement` form: the baseline token, the requirement echoed, `neighbours` (the other linked requirements of its document, the ranking's `n`), the places best first — each a target group with its score and evidence and its rows, each row the protocol `address` of the element or member whose `satisfies` list would carry the link, the search's own `target`, its score, band and evidence — or `none`, and the links the requirement already has, which the ranking leaves out of its rows: at most sixteen, the first in the address order, and when links were left out `existing_links_more` counts them and `existing_links_read` is the `read` request that pages every link of the requirement (an `index` read of the requirements layer, `where` on its `id`, `derived: [\"realised_by\"]`, one row per link, `limit` the published `hint_page_size`, continued by `after`), sent back verbatim; the two keys are carried together or not at all, and only beside a full list of sixteen links. Projected one to one from the trace search's ranking and never re-ordered; a `text` evidence record's `terms` are the terms the requirement shares with the target. Scores are millionths, `{n, d}` with `d` 1000000.",
-      "type": "object",
-      "properties": {
-        "response": { "const": "find" },
-        "baseline": { "$ref": "#/$defs/revisionToken" },
-        "for_requirement": { "type": "string" },
-        "neighbours": { "type": "integer", "minimum": 0 },
-        "places": {
-          "oneOf": [
-            { "const": "none" },
-            { "type": "array", "minItems": 1, "maxItems": 10, "items": { "$ref": "#/$defs/tracePlace" } }
-          ]
-        },
-        "existing_links": {
-          "type": "array",
-          "maxItems": 16,
-          "items": {
-            "type": "object",
-            "properties": {
-              "address": { "$ref": "#/$defs/address" },
-              "target": { "$ref": "#/$defs/traceTarget" },
-              "member": { "type": "string" },
-              "version": { "type": ["integer", "null"] },
-              "confirmed": { "type": "boolean" }
-            },
-            "required": ["address", "target", "member", "version", "confirmed"],
-            "additionalProperties": false
-          }
-        },
-        "existing_links_more": { "type": "integer", "minimum": 1 },
-        "existing_links_read": { "$ref": "#/$defs/readRequest" }
-      },
-      "required": ["response", "baseline", "for_requirement", "neighbours", "places", "existing_links"],
-      "dependentRequired": {
-        "existing_links_more": ["existing_links_read"],
-        "existing_links_read": ["existing_links_more"]
-      },
-      "dependentSchemas": {
-        "existing_links_more": { "properties": { "existing_links": { "minItems": 16 } } }
-      },
-      "additionalProperties": false
-    },
-
-    "tracePlace": {
-      "description": "One place of the trace search's ranking: a target group (a component with its ports and runnables, or one element of another kind), its score and evidence, and its rows.",
-      "type": "object",
-      "properties": {
-        "group": {
-          "type": "object",
-          "properties": { "kind": { "type": "string" }, "name": { "type": "string" } },
-          "required": ["kind", "name"],
-          "additionalProperties": false
-        },
-        "score": { "$ref": "#/$defs/traceFigure" },
-        "evidence": { "$ref": "#/$defs/traceEvidence" },
-        "rows": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "properties": {
-              "address": { "$ref": "#/$defs/address" },
-              "target": { "$ref": "#/$defs/traceTarget" },
-              "score": { "$ref": "#/$defs/traceFigure" },
-              "band": { "enum": ["strong", "medium", "weak"] },
-              "evidence": { "$ref": "#/$defs/traceEvidence" }
-            },
-            "required": ["address", "target", "score", "band", "evidence"],
-            "additionalProperties": false
-          }
-        }
-      },
-      "required": ["group", "score", "evidence", "rows"],
-      "additionalProperties": false
-    },
-
-    "traceTarget": {
-      "description": "A trace search target as the search addresses it: its kind (`swc`, `port`, `runnable`, `interface`, `composition`, `task`, `processor`, `core`, `memory`, `partition`), its owner (the component of a port or a runnable, else null) and its name.",
-      "type": "object",
-      "properties": {
-        "kind": { "type": "string" },
-        "owner": { "type": ["string", "null"] },
-        "name": { "type": "string" }
-      },
-      "required": ["kind", "owner", "name"],
-      "additionalProperties": false
-    },
-
-    "traceFigure": {
-      "description": "An exact figure as the trace search writes one: `n` over `d`.",
-      "type": "object",
-      "properties": { "n": { "type": "integer" }, "d": { "type": "integer" } },
-      "required": ["n", "d"],
-      "additionalProperties": false
-    },
-
-    "traceEvidence": {
-      "description": "The trace search's closed evidence records, in their fixed order, each only when it adds to the score: `name` (the target's name in the text), `neighbours` (the share of the document's linked requirements seeded here), `similar` (the similar requirements' text) and `text` (the terms shared with the target).",
-      "type": "array",
-      "items": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": { "kind": { "const": "name" }, "phrase": { "type": "string" } },
-            "required": ["kind", "phrase"],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": { "const": "neighbours" },
-              "share": { "oneOf": [{ "type": "integer" }, { "$ref": "#/$defs/traceFigure" }] },
-              "seeded": { "type": "integer" },
-              "of": { "type": "integer" },
-              "examples": { "type": "array", "items": { "type": "string" } }
-            },
-            "required": ["kind", "share", "seeded", "of", "examples"],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": { "const": "similar" },
-              "score": { "$ref": "#/$defs/traceFigure" },
-              "count": { "type": "integer" },
-              "examples": { "type": "array", "items": { "type": "string" } }
-            },
-            "required": ["kind", "score", "count", "examples"],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": { "const": "text" },
-              "terms": { "type": "array", "items": { "type": "string" } }
-            },
-            "required": ["kind", "terms"],
-            "additionalProperties": false
-          }
-        ]
-      }
     },
 
     "countResponse": {

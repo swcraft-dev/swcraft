@@ -25,8 +25,10 @@ import * as path from "node:path";
 
 import {
   type ClientTable,
+  type CompanionProfile,
   type CompanionSettings,
   clientNamed,
+  companionProfile,
   hookNoticesFor,
 } from "./agentClients";
 import { writeFileExclusive } from "./exclusiveCreate";
@@ -70,9 +72,9 @@ export const MCP_JSON_ASSET_NAME = "swcraft.mcp.json";
 export const CLAUDE_SETTINGS_ASSET_NAME = "swcraft.claude-settings.json";
 /** The asset of the project's `.codex/config.toml`, Codex's server line. */
 export const CODEX_CONFIG_ASSET_NAME = "swcraft.codex-config.toml";
-/** The asset of the project's `AGENTS.md`, the profile Codex reads (and `CLAUDE.md` imports). */
+/** The asset of the project's `AGENTS.md`, the profile Codex reads (and `CLAUDE.md` holds the same bytes). */
 export const AGENTS_MD_ASSET_NAME = "AGENTS.md";
-/** The asset of the project's `CLAUDE.md`, one marker line and `@AGENTS.md`. */
+/** The asset of the project's `CLAUDE.md`, the same bytes as `AGENTS.md`'s. */
 export const CLAUDE_MD_ASSET_NAME = "swcraft.claude.md";
 
 // --- Kiro's three files -------------------------------------------------------
@@ -240,18 +242,40 @@ export const AGENT_PROFILE_NOTICE_CLIENT = "copilot";
 
 /**
  * The copies the notice offered to a project without the agent profile makes
- * (`applyAgentProfilePlan()`): the files of the table's Copilot row alone. Pure.
+ * (`applyAgentProfilePlan()`): the files of the table's Copilot row alone, the profile the
+ * companion one when the clients *setUp* (`clientsSetUp()`) beside Copilot meet the rule and
+ * the project's `AGENTS.md` is SWCraft's (`companionProfileFor()`; this run writes none).
  */
-export function planAgentProfileNotice(targetDir: string, table: ClientTable): OnboardingPlan {
-  return planOnboarding(targetDir, clientNamed(table, AGENT_PROFILE_NOTICE_CLIENT).files);
+export function planAgentProfileNotice(
+  targetDir: string,
+  table: ClientTable,
+  setUp: readonly string[] = [],
+): OnboardingPlan {
+  const files = clientNamed(table, AGENT_PROFILE_NOTICE_CLIENT).files;
+  const choice = companionProfileFor(
+    targetDir,
+    table,
+    [AGENT_PROFILE_NOTICE_CLIENT, ...setUp],
+    files,
+  );
+  return planOnboarding(
+    targetDir,
+    files,
+    choice?.kind === "companion" ? choice.profile : undefined,
+  );
 }
 
 /**
  * Plan onboarding for *targetDir*: one copy per file of *files* (the chosen
- * clients' files, `clientFilesFor()`), in `CLIENT_FILE_ASSETS`' order. A file
- * with no asset throws, naming it. Pure.
+ * clients' files, `clientFilesFor()`), in `CLIENT_FILE_ASSETS`' order, the
+ * *companion* profile's file taking its asset instead (`companionProfileFor()`). A
+ * file with no asset throws, naming it. Pure.
  */
-export function planOnboarding(targetDir: string, files: readonly string[]): OnboardingPlan {
+export function planOnboarding(
+  targetDir: string,
+  files: readonly string[],
+  companion?: CompanionProfile,
+): OnboardingPlan {
   for (const file of files) {
     if (!CLIENT_FILE_ASSETS.has(file)) {
       throw new Error(`the client table names ${file}, which has no onboarding asset`);
@@ -263,12 +287,190 @@ export function planOnboarding(targetDir: string, files: readonly string[]): Onb
       continue;
     }
     fileCopies.push({
-      assetName: asset.assetName,
+      assetName: relative === companion?.file ? companion.asset : asset.assetName,
       destPath: inProject(targetDir, relative),
       keepsForeign: asset.keepsForeign,
     });
   }
   return { targetDir, fileCopies };
+}
+
+// --- The companion profile -------------------------------------------------------
+//
+// The companion profile has no body: Copilot reads SWCraft's instructions from
+// `AGENTS.md` instead. So a project takes it only where that `AGENTS.md` is
+// SWCraft's and Copilot reads it; otherwise the full profile keeps the
+// instructions, and *Onboard Project* says why (`fullProfileMessage()`).
+
+/** The settings key that keeps VS Code's local agent off `AGENTS.md` when `false`. */
+export const AGENTS_MD_SETTING = "chat.useAgentsMdFile";
+
+/** Why a project the companion rule applies to keeps the full profile. */
+export type FullProfileReason =
+  /** The project's `AGENTS.md` is its own (or a link, or no file), not SWCraft's. */
+  | "agents-md-not-swcraft"
+  /** The project's companion settings file holds `"chat.useAgentsMdFile": false`. */
+  | "agents-md-off"
+  /** The project's companion settings file cannot be read as JSON with comments, so it may hold it. */
+  | "settings-unreadable";
+
+/** The profile a project the companion rule applies to takes. */
+export type CompanionChoice =
+  | { kind: "companion"; profile: CompanionProfile }
+  | { kind: "full"; reason: FullProfileReason };
+
+/** Whether a settings file holds `"chat.useAgentsMdFile": false` (`agentsMdSetting()`). */
+export type AgentsMdSetting = "off" | "not-off" | "unreadable";
+
+/** The characters JSON reads as white space between its tokens. */
+const JSON_WHITE_SPACE = new Set([" ", "\t", "\n", "\r"]);
+
+/**
+ * *text*, JSON with comments as VS Code writes its settings, as JSON: a line comment `//`, ended
+ * by a CR or an LF, and a block comment outside a string each become one space, and a comma whose next token closes
+ * an object or array is dropped when a value precedes it. A string is copied whole, so a `//`
+ * inside one is text. Throws on a block comment never closed; any other fault is left to
+ * `JSON.parse`. `swcraft init`'s `_without_comments()` is the same reader.
+ */
+function withoutComments(text: string): string {
+  const out: string[] = [];
+  let last = ""; // the last token character copied: a string counts as '"'
+  let comma: number | undefined; // where in `out` a comma that may be trailing stands
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === '"') {
+      let end = index + 1;
+      while (end < text.length && text[end] !== '"') {
+        end += text[end] === "\\" ? 2 : 1;
+      }
+      out.push(text.slice(index, end + 1));
+      index = end + 1;
+      last = '"';
+      comma = undefined;
+    } else if (text.startsWith("//", index)) {
+      const end = text.slice(index).search(/[\r\n]/);
+      index = end === -1 ? text.length : index + end;
+      out.push(" ");
+    } else if (text.startsWith("/*", index)) {
+      const close = text.indexOf("*/", index + 2);
+      if (close === -1) {
+        throw new Error("a block comment is never closed");
+      }
+      index = close + 2;
+      out.push(" ");
+    } else {
+      if ((char === "}" || char === "]") && comma !== undefined) {
+        out[comma] = " ";
+      }
+      if (char === ",") {
+        comma = last !== "" && !"{[,:".includes(last) ? out.length : undefined;
+      } else if (!JSON_WHITE_SPACE.has(char)) {
+        comma = undefined;
+      }
+      if (!JSON_WHITE_SPACE.has(char)) {
+        last = char;
+      }
+      out.push(char);
+      index += 1;
+    }
+  }
+  return out.join("");
+}
+
+/**
+ * Whether the settings file *bytes* hold `"chat.useAgentsMdFile": false`, read as VS Code reads
+ * them: JSON with comments (`withoutComments()`), strict UTF-8, a leading BOM dropped.
+ * `"unreadable"` when they cannot be read so or hold no object; `"not-off"` for an object
+ * without the key false, a text of white space and comments alone being an empty object.
+ * `swcraft init`'s `_agents_md_setting()` is the same reader, and both are held to
+ * `packages/tools/tests/fixtures/vscode_settings/agents_md_setting_cases.json`.
+ */
+function agentsMdSettingOf(bytes: Uint8Array): AgentsMdSetting {
+  let settings: unknown;
+  try {
+    // The decoder drops one leading BOM, as `removeprefix("\ufeff")` does.
+    const text = withoutComments(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    settings = text.trim() === "" ? {} : JSON.parse(text);
+  } catch {
+    return "unreadable";
+  }
+  if (!isPlainObject(settings)) {
+    return "unreadable";
+  }
+  return settings[AGENTS_MD_SETTING] === false ? "off" : "not-off";
+}
+
+/**
+ * Whether the project in *targetDir*'s companion settings file (`.vscode/settings.json`)
+ * holds `"chat.useAgentsMdFile": false` (`agentsMdSettingOf()`), read as `swcraft init` reads
+ * it: through a symbolic link too, since it is only read here; no regular file is `"not-off"`,
+ * a file that cannot be read `"unreadable"`.
+ *
+ * What this does not reach: the user's own settings outside the project, which may set the
+ * same key.
+ */
+function agentsMdSetting(targetDir: string, table: ClientTable): AgentsMdSetting {
+  const file = inProject(targetDir, table.copilotCompanionSettings.file);
+  try {
+    if (!fs.statSync(file).isFile()) {
+      return "not-off";
+    }
+  } catch {
+    return "not-off";
+  }
+  try {
+    return agentsMdSettingOf(fs.readFileSync(file));
+  } catch {
+    return "unreadable";
+  }
+}
+
+/**
+ * The profile the project in *targetDir* takes for the *chosen* clients, the run writing the
+ * client files *planned*; `undefined` when the companion rule does not apply. The companion
+ * profile only when the project's `AGENTS.md` is SWCraft's once the run is done (a regular
+ * file whose first line is the marker, or absent and among *planned*, so this run writes it)
+ * and its settings file is read and does not turn `AGENTS.md` off (`agentsMdSetting()`);
+ * otherwise the full profile, with the reason. The one place that decides it: *Onboard Project*, the
+ * notice and the health check's profile row all ask here.
+ *
+ * What this does not reach: an `AGENTS.md` changed between this look and the run's write,
+ * and what `agentsMdSetting()` does not reach.
+ */
+export function companionProfileFor(
+  targetDir: string,
+  table: ClientTable,
+  chosen: readonly string[],
+  planned: readonly string[],
+): CompanionChoice | undefined {
+  const profile = companionProfile(table, chosen);
+  if (profile === undefined) {
+    return undefined;
+  }
+  const setting = agentsMdSetting(targetDir, table);
+  if (setting !== "not-off") {
+    return { kind: "full", reason: setting === "off" ? "agents-md-off" : "settings-unreadable" };
+  }
+  const state = inspectEntry(inProject(targetDir, AGENTS_MD_RELATIVE_PATH), "markdown-marker");
+  const swcrafts =
+    state === "own" || (state === "absent" && planned.includes(AGENTS_MD_RELATIVE_PATH));
+  return swcrafts
+    ? { kind: "companion", profile }
+    : { kind: "full", reason: "agents-md-not-swcraft" };
+}
+
+/** *Onboard Project*'s line when the companion rule applies and the project keeps the full profile. */
+export function fullProfileMessage(table: ClientTable, reason: FullProfileReason): string {
+  const { file, profile } = table.copilotCompanionSettings;
+  const why =
+    reason === "agents-md-off"
+      ? `${file} holds "${AGENTS_MD_SETTING}": false, which keeps Copilot off AGENTS.md`
+      : reason === "settings-unreadable"
+        ? `${file} cannot be read as JSON with comments and may hold "${AGENTS_MD_SETTING}": ` +
+          "false, which keeps Copilot off AGENTS.md"
+        : "AGENTS.md is not SWCraft's";
+  return `SWCraft: ${why}, so ${profile.file} keeps SWCraft's instructions for Copilot in full.`;
 }
 
 /**
@@ -836,8 +1038,8 @@ export function codexHookOutsideGitMessage(
 // --- The companion `.vscode/settings.json` -------------------------------------
 //
 // Copilot chosen together with Codex or Claude Code also writes the table's
-// `copilotCompanionSettings` (keys that stop VS Code attaching a root
-// `AGENTS.md`/`CLAUDE.md` to every Copilot request), only where the file is
+// `copilotCompanionSettings` (the key that stops VS Code's local agent attaching
+// `CLAUDE.md`, which repeats `AGENTS.md`), only where the file is
 // absent; an existing one is the user's and is reported as kept. The one
 // `swcraft init` wrote in this same run holds nothing of the user's, so it is
 // completed instead.
@@ -913,24 +1115,33 @@ export function applyCompanionSettings(
 
 /**
  * The one line for a companion settings file *Onboard Project* kept: the file, or
- * the folder on the way that is a link or no folder, and the keys to add by hand
- * with the guide section.
+ * the folder on the way that is a link or no folder, the keys to add by hand and
+ * why, with the guide section. The why is the companion rule's since one copy of the
+ * instructions per request: Copilot reads them from `AGENTS.md`, and the setting keeps
+ * VS Code's local agent off `CLAUDE.md`, the same text, so it too reads them once. A kept
+ * file that holds `"chat.useAgentsMdFile": false` (*fullProfile* is `"agents-md-off"`,
+ * `agentsMdSetting()`) keeps that agent off `AGENTS.md` as well, so the line names that key
+ * to remove and asks for a second run, which then writes the companion profile.
  */
 export function keptCompanionMessage(
   targetDir: string,
   rule: CompanionSettings,
   kept: string,
+  fullProfile?: FullProfileReason,
 ): string {
   const relative = projectRelative(targetDir, kept);
   const keys = Object.entries(rule.settings)
     .map(([key, value]) => `"${key}": ${JSON.stringify(value)}`)
     .join(" and ");
   const what =
-    relative === rule.file
-      ? `kept the existing ${relative}; add ${keys} to it`
-      : `kept the existing ${relative}, which is a symbolic link or not a folder, and wrote nothing ` +
-        `into it; add ${keys} to ${rule.file}`;
-  return `SWCraft: ${what} by hand, so VS Code does not attach the Codex and Claude Code files to Copilot's requests, ${CLIENT_FILES_GUIDE_POINTER}.`;
+    relative !== rule.file
+      ? `kept the existing ${relative}, which is a symbolic link or not a folder, and wrote nothing ` +
+        `into it; add ${keys} to ${rule.file} by hand`
+      : fullProfile === "agents-md-off"
+        ? `kept the existing ${relative}; remove "${AGENTS_MD_SETTING}": false from it and add ${keys} ` +
+          "by hand, then run Onboard Project again"
+        : `kept the existing ${relative}; add ${keys} to it by hand`;
+  return `SWCraft: ${what}, so VS Code's local agent reads SWCraft's instructions once, from AGENTS.md, ${CLIENT_FILES_GUIDE_POINTER}.`;
 }
 
 /** What *Onboard Project*'s closing lines report. */
@@ -943,6 +1154,8 @@ export interface OnboardingReport {
   kept: readonly string[];
   /** The companion settings file's line when it was kept (`keptCompanionMessage()`). */
   companionKept?: string;
+  /** Why the project keeps the full profile although the companion rule applies (`fullProfileMessage()`). */
+  fullProfile?: FullProfileReason;
   /** The table's warning for each conflict the chosen set meets (`conflictWarnings()`). */
   warnings: readonly string[];
   /** The no-repository sentence (`codexHookOutsideGitMessage()`), only when the Codex hook was planned. */
@@ -952,6 +1165,7 @@ export interface OnboardingReport {
 /**
  * *Onboard Project*'s closing lines, the first the notification's opening: the
  * folder and clients, what was written, each kept entry, the kept companion file,
+ * why the full profile was kept,
  * each conflict's warning (no question: the choice is the confirmation), the notice
  * of each written hook (`hookNoticesFor()`) and the no-repository sentence.
  */
@@ -969,6 +1183,9 @@ export function onboardedMessages(
   }
   if (report.companionKept !== undefined) {
     lines.push(report.companionKept);
+  }
+  if (report.fullProfile !== undefined) {
+    lines.push(fullProfileMessage(table, report.fullProfile));
   }
   for (const warning of report.warnings) {
     lines.push(`SWCraft: Warning: ${warning}`);

@@ -136,9 +136,11 @@ class TestReservedNames:
         assert "DataTypeMappingSet" in report.created_data_types
 
     def test_a_composition_of_the_incoming_components_name_is_refused(self, tmp_path: Path) -> None:
-        """A composition named like the incoming component is refused: one `SHORT-NAME` namespace.
+        """A composition named like the incoming component, in the package both are written in, is refused.
 
-        The import reads `compositions/`; otherwise it writes a project `check-model` and `generate arxml` refuse.
+        The export names `/ComponentTypes` itself and the composition declares no `package`, so the one
+        package is certain. The import reads `compositions/`; otherwise it writes a project `check-model` and
+        `generate arxml` refuse. Two packages are `test_package_placement_import.py`'s.
         """
         _, arxml = export_target(tmp_path)
         project = init_project(tmp_path / "proj")
@@ -154,7 +156,7 @@ class TestReservedNames:
         assert files_of(project / "model") == before
 
     def test_a_composition_named_after_the_incoming_components_implementation_is_refused(self, tmp_path: Path) -> None:
-        """The other half of the same namespace: the generated name, not the declared one."""
+        """The other half of the same package: the generated name, not the declared one."""
         _, arxml = export_target(tmp_path)
         project = init_project(tmp_path / "proj")
         colliding = f"TargetSwc{IMPLEMENTATION_SUFFIX}"

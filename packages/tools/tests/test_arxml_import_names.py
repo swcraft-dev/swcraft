@@ -18,14 +18,22 @@ from model_import_support import (
     write_source_file,
     yaml_tree_of,
 )
-from swcraft_tools.arxml_import import run_import
+from swcraft_tools.arxml_import import ImportedSwc, PathRegistry, reconcile_reserved_names, run_import
 from swcraft_tools.arxml_import.report import (
     file_suffix_heading,
     imported_file_path,
 )
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH, REASON_LENGTH, check_identifier
 from swcraft_tools.model_state import StorageAddress
-from swcraft_tools.reader import read_data_types, read_interfaces, read_layer, read_requirements, read_swc_model
+from swcraft_tools.reader import (
+    read_compositions,
+    read_data_types,
+    read_interfaces,
+    read_layer,
+    read_requirements,
+    read_swc_model,
+)
+from swcraft_tools.schema import Composition, CompositionMember, Connector, ConnectorEndpoint, SWComponent
 from swcraft_tools.validator import check_cross_layer_consistency
 from swcraft_tools.writer import generate_arxml
 from swcraft_tools.writer.arxml_generation import INTERNAL_BEHAVIOR_SUFFIX
@@ -1338,8 +1346,8 @@ CASE_PAIR_HIERARCHY_TREE = {
 }
 
 #: A composition the reserved-name pass renames to ``B_Implementation_app`` (the
-#: writer generates ``B_Implementation`` for component ``B``) after the mapper
-#: recorded its source path under the old name.
+#: writer generates ``B_Implementation`` for component ``B``, declared in the same
+#: package) after the mapper recorded its source path under the old name.
 RENAMED_COMPOSITION_ARXML = """\
 <?xml version="1.0" encoding="utf-8"?>
 <AUTOSAR xmlns="http://autosar.org/schema/r4.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://autosar.org/schema/r4.0 AUTOSAR_4-2-2.xsd">
@@ -1360,11 +1368,6 @@ RENAMED_COMPOSITION_ARXML = """\
                 </SWC-INTERNAL-BEHAVIOR>
               </INTERNAL-BEHAVIORS>
             </APPLICATION-SW-COMPONENT-TYPE>
-          </ELEMENTS>
-        </AR-PACKAGE>
-        <AR-PACKAGE>
-          <SHORT-NAME>Compositions</SHORT-NAME>
-          <ELEMENTS>
             <COMPOSITION-SW-COMPONENT-TYPE>
               <SHORT-NAME>B_Implementation</SHORT-NAME>
               <COMPONENTS>
@@ -1374,12 +1377,17 @@ RENAMED_COMPOSITION_ARXML = """\
                 </SW-COMPONENT-PROTOTYPE>
               </COMPONENTS>
             </COMPOSITION-SW-COMPONENT-TYPE>
+          </ELEMENTS>
+        </AR-PACKAGE>
+        <AR-PACKAGE>
+          <SHORT-NAME>Compositions</SHORT-NAME>
+          <ELEMENTS>
             <COMPOSITION-SW-COMPONENT-TYPE>
               <SHORT-NAME>Top</SHORT-NAME>
               <COMPONENTS>
                 <SW-COMPONENT-PROTOTYPE>
                   <SHORT-NAME>inner</SHORT-NAME>
-                  <TYPE-TREF DEST="COMPOSITION-SW-COMPONENT-TYPE">/Acme/Compositions/B_Implementation</TYPE-TREF>
+                  <TYPE-TREF DEST="COMPOSITION-SW-COMPONENT-TYPE">/Acme/Components/B_Implementation</TYPE-TREF>
                 </SW-COMPONENT-PROTOTYPE>
               </COMPONENTS>
             </COMPOSITION-SW-COMPONENT-TYPE>
@@ -1440,3 +1448,161 @@ def _imported_types(model_root: Path) -> set[str]:
             *read_data_types(str(model_root)),
         ]
     }
+
+
+# ---------------------------------------------------------------------------
+# A component and a composition of one name: the reserved-name pass keeps the layers apart
+# ---------------------------------------------------------------------------
+
+
+def _component(name: str, path: str) -> ImportedSwc:
+    return ImportedSwc(swc=SWComponent(name=name, type="application"), group="Components", path=path)
+
+
+def _root_over(members: list[CompositionMember]) -> Composition:
+    return Composition(name="Root", title="Root", root=True, members=members)
+
+
+def _reconciled(swcs: list[ImportedSwc], compositions: list[Composition], paths: dict[str, str]):
+    """``reconcile_reserved_names`` over *swcs* and *compositions*, each composition declared at ``paths[name]``."""
+    registry = PathRegistry()
+    registry.composition_source_paths.update(paths)
+    connectors = [
+        Connector(
+            name="Wire",
+            **{"from": ConnectorEndpoint(swc="B_Implementation", port="pOut")},
+            to=ConnectorEndpoint(composition="B_Implementation", port="rIn"),
+            composition="B_Implementation",
+        )
+    ]
+    return registry, reconcile_reserved_names([], [], swcs, connectors, compositions, registry, [])
+
+
+class TestTheReservedNamePassKeepsAComponentAndACompositionApart:
+    """A rename of one of a component and a composition of one name never moves the other or its references."""
+
+    _MEMBERS = [
+        CompositionMember(name="c", type="B_Implementation"),
+        CompositionMember(name="k", composition="B_Implementation"),
+    ]
+
+    def test_a_component_rename_leaves_the_composition_of_another_package(self) -> None:
+        registry, reconciled = _reconciled(
+            [_component("B", "/Acme/Swcs/B"), _component("B_Implementation", "/Acme/Other/B_Implementation")],
+            [_root_over(self._MEMBERS), Composition(name="B_Implementation", title="k")],
+            {"Root": "/Acme/Top/Root", "B_Implementation": "/Acme/Comps/B_Implementation"},
+        )
+
+        assert sorted(imported.swc.name for imported in reconciled.swcs) == ["B", "B_Implementation_app"]
+        assert sorted(c.name for c in reconciled.compositions) == ["B_Implementation", "Root"]
+        root = next(c for c in reconciled.compositions if c.root)
+        assert [(m.type, m.composition) for m in root.members] == [
+            ("B_Implementation_app", None),
+            (None, "B_Implementation"),
+        ]
+        (wire,) = reconciled.connectors
+        assert (wire.from_.swc, wire.to.composition, wire.composition) == (
+            "B_Implementation_app",
+            "B_Implementation",
+            "B_Implementation",
+        )
+        assert reconciled.swc_source_names == {"B_Implementation_app": "B_Implementation"}
+        assert reconciled.composition_source_names == {}
+        assert [(record.layer, record.name) for record in registry.rename_records] == [("swc", "B_Implementation_app")]
+
+    def test_a_composition_of_the_components_package_is_renamed_on_its_own_layer(self) -> None:
+        """Both of the pair are reserved: each takes its own replacement, and each reference follows its layer."""
+        registry, reconciled = _reconciled(
+            [_component("B", "/Acme/Swcs/B"), _component("B_Implementation", "/Acme/Other/B_Implementation")],
+            [_root_over(self._MEMBERS), Composition(name="B_Implementation", title="k")],
+            {"Root": "/Acme/Top/Root", "B_Implementation": "/Acme/Swcs/B_Implementation"},
+        )
+
+        assert sorted(c.name for c in reconciled.compositions) == ["B_Implementation_2_app", "Root"]
+        root = next(c for c in reconciled.compositions if c.root)
+        assert [(m.type, m.composition) for m in root.members] == [
+            ("B_Implementation_app", None),
+            (None, "B_Implementation_2_app"),
+        ]
+        (wire,) = reconciled.connectors
+        assert (wire.from_.swc, wire.to.composition, wire.composition) == (
+            "B_Implementation_app",
+            "B_Implementation_2_app",
+            "B_Implementation_2_app",
+        )
+        assert reconciled.composition_source_names == {"B_Implementation_2_app": "B_Implementation"}
+        assert [(record.layer, record.name) for record in registry.rename_records] == [
+            ("swc", "B_Implementation_app"),
+            ("compositions", "B_Implementation_2_app"),
+        ]
+
+
+def _behaving_component_xml(name: str) -> str:
+    return (
+        f"<APPLICATION-SW-COMPONENT-TYPE><SHORT-NAME>{name}</SHORT-NAME><INTERNAL-BEHAVIORS><SWC-INTERNAL-BEHAVIOR>"
+        f"<SHORT-NAME>{name}_InternalBehavior</SHORT-NAME>"
+        "<HANDLE-TERMINATION-AND-RESTART>NO-SUPPORT</HANDLE-TERMINATION-AND-RESTART>"
+        "<SUPPORTS-MULTIPLE-INSTANTIATION>false</SUPPORTS-MULTIPLE-INSTANTIATION>"
+        "</SWC-INTERNAL-BEHAVIOR></INTERNAL-BEHAVIORS></APPLICATION-SW-COMPONENT-TYPE>"
+    )
+
+
+def _one_name_export(packages: dict[str, list[str]]) -> str:
+    body = "".join(
+        f"<AR-PACKAGE><SHORT-NAME>{name}</SHORT-NAME><ELEMENTS>{''.join(elements)}</ELEMENTS></AR-PACKAGE>"
+        for name, elements in packages.items()
+    )
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n<AUTOSAR xmlns="http://autosar.org/schema/r4.0" '
+        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+        'xsi:schemaLocation="http://autosar.org/schema/r4.0 AUTOSAR_4-3-0.xsd">'
+        f"<AR-PACKAGES>{body}</AR-PACKAGES></AUTOSAR>"
+    )
+
+
+_ROOT_COMPOSITION = (
+    "<COMPOSITION-SW-COMPONENT-TYPE><SHORT-NAME>Top</SHORT-NAME><COMPONENTS><SW-COMPONENT-PROTOTYPE>"
+    '<SHORT-NAME>inner</SHORT-NAME><TYPE-TREF DEST="COMPOSITION-SW-COMPONENT-TYPE">/Swcs/A_Implementation</TYPE-TREF>'
+    "</SW-COMPONENT-PROTOTYPE></COMPONENTS></COMPOSITION-SW-COMPONENT-TYPE>"
+)
+_DERIVED_COMPOSITION = (
+    "<COMPOSITION-SW-COMPONENT-TYPE><SHORT-NAME>A_Implementation</SHORT-NAME></COMPOSITION-SW-COMPONENT-TYPE>"
+)
+
+
+class TestACompositionNamedLikeAGeneratedFormOfItsOwnPackageIsRenamed:
+    """In one source package nothing can be placed, so the composition is renamed, its line in the written report."""
+
+    @pytest.mark.parametrize(
+        ("other", "replacement"),
+        [
+            ([], "A_Implementation_app"),
+            ([_behaving_component_xml("A_Implementation")], "A_Implementation_2_app"),
+            ([_behaving_component_xml("A_Implementation_app")], "A_Implementation_2_app"),
+        ],
+        ids=["alone", "a-component-of-the-old-spelling", "a-component-of-the-new-spelling"],
+    )
+    def test_the_rename_line_is_in_the_written_report(self, tmp_path: Path, other: list[str], replacement: str) -> None:
+        project = scaffold_import_project(tmp_path)
+        source = write_source_file(
+            tmp_path,
+            "one_package.arxml",
+            _one_name_export(
+                {
+                    "Swcs": [_behaving_component_xml("A"), _DERIVED_COMPOSITION],
+                    "Others": other,
+                    "Top": [_ROOT_COMPOSITION],
+                }
+            ),
+        )
+
+        report = run_import(str(source), str(project / "swcraft.yaml"))
+
+        compositions = {c.name: c for c in read_compositions(str(model_root_of(project)))}
+        assert sorted(compositions) == sorted([replacement, "Top"])
+        assert [m.composition for m in compositions["Top"].members] == [replacement]
+        assert (
+            f"A_Implementation -> {replacement} (collides with the SWC-IMPLEMENTATION auto-generated for 'A')"
+            in report.rename_lines
+        )
+        assert report.package_placement_lines == []

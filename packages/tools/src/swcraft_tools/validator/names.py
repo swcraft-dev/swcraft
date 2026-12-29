@@ -113,6 +113,56 @@ def emits_swc_timing(swc: SWComponent) -> bool:
     return not swc.external and any(runnable.wcet is not None for runnable in swc.runnables)
 
 
+@dataclass(frozen=True)
+class ComponentTypeClaim:
+    """One ``SHORT-NAME`` a component claims in ``/ComponentTypes``.
+
+    Attributes:
+        component: the claiming component's name.
+        form: ``None`` for the component's own name, else the generated suffix
+            (:data:`RESERVED_IMPLEMENTATION_SUFFIX` or :data:`RESERVED_TIMING_SUFFIX`).
+        stub: an external component stub's claim, made in the home whatever its ``package``.
+    """
+
+    component: str
+    form: str | None = None
+    stub: bool = False
+
+
+def component_type_claims(swcs: Sequence[SWComponent]) -> dict[tuple[str | None, str], ComponentTypeClaim]:
+    """Return every ``(package, name)`` the components claim in ``/ComponentTypes``, with its claimant.
+
+    A component claims its own name, ``{name}_Implementation`` unless it is an external stub, and
+    ``{name}_Timing`` where :func:`emits_swc_timing`, all in its ``package`` (``None``: the home itself).
+    An external stub emits nothing and still claims its own name, in the home: it declares no ``package``.
+    A key claimed twice keeps its first claimant, own names before generated forms.
+    """
+    claims: dict[tuple[str | None, str], ComponentTypeClaim] = {}
+    for swc in swcs:
+        claims.setdefault(
+            (None if swc.external else swc.package, swc.name), ComponentTypeClaim(swc.name, stub=swc.external)
+        )
+    for swc in swcs:
+        if not swc.external:
+            claims.setdefault(
+                (swc.package, f"{swc.name}{RESERVED_IMPLEMENTATION_SUFFIX}"),
+                ComponentTypeClaim(swc.name, RESERVED_IMPLEMENTATION_SUFFIX),
+            )
+    for swc in swcs:
+        if emits_swc_timing(swc):
+            claims.setdefault(
+                (swc.package, f"{swc.name}{RESERVED_TIMING_SUFFIX}"),
+                ComponentTypeClaim(swc.name, RESERVED_TIMING_SUFFIX),
+            )
+    return claims
+
+
+def component_types_package(package: str | None) -> str:
+    """Return the path of the ``/ComponentTypes`` package an element of *package* is written in."""
+    component_types_root = ROOT_PACKAGE_NAMES[2]
+    return f"/{component_types_root}" if package is None else f"/{component_types_root}/{package}"
+
+
 #: One claimant of an access point name: ``(list, port, member field, member, stated name or
 #: None)``; a variable access has port ``None`` and member field ``variable``.
 _AccessClaim = tuple[str, str | None, str, str, str | None]
@@ -277,9 +327,10 @@ def check_name_uniqueness(model_root: ModelInput) -> ConsistencyResult:
     every ``*-REF`` naming it ambiguous (``PORT-REF``, ``TARGET-P-PORT-REF``,
     ``START-ON-EVENT-REF``, ``DATA-ELEMENT-REF``, ``OPERATION-REF``).
 
-    Components and compositions are one ``SHORT-NAME`` namespace: an
-    ``APPLICATION-SW-COMPONENT-TYPE``, its ``SWC-IMPLEMENTATION`` and a
-    ``COMPOSITION-SW-COMPONENT-TYPE`` are siblings in one ``AR-PACKAGE``. A requirement ``id``
+    A composition is compared with the components, and the forms they generate, written in its own
+    package (:func:`component_type_claims`): an ``APPLICATION-SW-COMPONENT-TYPE``, its
+    ``SWC-IMPLEMENTATION`` and a ``COMPOSITION-SW-COMPONENT-TYPE`` are siblings only in one
+    ``AR-PACKAGE``, the name space ``[constr_2508]`` judges. A requirement ``id``
     declared by two files is ``name.duplicate-requirement``: a trace link names a requirement
     by its ``id`` alone.
 
@@ -396,56 +447,63 @@ def _swc_name_records(index: _NameIndex) -> list[ConsistencyIssue]:
     return records
 
 
+def _one_package_sentence(package: str | None, *, stub: bool) -> str:
+    """Return the sentence naming the package both of a colliding pair are written in, and the repair."""
+    repair = (
+        "An external component stub claims its name there whatever its package: set package on the composition "
+        "to write it in a sub-package, or rename one."
+        if stub
+        else "Set package on one of them to write it in another sub-package, or rename one."
+    )
+    return (
+        f"Both are written in package '{component_types_package(package)}', and a SHORT-NAME is unique "
+        f"within its package ([constr_2508]). {repair}"
+    )
+
+
 def _composition_type_name_records(index: _NameIndex) -> list[ConsistencyIssue]:
-    """A composition name equal to a component's, or to a component's generated implementation or timing."""
+    """A composition named like a component, or a component's generated form, in the package both are written in."""
     records: list[ConsistencyIssue] = []
-    declared_swcs = set(index.swc_names)
-    emitting_swcs = index.emitting_swcs
-    timing_bases = index.timing_bases
+    claims = component_type_claims(index.swcs)
     # The subject is the composition: a component's name is what connectors, task mappings and
     # requirement links name, so the composition is the side a repair moves.
     for composition in index.compositions:
-        if composition.name in declared_swcs:
+        claim = claims.get((composition.package, composition.name))
+        if claim is None:
+            continue
+        where = _one_package_sentence(composition.package, stub=claim.stub)
+        subjects = (Subject(COMPOSITION_LAYER, composition.name),)
+        if claim.form is None:
             records.append(
                 ConsistencyIssue(
                     rule="name.duplicate-component-type",
-                    message=(
-                        f"Composition name '{composition.name}' is also declared as an SWC; a composition "
-                        "and a component are siblings in the ComponentTypes package and cannot share one "
-                        "SHORT-NAME."
-                    ),
-                    subjects=(Subject(COMPOSITION_LAYER, composition.name),),
+                    message=f"Composition name '{composition.name}' is also declared as an SWC. {where}",
+                    subjects=subjects,
                     target=composition.name,
                 )
             )
-        elif composition.name.endswith(RESERVED_IMPLEMENTATION_SUFFIX) and (
-            composition.name[: -len(RESERVED_IMPLEMENTATION_SUFFIX)] in emitting_swcs
-        ):
+        elif claim.form == RESERVED_IMPLEMENTATION_SUFFIX:
             records.append(
                 ConsistencyIssue(
                     rule="name.composition-implementation-collision",
                     message=(
                         f"Composition name '{composition.name}' conflicts with the auto-generated "
-                        "SWC-IMPLEMENTATION name for "
-                        f"'{composition.name[: -len(RESERVED_IMPLEMENTATION_SUFFIX)]}'."
+                        f"SWC-IMPLEMENTATION name for '{claim.component}'. {where}"
                     ),
-                    subjects=(Subject(COMPOSITION_LAYER, composition.name),),
-                    target=composition.name[: -len(RESERVED_IMPLEMENTATION_SUFFIX)],
+                    subjects=subjects,
+                    target=claim.component,
                 )
             )
-        elif composition.name.endswith(RESERVED_TIMING_SUFFIX) and (
-            composition.name[: -len(RESERVED_TIMING_SUFFIX)] in timing_bases
-        ):
+        else:
             records.append(
                 ConsistencyIssue(
                     rule="name.composition-timing-collision",
                     message=(
                         f"Composition name '{composition.name}' conflicts with the auto-generated SWC-TIMING "
-                        f"name for '{composition.name[: -len(RESERVED_TIMING_SUFFIX)]}', one of whose runnables "
-                        "declares a wcet."
+                        f"name for '{claim.component}', one of whose runnables declares a wcet. {where}"
                     ),
-                    subjects=(Subject(COMPOSITION_LAYER, composition.name),),
-                    target=composition.name[: -len(RESERVED_TIMING_SUFFIX)],
+                    subjects=subjects,
+                    target=claim.component,
                 )
             )
     return records

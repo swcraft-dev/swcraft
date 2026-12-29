@@ -38,7 +38,7 @@ from swcraft_tools import model_state as ms
 from swcraft_tools.auditor import AuditLog
 from swcraft_tools.cli import dispatch
 from swcraft_tools.cli.dispatch import build_parser
-from swcraft_tools.editing import engine, passes, trace_candidates
+from swcraft_tools.editing import engine, passes
 from swcraft_tools.editing.audit import AUDIT_FILENAME, CHANGE_SET_REJECTED, CHANGE_SET_STAGED
 from swcraft_tools.editing.authorization import ApprovalDecision
 from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, handle_request
@@ -500,6 +500,7 @@ def _main(monkeypatch: pytest.MonkeyPatch, *argv: str | Path) -> int:
         pytest.param(("generate", "needs"), id="generate-needs"),
         pytest.param(("generate", "diagrams"), id="generate-diagrams"),
         pytest.param(("resource-report",), id="resource-report"),
+        pytest.param(("links", "view"), id="links-view"),
     ],
 )
 def test_an_opener_command_reads_each_file_once_and_only_in_its_block(
@@ -564,7 +565,8 @@ def test_a_command_off_the_list_reads_with_no_block(
         pytest.param(("diff",), "cmd_diff", False, id="diff"),
         pytest.param(("change-report",), "cmd_change_report", False, id="change-report"),
         pytest.param(("experiment", "allocation"), "cmd_experiment", False, id="experiment-allocation"),
-        pytest.param(("experiment", "trace"), "cmd_experiment", False, id="experiment-trace"),
+        pytest.param(("links", "view"), "cmd_links", True, id="links-view"),
+        pytest.param(("links", "apply"), "cmd_links", False, id="links-apply"),
     ],
 )
 def test_the_dispatch_enters_a_handler_in_the_block_of_its_command(
@@ -591,8 +593,8 @@ def _subcommands() -> list[str]:
     return sorted(subparsers.choices)
 
 
-#: The commands ``_single_read_for`` opens a block for; ``generate`` without a component flag.
-BLOCK_COMMANDS = frozenset({"check-model", "validate", "resource-report", "generate"})
+#: The commands ``_single_read_for`` opens a block for; ``generate`` without a component flag, ``links`` for ``view``.
+BLOCK_COMMANDS = frozenset({"check-model", "validate", "resource-report", "generate", "links"})
 
 
 @pytest.mark.parametrize("command", _subcommands())
@@ -601,7 +603,7 @@ def test_a_block_is_opened_for_the_list_and_for_nothing_else(command: str) -> No
 
     ``import`` writes the model, so a word added to the set would break rule 2, and the opener gate would not see it:
     the gate counts the two calls in ``_single_read_for`` and not their reach."""
-    args = argparse.Namespace(command=command, component=None, all_components=False)
+    args = argparse.Namespace(command=command, component=None, all_components=False, action="view")
 
     is_a_block = not isinstance(dispatch._single_read_for(args), contextlib.nullcontext)
 
@@ -994,33 +996,3 @@ def test_the_retired_storage_refusal_of_pass_d_leaves_a_rejection_on_the_real_lo
     assert CHANGE_SET_STAGED not in [record["operation"] for record in records]
     assert repaired == []
     assert answer == _plant_in_the_real_model_and_discover(project)
-
-
-def test_candidates_for_reads_each_file_once_in_the_composer_and_nothing_else_in_a_block(
-    project: Path, reads: list[tuple[Path, bool]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The block holds the composer call: the snapshot before it and the search after it stand outside."""
-    open_at: dict[str, bool] = {}
-
-    def observed(name: str) -> None:
-        real = getattr(trace_candidates, name)
-
-        def observing(*args: Any, **kwargs: Any) -> Any:
-            open_at[name] = ms._SINGLE_READ.get() is not None
-            return real(*args, **kwargs)
-
-        monkeypatch.setattr(trace_candidates, name, observing)
-
-    for name in ("check_cross_layer_consistency", "read_decisions", "build_index"):
-        observed(name)
-
-    assert handle_request({"operation": "find", "for_requirement": "REQ_EXAMPLE_001"}, project=project)["response"] == (
-        "find"
-    )
-    assert open_at == {"check_cross_layer_consistency": True, "read_decisions": False, "build_index": False}
-
-    in_block = [file for file, opened in reads if opened]
-    assert len(in_block) == len(set(in_block)), "the composer read a file twice in its block"
-    assert len(in_block) == len(list((project / "model").rglob("*.yaml")))
-    assert any(not opened for _, opened in reads), "the request's own snapshot moved into the block"
-    assert ms._SINGLE_READ.get() is None

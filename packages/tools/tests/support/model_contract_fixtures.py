@@ -793,7 +793,7 @@ def coverage_gaps(
 # Expectations rather than loaders, shared here because a test module importing
 # another makes a single disagreement fail twice under two names.
 
-#: The eighteen consumers whose nature is `partial`; a consumer declared or
+#: The nineteen consumers whose nature is `partial`; a consumer declared or
 #: retired with that nature moves it.
 PARTIAL_CONSUMERS = frozenset(
     {
@@ -803,9 +803,10 @@ PARTIAL_CONSUMERS = frozenset(
         "metrics",
         "needs-export",
         "passport",
+        "requirement-links",
         "requirements-import",
         "test-tables",
-        "trace-search",
+        "trace-page",
         "validator",
         "arxml-generation",
         "diagrams",

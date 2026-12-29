@@ -1,0 +1,18 @@
+{
+  "case": "negative--id-with-at",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/id-with-at.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/id-with-at.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/id-with-at.json: /versions/SRS-1/needs/SWR-1@2/id: id must not contain '@': '@' separates a link's version and ':' an element reference\n",
+  "written": [],
+  "removed": []
+}

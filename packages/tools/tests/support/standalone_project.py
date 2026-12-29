@@ -23,6 +23,7 @@ from process_support import output_text, run_captured
 from repo_paths import REPO_ROOT
 from scratch_git import git as _git
 from swcraft_tools import element_identity
+from swcraft_tools.project import TRACE_PAGE_FILE
 from toolchain_install import PROJECT_NAME, build_environment, require_moon
 
 
@@ -36,6 +37,12 @@ def declared_outputs(project: Path) -> dict[str, Path]:
     outputs = manifest["outputs"]
     assert outputs, "the template's manifest declares no outputs"
     return {key: project / value for key, value in outputs.items()}
+
+
+def built_outputs(project: Path) -> dict[str, Path]:
+    """The manifest's artifacts and the trace page, whose name is fixed in ``dist_root``."""
+    manifest = yaml.safe_load((project / "swcraft.yaml").read_text(encoding="utf-8"))
+    return {**declared_outputs(project), "trace": project / manifest["dist_root"] / TRACE_PAGE_FILE}
 
 
 def seed_valid_model(project: Path) -> None:

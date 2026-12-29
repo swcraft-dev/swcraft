@@ -337,6 +337,8 @@ saved to, and a short preview. The preview is not the answer.
    and only when the user asked for a check (`validate` is `check-model`). A warning
    does not block a commit or a build — when you report a `validate`, report both and
    say which is which.
+   When the user asks for the traceability, call `build` with `outputs: ["trace"]`
+   and name the file it wrote; in VS Code it opens with SWCraft: Show Traceability.
 
 7. **`import_component` writes nothing — it plans.** It reads a component ARXML
    export and answers with a ready-to-submit `change_set` request that you submit
@@ -450,10 +452,9 @@ saved to, and a short preview. The preview is not the answer.
    A question about requirements is one `read` at the `requirements` layer with
    `derived` `realised_by` (the elements and members whose `satisfies` names it),
    `allocation` (`allocated: false` where nothing does) or `stale_links` (a link
-   stated at another version than the requirement's, or at none), or one `find` —
-   `text` for the requirements about a topic, `for_requirement` for the elements
-   that could realise one: then explain the server's places and their shared
-   `terms` in the server's order, never rank them yourself.
+   stated at another version than the requirement's, or at none), or one `find`
+   with `text` for the requirements about a topic.
+   To propose requirement links, use `propose_links`, part by part; a person approves every link.
    A question about impact, resources or a diff starts with its count or its
    overview — `impact_of` with `form: "count"`, `resource_report` with no
    argument or with `fits`, `model_diff` with `form: "summary"` — and asks the
@@ -512,17 +513,16 @@ call.
   - Components a partition runs → `guide(section="how-to/ask-about-components#components-a-partition-runs")`
   - Tasks that run on a core → `guide(section="how-to/ask-about-components#tasks-that-run-on-a-core")`
   - Components with a port on an interface → `guide(section="how-to/ask-about-components#components-with-a-port-on-an-interface")`
-- Ask about requirements → `guide(section="how-to/ask-about-requirements")` — Who realises a requirement, what nothing realises, stale links, topics and candidate elements
+- Ask about requirements → `guide(section="how-to/ask-about-requirements")` — Who realises a requirement, what nothing realises, stale links and topics
   - Who realises a requirement → `guide(section="how-to/ask-about-requirements#who-realises-a-requirement")`
   - Requirements nothing realises, and stale links → `guide(section="how-to/ask-about-requirements#requirements-nothing-realises-and-stale-links")`
   - Requirements about a topic → `guide(section="how-to/ask-about-requirements#requirements-about-a-topic")`
-  - Elements that could realise a requirement → `guide(section="how-to/ask-about-requirements#elements-that-could-realise-a-requirement")`
 - Check a memory → `guide(section="how-to/check-memory")` — Whether a memory has room for a new component, and which component takes the most of it
   - Whether a memory holds a new component → `guide(section="how-to/check-memory#ask-whether-the-amount-fits")`
   - The largest consumer of a memory → `guide(section="how-to/check-memory#find-the-largest-consumer")`
 - Connect two components → `guide(section="how-to/connect-components")` — Adding a sender port, a receiver port and the connector between them, in one change
 - Import a component → `guide(section="how-to/import-a-component")` — Importing a component from an ARXML export and wiring it in: budget, composition, connector
-- Link requirements → `guide(section="how-to/link-requirements")` — Adding a requirement, linking an element to it, and confirming links after a new version
+- Link requirements → `guide(section="how-to/link-requirements")` — Adding a requirement, linking it, having the AI propose a document's links, confirming links
 - Move a runnable to another task → `guide(section="how-to/move-a-runnable")` — Moving a runnable's task entry to another task of its partition, with the sequence that names it
 - What a refusal means → `guide(section="how-to/refusals")` — Each code a change or a read is refused with: what it means and what to do next
 - Remove an element → `guide(section="how-to/remove-an-element")` — Removing a component with everything that refers to it, or any other element once nothing does
@@ -1074,6 +1074,8 @@ layer requirements (identity id)
   baseline
   revision
   stub: boolean
+  delivered: map[string, field_value]
+  import_source
 
 layer compositions (identity name)
  kind composition

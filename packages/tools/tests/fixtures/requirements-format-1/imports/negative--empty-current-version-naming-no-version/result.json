@@ -1,0 +1,18 @@
+{
+  "case": "negative--empty-current-version-naming-no-version",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/empty-current-version-naming-no-version.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/empty-current-version-naming-no-version.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/empty-current-version-naming-no-version.json: /current_version: '' names no key of 'versions'\n",
+  "written": [],
+  "removed": []
+}

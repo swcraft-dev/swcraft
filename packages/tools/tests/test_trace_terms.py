@@ -1,7 +1,4 @@
-"""The trace terms leaf: :func:`numbers`, :func:`words` and :func:`is_reported_term`.
-
-The tokeniser's own tests are in ``test_trace_search_evidence.py``.
-"""
+"""The trace terms leaf: its stop words, :func:`numbers`, :func:`words` and :func:`is_reported_term`."""
 
 from __future__ import annotations
 
@@ -11,9 +8,21 @@ from swcraft_tools.trace_terms import (
     STOP_WORDS,
     is_reported_term,
     numbers,
-    tokens,
     words,
 )
+
+
+class TestStopWords:
+    def test_the_stop_words_are_frozen(self) -> None:
+        # 63 function words and 14 words of requirement boilerplate
+        listed = (
+            "an and any are as at be been being but by can could each for from has have if in into is it its "
+            "may might must no not of on only or other shall should so such than that the their then there "
+            "these they this those to under upon was were when where which while who will with within without "
+            "would"
+        ).split() + "all also both every one provide provided provides same use used uses using whether".split()
+        assert frozenset(listed) == STOP_WORDS and len(listed) == len(STOP_WORDS) == 77
+        assert {"shall", "should", "must", "will"} <= STOP_WORDS
 
 
 class TestNumbers:
@@ -53,10 +62,19 @@ class TestWords:
             "the", "brake", "shall", "not", "be", "applied", "a", "2", "nd", "time",
         ]  # fmt: skip
 
-    def test_the_split_is_the_tokenisers(self) -> None:
-        text = "BrakeTemp2Sensor shall limit SR600 within the 10ms window"
-        assert [word for word in words(text) if word in tokens(text)] == tokens(text)
-        assert words("SR600") == ["sr", "600"]
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("BrakeTemp2Sensor", ["brake", "temp", "2", "sensor"]),
+            ("brake_temp-sensor", ["brake", "temp", "sensor"]),
+            ("ECU42Monitor", ["ecu", "42", "monitor"]),
+            ("HTTPServer", ["httpserver"]),
+            ("SR600", ["sr", "600"]),
+            ("", []),
+        ],
+    )
+    def test_the_split(self, text: str, expected: list[str]) -> None:
+        assert words(text) == expected
 
 
 class TestIsReportedTerm:

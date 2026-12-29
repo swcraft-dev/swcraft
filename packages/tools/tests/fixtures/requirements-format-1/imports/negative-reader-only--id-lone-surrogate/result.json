@@ -1,0 +1,18 @@
+{
+  "case": "negative-reader-only--id-lone-surrogate",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative-reader-only/id-lone-surrogate.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/id-lone-surrogate.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/id-lone-surrogate.json: /versions/SRS-1/needs/SWR-?/id: holds a lone surrogate (U+D800), which no UTF-8 text can carry\n",
+  "written": [],
+  "removed": []
+}

@@ -1,0 +1,18 @@
+{
+  "case": "negative-reader-only--current-version-lone-surrogate",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative-reader-only/current-version-lone-surrogate.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/current-version-lone-surrogate.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/current-version-lone-surrogate.json: /current_version: holds a lone surrogate (U+D800), which no UTF-8 text can carry\n",
+  "written": [],
+  "removed": []
+}

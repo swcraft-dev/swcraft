@@ -1,0 +1,611 @@
+{
+  "documents": [
+    {
+      "counts": {
+        "approved": 15,
+        "linked": 12,
+        "proposed": 6,
+        "requirements": 22,
+        "unclear": 1
+      },
+      "document": "Several Spec",
+      "stem": "several-spec-40318544"
+    }
+  ],
+  "elements": [
+    {
+      "address": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "description": "delivers the coolant flow",
+      "fullName": "Pump",
+      "kind": "swc",
+      "label": "swc:Pump",
+      "ports": [
+        "pFlow",
+        "pService"
+      ],
+      "runnables": [
+        "Run_Pump"
+      ]
+    },
+    {
+      "address": {
+        "kind": "port",
+        "name": "pFlow",
+        "owner": "Pump"
+      },
+      "description": "the delivered coolant flow",
+      "fullName": "Pump.pFlow",
+      "kind": "port",
+      "label": "port:Pump.pFlow"
+    },
+    {
+      "address": {
+        "kind": "port",
+        "name": "pService",
+        "owner": "Pump"
+      },
+      "description": "the pump service",
+      "fullName": "Pump.pService",
+      "kind": "port",
+      "label": "port:Pump.pService"
+    },
+    {
+      "address": {
+        "kind": "runnable",
+        "name": "Run_Pump",
+        "owner": "Pump"
+      },
+      "description": "pump drive step",
+      "fullName": "Pump.Run_Pump",
+      "kind": "runnable",
+      "label": "runnable:Pump.Run_Pump"
+    },
+    {
+      "address": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "description": "limits the coolant flow",
+      "fullName": "Valve",
+      "kind": "swc",
+      "label": "swc:Valve",
+      "ports": [
+        "pFlowIn"
+      ],
+      "runnables": [
+        "Run_Valve"
+      ]
+    },
+    {
+      "address": {
+        "kind": "port",
+        "name": "pFlowIn",
+        "owner": "Valve"
+      },
+      "description": "the coolant flow input",
+      "fullName": "Valve.pFlowIn",
+      "kind": "port",
+      "label": "port:Valve.pFlowIn"
+    },
+    {
+      "address": {
+        "kind": "runnable",
+        "name": "Run_Valve",
+        "owner": "Valve"
+      },
+      "description": "valve limit step",
+      "fullName": "Valve.Run_Valve",
+      "kind": "runnable",
+      "label": "runnable:Valve.Run_Valve"
+    },
+    {
+      "address": {
+        "kind": "interface",
+        "name": "IFlow",
+        "owner": null
+      },
+      "description": "the coolant flow signal",
+      "fullName": "IFlow",
+      "kind": "interface",
+      "label": "interface:IFlow"
+    },
+    {
+      "address": {
+        "kind": "interface",
+        "name": "IService",
+        "owner": null
+      },
+      "description": "the pump service",
+      "fullName": "IService",
+      "kind": "interface",
+      "label": "interface:IService"
+    },
+    {
+      "address": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "description": "the cyclic task",
+      "fullName": "Task10ms",
+      "kind": "task",
+      "label": "task:Task10ms"
+    },
+    {
+      "address": {
+        "kind": "partition",
+        "name": "AppPart",
+        "owner": null
+      },
+      "description": "the application partition",
+      "fullName": "AppPart",
+      "kind": "partition",
+      "label": "partition:AppPart"
+    },
+    {
+      "address": {
+        "kind": "core",
+        "name": "Core0",
+        "owner": null
+      },
+      "description": "the application core",
+      "fullName": "Core0",
+      "kind": "core",
+      "label": "core:Core0"
+    },
+    {
+      "address": {
+        "kind": "processor",
+        "name": "Mcu",
+        "owner": null
+      },
+      "description": "the controller",
+      "fullName": "Mcu",
+      "kind": "processor",
+      "label": "processor:Mcu"
+    },
+    {
+      "address": {
+        "kind": "memory",
+        "name": "Ram",
+        "owner": null
+      },
+      "description": "the main memory",
+      "fullName": "Ram",
+      "kind": "memory",
+      "label": "memory:Ram"
+    }
+  ],
+  "kind": "link-view",
+  "problems": [
+    "requirement-links/several-spec-40318544.proposals.json: 'SE-10' names swc:Gone, which the model no longer holds"
+  ],
+  "requirements": [
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-1.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:892a7e794ceb469bbe5700dd4549cd8cb6faa7b87c56db7ec508fadeadb8f295",
+      "id": "SE-1",
+      "links": [],
+      "title": "Several SE-1",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-10.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:4eaac060e4fb9866353667b51caca5ca67aa10cb9f3648e093e2d11fff969a91",
+      "id": "SE-10",
+      "links": [],
+      "title": "Several SE-10",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-11.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:910cfb0ae05125382a8f4da7b53556827306c9142c18519a1d1c0bac3e22ce7f",
+      "id": "SE-11",
+      "links": [
+        {
+          "element": "swc:Pump",
+          "version": null
+        }
+      ],
+      "title": "Several SE-11",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-12.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:064672171884897377a81f28812d55b2aaaf33b9dba3889e3b58f74cb116aee6",
+      "id": "SE-12",
+      "links": [
+        {
+          "element": "task:Task10ms",
+          "version": null
+        }
+      ],
+      "title": "Several SE-12",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-13.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:2d0561cb14881c1d43b16c4153d3a3c48bc6ae35aa2fb5492565f3648aa07353",
+      "id": "SE-13",
+      "links": [
+        {
+          "element": "swc:Pump",
+          "version": 1
+        }
+      ],
+      "title": "Several SE-13",
+      "version": 2
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-14.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:11900c0f62e8beb979f30a397c4fb69c95581ef819dd73e45940bdec0752d1bf",
+      "id": "SE-14",
+      "links": [
+        {
+          "element": "swc:Pump",
+          "version": null
+        }
+      ],
+      "title": "Several SE-14",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-15.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:032a51f0e0705a69a26679091382df4c2caae5ddfb2bc15e4bb760a5f221a42e",
+      "id": "SE-15",
+      "links": [
+        {
+          "element": "swc:Valve",
+          "version": null
+        }
+      ],
+      "title": "Several SE-15",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-16.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:95ce4e2cbeb5dd66179871c56f7b679b5b79140c7db5004ed0e08f81c0829830",
+      "id": "SE-16",
+      "links": [],
+      "title": "Several SE-16",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-17.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:7267167f3026ed8c01276e6646649aa3d405001e0a4d478826ecedb72d1e92fe",
+      "id": "SE-17",
+      "links": [],
+      "title": "Several SE-17",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-18.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:ded24001e3a94b15ba883f56cb2180a8e94c6fbe146fb566cc3d13b2a21a5672",
+      "id": "SE-18",
+      "links": [
+        {
+          "element": "swc:Pump",
+          "version": null
+        }
+      ],
+      "title": "Several SE-18",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-19.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:d96d515e3a8fa514412d146ea6b4589113b1296d909d6e5b23383d8c09814605",
+      "id": "SE-19",
+      "links": [
+        {
+          "element": "swc:Pump",
+          "version": 1
+        }
+      ],
+      "title": "Several SE-19",
+      "version": 2
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-2.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:c7d7ee7bc5c58bcfaa42aebd48b180de2c54f69634f15202a495087fe3e58f39",
+      "id": "SE-2",
+      "links": [],
+      "title": "Several SE-2",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-20.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:8de8a604fd28253c85f44ceb4c22b61348c6d7107fac3d70a17b5fc56596fe57",
+      "id": "SE-20",
+      "links": [
+        {
+          "element": "swc:Pump",
+          "version": null
+        },
+        {
+          "element": "task:Task10ms",
+          "version": null
+        }
+      ],
+      "title": "Several SE-20",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-21.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:d43bea6f66499558ecce1dc38830c37dc578fba7977dd0c3050a9eb30de36619",
+      "id": "SE-21",
+      "links": [
+        {
+          "element": "task:Task10ms",
+          "version": null
+        }
+      ],
+      "title": "Several SE-21",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-22.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:92f075b75a0d979060f4f6cd80e173c9170bf889e4d8a4a1ce6e3c834663635b",
+      "id": "SE-22",
+      "links": [
+        {
+          "element": "task:Task10ms",
+          "version": null
+        }
+      ],
+      "title": "Several SE-22",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-23.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:f1ded818f5263f94b43de74b06ebad12b1a870f8db36da66d418ccbc0aa86c4e",
+      "id": "SE-23",
+      "links": [
+        {
+          "element": "swc:Pump",
+          "version": null
+        },
+        {
+          "element": "swc:Valve",
+          "version": null
+        }
+      ],
+      "title": "Several SE-23",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-24.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:1380f3aad243dc754164c680d345704123afc31f20b8f93f74695c43c5e46176",
+      "id": "SE-24",
+      "links": [
+        {
+          "element": "swc:Pump",
+          "version": 1
+        }
+      ],
+      "title": "Several SE-24",
+      "version": 2
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-3.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:1e80b547e890d8999e1798ce3fcb2b9ee14a3e63e8d8b54400ddbaa52551b91a",
+      "id": "SE-3",
+      "links": [],
+      "title": "Several SE-3",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-6.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:1c6445c523691e021ed8e2f96808f756131ac807b13ae644d9b947db8f4b8eca",
+      "id": "SE-6",
+      "links": [],
+      "title": "Several SE-6",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-7.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:e13644a55b48bf42d4518b4d7b2f8cb527070ac6ac5d490bd3b8dcbae92a9234",
+      "id": "SE-7",
+      "links": [],
+      "title": "Several SE-7",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-8.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:1f356911aee87632fa77551f15a9fb422d777bfccb54d5cc61dd3a6ef77c30c2",
+      "id": "SE-8",
+      "links": [],
+      "title": "Several SE-8",
+      "version": 1
+    },
+    {
+      "context": "sha256:d65127941dedf7367cb54db7200ebb0b3f5e9b270e5e805ff400fb14c7101b48",
+      "delivered": [
+        {
+          "name": "type",
+          "value": "req"
+        }
+      ],
+      "description": "It holds SE-9.",
+      "document": "Several Spec",
+      "fingerprint": "sha256:591022ca296fddad659823d2421f3ac4904951bd5a3186e96ff5e63c02fa6bc3",
+      "id": "SE-9",
+      "links": [],
+      "title": "Several SE-9",
+      "version": 1
+    }
+  ],
+  "schemaVersion": 1
+}

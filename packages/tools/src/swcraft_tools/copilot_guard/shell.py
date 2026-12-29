@@ -36,6 +36,7 @@ from swcraft_tools.copilot_guard.shared import (
     unreadable_manifest_reason,
 )
 from swcraft_tools.project import (
+    LINKS_STORE_DIRECTORY,
     MANIFEST_FILENAME,
     SwcraftProject,
     path_contains,
@@ -168,6 +169,10 @@ _SUBSTITUTIONS = ("`", "$(", "<(", ">(")
 #: manifest is judged by those outputs (:data:`_SWCRAFT_BUILDS`).
 _SWCRAFT_READS = frozenset({"check-model", "diff", "impact", "list", "metrics", "query", "resource-report"})
 
+#: The one ``swcraft`` subcommand that reads only with one action: ``links view``, its action right after the
+#: subcommand; ``links apply`` writes the model and the approvals files.
+_SWCRAFT_LINKS_VIEW = ("links", "view")
+
 #: The word prefixes of the output options, which make every ``swcraft`` reader write.
 _OUTPUT_OPTION_PREFIXES = ("-o", "--o")
 
@@ -188,7 +193,7 @@ _REPORT_WRITING_PREFIXES = (*_OUTPUT_OPTION_PREFIXES, "--r")
 _SWCRAFT_BUILDS: dict[str, tuple[frozenset[str] | None, frozenset[str], frozenset[str]]] = {
     "validate": (None, frozenset({"--warnings-as-errors"}), frozenset({"--project"})),
     "generate": (
-        frozenset({"arxml", "diagrams", "needs"}),
+        frozenset({"arxml", "diagrams", "needs", "trace"}),
         frozenset(),
         frozenset({"--project", "--component", "--arxml-version"}),
     ),
@@ -228,6 +233,8 @@ _MODEL_FOLDER = "model-folder"
 
 #: The shell judge's verdict on a word reaching the review hand-off directory (the Claude Code dialect alone).
 _HANDOFF = "handoff"
+#: The shell judge's verdict on a word outside a read naming the links store or a path in it.
+_STORE = "store"
 #: The shell judge's verdict on a word outside a read reaching the SWCraft home, or naming a folder above it (the
 #: Claude Code and Kiro dialects).
 _HOME = "home"
@@ -331,6 +338,21 @@ def guard_input_ancestors(protected: tuple[str, ...], project_root: str | None) 
     return frozenset(found)
 
 
+def links_store_paths(project: SwcraftProject) -> tuple[str, ...]:
+    """Return the links store's directory in *project*, resolved and as named (:func:`lexical`), casefolded.
+
+    A path lies in the store when either of its forms lies in either of these. The store's entries are never read,
+    so its size bounds nothing."""
+    root = project.resolved_project_root
+    forms = (resolve(Path(root), LINKS_STORE_DIRECTORY), lexical(root, LINKS_STORE_DIRECTORY))
+    return tuple(dict.fromkeys(form.casefold() for form in forms if form is not None))
+
+
+def in_links_store(store: tuple[str, ...], forms: tuple[str, ...]) -> bool:
+    """Whether one of the casefolded *forms* is the links store or lies in it (:func:`links_store_paths`)."""
+    return any(path_contains(folder, form) for folder in store for form in forms)
+
+
 def model_ancestors(project: SwcraftProject) -> frozenset[str]:
     """The folders strictly between the resolved project directory and the model root, casefolded.
 
@@ -362,6 +384,7 @@ def _decide_patch(
     model_root = project.resolved_model_root.casefold()
     ancestors = guard_input_ancestors(protected, project.resolved_project_root)
     model_folders = model_ancestors(project)
+    store = links_store_paths(project)
     readings = 0
     for path in paths:
         readings += _component_count(path)
@@ -390,6 +413,8 @@ def _decide_patch(
             return Decision(allow=False, reason=guard_input_reason("patch"))
         if any(form in model_folders for form in forms):
             return Decision(allow=False, reason=model_folder_reason(project, "patch"))
+        if in_links_store(store, forms):
+            return Decision(allow=False, reason=links_store_reason("patch"))
     return model_path_decision(project, directory, paths, end=deadline.end)
 
 
@@ -481,6 +506,8 @@ def decide_shell(
         return Decision(allow=False, reason=handoff_reason())
     if verdict == _HOME:
         return Decision(allow=False, reason=home_reason())
+    if verdict == _STORE:
+        return Decision(allow=False, reason=links_store_reason("command"))
     if verdict == _GUARD_INPUT:
         return Decision(allow=False, reason=guard_input_reason("command"))
     if verdict == _MODEL_FOLDER:
@@ -557,7 +584,9 @@ class _ShellJudge:
     *home* is the resolved SWCraft home, judged as a guard input is -- a reader
     may name what is below it -- with the verdict :data:`_HOME`, a literal word
     outside a read naming a folder above it (no filesystem root) included;
-    ``None`` judges none. With *msys* (Git Bash on Windows) every expansion and
+    ``None`` judges none. *project*'s links store (:func:`links_store_paths`) is
+    judged as a guard input is, with the verdict :data:`_STORE`; its entries are
+    never listed. With *msys* (Git Bash on Windows) every expansion and
     literal path of the form ``/x/...`` is judged a second time as the drive path
     ``X:/...``.
     """
@@ -586,6 +615,7 @@ class _ShellJudge:
         self.protected = protected
         self.ancestors = guard_input_ancestors(protected, project_root)
         self.model_folders = model_ancestors(project) if project is not None else frozenset()
+        self.store = links_store_paths(project) if project is not None else ()
         #: The resolved project directory, below which a glob's real matches are read.
         self.project_root = project_root
         self.readings = 0
@@ -718,6 +748,8 @@ class _ShellJudge:
             return None
         if self._in_home(forms) or self._above_home(resolved):
             return _HOME
+        if in_links_store(self.store, forms):
+            return _STORE
         if any(path_contains(target.casefold(), form) for target in self.protected for form in forms):
             return _GUARD_INPUT
         if any(form in self.ancestors for form in forms):
@@ -844,6 +876,8 @@ class _ShellJudge:
                 self._reaches(start, pattern, self.home) or (not pattern and self._above_home(str(start)))
             ):
                 return _HOME
+            if any(self._reaches(start, pattern, folder) for folder in self.store):
+                return _STORE
             self._spend(self.input_charge)
             if any(self._reaches(start, pattern, target) for target in self.protected):
                 return _GUARD_INPUT
@@ -924,6 +958,8 @@ class _ShellJudge:
                     return f"{label} cannot be resolved"
                 if paths_overlap(model_root, path):
                     return f"{label} points into the model directory"
+                if any(paths_overlap(folder, path) for folder in self.store):
+                    return f"{label} points into the links store"
                 if any(paths_overlap(target, path) for target in self.protected):
                     return f"{label} points at one of them"
         return None
@@ -1073,6 +1109,8 @@ class _ShellJudge:
         forms = (folded, os.path.normpath(named).casefold())
         if self._in_home(forms):
             return _HOME
+        if in_links_store(self.store, forms):
+            return _STORE
         if any(path_contains(target.casefold(), form) for target in self.protected for form in forms):
             return _GUARD_INPUT
         if last and any(form in self.ancestors for form in forms):
@@ -1862,17 +1900,15 @@ def _simple_commands(tokens: list[str]) -> list[list[tuple[str, str | None]]]:
 def _reads_only(words: list[str]) -> bool:
     """Whether a simple command runs nothing and writes nothing the agent names.
 
-    The readers are :data:`_READER_COMMANDS` and :data:`_SWCRAFT_READS`.
+    The readers are :data:`_READER_COMMANDS` and ``swcraft`` as :func:`_swcraft_reads` reads it.
 
     A command of keywords alone writes nothing. A leading variable assignment makes it no reader
     (``GIT_EXTERNAL_DIFF=rm git diff``). A wrapper is unwrapped to the command it runs; one the guard cannot
-    parse, one that sets a variable and one naming no command make no reader. ``swcraft`` reads with a
-    subcommand of :data:`_SWCRAFT_READS` and no word opening with ``-o`` or ``--o``, nor ``resource-report`` or
-    ``metrics`` with one opening with ``--r``; ``less`` and ``more`` with no word opening with ``-`` or ``+``
-    (``-o`` writes a log file, ``+`` runs a command); ``file`` without ``-C`` / ``--compile``, which writes a
-    compiled magic file. A command any word of which holds a command or process substitution is none. The name
-    is the bare word, a wrapper's too: a command word holding a path separator (``notes/cat``) may be any
-    program.
+    parse, one that sets a variable and one naming no command make no reader. ``less`` and ``more`` read with
+    no word opening with ``-`` or ``+`` (``-o`` writes a log file, ``+`` runs a command); ``file`` without
+    ``-C`` / ``--compile``, which writes a compiled magic file. A command any word of which holds a command or
+    process substitution is none. The name is the bare word, a wrapper's too: a command word holding a path
+    separator (``notes/cat``) may be any program.
     """
     if any(marker in word for word in words for marker in _SUBSTITUTIONS):
         return False
@@ -1892,10 +1928,7 @@ def _reads_only(words: list[str]) -> bool:
     name = command[0]
     rest = command[1:]
     if name == "swcraft":
-        if not rest or rest[0] not in _SWCRAFT_READS:
-            return False
-        writing = _REPORT_WRITING_PREFIXES if rest[0] in _SWCRAFT_REPORT_COMMANDS else _OUTPUT_OPTION_PREFIXES
-        return not any(word.startswith(writing) for word in rest)
+        return _swcraft_reads(rest)
     if name not in _READER_COMMANDS:
         return False
     if name in ("less", "more"):
@@ -1906,6 +1939,21 @@ def _reads_only(words: list[str]) -> bool:
             for word in rest
         )
     return True
+
+
+def _swcraft_reads(rest: list[str]) -> bool:
+    """Whether ``swcraft`` with the words *rest* after it runs nothing and writes nothing the agent names.
+
+    A subcommand of :data:`_SWCRAFT_READS` with no word opening with ``-o`` or ``--o``, nor ``resource-report`` or
+    ``metrics`` with one opening with ``--r``; or ``links view`` (:data:`_SWCRAFT_LINKS_VIEW`) with neither."""
+    writing: tuple[str, ...]
+    if tuple(rest[:2]) == _SWCRAFT_LINKS_VIEW:
+        writing = _REPORT_WRITING_PREFIXES
+    elif rest and rest[0] in _SWCRAFT_READS:
+        writing = _REPORT_WRITING_PREFIXES if rest[0] in _SWCRAFT_REPORT_COMMANDS else _OUTPUT_OPTION_PREFIXES
+    else:
+        return False
+    return not any(word.startswith(writing) for word in rest)
 
 
 def _bash_quotes(text: str) -> str:
@@ -2179,6 +2227,15 @@ def model_folder_reason(project: SwcraftProject, kind: str) -> str:
         f"SWCraft: in this project {model_subject(project)} is changed through the SWCraft tools, whose changes the "
         f"panel reviews; this {kind} names a folder that holds it, and removing or moving that folder removes or "
         "moves the model, so it is refused. Use the SWCraft MCP tool `change_set` for a model change."
+    )
+
+
+def links_store_reason(kind: str) -> str:
+    """The denial of a patch, edit or command that writes or names the links store outside a read."""
+    return (
+        "SWCraft: approvals are made in the Link Requirements tab, never by an assistant; this "
+        f"{kind} writes or names this project's links store, `{LINKS_STORE_DIRECTORY}/`, outside a read, so it is "
+        "refused. A reading command may read it, and `swcraft links view` shows it."
     )
 
 

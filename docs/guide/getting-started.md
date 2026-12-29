@@ -532,7 +532,7 @@ swcraft check-model --project swcraft.yaml
 
 <!-- purpose: Generating the diagrams and the Sphinx-Needs file after the ARXML -->
 
-The ARXML is one of three outputs, and `validate` has already produced it. The other two are
+The ARXML is one of four outputs, and `validate` has already produced it. Two more are
 the diagrams and your architecture requirements with their trace, as a Sphinx-Needs file:
 
 ```sh
@@ -546,7 +546,9 @@ of the editor and a browser opens from the file, and the
 above. [Diagrams](diagrams.md) is about
 reading the first of them, and [Publishing the architecture to the requirements
 team](cli.md#publishing-the-architecture-to-the-requirements-team) about what the second carries and
-how the requirements team loads it.
+how the requirements team loads it. The fourth, `swcraft generate trace --project swcraft.yaml`,
+draws `dist/trace.html`, a page for your own look at which requirements are linked to what
+([Traceability](vscode.md#traceability)).
 
 ## Where to go next { #where-to-go-next }
 

@@ -223,11 +223,12 @@ def test_requirement_summary_carries_its_required_description(snapshot: Any, reg
         "id": "REQ_EXAMPLE_001",
         "title": "Example requirement for ExampleSWC",
         "description": "The system shall provide example functionality via ExampleSWC.",
-        # `version` and `source` are required scalars, and `derived_from` a
-        # collection counted like any other.
+        # `version` and `source` are required scalars; `derived_from` and the
+        # `delivered` map are collections, counted like any other.
         "version": 1,
         "source": "architecture",
         "derived_from": 0,
+        "delivered": 0,
     }
 
 

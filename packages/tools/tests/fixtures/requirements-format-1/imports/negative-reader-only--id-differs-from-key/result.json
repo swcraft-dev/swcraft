@@ -1,0 +1,18 @@
+{
+  "case": "negative-reader-only--id-differs-from-key",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative-reader-only/id-differs-from-key.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/id-differs-from-key.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/id-differs-from-key.json: /versions/SRS-1/needs/SWR-2/id: 'SWR-1' is filed under the key 'SWR-2': a need's id is the key it is filed under\n",
+  "written": [],
+  "removed": []
+}

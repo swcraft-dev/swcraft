@@ -19,7 +19,7 @@ import yaml
 from repo_paths import REPO_ROOT
 from swcraft_tools import editor_schema
 from swcraft_tools.model_registry import KindFacts, ModelRegistry, current_registry
-from swcraft_tools.project import manifest_keys
+from swcraft_tools.project import ANY_KEY, manifest_keys
 from swcraft_tools.undeclared_keys import UndeclaredKey, undeclared_keys, undeclared_manifest_keys
 from swcraft_tools.yaml_load import load_yaml_document
 
@@ -391,7 +391,7 @@ def test_the_registry_is_resolved_in_the_body() -> None:
 
 
 def _manifest(text: str) -> list[tuple[str, str, tuple[Any, ...]]]:
-    return _named(undeclared_manifest_keys(text, load_yaml_document(text), manifest_keys()))
+    return _named(undeclared_manifest_keys(text, load_yaml_document(text), manifest_keys(), any_key=ANY_KEY))
 
 
 def test_every_declared_manifest_key_passes() -> None:
@@ -431,3 +431,23 @@ def test_an_empty_manifest_key_gives_an_empty_name() -> None:
 @pytest.mark.parametrize("text", ["", "- a\n- list\n", "just a scalar\n", "name: p\noutputs: dist\n"])
 def test_a_manifest_shape_the_loader_refuses_gives_no_result(text: str) -> None:
     assert _manifest(text) == []
+
+
+def test_a_misspelt_key_inside_a_source_of_the_answers_block_names_its_mapping() -> None:
+    text = "name: p\nrequirements_import:\n  sources:\n    brake:\n      types: {}\n      parents: [a]\n"
+    assert _manifest(text) == [
+        (
+            "manifest.requirements_import.sources.*",
+            "parents",
+            (("field", "requirements_import"), ("field", "sources"), ("field", "brake")),
+        )
+    ]
+
+
+def test_the_answers_block_s_own_maps_are_not_walked_and_its_top_is() -> None:
+    """A type, a field or a value is the team's name, never a declared key; a key beside `sources` is undeclared."""
+    text = (
+        "name: p\nrequirements_import:\n  source: {}\n  sources:\n    brake:\n"
+        "      types: {anything: requirement}\n      asil: {safety: {X: B}}\n"
+    )
+    assert _manifest(text) == [("manifest.requirements_import", "source", (("field", "requirements_import"),))]

@@ -1,8 +1,8 @@
 // The report runs driven through a recording fake host over temporary workspaces: the
-// experiments (the trace kind's hand-over, the setting read for the project folder and refused
-// before the run), Change Report and Architecture Metrics (one click, the run, the record, then
-// the preview), and the report tail Build and Resource Report share (the report line, the file
-// on disk, the workspace folder, the preview and its refresh).
+// experiments (the setting read for the project folder and refused before the run), Change
+// Report and Architecture Metrics (one click, the run, the record, then the preview), and the
+// report tail Build and Resource Report share (the report line, the file on disk, the workspace
+// folder, the preview and its refresh).
 //
 // What these do not reach: the host's VS Code implementation in commands.ts (one expression per
 // member: which setting scope, which channel, which spawn, which Markdown command), the
@@ -131,13 +131,6 @@ test("experiment returns on a failed run and refuses a bad setting before the ru
   assert.ok(refusal !== undefined);
   assert.deepEqual(refused.host.events, [`channel ${refusal}`, `warn ${refusal}`]);
   assert.equal(refused.host.queries.get(`setting ${refused.root} ${setting}`), 1);
-});
-
-test("experiment hands the trace kind to the trace search before anything else", async () => {
-  const { host, runs } = setup();
-  await runs.experiment("trace");
-  assert.deepEqual(host.events, ["traceSearch"]);
-  assert.equal(host.queries.size, 0, "no project resolved, no setting read");
 });
 
 test("an unresolved project ends each run before anything else", async () => {

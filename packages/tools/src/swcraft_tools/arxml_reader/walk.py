@@ -81,6 +81,27 @@ _TYPED_ELEMENT_READERS = {
 }
 
 
+#: The tags a component's or a composition's mapper reads straight from their container, by the list each is in.
+#: A path two of them in two lists share is decided where both are mapped (``ImportModel.shared_paths``); two of one
+#: list keep the walk's line, and that list's mapper refuses the second by name as well. A composition reads no
+#: ``behaviours``: the composition mapper skips such a declaration of a shared path itself.
+LIST_READ_FROM_ITS_CONTAINER = {
+    "P-PORT-PROTOTYPE": "ports",
+    "R-PORT-PROTOTYPE": "ports",
+    "PR-PORT-PROTOTYPE": "ports",
+    "SW-COMPONENT-PROTOTYPE": "members",
+    "ASSEMBLY-SW-CONNECTOR": "connectors",
+    "DELEGATION-SW-CONNECTOR": "connectors",
+    "SWC-INTERNAL-BEHAVIOR": "behaviours",
+}
+
+
+def _decided_by_a_mapper(first: str, later: str) -> bool:
+    """Whether a path declared as *first* and then as *later* is left to the mappers rather than dropped here."""
+    lists = (LIST_READ_FROM_ITS_CONTAINER.get(first), LIST_READ_FROM_ITS_CONTAINER.get(later))
+    return None not in lists and lists[0] != lists[1]
+
+
 def _extract_typed_elements(model: ImportModel) -> None:
     """Post-pass over the path index: turn every recognized top-level element into its typed dataclass.
 
@@ -194,7 +215,8 @@ def _index_named_element(el: ET.Element, parent_path: str, model: ImportModel) -
     Skipped and reported:
 
     * a second element computing an already indexed path: the first is kept, the colliding one and its subtree
-      are not indexed;
+      are not indexed -- unless the two are of two lists of :data:`LIST_READ_FROM_ITS_CONTAINER`: then the
+      later one is judged and walked too, and kept in ``ImportModel.shared_paths`` for its mapper to decide;
     * an element outside the AUTOSAR namespace (checked first), tagged `{namespace}LOCAL` (`{}LOCAL` for none) so
       that it equals no deferred element tag, with nothing under it walked;
     * a direct `ADMIN-DATA` child, once per element, its content neither imported nor preserved -- except, on a
@@ -230,7 +252,8 @@ def _index_named_element(el: ET.Element, parent_path: str, model: ImportModel) -
     name = el.findtext(SHORT_NAME)
     if name is not None:
         path = f"{parent_path}/{name}"
-        if path in model.path_index:
+        first = model.path_index.get(path)
+        if first is not None and not _decided_by_a_mapper(first.tag, local_tag(el.tag)):
             # One file declaring one path twice is not a split (splitting is across files, GST R4.3.0
             # :1065-1071): the two share one parent and so one name space -- [constr_2508], unless the file is
             # variant-rich. There the line drops "malformed export", which the variant clause would contradict.
@@ -252,14 +275,21 @@ def _index_named_element(el: ET.Element, parent_path: str, model: ImportModel) -
         report_documentation_group(el, path, tag, model.skip_log)
         uuid = source_uuid(el)
         if uuid is not None and tag in UUID_CARRYING_TAGS:
-            model.source_uuids[path] = uuid
+            # Of a shared path, the first stated: the first declaration is indexed before the walk can know that a
+            # later one shares its path. The composition mapper replaces it with the kept declaration's
+            # (`MappedCompositions.shared_path_uuids`); a component's port and behaviour keep this one.
+            model.source_uuids.setdefault(path, uuid)
         judged = tag != "SWC-INTERNAL-BEHAVIOR"
-        model.path_index[path] = RawElement(
+        raw = RawElement(
             path=path,
             tag=tag,
             node=el,
             description=extract_description(el, path if judged else None, model.skip_log if judged else None),
         )
+        if first is not None:
+            model.shared_paths.setdefault(path, [first]).append(raw)
+        else:
+            model.path_index[path] = raw
     else:
         path = parent_path
 

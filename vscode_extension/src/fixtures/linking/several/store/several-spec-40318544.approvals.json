@@ -1,0 +1,353 @@
+{
+  "approvals": [
+    {
+      "fingerprint": "sha256:4eaac060e4fb9866353667b51caca5ca67aa10cb9f3648e093e2d11fff969a91",
+      "instead": {
+        "kind": "swc",
+        "name": "Gone",
+        "owner": null
+      },
+      "proposedBy": "person",
+      "requirement": "SE-10",
+      "target": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:4eaac060e4fb9866353667b51caca5ca67aa10cb9f3648e093e2d11fff969a91",
+      "proposedBy": "ai",
+      "requirement": "SE-10",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:910cfb0ae05125382a8f4da7b53556827306c9142c18519a1d1c0bac3e22ce7f",
+      "proposedBy": "ai",
+      "requirement": "SE-11",
+      "target": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:064672171884897377a81f28812d55b2aaaf33b9dba3889e3b58f74cb116aee6",
+      "proposedBy": "ai",
+      "requirement": "SE-12",
+      "target": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "applied": true,
+      "fingerprint": "sha256:11900c0f62e8beb979f30a397c4fb69c95581ef819dd73e45940bdec0752d1bf",
+      "proposedBy": "ai",
+      "requirement": "SE-14",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:11900c0f62e8beb979f30a397c4fb69c95581ef819dd73e45940bdec0752d1bf",
+      "proposedBy": "ai",
+      "requirement": "SE-14",
+      "target": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:032a51f0e0705a69a26679091382df4c2caae5ddfb2bc15e4bb760a5f221a42e",
+      "instead": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "proposedBy": "person",
+      "requirement": "SE-15",
+      "target": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:95ce4e2cbeb5dd66179871c56f7b679b5b79140c7db5004ed0e08f81c0829830",
+      "proposedBy": "ai",
+      "requirement": "SE-16",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:ded24001e3a94b15ba883f56cb2180a8e94c6fbe146fb566cc3d13b2a21a5672",
+      "proposedBy": "person",
+      "requirement": "SE-18",
+      "target": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:d96d515e3a8fa514412d146ea6b4589113b1296d909d6e5b23383d8c09814605",
+      "proposedBy": "ai",
+      "requirement": "SE-19",
+      "target": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "version": 2
+    },
+    {
+      "fingerprint": "sha256:c7d7ee7bc5c58bcfaa42aebd48b180de2c54f69634f15202a495087fe3e58f39",
+      "proposedBy": "ai",
+      "requirement": "SE-2",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:c7d7ee7bc5c58bcfaa42aebd48b180de2c54f69634f15202a495087fe3e58f39",
+      "proposedBy": "ai",
+      "requirement": "SE-2",
+      "target": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "applied": true,
+      "fingerprint": "sha256:8de8a604fd28253c85f44ceb4c22b61348c6d7107fac3d70a17b5fc56596fe57",
+      "proposedBy": "ai",
+      "requirement": "SE-20",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "applied": true,
+      "fingerprint": "sha256:8de8a604fd28253c85f44ceb4c22b61348c6d7107fac3d70a17b5fc56596fe57",
+      "instead": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "proposedBy": "person",
+      "requirement": "SE-20",
+      "target": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:d43bea6f66499558ecce1dc38830c37dc578fba7977dd0c3050a9eb30de36619",
+      "proposedBy": "ai",
+      "requirement": "SE-21",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:d43bea6f66499558ecce1dc38830c37dc578fba7977dd0c3050a9eb30de36619",
+      "instead": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "proposedBy": "person",
+      "requirement": "SE-21",
+      "target": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:92f075b75a0d979060f4f6cd80e173c9170bf889e4d8a4a1ce6e3c834663635b",
+      "proposedBy": "ai",
+      "requirement": "SE-22",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:92f075b75a0d979060f4f6cd80e173c9170bf889e4d8a4a1ce6e3c834663635b",
+      "proposedBy": "ai",
+      "requirement": "SE-22",
+      "target": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "applied": true,
+      "fingerprint": "sha256:f1ded818f5263f94b43de74b06ebad12b1a870f8db36da66d418ccbc0aa86c4e",
+      "proposedBy": "ai",
+      "requirement": "SE-23",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "applied": true,
+      "fingerprint": "sha256:f1ded818f5263f94b43de74b06ebad12b1a870f8db36da66d418ccbc0aa86c4e",
+      "proposedBy": "ai",
+      "requirement": "SE-23",
+      "target": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:1380f3aad243dc754164c680d345704123afc31f20b8f93f74695c43c5e46176",
+      "proposedBy": "ai",
+      "requirement": "SE-24",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 2
+    },
+    {
+      "fingerprint": "sha256:1380f3aad243dc754164c680d345704123afc31f20b8f93f74695c43c5e46176",
+      "proposedBy": "ai",
+      "requirement": "SE-24",
+      "target": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "version": 2
+    },
+    {
+      "fingerprint": "sha256:1e80b547e890d8999e1798ce3fcb2b9ee14a3e63e8d8b54400ddbaa52551b91a",
+      "proposedBy": "ai",
+      "requirement": "SE-3",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:1c6445c523691e021ed8e2f96808f756131ac807b13ae644d9b947db8f4b8eca",
+      "proposedBy": "person",
+      "requirement": "SE-6",
+      "target": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:e13644a55b48bf42d4518b4d7b2f8cb527070ac6ac5d490bd3b8dcbae92a9234",
+      "proposedBy": "person",
+      "requirement": "SE-7",
+      "target": null,
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:1f356911aee87632fa77551f15a9fb422d777bfccb54d5cc61dd3a6ef77c30c2",
+      "proposedBy": "ai",
+      "requirement": "SE-8",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:1f356911aee87632fa77551f15a9fb422d777bfccb54d5cc61dd3a6ef77c30c2",
+      "instead": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "proposedBy": "person",
+      "requirement": "SE-8",
+      "target": {
+        "kind": "task",
+        "name": "Task10ms",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:591022ca296fddad659823d2421f3ac4904951bd5a3186e96ff5e63c02fa6bc3",
+      "proposedBy": "ai",
+      "requirement": "SE-9",
+      "target": {
+        "kind": "swc",
+        "name": "Pump",
+        "owner": null
+      },
+      "version": 1
+    },
+    {
+      "fingerprint": "sha256:591022ca296fddad659823d2421f3ac4904951bd5a3186e96ff5e63c02fa6bc3",
+      "instead": {
+        "kind": "swc",
+        "name": "Valve",
+        "owner": null
+      },
+      "proposedBy": "person",
+      "requirement": "SE-9",
+      "target": null,
+      "version": 1
+    }
+  ],
+  "document": "Several Spec",
+  "formatVersion": 1,
+  "kind": "requirement-link-approvals"
+}

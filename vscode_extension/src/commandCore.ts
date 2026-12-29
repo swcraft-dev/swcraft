@@ -190,7 +190,7 @@ const VALIDATE_SUBCOMMAND: readonly string[] = ["validate"];
  *
  * **The order is *a* topological order of the template's task graph, not *the* order**:
  * `clean-outputs` and `check-model` first because every generator depends on them,
- * `validate` last because it depends on all three generators (its report lists what they
+ * `validate` last because it depends on all four generators (its report lists what they
  * wrote); the generators are siblings, in the order the template's header reads.
  * `commandCore.build.test.ts` asserts every edge of `templates/vehicle-architecture/moon.yml` is
  * respected and that these are exactly the tasks `moon run :build` reaches.
@@ -201,6 +201,7 @@ const BUILD_STEP_SUBCOMMANDS: readonly (readonly string[])[] = [
   ["generate", "arxml"],
   GENERATE_DIAGRAMS_SUBCOMMAND,
   ["generate", "needs"],
+  ["generate", "trace"],
   VALIDATE_SUBCOMMAND,
 ];
 
@@ -212,13 +213,13 @@ const BUILD_STEP_SUBCOMMANDS: readonly (readonly string[])[] = [
 const VALIDATE_TRAILING_ARGS: readonly string[] = ["--report"];
 
 /**
- * The six steps of `SWCraft: Build`, each run with `--project <manifest>`: exactly what
+ * The seven steps of `SWCraft: Build`, each run with `--project <manifest>`: exactly what
  * `moon run :build` runs in the template, in one of that graph's orders. `check-model` is
  * marked `feedsDiagnostics`; `validate` is marked `writesReport`, its argv ending in
  * `--report`.
  *
  * **A step is not a `CliCommandKind`.** A kind is 1:1 with a command id and a status key;
- * `Build` records **one** status for the whole run, which six kinds would turn into six
+ * `Build` records **one** status for the whole run, which seven kinds would turn into seven
  * records overwriting each other.
  */
 export function buildBuildSteps(manifestRelPath: string): readonly BuildStep[] {
@@ -413,10 +414,16 @@ export async function runBuildSteps(
 //
 // While a run is in flight the panel says so in three places and raises no popup: the
 // view's progress bar, a status-bar text, and the item's `running…` (treeView.ts's
-// `RUNNING_TEXT`). **What is shown is only what is known**: `Build`'s six steps are started
+// `RUNNING_TEXT`). **What is shown is only what is known**: `Build`'s seven steps are started
 // here, so its text names the step and its place; every other command is one run whose
 // progress the CLI does not report, so it gets words and no fraction. No percentage of
 // time, and no cancel: stopping a run is its own decision.
+
+/** The command that opens the Link Requirements tab: *SWCraft: Link Requirements*. */
+export const LINK_REQUIREMENTS_COMMAND = "swcraft.linkRequirements";
+
+/** The command of *SWCraft: Onboard Project*. */
+export const ONBOARD_PROJECT_COMMAND = "swcraft.onboardProject";
 
 /**
  * Every panel command that **spawns the toolchain**, and the name its indicator calls it by.
@@ -440,24 +447,19 @@ export const SPAWNING_COMMAND_LABELS: Readonly<Record<string, string>> = {
   "swcraft.checkEditorTooling": "Check Editor Tooling",
   "swcraft.diagrams": "Diagrams",
   "swcraft.experimentAllocation": "Allocation (CARMA)",
-  "swcraft.experimentTrace": "Trace Links",
   "swcraft.exportComponent": "Export Component",
   "swcraft.impact": "Impact",
   "swcraft.impactRefresh": "Impact",
   "swcraft.importComponent": "Import Component",
   "swcraft.importRequirements": "Import Requirements",
   "swcraft.installToolchain": "Install Toolchain",
+  "swcraft.linkRequirements": "Link Requirements",
   "swcraft.metrics": "Architecture Metrics",
   "swcraft.onboardProject": "Onboard Project",
   "swcraft.renewElementUuids": "Give New UUIDs",
   "swcraft.resourceReport": "Resource Report",
   "swcraft.resourcesRefresh": "Resource Report",
   "swcraft.testTables": "Test Tables",
-  "swcraft.traceApply": "Apply Trace Decisions",
-  "swcraft.traceChooseElement": "Choose Another Element",
-  "swcraft.traceChooseMode": "Trace Link Search",
-  "swcraft.traceNewSearch": "Trace Link Search",
-  "swcraft.traceOtherElement": "Choose Another Element",
   "swcraft.updateToolchain": "Update Toolchain",
 };
 
@@ -476,7 +478,7 @@ export const BUILD_WAITING_TEXT = "Build — waiting…";
 export const DIAGRAMS_PROGRESS_TEXT = "generating diagrams…";
 
 /**
- * A `Build`'s text while *steps*[*index*] runs, `Build — 3/6 generate arxml`, reported as
+ * A `Build`'s text while *steps*[*index*] runs, `Build — 3/7 generate arxml`, reported as
  * each step starts, so it advances by step and never by an estimate of time.
  */
 export function describeBuildProgress(steps: readonly BuildStep[], index: number): string {
@@ -583,44 +585,33 @@ export function buildExportComponentArgv(manifestRelPath: string, swcName: strin
 
 // --- The imports: a dry run, its report, then one question ----------------
 //
-// The extension has no import logic of its own: it runs the CLI twice, always a dry run
-// first, then, only on the person's yes, the same argv without `--dry-run`. Both imports
-// behave alike: the dry run's Markdown report opens in the import tab (`importTabCore.ts`)
-// with the apply button and Cancel under it, kept in no file of the project; the applied
-// run's report replaces it in the same tab. Below are the vscode-free parts of those flows.
+// The extension has no import logic of its own: it runs the CLI, always a run that writes
+// nothing first, then, only on the person's yes, the run that applies it. The component import
+// runs a dry run, whose Markdown report opens in the import tab (`importTabCore.ts`) with the
+// apply button and Cancel under it, kept in no file of the project; the applied run's report
+// replaces it in the same tab. The requirements import runs its form's survey and summary, then
+// the applied run held to the summary's digest. Below are the vscode-free parts of those flows.
 
 /**
- * `swcraft import requirements --source=<file> [--mapping=<file>] [--baseline=<text>]
- * --project <manifest> [--dry-run] [--report=<file.md>]`. The applied run's argv is the dry
- * run's minus `--dry-run` (with its own report file), so the person applies exactly what
- * the preview ran.
+ * `swcraft import requirements --source=<file> [--baseline=<text>] --project <manifest>
+ * [--dry-run]`: the head of the form's three runs' argv (the builders below). The CLI reads its stored answers from the manifest's `requirements_import` block.
  *
  * Every value is joined to its option with `=` (the `buildExportComponentArgv()`
- * hardening). The source and mapping must be absolute, so the CLI never resolves them
- * against another working directory; a relative path throws. *mapping* absent means
- * SWCraft's own names. *baseline* absent or empty means no `--baseline`
- * ({@link baselineArgFor}): the CLI takes the file's own version or refuses. *report* is
- * the Markdown report file the CLI writes ({@link importReportOption}).
+ * hardening). The source must be absolute, so the CLI never resolves it against another
+ * working directory; a relative path throws. *baseline* absent or empty means no `--baseline`:
+ * the CLI takes the file's own version or refuses.
  */
 export function buildImportRequirementsArgv(
   manifestRelPath: string,
   file: string,
-  options: { dryRun: boolean; report?: string; mapping?: string; baseline?: string },
+  options: { dryRun: boolean; baseline?: string },
 ): string[] {
   if (!path.isAbsolute(file)) {
     throw new Error(
       `buildImportRequirementsArgv: the source file must be an absolute path, got '${file}'`,
     );
   }
-  if (options.mapping !== undefined && !path.isAbsolute(options.mapping)) {
-    throw new Error(
-      `buildImportRequirementsArgv: the mapping file must be an absolute path, got '${options.mapping}'`,
-    );
-  }
   const argv = ["import", "requirements", `--source=${file}`];
-  if (options.mapping !== undefined) {
-    argv.push(`--mapping=${options.mapping}`);
-  }
   if (options.baseline !== undefined && options.baseline !== "") {
     argv.push(`--baseline=${options.baseline}`);
   }
@@ -628,129 +619,798 @@ export function buildImportRequirementsArgv(
   if (options.dryRun) {
     argv.push("--dry-run");
   }
-  if (options.report !== undefined) {
-    argv.push(importReportOption(options.report));
+  return argv;
+}
+
+// --- The requirements import's form: its runs' argv ---------------------------
+//
+// The form asks the CLI three things: the survey (`--questions`), the summary (`--dry-run
+// --summary`) and, on the person's approval, the applied run held to the summary's digest
+// (`--expect-plan`). Each carries the form's draft on stdin when it holds one, and the source
+// answer when the person gave one.
+
+/** The source question's answer a run carries: the file is a new version of *key*, or a new source *name*. */
+export type RequirementsSourceAnswer =
+  | { kind: "new version"; key: string }
+  | { kind: "new source"; name: string };
+
+/** What every run of the form carries beside the file. */
+export interface RequirementsFormRun {
+  /** Whether the draft answers go on stdin (`--answers-on-stdin`). */
+  draft: boolean;
+  /** The source question's answer, absent when none was given. */
+  source?: RequirementsSourceAnswer;
+}
+
+/** The argv tail of *run*: `--answers-on-stdin` and the source answer, each value joined with `=`. */
+function formRunTail(run: RequirementsFormRun): string[] {
+  const tail = run.draft ? ["--answers-on-stdin"] : [];
+  if (run.source?.kind === "new version") {
+    tail.push(`--as-source=${run.source.key}`);
+  } else if (run.source?.kind === "new source") {
+    tail.push(`--new-source=${run.source.name}`);
+  }
+  return tail;
+}
+
+/**
+ * `swcraft import requirements --source=<file> --project <manifest> --questions
+ * [--answers-on-stdin] [--as-source=<key> | --new-source=<name>]`: the survey, which writes
+ * nothing. It takes no `--report` and no `--baseline`, which the CLI refuses beside it.
+ */
+export function buildRequirementsQuestionsArgv(
+  manifestRelPath: string,
+  file: string,
+  run: RequirementsFormRun,
+): string[] {
+  return [
+    ...buildImportRequirementsArgv(manifestRelPath, file, { dryRun: false }),
+    "--questions",
+    ...formRunTail(run),
+  ];
+}
+
+/**
+ * `swcraft import requirements --source=<file> [--baseline=<text>] --project <manifest>
+ * --dry-run --summary [--answers-on-stdin] [--as-source=<key> | --new-source=<name>]`: the
+ * summary, one JSON object on stdout. It takes no `--report`, which the CLI refuses beside it.
+ */
+export function buildRequirementsSummaryArgv(
+  manifestRelPath: string,
+  file: string,
+  run: RequirementsFormRun & { baseline?: string },
+): string[] {
+  return [
+    ...buildImportRequirementsArgv(manifestRelPath, file, {
+      dryRun: true,
+      baseline: run.baseline,
+    }),
+    "--summary",
+    ...formRunTail(run),
+  ];
+}
+
+/**
+ * The applied run of an approved summary: its argv without `--dry-run --summary`, with
+ * `--expect-plan=<digest>` (the summary's), so a plan that moved since is refused, and the
+ * Markdown report file *report* when given.
+ */
+export function buildRequirementsApplyArgv(
+  manifestRelPath: string,
+  file: string,
+  run: RequirementsFormRun & { baseline?: string; expectPlan: string; report?: string },
+): string[] {
+  const argv = buildImportRequirementsArgv(manifestRelPath, file, {
+    dryRun: false,
+    baseline: run.baseline,
+  });
+  argv.push(`--expect-plan=${run.expectPlan}`, ...formRunTail(run));
+  if (run.report !== undefined) {
+    argv.push(importReportOption(run.report));
   }
   return argv;
 }
 
-// --- The requirements import's mapping and the delivery's version -------------
+// --- The requirements import's form: the survey and the summary it reads ---------
 //
-// The mapping is remembered in the resource-scoped setting below, written at the pick
-// (before the run, so a run refused for another reason does not forget a good mapping) and
-// cleared when the person picks SWCraft's own names. The extension does not read the
-// mapping, and of the needs file only `current_version` ({@link fileDeliveryVersion});
-// everything else is the CLI's to refuse.
-
-/** The setting that remembers the requirements import's mapping file. */
-export const REQUIREMENTS_MAPPING_SETTING = "swcraft.requirementsImport.mapping";
-
-/** What an item of the mapping pick stands for. */
-export type MappingChoice = SettingPathChoice;
-
-/** One item of the mapping pick: a `QuickPickItem`'s fields and the choice it stands for. */
-export interface MappingPickItem {
-  label: string;
-  description?: string;
-  choice: MappingChoice;
-}
-
-/** The mapping pick's title and placeholder. */
-export const MAPPING_PICK_TEXT = {
-  title: "SWCraft: how the requirements team's needs map to SWCraft's",
-  placeHolder: "The mapping file of this import",
-} as const;
-
-/** The title of the open dialog behind *Choose another mapping file…*. */
-export const MAPPING_DIALOG_TITLE = "SWCraft: select the mapping file";
-
-/** The delivery's version box: its title, its two prompts, its placeholder and its refusal of an empty value. */
-export const BASELINE_PROMPT_TEXT = {
-  title: "SWCraft: the delivery's version",
-  /** The box prefilled with the file's own version. */
-  prompt:
-    "The delivery's version, as the file names it. Press Enter to record it, or give another: the requirements team's baseline or commit.",
-  /** The box empty, because the file names no version. */
-  promptRequired:
-    "The file names no version. Enter the delivery's version: the requirements team's baseline or commit of this delivery.",
-  placeHolder: "for example v2.3 or a commit id",
-  required: "Enter the delivery's version: the requirements team's baseline or commit.",
-} as const;
+// Both documents are the CLI's (`requirements_questions.schema.json`,
+// `requirements_summary.schema.json`); the extension reads them and judges nothing in them. A
+// parser checks the `kind`, the `schemaVersion` and the shape of every member the form reads,
+// so a document of another CLI version is refused by name rather than mis-read.
 
 /**
- * The file's own version, which the version box is prefilled with: the top-level
- * `current_version` of *text* when it is a non-blank string, else `undefined`. A leading
- * byte order mark is skipped, as the CLI's reader skips it. Only this key is read, so the
- * dry run can still refuse the file.
+ * The `schemaVersion` of the survey this extension reads: `requirements_survey.py`'s
+ * `SURVEY_SCHEMA_VERSION`, held equal by `pythonParity.test.ts`.
  */
-export function fileDeliveryVersion(text: string): string | undefined {
-  let document: unknown;
-  try {
-    document = JSON.parse(text.replace(/^\uFEFF/, ""));
-  } catch {
-    return undefined;
-  }
-  if (typeof document !== "object" || document === null || Array.isArray(document)) {
-    return undefined;
-  }
-  const value = (document as Record<string, unknown>).current_version;
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
-}
+export const SURVEY_SCHEMA_VERSION = 1;
 
 /**
- * The version box's options for a file whose own version is *fileVersion*: prefilled with
- * it, or empty with the prompt that says what to enter. A blank value is refused in the box,
- * as the CLI refuses it.
+ * The `schemaVersion` of the summary this extension reads: `requirements_import.py`'s
+ * `SUMMARY_SCHEMA_VERSION`, held equal by `pythonParity.test.ts`.
  */
-export function baselineBoxOptions(fileVersion: string | undefined): {
-  title: string;
-  prompt: string;
-  placeHolder: string;
+export const SUMMARY_SCHEMA_VERSION = 1;
+
+// The draft's answer words, `requirements_answers.py`'s, held equal by `pythonParity.test.ts`: the CLI
+// refuses a draft holding any other.
+
+/** A type's answer: its needs are imported as requirements. */
+export const REQUIREMENT = "requirement";
+/** A type's answer: its needs are not imported. */
+export const NOT_IMPORTED = "not imported";
+/** A status value's answer: the requirement is kept. */
+export const KEPT = "kept";
+/** A status value's answer: the requirement is left out. */
+export const REMOVES = "removes";
+/** An ASIL value's answer that states no level. */
+export const NOT_SET = "not set";
+
+/** Where an answer in effect comes from in the survey. */
+const ANSWER_ORIGINS = ["stored", "settled by name", "draft"] as const;
+
+/** An answer's origin in the survey: where the answer in effect comes from, `null` for none. */
+export type AnswerOrigin = (typeof ANSWER_ORIGINS)[number] | null;
+
+/** The four field questions, the ones that name fields, in the form's order. */
+export const FIELD_QUESTIONS = ["asil", "parent", "document", "status"] as const;
+
+/** A field question, the four that name fields. */
+export type FieldQuestion = (typeof FIELD_QUESTIONS)[number];
+
+/** The field questions whose fields must agree on a need, the ones a clash names. */
+const CLASHING_QUESTIONS = ["asil", "document", "status"] as const;
+
+/** A value and how many needs hold it. */
+export interface CountedValue {
+  value: unknown;
+  count: number;
+}
+
+/** How a file can be placed among the sources. */
+const RECOGNISED_BY = [
+  "shared ids",
+  "empty source",
+  "first source",
+  "new version",
+  "new source",
+] as const;
+
+/** How the file was placed among the sources. */
+export type RecognisedBy = (typeof RECOGNISED_BY)[number];
+
+/** What an open question of the survey is about. */
+const OPEN_TOPICS = ["source", "types", ...FIELD_QUESTIONS] as const;
+
+/** A source the block already holds, as the survey lists it. */
+export interface KnownSource {
+  key: string;
+  project: string | null;
+  file: string | null;
+  heldRequirements: number;
+  sharedIds: number;
+}
+
+/** One question still open in the survey. */
+export interface OpenQuestion {
+  topic: (typeof OPEN_TOPICS)[number];
+  reason: string;
+  field: string | null;
+  values: CountedValue[];
+}
+
+/** The survey of a needs file: `swcraft import requirements --questions`'s stdout. */
+export interface RequirementsSurvey {
+  kind: "requirements-questions";
+  schemaVersion: number;
+  source: {
+    project: string | null;
+    key: string | null;
+    recognisedBy: RecognisedBy | null;
+    known: KnownSource[];
+    proposedName: string;
+  };
+  currentVersion: string;
+  needCount: number;
+  readNeeds: number;
+  types: { name: string; count: number; example: string | null; typeNames: string[] }[];
+  keys: {
+    key: string;
+    held: number;
+    filled: number;
+    example: unknown;
+    linkField: boolean;
+    fate: string;
+    distinctValues: number;
+    values: CountedValue[];
+  }[];
+  fields: { key: string; filled: number; example: unknown }[];
+  levels: string[];
+  answers: {
+    types: { answer: Record<string, string>; origin: AnswerOrigin };
+    asil: { answer: Record<string, Record<string, string>> | null; origin: AnswerOrigin };
+    parent: { answer: string[] | null; origin: AnswerOrigin };
+    document: { answer: string[] | null; origin: AnswerOrigin };
+    status: { answer: Record<string, Record<string, string>> | null; origin: AnswerOrigin };
+    context: { answer: string[]; origin: AnswerOrigin };
+  };
+  contextQuestion: { optional: true; choices: string[] };
+  openQuestions: OpenQuestion[];
+  clashes: {
+    answer: (typeof CLASHING_QUESTIONS)[number];
+    count: number;
+    firstIds: string[];
+    first: { need: string; fields: { field: string; value: string }[] };
+  }[];
+  consequences: { answer: FieldQuestion; sentence: string }[];
+}
+
+/** A type the summary counts: its code, every `type_name` its needs give, how many. */
+export interface SummaryType {
+  code: string;
+  typeNames: string[];
+  count: number;
+}
+
+/** A spelling that gave a level: the field, the value, how many requirements. */
+export interface LevelSpelling {
+  field: string;
   value: string;
-  validateInput: (value: string) => string | undefined;
-} {
-  return {
-    title: BASELINE_PROMPT_TEXT.title,
-    prompt:
-      fileVersion === undefined ? BASELINE_PROMPT_TEXT.promptRequired : BASELINE_PROMPT_TEXT.prompt,
-    placeHolder: BASELINE_PROMPT_TEXT.placeHolder,
-    value: fileVersion ?? "",
-    validateInput: (value) => (value.trim() === "" ? BASELINE_PROMPT_TEXT.required : undefined),
+  count: number;
+}
+
+/** A list of names cut to the first few, and how many there are in all. */
+export interface NamedFields {
+  names: string[];
+  count: number;
+}
+
+/** The summary of an import: `swcraft import requirements --dry-run --summary`'s stdout. */
+export interface RequirementsSummary {
+  kind: "requirements-summary";
+  schemaVersion: number;
+  source: {
+    key: string;
+    file: string;
+    project: string | null;
+    heldRequirements: number;
+    recognisedBy: RecognisedBy;
+    recordedFile: string | null;
+    rename: { from: string | null; to: string } | null;
+    keptAsStub: number;
+    leftOutShared: number;
+    takenOver: number;
+    withoutSource: number;
+    orphanKeys: { key: string; count: number }[];
+  };
+  answersChange: boolean;
+  delivery: { version: string | null; origin: "file" | "baseline" | null };
+  imported: SummaryType[];
+  leftOut: { types: SummaryType[]; statuses: { value: string; count: number }[] };
+  consequences: { answer: FieldQuestion; sentence: string }[];
+  asil: {
+    levels: { level: string; count: number; spellings: LevelSpelling[] }[];
+    notSet: { count: number; spellings: LevelSpelling[] };
+  };
+  emptyFields: { answer: FieldQuestion; code: string; count: number }[];
+  answers: {
+    types: Record<string, string>;
+    asil: Record<string, Record<string, string>> | null;
+    parent: string[] | null;
+    document: string[] | null;
+    status: Record<string, Record<string, string>> | null;
+    context: string[];
+  };
+  kept: string[];
+  notKept: NamedFields;
+  builtKeys: NamedFields;
+  /** The fields no answer names that every read need leaves empty: counted, not named, on the page. */
+  emptyKeys: NamedFields;
+  absentContext: string[];
+  example: {
+    need: string;
+    delivered: Record<string, unknown>;
+    leftOut: number;
+    leftOutEmpty: number;
+    stored: string;
+  } | null;
+  plan: {
+    counts: {
+      added: number;
+      changed: number;
+      removed: number;
+      stubsCreated: number;
+      sourceUpdates: number;
+    };
+    report: string;
+    digest: string | null;
+    /** Whether the import writes and removes no file, `swcraft.yaml` included. */
+    changesNothing: boolean;
   };
 }
 
+/** A JSON value's kind as a shape names it. */
+type JsonKind = "string" | "integer" | "boolean" | "object" | "array" | "null" | "any";
+
+/** The members of an object a parser reads, each with the kinds it may hold. */
+type Shape = Readonly<Record<string, JsonKind | readonly JsonKind[]>>;
+
+function jsonKind(value: unknown): JsonKind {
+  if (value === null) {
+    return "null";
+  }
+  if (Array.isArray(value)) {
+    return "array";
+  }
+  if (typeof value === "number") {
+    return Number.isInteger(value) ? "integer" : "any";
+  }
+  if (typeof value === "string" || typeof value === "boolean" || typeof value === "object") {
+    return typeof value as JsonKind;
+  }
+  return "any";
+}
+
+/** A document the parser of *what* refuses, at *where*, for *problem*. */
+class FormDocumentRefused extends Error {
+  constructor(what: string, where: string, problem: string) {
+    super(
+      `the output of \`${what}\` cannot be read: ${where === "" ? "the document" : where} ${problem}.`,
+    );
+  }
+}
+
 /**
- * The `--baseline` the runs carry for the box's answer *typed*: none when it is the file's
- * own version unchanged (the CLI then takes the file's and reports *(from the file)*), else
- * the value as typed.
+ * *value* as an object holding every member of *shape* with one of its kinds; members the shape
+ * does not name are not read. Throws {@link FormDocumentRefused} naming the first that fails.
  */
-export function baselineArgFor(typed: string, fileVersion: string | undefined): string | undefined {
-  return typed === fileVersion ? undefined : typed;
+function shaped(
+  what: string,
+  value: unknown,
+  shape: Shape,
+  where: string,
+): Record<string, unknown> {
+  if (jsonKind(value) !== "object") {
+    throw new FormDocumentRefused(what, where, "is not a JSON object");
+  }
+  const record = value as Record<string, unknown>;
+  for (const [member, kinds] of Object.entries(shape)) {
+    const allowed: readonly JsonKind[] = typeof kinds === "string" ? [kinds] : kinds;
+    const at = where === "" ? member : `${where}.${member}`;
+    if (!(member in record)) {
+      throw new FormDocumentRefused(what, at, "is missing");
+    }
+    if (!allowed.includes("any") && !allowed.includes(jsonKind(record[member]))) {
+      throw new FormDocumentRefused(what, at, `is not ${allowed.join(" or ")}`);
+    }
+  }
+  return record;
+}
+
+/** Each item of the array *value* checked against *shape* ({@link shaped}). */
+function shapedItems(what: string, value: unknown, shape: Shape, where: string): void {
+  (value as unknown[]).forEach((item, index) => {
+    shaped(what, item, shape, `${where}[${index}]`);
+  });
+}
+
+/** Each item of the array *value* a string. */
+function strings(what: string, value: unknown, where: string): void {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    throw new FormDocumentRefused(what, where, "is not a list of strings");
+  }
+}
+
+/** *value* one of *allowed*, `null` among them only when listed. */
+function oneOf(
+  what: string,
+  value: unknown,
+  allowed: readonly (string | null)[],
+  where: string,
+): void {
+  if (!allowed.includes(value as string | null)) {
+    throw new FormDocumentRefused(
+      what,
+      where,
+      `is not one of ${allowed.map((item) => JSON.stringify(item)).join(", ")}`,
+    );
+  }
+}
+
+/** Each member of the object *value* a string. */
+function stringMap(what: string, value: unknown, where: string): void {
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item !== "string") {
+      throw new FormDocumentRefused(what, `${where}.${key}`, "is not string");
+    }
+  }
+}
+
+/**
+ * The values of the six answers *answers*, their kinds already checked: a type's answer a
+ * string, an ASIL or status field's meanings an object of strings, a list of fields strings.
+ */
+function answerValues(
+  what: string,
+  answers: Record<string, unknown>,
+  where: (name: string) => string,
+): void {
+  stringMap(what, answers.types, where("types"));
+  for (const name of ["asil", "status"]) {
+    if (answers[name] !== null) {
+      for (const [field, meanings] of Object.entries(answers[name] as Record<string, unknown>)) {
+        if (jsonKind(meanings) !== "object") {
+          throw new FormDocumentRefused(what, `${where(name)}.${field}`, "is not object");
+        }
+        stringMap(what, meanings, `${where(name)}.${field}`);
+      }
+    }
+  }
+  for (const name of ["parent", "document", "context"]) {
+    if (answers[name] !== null) {
+      strings(what, answers[name], where(name));
+    }
+  }
+}
+
+/**
+ * *stdout* parsed as the JSON object of *kind* at *version*, its top-level members checked
+ * against *shape*. A document of another kind or version is refused
+ * naming both versions, since it means the CLI and the extension are different releases.
+ */
+function formDocument(
+  what: string,
+  stdout: string,
+  expected: { kind: string; version: number },
+  shape: Shape,
+): Record<string, unknown> {
+  const { kind, version } = expected;
+  let document: unknown;
+  try {
+    document = JSON.parse(stdout);
+  } catch (error) {
+    throw new FormDocumentRefused(what, "", `is not JSON (${errorText(error)})`);
+  }
+  const record = shaped(what, document, { kind: "any", schemaVersion: "any" }, "");
+  if (record.kind !== kind || record.schemaVersion !== version) {
+    throw new Error(
+      `the output of \`${what}\` is ${JSON.stringify(record.kind) ?? "undefined"} at ` +
+        `schemaVersion ${JSON.stringify(record.schemaVersion) ?? "undefined"}, and this extension ` +
+        `reads "${kind}" at ${version}. The SWCraft CLI in this ` +
+        "project's environment and the installed extension are different versions.",
+    );
+  }
+  return shaped(what, record, shape, "");
+}
+
+const SURVEY_RUN = "swcraft import requirements --questions";
+const SUMMARY_RUN = "swcraft import requirements --dry-run --summary";
+
+const COUNTED: Shape = { value: "any", count: "integer" };
+const STRING_OR_NULL: readonly JsonKind[] = ["string", "null"];
+
+/** The consequence sentences of either document, each naming a field question. */
+function consequenceItems(what: string, value: unknown): void {
+  shapedItems(what, value, { answer: "string", sentence: "string" }, "consequences");
+  (value as Record<string, unknown>[]).forEach((consequence, index) => {
+    oneOf(what, consequence.answer, FIELD_QUESTIONS, `consequences[${index}].answer`);
+  });
+}
+
+/** The summary's types at *where*: each its code, every `type_name` of its needs, its count. */
+function summaryTypes(what: string, value: unknown, where: string): void {
+  shapedItems(what, value, { code: "string", typeNames: "array", count: "integer" }, where);
+  (value as Record<string, unknown>[]).forEach((type, index) => {
+    strings(what, type.typeNames, `${where}[${index}].typeNames`);
+  });
+}
+
+/**
+ * Parse the survey `swcraft import requirements --questions` printed. Throws, with a message
+ * naming the run, on text that is not JSON, a document of another kind or `schemaVersion`, or a
+ * member the form reads missing or of another kind; the caller treats a throw as a run that
+ * could not be read, never as an empty survey.
+ */
+export function parseRequirementsSurvey(stdout: string): RequirementsSurvey {
+  const what = SURVEY_RUN;
+  const record = formDocument(
+    what,
+    stdout,
+    { kind: "requirements-questions", version: SURVEY_SCHEMA_VERSION },
+    {
+      source: "object",
+      currentVersion: "string",
+      needCount: "integer",
+      readNeeds: "integer",
+      types: "array",
+      keys: "array",
+      fields: "array",
+      levels: "array",
+      answers: "object",
+      contextQuestion: "object",
+      openQuestions: "array",
+      clashes: "array",
+      consequences: "array",
+    },
+  );
+  const source = shaped(
+    what,
+    record.source,
+    {
+      project: STRING_OR_NULL,
+      key: STRING_OR_NULL,
+      recognisedBy: STRING_OR_NULL,
+      known: "array",
+      proposedName: "string",
+    },
+    "source",
+  );
+  oneOf(what, source.recognisedBy, [...RECOGNISED_BY, null], "source.recognisedBy");
+  shapedItems(
+    what,
+    source.known,
+    {
+      key: "string",
+      project: STRING_OR_NULL,
+      file: STRING_OR_NULL,
+      heldRequirements: "integer",
+      sharedIds: "integer",
+    },
+    "source.known",
+  );
+  shapedItems(
+    what,
+    record.types,
+    { name: "string", count: "integer", example: STRING_OR_NULL, typeNames: "array" },
+    "types",
+  );
+  (record.types as Record<string, unknown>[]).forEach((type, index) => {
+    strings(what, type.typeNames, `types[${index}].typeNames`);
+  });
+  shapedItems(
+    what,
+    record.keys,
+    {
+      key: "string",
+      held: "integer",
+      filled: "integer",
+      example: "any",
+      linkField: "boolean",
+      fate: "string",
+      distinctValues: "integer",
+      values: "array",
+    },
+    "keys",
+  );
+  (record.keys as Record<string, unknown>[]).forEach((key, index) => {
+    shapedItems(what, key.values, COUNTED, `keys[${index}].values`);
+  });
+  shapedItems(what, record.fields, { key: "string", filled: "integer", example: "any" }, "fields");
+  strings(what, record.levels, "levels");
+  const answers = shaped(
+    what,
+    record.answers,
+    {
+      types: "object",
+      asil: "object",
+      parent: "object",
+      document: "object",
+      status: "object",
+      context: "object",
+    },
+    "answers",
+  );
+  const answerKinds: Record<string, readonly JsonKind[]> = {
+    types: ["object"],
+    asil: ["object", "null"],
+    parent: ["array", "null"],
+    document: ["array", "null"],
+    status: ["object", "null"],
+    context: ["array"],
+  };
+  const inEffect: Record<string, unknown> = {};
+  for (const [name, kinds] of Object.entries(answerKinds)) {
+    const entry = shaped(
+      what,
+      answers[name],
+      { answer: kinds, origin: STRING_OR_NULL },
+      `answers.${name}`,
+    );
+    oneOf(what, entry.origin, [...ANSWER_ORIGINS, null], `answers.${name}.origin`);
+    inEffect[name] = entry.answer;
+  }
+  answerValues(what, inEffect, (name) => `answers.${name}.answer`);
+  const context = shaped(
+    what,
+    record.contextQuestion,
+    { optional: "boolean", choices: "array" },
+    "contextQuestion",
+  );
+  strings(what, context.choices, "contextQuestion.choices");
+  shapedItems(
+    what,
+    record.openQuestions,
+    { topic: "string", reason: "string", field: STRING_OR_NULL, values: "array" },
+    "openQuestions",
+  );
+  (record.openQuestions as Record<string, unknown>[]).forEach((open, index) => {
+    oneOf(what, open.topic, OPEN_TOPICS, `openQuestions[${index}].topic`);
+    shapedItems(what, open.values, COUNTED, `openQuestions[${index}].values`);
+  });
+  shapedItems(
+    what,
+    record.clashes,
+    { answer: "string", count: "integer", firstIds: "array", first: "object" },
+    "clashes",
+  );
+  (record.clashes as Record<string, unknown>[]).forEach((clash, index) => {
+    oneOf(what, clash.answer, CLASHING_QUESTIONS, `clashes[${index}].answer`);
+    strings(what, clash.firstIds, `clashes[${index}].firstIds`);
+    const first = shaped(
+      what,
+      clash.first,
+      { need: "string", fields: "array" },
+      `clashes[${index}].first`,
+    );
+    shapedItems(
+      what,
+      first.fields,
+      { field: "string", value: "string" },
+      `clashes[${index}].first.fields`,
+    );
+  });
+  consequenceItems(what, record.consequences);
+  return record as unknown as RequirementsSurvey;
+}
+
+/**
+ * Parse the summary `swcraft import requirements --dry-run --summary` printed. Throws as
+ * {@link parseRequirementsSurvey} does; the counts the pages show are read from here, never from
+ * the report's `Summary:` line.
+ */
+export function parseRequirementsSummary(stdout: string): RequirementsSummary {
+  const what = SUMMARY_RUN;
+  const record = formDocument(
+    what,
+    stdout,
+    { kind: "requirements-summary", version: SUMMARY_SCHEMA_VERSION },
+    {
+      source: "object",
+      answersChange: "boolean",
+      delivery: "object",
+      imported: "array",
+      leftOut: "object",
+      consequences: "array",
+      asil: "object",
+      emptyFields: "array",
+      answers: "object",
+      kept: "array",
+      notKept: "object",
+      builtKeys: "object",
+      emptyKeys: "object",
+      absentContext: "array",
+      example: ["object", "null"],
+      plan: "object",
+    },
+  );
+  const source = shaped(
+    what,
+    record.source,
+    {
+      key: "string",
+      file: "string",
+      project: STRING_OR_NULL,
+      heldRequirements: "integer",
+      recognisedBy: "string",
+      recordedFile: STRING_OR_NULL,
+      rename: ["object", "null"],
+      keptAsStub: "integer",
+      leftOutShared: "integer",
+      takenOver: "integer",
+      withoutSource: "integer",
+      orphanKeys: "array",
+    },
+    "source",
+  );
+  oneOf(what, source.recognisedBy, RECOGNISED_BY, "source.recognisedBy");
+  if (source.rename !== null) {
+    shaped(what, source.rename, { from: STRING_OR_NULL, to: "string" }, "source.rename");
+  }
+  shapedItems(what, source.orphanKeys, { key: "string", count: "integer" }, "source.orphanKeys");
+  const delivery = shaped(
+    what,
+    record.delivery,
+    { version: STRING_OR_NULL, origin: STRING_OR_NULL },
+    "delivery",
+  );
+  oneOf(what, delivery.origin, ["file", "baseline", null], "delivery.origin");
+  summaryTypes(what, record.imported, "imported");
+  const leftOut = shaped(what, record.leftOut, { types: "array", statuses: "array" }, "leftOut");
+  summaryTypes(what, leftOut.types, "leftOut.types");
+  shapedItems(what, leftOut.statuses, { value: "string", count: "integer" }, "leftOut.statuses");
+  consequenceItems(what, record.consequences);
+  const spelling: Shape = { field: "string", value: "string", count: "integer" };
+  const asil = shaped(what, record.asil, { levels: "array", notSet: "object" }, "asil");
+  shapedItems(
+    what,
+    asil.levels,
+    { level: "string", count: "integer", spellings: "array" },
+    "asil.levels",
+  );
+  (asil.levels as Record<string, unknown>[]).forEach((level, index) => {
+    shapedItems(what, level.spellings, spelling, `asil.levels[${index}].spellings`);
+  });
+  const notSet = shaped(what, asil.notSet, { count: "integer", spellings: "array" }, "asil.notSet");
+  shapedItems(what, notSet.spellings, spelling, "asil.notSet.spellings");
+  shapedItems(
+    what,
+    record.emptyFields,
+    { answer: "string", code: "string", count: "integer" },
+    "emptyFields",
+  );
+  (record.emptyFields as Record<string, unknown>[]).forEach((empty, index) => {
+    oneOf(what, empty.answer, FIELD_QUESTIONS, `emptyFields[${index}].answer`);
+  });
+  const answers = shaped(
+    what,
+    record.answers,
+    {
+      types: "object",
+      asil: ["object", "null"],
+      parent: ["array", "null"],
+      document: ["array", "null"],
+      status: ["object", "null"],
+      context: "array",
+    },
+    "answers",
+  );
+  answerValues(what, answers, (name) => `answers.${name}`);
+  strings(what, record.kept, "kept");
+  for (const name of ["notKept", "builtKeys", "emptyKeys"]) {
+    const named = shaped(what, record[name], { names: "array", count: "integer" }, name);
+    strings(what, named.names, `${name}.names`);
+  }
+  strings(what, record.absentContext, "absentContext");
+  if (record.example !== null) {
+    shaped(
+      what,
+      record.example,
+      {
+        need: "string",
+        delivered: "object",
+        leftOut: "integer",
+        leftOutEmpty: "integer",
+        stored: "string",
+      },
+      "example",
+    );
+  }
+  const plan = shaped(
+    what,
+    record.plan,
+    { counts: "object", report: "string", digest: STRING_OR_NULL, changesNothing: "boolean" },
+    "plan",
+  );
+  shaped(
+    what,
+    plan.counts,
+    {
+      added: "integer",
+      changed: "integer",
+      removed: "integer",
+      stubsCreated: "integer",
+      sourceUpdates: "integer",
+    },
+    "plan.counts",
+  );
+  return record as unknown as RequirementsSummary;
 }
 
 /**
  * A path setting's *stored* value, trimmed; `undefined` for an empty, blank or non-string
- * value. Shared, with the two helpers below, by the requirements import's mapping file and
- * the test tables' annotations folder.
+ * value. Shared, with the two helpers below, by the test tables' annotations folder.
  */
 export function rememberedSettingPath(stored: unknown): string | undefined {
   const value = typeof stored === "string" ? stored.trim() : "";
   return value === "" ? undefined : value;
-}
-
-/**
- * The mapping pick's items: the remembered mapping, marked *last used*, when the setting
- * names one, then *Choose another mapping file…* and *SWCraft's own names (no mapping)*.
- */
-export function mappingPickItems(remembered: unknown): MappingPickItem[] {
-  const stored = rememberedSettingPath(remembered);
-  return [
-    ...(stored === undefined
-      ? []
-      : [{ label: `$(file) ${stored}`, description: "last used", choice: "remembered" as const }]),
-    { label: "Choose another mapping file…", choice: "choose" },
-    { label: "SWCraft's own names (no mapping)", choice: "none" },
-  ];
 }
 
 /**
@@ -770,17 +1430,19 @@ export function storedSettingPath(file: string, projectDir: string): string {
   return inside ? relative.split(path.sep).join("/") : absolute;
 }
 
-/** What an item of a path setting's pick stands for: the stored path, a new one, or none. */
-export type SettingPathChoice = "remembered" | "choose" | "none";
+/** What an item of a path setting's pick stands for: the stored path, a found one, a new one, or none. */
+export type SettingPathChoice = "remembered" | "found" | "choose" | "none";
+
+/** What a path setting's pick item carries: a found path always with its stored spelling. */
+export type SettingPathItem =
+  | { choice: "found"; stored: string }
+  | { choice: Exclude<SettingPathChoice, "found"> };
 
 /**
  * The pick behind a path setting ({@link askSettingPath}): its items, the two prompts (each
  * `undefined` for Esc), the setting's writer and what *none* is stored as.
  */
-export interface SettingPathAsk<
-  Item extends { choice: SettingPathChoice },
-  None extends string | undefined,
-> {
+export interface SettingPathAsk<Item extends SettingPathItem, None extends string | undefined> {
   /** The project's directory, which a path inside it is stored relative to. */
   projectDir: string;
   /** The setting's stored value, as read. */
@@ -796,22 +1458,26 @@ export interface SettingPathAsk<
 }
 
 /**
- * One pass of a path setting's pick: *remembered* resolves the stored value, *none* stores
- * {@link SettingPathAsk.noneValue} and answers no path, *choose* opens the dialog and stores
- * its path as {@link storedSettingPath} spells it. `{ path }` is the absolute path the argv
+ * One pass of a path setting's pick: *remembered* resolves the stored value, *found* stores the
+ * item's `stored` spelling and resolves it, *none* stores {@link SettingPathAsk.noneValue} and
+ * answers no path, *choose* opens the dialog and stores its path as {@link storedSettingPath}
+ * spells it. `{ path }` is the absolute path the argv
  * carries (`undefined` inside it for none); `undefined` itself is Esc. The setting is
  * written at the pick, before any run; the path is the CLI's to refuse.
  */
-export async function askSettingPath<
-  Item extends { choice: SettingPathChoice },
-  None extends string | undefined,
->(ask: SettingPathAsk<Item, None>): Promise<{ path: string | undefined } | undefined> {
-  const picked = await ask.pick(ask.items);
+export async function askSettingPath<Item extends SettingPathItem, None extends string | undefined>(
+  ask: SettingPathAsk<Item, None>,
+): Promise<{ path: string | undefined } | undefined> {
+  const picked: SettingPathItem | undefined = await ask.pick(ask.items);
   if (picked === undefined) {
     return undefined;
   }
   if (picked.choice === "remembered") {
     return { path: settingPathArgFor(ask.remembered, ask.projectDir) };
+  }
+  if (picked.choice === "found") {
+    await ask.remember(picked.stored);
+    return { path: settingPathArgFor(picked.stored, ask.projectDir) };
   }
   if (picked.choice === "none") {
     await ask.remember(ask.noneValue);
@@ -826,7 +1492,7 @@ export async function askSettingPath<
 }
 
 /**
- * The absolute path the argv carries (`--mapping=`, `--annotations=`) for a path setting's
+ * The absolute path the argv carries (`--annotations=`) for a path setting's
  * *stored* value, resolved against *projectDir*; `undefined` for none.
  */
 export function settingPathArgFor(stored: unknown, projectDir: string): string | undefined {
@@ -853,15 +1519,18 @@ export const IMPORT_REPORT_FILE_NAME = "import-report.md";
 export const COMPONENT_MARKDOWN_HEADING = "# Component import report\\: ";
 
 /**
- * The heading Trace Apply's report opens with, up to the search's name
- * (`trace_apply.py`'s `render_report_markdown()`). The tab's title already says *Trace Apply
- * Report*, so the tab cuts the heading to `search '<name>'`.
+ * The title of `swcraft links apply`'s report (`trace_apply.py`'s `_REPORT_TITLE`),
+ * which its tab is titled by too.
  */
-export const TRACE_APPLY_MARKDOWN_HEADING = "# Trace Apply Report — ";
+export const LINKS_APPLY_TITLE = "Write links to the model";
+
+/** The heading `swcraft links apply`'s report opens with: the tab's title, so the tab drops it. */
+export const LINKS_APPLY_MARKDOWN_HEADING = `# ${LINKS_APPLY_TITLE}`;
 
 /**
  * The first line's start of each Markdown report the CLI writes for the import tab: the
- * component report, `requirements_import.py`'s `render_report_markdown()` and Trace Apply's.
+ * component report, `requirements_import.py`'s `render_report_markdown()` and `swcraft links
+ * apply`'s.
  * A report file opening with none of them is not taken as Markdown
  * ({@link withImportReportFile}): an older toolchain writes its TEXT report to any
  * `--report` path, `.md` included.
@@ -869,7 +1538,7 @@ export const TRACE_APPLY_MARKDOWN_HEADING = "# Trace Apply Report — ";
 export const IMPORT_MARKDOWN_HEADINGS: readonly string[] = [
   COMPONENT_MARKDOWN_HEADING,
   "# Requirements import\\: ",
-  TRACE_APPLY_MARKDOWN_HEADING,
+  LINKS_APPLY_MARKDOWN_HEADING,
 ];
 
 /** Whether *text* is a Markdown import report: it opens with one of {@link IMPORT_MARKDOWN_HEADINGS}. */
@@ -980,11 +1649,14 @@ export async function withImportReportFile(
 }
 
 /** An error's message, or the value as text. */
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The import tab's apply button: the only choice that runs the applied import (the trace Apply's word). */
+/**
+ * The import tab's apply button: the only choice that runs the applied import. linkingTab.ts's
+ * `LINKS_APPLY_FLOW_WORDS` uses the same word for the links' write.
+ */
 export const IMPORT_APPLY_BUTTON = "Write";
 
 /** The import tab's secondary button: a no that closes the tab and runs nothing. */
@@ -993,32 +1665,44 @@ export const IMPORT_CANCEL_BUTTON = "Cancel";
 /** The import tab's button after an applied run that exited 0: it runs `SWCraft: Check Model`, nothing else. */
 export const IMPORT_CHECK_MODEL_BUTTON = "Check Model";
 
-/** The title of a requirements import report, which is not saved anywhere; the next report reuses it. */
-export const IMPORT_REPORT_TITLE = "Requirements Import Report";
+/**
+ * The requirements import's tab title, for its form and its reports alike; never saved, and the
+ * next import reuses the tab. The component import keeps {@link COMPONENT_IMPORT_REPORT_TITLE}.
+ */
+export const REQUIREMENTS_IMPORT_TITLE = "Import Requirements";
 
-/** The line beside **Check Model** after an applied import: its own count, or a plain sentence without one. */
-export function importDoneMessage(file: string, count: string | undefined): string {
-  const name = path.basename(file);
-  return count === undefined ? `${name} was imported.` : `${name} was imported: ${count}.`;
+/**
+ * The exit status of `swcraft import requirements` refused by a question its answers leave open
+ * (a clash included): the form asks the questions again. Held equal to `cli/import_commands.py`'s
+ * `QUESTIONS_OPEN_EXIT` by `pythonParity.test.ts`, through the parity vector's `questionsOpenExit`.
+ */
+export const QUESTIONS_OPEN_EXIT = 3;
+
+/**
+ * The exit status of an applied `swcraft import requirements` refused because its plan moved since
+ * the summary `--expect-plan` names: the form shows the summary again. Held equal to
+ * `cli/import_commands.py`'s `PLAN_MOVED_EXIT` by `pythonParity.test.ts` (`planMovedExit`).
+ */
+export const PLAN_MOVED_EXIT = 4;
+
+/**
+ * The page of the form an applied requirements import's *run* carries on to: the questions on
+ * {@link QUESTIONS_OPEN_EXIT}, the summary on {@link PLAN_MOVED_EXIT}; `undefined` for any other
+ * end, a run that did not start included.
+ */
+export function formStepOf(run: ChildCapture): "questions" | "summary" | undefined {
+  if (run.spawnFailed) {
+    return undefined;
+  }
+  if (run.exitCode === QUESTIONS_OPEN_EXIT) {
+    return "questions";
+  }
+  return run.exitCode === PLAN_MOVED_EXIT ? "summary" : undefined;
 }
 
-/**
- * The CLI report's fixed summary line, the last header line of every
- * `swcraft import requirements` report. `$` under `/m` also matches before a `\r`, so CRLF
- * holds.
- */
-const IMPORT_SUMMARY_LINE =
-  /^Summary: (\d+ added, \d+ changed, \d+ removed, \d+ stubs created, \d+ source updates)$/gm;
-
-/**
- * The count after `Summary: ` when exactly one line matches the whole grammar, verbatim;
- * `undefined` when none does (an older toolchain) and when several do (a second match is a
- * value the CLI failed to escape, and no choice would be safe). The count is displayed beside
- * **Check Model** and never judged.
- */
-export function summaryOf(stdout: string): string | undefined {
-  const matches = [...stdout.matchAll(IMPORT_SUMMARY_LINE)];
-  return matches.length === 1 ? matches[0][1] : undefined;
+/** The line beside **Check Model** after an applied component import. */
+export function importDoneMessage(file: string): string {
+  return `${path.basename(file)} was imported.`;
 }
 
 /** The last line of a refused dry run: a dry run writes nothing, in every case. */
@@ -1049,8 +1733,8 @@ const IMPORT_APPLIED_ERROR = /^Error: the import was applied\b/m;
 /**
  * The extension's own lines for one kind of applied run, added to its report: *stopped*, a
  * run stopped by a signal with nothing printed; *incomplete*, a failed run's last line;
- * *reportFailed*, chosen by *appliedError*, a run applied before its report failed. Trace
- * Apply, sharing the imports' dry-run sequence, has its own (`traceCore.ts`).
+ * *reportFailed*, chosen by *appliedError*, a run applied before its report failed. Apply,
+ * sharing the imports' dry-run sequence, has its own (linkingTab.ts's `LINKS_APPLY_WORDING`).
  */
 export interface AppliedRunWording {
   stopped: string;
@@ -1078,9 +1762,10 @@ export interface CapturedRun extends ChildCapture {
 /**
  * What an import report shows: the CLI's text as printed (empty when nothing to read), the
  * extension's own lines, each a paragraph, and the CLI's warning lines when there are any
- * ({@link importWarningLines}). *markdown* is the CLI's `--report` file, present only for a
- * run that exited 0 and wrote it; the tab renders it in place of the fenced *cliText*,
- * which stays as the plain-text fallback.
+ * ({@link importWarningLines}). *markdown* is the CLI's `--report` file, present for a run
+ * that exited 0 and wrote it, and for a refused requirements dry run whose CLI wrote its
+ * refusal's report; the tab renders it in place of the fenced *cliText*, which stays as the
+ * plain-text fallback.
  */
 export interface ImportReport {
   cliText: string;
@@ -1169,8 +1854,11 @@ export type ImportDryRun =
 /**
  * A dry run's outcome and its report, for either import. Exit 0 is the report, stdout as
  * printed, with no line of the extension's (the tab's **Write** and **Cancel** stand under
- * it). Every other run is refused, with its stderr (or the extension's sentence when it
- * printed nothing), then {@link NOTHING_WRITTEN_LINE}.
+ * it). Every other run is refused: with the report the CLI wrote for its refusal when it
+ * wrote one (a requirements import refused while its needs were read: the refusal, *Nothing
+ * was written.* and every key of the needs file), stdout its plain-text form and no line of
+ * the extension's; else with its stderr (or the extension's sentence when it printed
+ * nothing), then {@link NOTHING_WRITTEN_LINE}.
  */
 export function importDryRunOutcome(
   run: CapturedRun,
@@ -1181,9 +1869,9 @@ export function importDryRunOutcome(
   if (silent !== undefined) {
     return { kind: "refused", report: { cliText: "", notes: [silent, NOTHING_WRITTEN_LINE] } };
   }
-  if (run.exitCode === 0) {
+  if (run.exitCode === 0 || run.reportMarkdown !== undefined) {
     return {
-      kind: "report",
+      kind: run.exitCode === 0 ? "report" : "refused",
       report: withMarkdown(withWarnings({ cliText: run.stdout, notes: [] }, run), run),
     };
   }
@@ -1797,10 +2485,10 @@ export function captureChild(
 
 /**
  * The kinds of experiment the extension runs, one per `swcraft experiment <kind>`: the
- * allocation experiment (CARMA) and the trace link search. `commandCore.test.ts` holds this
+ * allocation experiment (CARMA). `commandCore.test.ts` holds this
  * table's keys equal to `cli/experiment_command.py`'s `kind` choices.
  */
-export type ExperimentKind = "allocation" | "trace";
+export type ExperimentKind = "allocation";
 
 /** What the extension knows about one experiment kind. */
 export interface ExperimentKindEntry {
@@ -1824,11 +2512,6 @@ export const EXPERIMENT_KINDS: Readonly<Record<ExperimentKind, ExperimentKindEnt
     commandId: "swcraft.experimentAllocation",
     label: "Allocation (CARMA)",
     setting: "swcraft.experiments.allocation.config",
-  },
-  trace: {
-    commandId: "swcraft.experimentTrace",
-    label: "Trace Links",
-    setting: "swcraft.experiments.trace.config",
   },
 };
 

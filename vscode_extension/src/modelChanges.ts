@@ -81,6 +81,8 @@ export interface ModelChangesHost {
   showBadge(badge: ViewBadge): void;
   /** Let the diagrams' tab sync its shown page's out-of-date reading. */
   syncDiagramsTab(): void;
+  /** The traceability tab, `undefined` before it is built. */
+  traceTab(): ChangeMarked | undefined;
 }
 
 /**
@@ -203,8 +205,8 @@ export class ModelChanges {
 
   /**
    * A watcher event: record its arrival now (what the diagram lens's direct open reads), then
-   * stamp it with the file's mtime, or now for a deletion. The Resources and Impact views
-   * take the same stamp unless the watch was armed again first.
+   * stamp it with the file's mtime, or now for a deletion. The Resources and Impact views and
+   * the traceability tab take the same stamp unless the watch was armed again first.
    */
   readonly noteModelChange = (changedPath: string): void => {
     const stamp = this.record?.changeStamp(this.host.now());
@@ -217,6 +219,7 @@ export class ModelChanges {
       }
       this.host.resourceView().markOutOfDate(changedAt);
       this.host.impactView().markOutOfDate(changedAt);
+      this.host.traceTab()?.markOutOfDate(changedAt);
       stamp?.(changedAt);
     };
     void this.host.stat(changedPath).then(

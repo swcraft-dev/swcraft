@@ -17,8 +17,8 @@ Collision                             Renamed
 ``x_Unit`` / ``x_Compu`` / ``x_Range`` ``x_Range``
 ``x`` (value type, with a bound) +    the declared ``x_Range``
 ``x_Range``
-component type ``A`` + component type the declared ``A_Implementation`` (either
-``A_Implementation``                  may be a composition)
+component type ``A`` + component type the declared ``A_Implementation`` (a
+``A_Implementation``                  composition only in ``A``'s source package)
 SR pair ``(I, E)`` + interface        the declared ``I_E_Init``
 ``I_E_Init``
 ===================================== ==========================================
@@ -52,6 +52,7 @@ from swcraft_tools.arxml_import.registry import (
     NameCollisionError,
     PathRegistry,
     fit_identifier,
+    source_package,
 )
 from swcraft_tools.arxml_import.swc_mapping import ImportedSwc
 from swcraft_tools.arxml_version import DATA_DESCRIPTION_PACKAGE_NAMES, ROOT_PACKAGE_NAMES
@@ -134,9 +135,11 @@ class ReconciledModel:
     #: ``(layer, emitted data-type name)`` -> the declared name, for every type moved in either phase
     #: (the bare-name suffixing included, so not empty for a typical tool export).
     data_type_source_names: dict[tuple[str, str], str] = field(default_factory=dict)
-    #: Component-type name -> the declared name, for every component and composition this pass moved
-    #: (the two share one ``/ComponentTypes`` ``SHORT-NAME`` scope).
+    #: Component name -> the declared name, for every component this pass moved.
     swc_source_names: dict[str, str] = field(default_factory=dict)
+    #: Composition name -> the declared name, for every composition this pass moved: apart from the components',
+    #: because a component and a composition of one name are two elements.
+    composition_source_names: dict[str, str] = field(default_factory=dict)
     #: Interface name -> the declared name, for every interface :func:`_reconcile_interfaces` moved.
     interface_source_names: dict[str, str] = field(default_factory=dict)
 
@@ -248,15 +251,14 @@ def reserved_swc_names(names: set[str], implementation_bases: set[str], timing_b
     """Every declared component-type name the ARXML writer reserves, with its reason.
 
     ``{A}_Implementation`` (and ``{A}_Timing``) where ``A`` is a base below. ``{A}_InternalBehavior`` is not
-    reserved: it is nested inside its own component. A composition and a component are siblings in
-    ``/ComponentTypes``, so both are claimants; but a composition and an external stub emit no
-    ``SWC-IMPLEMENTATION``, so neither is a base, and a component ``A_Implementation`` beside a composition
-    ``A`` keeps its name. Compared ignoring case, as :func:`reserved_data_type_names` explains. It does
-    **not** reach which side of a collision moves: :func:`_reconcile_swcs` moves the derived side.
+    reserved: it is nested inside its own component. A composition may be a claimant (its caller hands it
+    the bases of its own source package); but a composition and an external stub emit no ``SWC-IMPLEMENTATION``,
+    so neither is a base, and a component ``A_Implementation`` beside a composition ``A`` keeps its name. Compared
+    ignoring case, as :func:`reserved_data_type_names` explains. It does **not** reach which side of a collision
+    moves: :func:`_reconcile_swcs` moves the derived side.
 
     Args:
-        names: the claimants, every component-type name this import would write (components and
-            compositions).
+        names: the claimants, component-type names this import would write.
         implementation_bases: the names the writer generates a ``SWC-IMPLEMENTATION`` for, every
             non-``external`` component's.
         timing_bases: the names the writer generates a ``SWC-TIMING`` for, every non-``external`` component
@@ -366,7 +368,7 @@ def reconcile_reserved_names(
     interfaces, swcs, compositions, interface_source_names = _reconcile_interfaces(
         interfaces, swcs, compositions, registry
     )
-    swcs, connectors, compositions, swc_source_names = _reconcile_swcs(swcs, connectors, compositions, registry)
+    swcs, connectors, compositions, origins = _reconcile_swcs(swcs, connectors, compositions, registry)
     return ReconciledModel(
         data_types=data_types,
         interfaces=interfaces,
@@ -375,7 +377,8 @@ def reconcile_reserved_names(
         mapping_sets=mapping_sets,
         compositions=compositions,
         data_type_source_names=data_type_source_names,
-        swc_source_names=swc_source_names,
+        swc_source_names=origins.swcs,
+        composition_source_names=origins.compositions,
         interface_source_names=interface_source_names,
     )
 
@@ -539,25 +542,35 @@ def composition_with_renamed_interfaces(composition: Composition, renames: dict[
     )
 
 
-def _renamed_member(member: CompositionMember, renames: dict[str, str]) -> CompositionMember:
+@dataclass
+class _ComponentTypeNames:
+    """One name map for the components and one for the compositions: a component and a composition may share a name."""
+
+    swcs: dict[str, str] = field(default_factory=dict)
+    compositions: dict[str, str] = field(default_factory=dict)
+
+
+def _renamed_member(member: CompositionMember, renames: _ComponentTypeNames) -> CompositionMember:
     """One member with whichever of its two type fields it declares re-pointed; as-is when it did not move."""
-    field_name = "composition" if member.composition is not None else "type"
-    declared = member.composition if member.composition is not None else member.type
-    if declared not in renames:
+    declared: str | None
+    if member.composition is not None:
+        field_name, declared, table = "composition", member.composition, renames.compositions
+    else:
+        field_name, declared, table = "type", member.type, renames.swcs
+    if declared is None or declared not in table:
         return member
-    return _revalidated(member, {field_name: renames[declared]})
+    return _revalidated(member, {field_name: table[declared]})
 
 
-def _renamed_composition(composition: Composition, renames: dict[str, str]) -> Composition:
+def _renamed_composition(composition: Composition, renames: _ComponentTypeNames) -> Composition:
     """`composition` with its own name and every member's type reference re-pointed; as-is when nothing moved.
 
-    A composition shares the component-type namespace, so it may be renamed itself. Not reached here: the
-    boundary ports (:func:`composition_with_renamed_interfaces`) and the connectors naming it
+    Not reached here: the boundary ports (:func:`composition_with_renamed_interfaces`) and the connectors naming it
     (:func:`_renamed_connector`).
     """
     update: dict[str, object] = {}
-    if composition.name in renames:
-        update["name"] = renames[composition.name]
+    if composition.name in renames.compositions:
+        update["name"] = renames.compositions[composition.name]
     members = [_renamed_member(member, renames) for member in composition.members]
     if any(new is not old for new, old in zip(members, composition.members)):
         update["members"] = members
@@ -569,40 +582,39 @@ def _reconcile_swcs(
     connectors: list[Connector],
     compositions: list[Composition],
     registry: PathRegistry,
-) -> tuple[list[ImportedSwc], list[Connector], list[Composition], dict[str, str]]:
+) -> tuple[list[ImportedSwc], list[Connector], list[Composition], _ComponentTypeNames]:
     """The component-type half: rename, follow into every reference, re-scan.
 
-    The namespace is the components and the compositions together: they share one ``/ComponentTypes``
-    ``SHORT-NAME`` scope. A rename follows into a connector endpoint's ``swc`` and ``composition``, the
-    connector's own ``composition`` and a member's ``type`` and ``composition``. Not followed: a delegation
-    names a member and ports, not a type. The last return value is this pass's own
-    ``emitted name -> declared name`` map, for components and compositions alike.
+    A component is reserved against every component's generated form, a composition only against the forms of
+    a component declared in its own source package (:func:`_reserved_component_types`). A replacement is free
+    of every component and composition name. A component rename follows into a member's ``type`` and an
+    endpoint's ``swc``; a composition rename into a member's ``composition``, an endpoint's ``composition`` and a
+    connector's own ``composition``. Not followed: a delegation names a member and ports, not a type. The last
+    return value maps each moved element's emitted name to its declared one, per layer.
     """
-    origins: dict[str, str] = {}
+    origins = _ComponentTypeNames()
     for attempt in range(_MAX_PASSES + 1):
-        names = {imported.swc.name for imported in swcs} | {composition.name for composition in compositions}
-        # A composition and an external stub emit no SWC-IMPLEMENTATION: claimants, never bases.
-        implementation_bases = {imported.swc.name for imported in swcs if not imported.swc.external}
-        timing_bases = {imported.swc.name for imported in swcs if emits_swc_timing(imported.swc)}
-        reserved = reserved_swc_names(names, implementation_bases, timing_bases)
+        reserved = _reserved_component_types(swcs, compositions, origins, registry.composition_source_paths)
         if not reserved:
             return swcs, connectors, compositions, origins
         if attempt == _MAX_PASSES:
             break
 
-        taken = set(names)
-        renames: dict[str, str] = {}
-        for name in sorted(reserved):
+        taken = {imported.swc.name for imported in swcs} | {composition.name for composition in compositions}
+        renames = _ComponentTypeNames()
+        # By name first, the component before a composition of the same name.
+        for name, layer in sorted(reserved, key=lambda key: (key[0], key[1] != LAYER_SWC)):
             replacement = free_name(name, taken)
             taken.add(replacement)
-            renames[name] = replacement
+            (renames.swcs if layer == LAYER_SWC else renames.compositions)[name] = replacement
             # record_rename, not rename: rewriting the path map would re-point a data type of the same name.
-            registry.record_rename(name, replacement, reserved[name], layer=LAYER_SWC)
+            registry.record_rename(name, replacement, reserved[(name, layer)], layer=layer)
 
-        _tracked(origins, renames)
+        _tracked(origins.swcs, renames.swcs)
+        _tracked(origins.compositions, renames.compositions)
         swcs = [
-            replace(imported, swc=_revalidated(imported.swc, {"name": renames[imported.swc.name]}))
-            if imported.swc.name in renames
+            replace(imported, swc=_revalidated(imported.swc, {"name": renames.swcs[imported.swc.name]}))
+            if imported.swc.name in renames.swcs
             else imported
             for imported in swcs
         ]
@@ -611,8 +623,42 @@ def _reconcile_swcs(
 
     raise NameCollisionError(
         f"Reserved-name reconciliation did not settle within {_MAX_PASSES} passes for component types "
-        f"{sorted(reserved)} -- every rename resolved one collision and created another"
+        f"{sorted(name for name, _ in reserved)} -- every rename resolved one collision and created another"
     )
+
+
+def _reserved_component_types(
+    swcs: list[ImportedSwc],
+    compositions: list[Composition],
+    origins: _ComponentTypeNames,
+    composition_paths: Mapping[str, str],
+) -> dict[tuple[str, str], str]:
+    """``(name, layer)`` of every component and composition :func:`reserved_swc_names` reserves -> the reason.
+
+    A composition's generated-form claim meets only the components of its own source package: from two source
+    packages the two share no name space, and package placement keeps them apart. *composition_paths* is keyed by
+    the declared name and holds every composition, as ``map_compositions`` records them; a miss is a ``KeyError``.
+    """
+    bases = [imported for imported in swcs if not imported.swc.external]
+    reserved = {
+        (name, LAYER_SWC): reason
+        for name, reason in reserved_swc_names(
+            {imported.swc.name for imported in swcs},
+            {imported.swc.name for imported in bases},
+            {imported.swc.name for imported in bases if emits_swc_timing(imported.swc)},
+        ).items()
+    }
+    for composition in compositions:
+        path = composition_paths[origins.compositions.get(composition.name, composition.name)]
+        own = [base for base in bases if source_package(base.path) == source_package(path)]
+        reason = reserved_swc_names(
+            {composition.name},
+            {imported.swc.name for imported in own},
+            {imported.swc.name for imported in own if emits_swc_timing(imported.swc)},
+        ).get(composition.name)
+        if reason is not None:
+            reserved[(composition.name, LAYER_COMPOSITIONS)] = reason
+    return reserved
 
 
 def _revalidated(model: _M, update: dict[str, object]) -> _M:
@@ -731,11 +777,11 @@ def renamed_interface(iface: Interface, renames: Mapping[_TypeKey, str]) -> Inte
     return iface
 
 
-def _renamed_connector(connector: Connector, renames: dict[str, str]) -> Connector:
+def _renamed_connector(connector: Connector, renames: _ComponentTypeNames) -> Connector:
     """`connector` with both endpoints and its own ``composition`` re-pointed; its own name is the export's."""
     from_ = _renamed_endpoint(connector.from_, renames)
     to = _renamed_endpoint(connector.to, renames)
-    composition = renames.get(connector.composition) if connector.composition is not None else None
+    composition = renames.compositions.get(connector.composition) if connector.composition is not None else None
     if from_ is connector.from_ and to is connector.to and composition is None:
         return connector
     # A copy, never a rebuild: every field the re-pointing does not touch, the UUID among them, is kept.
@@ -748,16 +794,18 @@ def _renamed_connector(connector: Connector, renames: dict[str, str]) -> Connect
     )
 
 
-def _renamed_endpoint(endpoint: ConnectorEndpoint, renames: dict[str, str]) -> ConnectorEndpoint:
+def _renamed_endpoint(endpoint: ConnectorEndpoint, renames: _ComponentTypeNames) -> ConnectorEndpoint:
     """One endpoint with whichever of its two type fields it declares re-pointed; as-is when it did not move.
 
     Rebuilt on the declared field alone: an endpoint declares exactly one of ``swc`` and ``composition``.
     """
-    field_name = "composition" if endpoint.swc is None else "swc"
-    declared = endpoint.composition if endpoint.swc is None else endpoint.swc
-    if declared not in renames:
+    if endpoint.swc is None:
+        field_name, declared, table = "composition", endpoint.composition, renames.compositions
+    else:
+        field_name, declared, table = "swc", endpoint.swc, renames.swcs
+    if declared not in table:
         return endpoint
-    return ConnectorEndpoint(**{field_name: renames[declared], "port": endpoint.port})
+    return ConnectorEndpoint(**{field_name: table[declared], "port": endpoint.port})
 
 
 def renamed(model: _M, update: dict[str, object]) -> _M:
@@ -857,13 +905,13 @@ def _audit_swcs(audit: _IdentifierAudit, reconciled: ReconciledModel) -> None:
 
 def _audit_compositions(audit: _IdentifierAudit, reconciled: ReconciledModel) -> None:
     """The compositions, and the ports, members and delegations they hold."""
-    components = reconciled.swc_source_names
+    origins = reconciled.composition_source_names
 
-    # A composition's own name takes the component origin map: `_reconcile_swcs` may move it. Nothing
-    # renames the other three sites.
+    # A composition's own name takes its origin map: `_reconcile_swcs` may move it. Nothing renames the other
+    # three sites.
     for composition in reconciled.compositions:
-        audit.check("composition", composition.name, components)
-        declared_composition = components.get(composition.name, composition.name)
+        audit.check("composition", composition.name, origins)
+        declared_composition = origins.get(composition.name, composition.name)
         for composition_port in composition.ports:
             audit.check(f"composition '{declared_composition}' port", composition_port.name)
         for member in composition.members:
@@ -923,6 +971,9 @@ def identifier_violations(reconciled: ReconciledModel, elements: Sequence[DataDe
 #: ``platform-types``): the reader indexes a package's ``SHORT-NAME`` as
 #: written, and ``package`` is judged by ``rule:identifier.declared``.
 CASE_VARIANT_PACKAGE = "CaseVariant"
+
+#: The layer of the claim a sub-package already in the root makes on its own name (:func:`place_case_variants`).
+_SUB_PACKAGE = "sub-package"
 
 
 _DATA_TYPES_ROOT, _PORT_INTERFACES_ROOT, _COMPONENT_TYPES_ROOT = ROOT_PACKAGE_NAMES
@@ -1044,11 +1095,6 @@ class CaseVariantPlacement:
     unplaceable: tuple[RootLevelTwin, ...] = ()
 
 
-def _source_package(path: str) -> str:
-    """The package path *path* is declared in: everything before its last ``/``."""
-    return path.rsplit("/", 1)[0] if "/" in path else ""
-
-
 def _stays_first(root: str, member: PlacementMember) -> tuple[bool, str]:
     """The order that picks the member which stays in the root package.
 
@@ -1059,24 +1105,29 @@ def _stays_first(root: str, member: PlacementMember) -> tuple[bool, str]:
 
 
 def place_case_variants(root: str, members: Iterable[PlacementMember]) -> CaseVariantPlacement:
-    """Place each declared member that would share *root* with a name differing only in case.
+    """Place each declared member that would share a name of *root* with another element's, apart.
 
     Shared by ``import model`` and ``import component``. It only **records** a ``package``; it renames nothing and
-    moves no reference. Groups by :func:`~swcraft_tools.identifier.short_name_key` are processed in key order, so the
-    result does not depend on mapping order. A group spelling its name two or more ways is a collision:
+    moves no reference. A member claims its own name, and a sub-package already in the root its own, as a fixed
+    member; in the ``ComponentTypes`` home a component also claims its generated forms (``{name}_Implementation``,
+    ``{name}_Timing``). Claims are grouped by :func:`~swcraft_tools.identifier.short_name_key` and the groups processed
+    in key order, so the result does not depend on mapping order. A group is a collision when its claims are spelled
+    two or more ways, or when it holds members of two layers (a component and a composition, a composition named like
+    a component's generated form, or an element named like a sub-package):
 
-    - two members from **one** source package (``[constr_2508]``): the first by full source path is kept, the other
-      is returned in ``same_package`` and placed nowhere;
-    - the member that stays is a fixed one when the group holds any, else the first by :func:`_stays_first`;
-    - every other spelling moves to the last segment of its source package path, or :data:`CASE_VARIANT_PACKAGE`
+    - two members from **one** source package claiming by their own names, spelled two ways (``[constr_2508]``): the
+      first by full source path is kept, the other is returned in ``same_package`` and placed nowhere;
+    - the fixed members stay, if any; else the first by :func:`_stays_first`, a member an earlier group kept going
+      first among those with a source segment (so it moves only for a member with nowhere else to go);
+    - every other member moves to the last segment of its source package path, or :data:`CASE_VARIANT_PACKAGE`
       when that segment is no legal ``Identifier``. A candidate equal by ``short_name_key`` to any name in the root
       (an element, a generated form, a sub-package already there or chosen) is **taken** -- unless it is a
       sub-package chosen before that the member's own segment names exactly, with no collision inside -- and moves to
       ``{segment}_2``, ``{segment}_3``, ..., each capped by :func:`~swcraft_tools.arxml_import.registry.fit_identifier`;
-    - a member whose source package is the root itself has no segment and is returned in ``unplaceable``.
-
-    A spelling repeated exactly (an exact duplicate, or a declared name equal to a generated one) is left alone here;
-    ``name_space_collisions`` over the placed model is the fail-closed check.
+    - a member moves at most once, with its generated forms: a later group no longer holds it;
+    - a member whose source package is the root itself has no segment and is returned in ``unplaceable``, or left
+      where it is beside a sub-package alone; that, and a spelling repeated exactly within one layer (an exact
+      duplicate, or a declared name equal to a generated one), are the importers' fail-closed checks' over the model.
 
     Args:
         root: the home package's path below the document root (``DataTypes/Base``, ``PortInterfaces``, …);
@@ -1085,67 +1136,113 @@ def place_case_variants(root: str, members: Iterable[PlacementMember]) -> CaseVa
     """
     members = list(members)
     root_members = [member for member in members if member.package is None]
-    root_keys = {short_name_key(name) for member in root_members for name in member.claimed}
-    # Every sub-package of the root: its key -> its one spelling, and the names inside it.
-    sub_packages: dict[str, str] = {}
-    contents: dict[str, set[str]] = {}
+    state = _PlacementState(
+        root_keys={short_name_key(name) for member in root_members for name in member.claimed},
+    )
     for member in members:
         if member.package is not None:
-            sub_packages.setdefault(short_name_key(member.package), member.package)
-            contents.setdefault(member.package, set()).update(short_name_key(name) for name in member.claimed)
+            state.sub_packages.setdefault(short_name_key(member.package), member.package)
+            state.contents.setdefault(member.package, set()).update(short_name_key(name) for name in member.claimed)
 
-    groups: dict[str, list[PlacementMember]] = {}
+    groups: dict[str, list[tuple[PlacementMember, str]]] = {
+        key: [(PlacementMember(_SUB_PACKAGE, package, "", fixed=True), package)]
+        for key, package in state.sub_packages.items()
+    }
     for member in root_members:
-        groups.setdefault(short_name_key(member.name), []).append(member)
-
-    placed: list[PlacedMember] = []
-    same_package: list[SamePackagePair] = []
-    unplaceable: list[RootLevelTwin] = []
+        # Only the ComponentTypes home groups a member by its generated forms too.
+        for spelling in member.claimed if root == _COMPONENT_TYPES_ROOT else (member.name,):
+            groups.setdefault(short_name_key(spelling), []).append((member, spelling))
     for key in sorted(groups):
-        group = groups[key]
-        if len({member.name for member in group}) < 2:
-            continue
-        fixed = sorted((member for member in group if member.fixed), key=lambda member: (member.name, member.layer))
-        survivors: list[PlacementMember] = []
-        first_in_package: dict[str, PlacementMember] = {}
-        for member in sorted((member for member in group if not member.fixed), key=lambda member: member.source_path):
-            kept = first_in_package.setdefault(_source_package(member.source_path), member)
-            if kept is not member and kept.name != member.name:
-                same_package.append(SamePackagePair(kept, member))
-            else:
-                survivors.append(member)
-        if fixed:
-            stayers = fixed
-            movers = survivors
+        _place_group(root, groups[key], state)
+    return CaseVariantPlacement(tuple(state.placed), tuple(state.same_package), tuple(state.unplaceable))
+
+
+@dataclass
+class _PlacementState:
+    """What :func:`place_case_variants` has decided so far over one root, and the names it holds."""
+
+    root_keys: set[str]
+    #: Every sub-package of the root: its key -> its one spelling, and the names inside it.
+    sub_packages: dict[str, str] = field(default_factory=dict)
+    contents: dict[str, set[str]] = field(default_factory=dict)
+    placed: list[PlacedMember] = field(default_factory=list)
+    same_package: list[SamePackagePair] = field(default_factory=list)
+    unplaceable: list[RootLevelTwin] = field(default_factory=list)
+    #: ``(layer, name)`` of every member a group kept in the root, and of every member decided away from it.
+    stayed: set[tuple[str, str]] = field(default_factory=set)
+    gone: set[tuple[str, str]] = field(default_factory=set)
+
+
+def _identity(member: PlacementMember) -> tuple[str, str]:
+    """*member*'s identity in the import, ``(layer, name)``: a component and a composition may share a name."""
+    return (member.layer, member.name)
+
+
+def _place_group(root: str, claims: list[tuple[PlacementMember, str]], state: _PlacementState) -> None:
+    """Decide one group of :func:`place_case_variants`, recording into *state*."""
+    entries = [(member, spelling) for member, spelling in claims if _identity(member) not in state.gone]
+    if len({spelling for _, spelling in entries}) < 2 and len({member.layer for member, _ in entries}) < 2:
+        return
+    fixed = sorted((member for member, _ in entries if member.fixed), key=lambda member: (member.name, member.layer))
+    survivors: list[PlacementMember] = []
+    first_in_package: dict[str, tuple[PlacementMember, str]] = {}
+    for member, spelling in sorted(
+        ((member, spelling) for member, spelling in entries if not member.fixed),
+        key=lambda entry: entry[0].source_path,
+    ):
+        kept, kept_spelling = first_in_package.setdefault(source_package(member.source_path), (member, spelling))
+        # A generated claim is the reserved-name pass's, which runs first; only two own names make a defect.
+        if kept is not member and kept_spelling != spelling and kept.name == kept_spelling and member.name == spelling:
+            state.same_package.append(SamePackagePair(kept, member))
+            state.gone.add(_identity(member))
         else:
-            ordered = sorted(survivors, key=lambda member: _stays_first(root, member))
-            stayers = ordered[:1]
-            movers = sorted(ordered[1:], key=lambda member: member.source_path)
-        staying = {member.name for member in stayers}
-        taken_by_group: set[str] = set()
-        for member in movers:
-            if member.name in staying:
-                continue
-            source_package = _source_package(member.source_path)
-            if source_package in ("", f"/{root}"):
-                unplaceable.append(RootLevelTwin(member, stayers[0]))
-                continue
-            segment = source_package.rsplit("/", 1)[-1]
-            legal = check_identifier(segment) is None
-            candidate = _free_package(
-                segment if legal else CASE_VARIANT_PACKAGE,
-                reusable=legal,
-                inside={short_name_key(name) for name in member.claimed},
-                root_keys=root_keys,
-                sub_packages=sub_packages,
-                contents=contents,
-                taken_by_group=taken_by_group,
-            )
-            sub_packages.setdefault(short_name_key(candidate), candidate)
-            contents.setdefault(candidate, set()).update(short_name_key(name) for name in member.claimed)
-            taken_by_group.add(candidate)
-            placed.append(PlacedMember(member, candidate, None if legal else segment))
-    return CaseVariantPlacement(tuple(placed), tuple(same_package), tuple(unplaceable))
+            survivors.append(member)
+    if fixed:
+        stayers = fixed
+        movers = survivors
+    else:
+        # A member an earlier group kept stays again, unless a member at the plain root path, which has no source
+        # segment to move to, claims the group: then the kept one moves, still once, with its generated forms.
+        ordered = sorted(
+            survivors,
+            key=lambda member: (
+                _stays_first(root, member)[0],
+                _identity(member) not in state.stayed,
+                member.source_path,
+            ),
+        )
+        stayers = ordered[:1]
+        movers = sorted(ordered[1:], key=lambda member: member.source_path)
+    staying = {_identity(member) for member in stayers}
+    state.stayed -= {_identity(member) for member in movers}
+    state.stayed |= staying
+    taken_by_group: set[str] = set()
+    for member in movers:
+        if _identity(member) in staying:
+            continue
+        state.gone.add(_identity(member))
+        declared_in = source_package(member.source_path)
+        if declared_in in ("", f"/{root}"):
+            # Beside a sub-package alone the file's own defect (an element and a package of one name), refused later.
+            twins = [stayer for stayer in stayers if stayer.layer != _SUB_PACKAGE]
+            if twins:
+                state.unplaceable.append(RootLevelTwin(member, twins[0]))
+            continue
+        segment = declared_in.rsplit("/", 1)[-1]
+        legal = check_identifier(segment) is None
+        candidate = _free_package(
+            segment if legal else CASE_VARIANT_PACKAGE,
+            reusable=legal,
+            inside={short_name_key(name) for name in member.claimed},
+            root_keys=state.root_keys,
+            sub_packages=state.sub_packages,
+            contents=state.contents,
+            taken_by_group=taken_by_group,
+        )
+        state.sub_packages.setdefault(short_name_key(candidate), candidate)
+        state.contents.setdefault(candidate, set()).update(short_name_key(name) for name in member.claimed)
+        taken_by_group.add(candidate)
+        state.placed.append(PlacedMember(member, candidate, None if legal else segment))
 
 
 def _free_package(

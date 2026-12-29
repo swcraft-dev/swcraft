@@ -1,0 +1,314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SWCraft links store: <stem>.proposals.json, formatVersion 1",
+  "description": "The AI's proposals for one document's requirements, written by SWCraft alone. Package data beside its reader, `requirement_links.py`; nine rules are the reader's alone: no object repeats a key, a requirement of several proposals has a group of an element in each, they name distinct elements, they carry one `version`, `fingerprint` and `context`, no unclear proposal names one element twice, no two parts share a token, the open part holds each requirement once, an integer is written without a fraction (`integer` here accepts `1.0` as the number 1), and the file's `document` gives the stem of its file name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "formatVersion",
+    "document",
+    "proposals",
+    "parts",
+    "openPart"
+  ],
+  "properties": {
+    "kind": {
+      "const": "requirement-link-proposals"
+    },
+    "formatVersion": {
+      "const": 1
+    },
+    "document": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/text"
+        }
+      ]
+    },
+    "proposals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/proposal"
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/handedPart"
+      }
+    },
+    "openPart": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/openPart"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "address": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "owner",
+        "name"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "swc",
+            "port",
+            "runnable",
+            "interface",
+            "composition",
+            "task",
+            "processor",
+            "core",
+            "memory",
+            "partition"
+          ]
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "port",
+                  "runnable"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "owner": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "owner": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "target": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/address"
+        }
+      ]
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "reason"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/target"
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]+$"
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "reason"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/address"
+        },
+        "reason": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirement",
+        "version",
+        "fingerprint",
+        "by"
+      ],
+      "properties": {
+        "requirement": {
+          "$ref": "#/$defs/text"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "by": {
+          "const": "ai"
+        },
+        "context": {
+          "$ref": "#/$defs/digest"
+        },
+        "group": {
+          "$ref": "#/$defs/group"
+        },
+        "unclear": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/candidate"
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "group"
+          ]
+        },
+        {
+          "required": [
+            "unclear"
+          ]
+        }
+      ]
+    },
+    "token": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "issuedRequirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirement",
+        "version",
+        "fingerprint"
+      ],
+      "properties": {
+        "requirement": {
+          "$ref": "#/$defs/text"
+        },
+        "version": {
+          "$ref": "#/$defs/version"
+        },
+        "fingerprint": {
+          "$ref": "#/$defs/digest"
+        },
+        "context": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "openPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "token",
+        "requirements"
+      ],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/token"
+        },
+        "requirements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/issuedRequirement"
+          }
+        }
+      }
+    },
+    "handedPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "token",
+        "requirements",
+        "client",
+        "model"
+      ],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/token"
+        },
+        "requirements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "client": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/text"
+            }
+          ]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      }
+    }
+  }
+}

@@ -1,8 +1,7 @@
 {
   "cli": {
     "experimentKinds": [
-      "allocation",
-      "trace"
+      "allocation"
     ],
     "importReportFailures": [
       {
@@ -63,6 +62,21 @@
       }
     ],
     "pinRefusal": "Error: this project's swcraft.yaml pins toolchain_version 0.0.0 and this is SWCraft 9.9.9 — install the 0.0.0 workstation archive (its swcraft_install.cmd on Windows, swcraft_install.sh elsewhere), or edit the pin if this project is meant to move to this release.",
+    "planMovedExit": 4,
+    "questionsOpenExit": 3,
+    "requirementsForm": {
+      "notSet": "not set",
+      "statusAnswers": [
+        "kept",
+        "removes"
+      ],
+      "summarySchemaVersion": 1,
+      "surveySchemaVersion": 1,
+      "typeAnswers": [
+        "requirement",
+        "not imported"
+      ]
+    },
     "updateResolvesExit": 3,
     "uuidAssignDryRuns": [
       "Would assign 47 UUID(s) in 31 element(s); nothing was written:",
@@ -186,7 +200,8 @@
       "resource-report",
       "change-report",
       "test-tables"
-    ]
+    ],
+    "tracePageFile": "trace.html"
   },
   "reports": {
     "componentImportFirstLine": "Component import report: <tmp>/model.arxml",
@@ -250,8 +265,8 @@
   },
   "traceApply": {
     "reports": [
-      "# Trace Apply Report — search 'trace'\n\nPreview made 2026-11-09 13:06 (UTC+01:00) — nothing was written.\n\nThe model has changed since the search.\n\n## Result\n\n| Result | Count |\n| --- | --- |\n| Links to write | 1 |\n| Links to confirm | 0 |\n| Rejections to record | 0 |\n| Already done | 0 |\n| Stale (skipped) | 0 |\n| Not written (edit by hand) | 0 |\n| Still undecided | 0 |\n| Files to change | 1 |\n\n## Links to write\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| pOut (port of SWC Ctl) | SR-2 | 1 |\n\n<small>Plan digest, for --expect-plan: sha256:29eeaf60b85c587e29ba666487cdc623c2c78b80bc4a9c37202afc92c1dced97</small>\n",
-      "# Trace Apply Report — search 'trace'\n\nApplied 2026-11-09 13:06 (UTC+01:00).\n\nThe model has changed since the search.\n\n## Result\n\n| Result | Count |\n| --- | --- |\n| Links written | 1 |\n| Links confirmed | 0 |\n| Rejections recorded | 0 |\n| Already done | 0 |\n| Stale (skipped) | 0 |\n| Not written (edit by hand) | 0 |\n| Still undecided | 0 |\n| Files changed | 1 |\n\n## Links written\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| pOut (port of SWC Ctl) | SR-2 | 1 |\n\n<small>Plan digest, for --expect-plan: sha256:29eeaf60b85c587e29ba666487cdc623c2c78b80bc4a9c37202afc92c1dced97</small>\n"
+      "# Write links to the model\n\nPreview made 2026-11-09 13:06 (UTC+01:00) — nothing was written.\n\n## Result\n\n| Result | Count |\n| --- | --- |\n| Links to write | 1 |\n| Files to change | 1 |\n\n## Links to write\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| pOut (port of SWC Ctl) | SR-2 | 1 |\n\n<small>Plan digest, for --expect-plan: sha256:d2bc4560e32595af4d74a1a47cb78a0d4ab9d6ff92dbe541d5527c2e5d6e35ce</small>\n",
+      "# Write links to the model\n\nApplied 2026-11-09 13:06 (UTC+01:00).\n\n## Result\n\n| Result | Count |\n| --- | --- |\n| Links written | 1 |\n| Files changed | 1 |\n\n## Links written\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| pOut (port of SWC Ctl) | SR-2 | 1 |\n\n<small>Plan digest, for --expect-plan: sha256:d2bc4560e32595af4d74a1a47cb78a0d4ab9d6ff92dbe541d5527c2e5d6e35ce</small>\n"
     ]
   }
 }

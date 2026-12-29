@@ -1,0 +1,641 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SWCraft requirements import: the survey of a needs file, schemaVersion 1",
+  "description": "What `swcraft import requirements --questions` prints: one needs file's source, types, keys and field list, the levels, the answers in effect with where each came from, the optional `context` question, the open questions with every value they are about, the clashes between the fields of one answer, and the consequence of each answer none. Package data beside its writer, `requirements_survey.py`. A value of the file is any JSON value; a key lists at most 50 values, an open question every value it is about.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "schemaVersion",
+    "source",
+    "currentVersion",
+    "needCount",
+    "readNeeds",
+    "types",
+    "keys",
+    "fields",
+    "levels",
+    "answers",
+    "contextQuestion",
+    "openQuestions",
+    "clashes",
+    "consequences"
+  ],
+  "properties": {
+    "kind": {
+      "const": "requirements-questions"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "currentVersion": {
+      "type": "string"
+    },
+    "needCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "readNeeds": {
+      "description": "The needs whose keys are read: every need but one of a type answered not imported.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "types": {
+      "description": "Every type the file holds, the largest count first, then in first occurrence.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/type"
+      }
+    },
+    "keys": {
+      "description": "Every key the read needs hold, in first occurrence.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/key"
+      }
+    },
+    "fields": {
+      "description": "The one field list of the field questions, in first occurrence: every key a read need fills but the identity keys, the mirrors and the keys the build writes (docname excepted).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/field"
+      }
+    },
+    "levels": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1
+    },
+    "answers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "types",
+        "asil",
+        "parent",
+        "document",
+        "status",
+        "context"
+      ],
+      "properties": {
+        "types": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "answer",
+            "origin"
+          ],
+          "properties": {
+            "answer": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "origin": {
+              "$ref": "#/$defs/origin"
+            }
+          }
+        },
+        "asil": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "answer",
+            "origin"
+          ],
+          "properties": {
+            "answer": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/meanings"
+                  }
+                }
+              ]
+            },
+            "origin": {
+              "$ref": "#/$defs/origin"
+            }
+          }
+        },
+        "parent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "answer",
+            "origin"
+          ],
+          "properties": {
+            "answer": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "origin": {
+              "$ref": "#/$defs/origin"
+            }
+          }
+        },
+        "document": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "answer",
+            "origin"
+          ],
+          "properties": {
+            "answer": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "origin": {
+              "$ref": "#/$defs/origin"
+            }
+          }
+        },
+        "status": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "answer",
+            "origin"
+          ],
+          "properties": {
+            "answer": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/meanings"
+                  }
+                }
+              ]
+            },
+            "origin": {
+              "$ref": "#/$defs/origin"
+            }
+          }
+        },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "answer",
+            "origin"
+          ],
+          "properties": {
+            "answer": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "origin": {
+              "$ref": "#/$defs/origin"
+            }
+          }
+        }
+      }
+    },
+    "contextQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "optional",
+        "choices"
+      ],
+      "properties": {
+        "optional": {
+          "const": true
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "openQuestions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/open"
+      }
+    },
+    "clashes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/clash"
+      }
+    },
+    "consequences": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "$ref": "#/$defs/consequence"
+      }
+    }
+  },
+  "$defs": {
+    "origin": {
+      "description": "Where an answer in effect came from; null for an answer not given.",
+      "enum": [
+        "stored",
+        "settled by name",
+        "draft",
+        null
+      ]
+    },
+    "meanings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "counted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "count"
+      ],
+      "properties": {
+        "value": {},
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "question": {
+      "enum": [
+        "asil",
+        "parent",
+        "document",
+        "status"
+      ]
+    },
+    "type": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "count",
+        "example",
+        "typeNames"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "example": {
+          "description": "The first need's title.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "typeNames": {
+          "description": "Every display name the file gives the type, in first occurrence.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "held",
+        "filled",
+        "example",
+        "linkField",
+        "fate",
+        "distinctValues",
+        "values"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "held": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "filled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "example": {
+          "description": "The first filled value in file order; null when no need fills the key."
+        },
+        "linkField": {
+          "type": "boolean"
+        },
+        "fate": {
+          "enum": [
+            "identity",
+            "title",
+            "description",
+            "field",
+            "kept",
+            "not kept",
+            "built",
+            "mirror"
+          ]
+        },
+        "distinctValues": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "values": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/counted"
+          }
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "filled",
+        "example"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "filled": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "example": {}
+      }
+    },
+    "clash": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "answer",
+        "count",
+        "firstIds",
+        "first"
+      ],
+      "properties": {
+        "answer": {
+          "enum": [
+            "asil",
+            "document",
+            "status"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "firstIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "string"
+          }
+        },
+        "first": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "need",
+            "fields"
+          ],
+          "properties": {
+            "need": {
+              "type": "string"
+            },
+            "fields": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "field",
+                  "value"
+                ],
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "consequence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "answer",
+        "sentence"
+      ],
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/question"
+        },
+        "sentence": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "open": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "topic",
+        "reason",
+        "field",
+        "values"
+      ],
+      "properties": {
+        "topic": {
+          "enum": [
+            "source",
+            "types",
+            "asil",
+            "parent",
+            "document",
+            "status"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "first import",
+            "new type",
+            "new value",
+            "field in no need",
+            "another project",
+            "no shared id",
+            "several sources",
+            "unusable project"
+          ]
+        },
+        "field": {
+          "description": "The answered field a value or field question is about, or the file's project a source question is about.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "values": {
+          "description": "Every value the question is about, each with how many read needs hold it, in file order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/counted"
+          }
+        }
+      }
+    },
+    "source": {
+      "description": "The file's source: its project, the source of the requirements_import block it is recognised as, every known source, and the name a new source of the file is offered.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project",
+        "key",
+        "recognisedBy",
+        "known",
+        "proposedName"
+      ],
+      "properties": {
+        "project": {
+          "description": "The file's Sphinx-Needs project; null when it names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "The key of the source the file is recognised as, or the first source's key in a block with none; null while the source question is open.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recognisedBy": {
+          "description": "How the file was placed: by the ids it shares with one source, as the one source of its project that holds no requirement (either answer may overrule it), as the first source of an empty block, or by the run's answer to the source question (new version: --as-source; new source: --new-source); null while the source question is open.",
+          "enum": [
+            "shared ids",
+            "empty source",
+            "first source",
+            "new version",
+            "new source",
+            null
+          ]
+        },
+        "known": {
+          "description": "Every source of the block, in key order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/knownSource"
+          }
+        },
+        "proposedName": {
+          "description": "The key a new source of the file is offered: free, and one the source name check passes.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      }
+    },
+    "knownSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "project",
+        "file",
+        "heldRequirements",
+        "sharedIds"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project": {
+          "description": "The project the source records; null for a file without one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "The file last imported for the source, for display only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "heldRequirements": {
+          "description": "How many requirements of the model hold the source's key in import_source.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "sharedIds": {
+          "description": "How many of the file's need ids, whatever their type, are among those requirements.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

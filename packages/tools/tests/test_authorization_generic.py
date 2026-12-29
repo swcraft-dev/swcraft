@@ -220,6 +220,9 @@ ADDED_FIELDS_12_10: dict[str, frozenset[str]] = dict.fromkeys(
 #: The task's `uuid`, a model identity with no ARXML implied; its entries' are member fields.
 ADDED_FIELDS_12_11: dict[str, frozenset[str]] = {"tasks": frozenset({"uuid"})}
 
+#: The requirement's kept fields (`delivered`) and its source (`import_source`).
+ADDED_FIELDS_12_12: dict[str, frozenset[str]] = {"requirements": frozenset({"delivered", "import_source"})}
+
 #: A requirement's removed fields, gone rather than moved; subtracted on the frozen side only
 #: (:func:`test_what_contract_11_removed_is_exactly_what_the_frozen_row_loses` derives the set).
 REMOVED_FIELDS_11_0: dict[str, frozenset[str]] = {"requirements": frozenset({"links", "status"})}
@@ -243,6 +246,7 @@ ADDED_FIELDS: dict[str, frozenset[str]] = {
     | ADDED_FIELDS_12_2.get(layer, frozenset())
     | ADDED_FIELDS_12_10.get(layer, frozenset())
     | ADDED_FIELDS_12_11.get(layer, frozenset())
+    | ADDED_FIELDS_12_12.get(layer, frozenset())
     for layer in (
         ADDED_FIELDS_4_0.keys()
         | ADDED_FIELDS_4_4.keys()
@@ -261,6 +265,7 @@ ADDED_FIELDS: dict[str, frozenset[str]] = {
         | ADDED_FIELDS_12_2.keys()
         | ADDED_FIELDS_12_10.keys()
         | ADDED_FIELDS_12_11.keys()
+        | ADDED_FIELDS_12_12.keys()
     )
 }
 

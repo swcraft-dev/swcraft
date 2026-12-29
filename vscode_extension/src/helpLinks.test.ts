@@ -32,6 +32,8 @@ import {
   SECTION_ID_LIMIT,
   SIMPLE_BROWSER_SHOW,
   sectionPagePath,
+  TRACE_URI_PATH,
+  traceLinkAction,
   type UriParts,
   uriRoute,
 } from "./helpLinks";
@@ -713,11 +715,21 @@ test("a refused model link is one capped line with its control characters escape
   assert.equal(channelQuote("ab\u0007", 3), "ab…");
 });
 
-test("uriRoute: the handler dispatches on the link's path first — /model is the model's, anything else the guide's", () => {
+test("uriRoute: the handler dispatches on the link's path first — /model is the model's, /trace the trace page's, anything else the guide's", () => {
   assert.equal(uriRoute({ path: MODEL_URI_PATH }), "model");
-  for (const other of ["/guide", "/model/", "/Model", "", "/"]) {
+  assert.equal(uriRoute({ path: TRACE_URI_PATH }), "trace");
+  for (const other of ["/guide", "/model/", "/Model", "/trace/", "/Trace", "", "/"]) {
     assert.equal(uriRoute({ path: other }), "guide", other);
   }
+});
+
+test("traceLinkAction: this extension's /trace opens, whatever its query; another extension's is one line", () => {
+  const link = { authority: "SWCraft.SWCraft-VSCode", path: TRACE_URI_PATH };
+  assert.deepEqual(traceLinkAction(link, "swcraft.swcraft-vscode"), { kind: "open" });
+  const other = traceLinkAction({ ...link, authority: "someone.else" }, "swcraft.swcraft-vscode");
+  assert.equal(other.kind, "log");
+  const wrongPath = traceLinkAction({ ...link, path: "/trace/x" }, "swcraft.swcraft-vscode");
+  assert.equal(wrongPath.kind, "log");
 });
 
 /** A model directory with one file, one directory and one link to a file outside it. */

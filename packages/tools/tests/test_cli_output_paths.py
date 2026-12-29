@@ -14,7 +14,7 @@ as given.
 
 What this does not reach: a command that takes no project (``docs``, ``guard``, ``mcp-serve``, ``agent``); the
 commands that import into the model for real (``import model``, ``import requirements``, ``import component``
-without ``--dry-run`` and ``experiment trace --apply`` without ``--dry-run``); an ``Error:`` line, whose
+without ``--dry-run``); an ``Error:`` line, whose
 exception may name the user's own file in full; the warnings ``check_arxml`` writes about a configured schema it
 rejects; and a failing run of any command.
 """
@@ -40,7 +40,6 @@ KEPT_IN_FULL = (
     "Generated ARXML: ",
     "Generated diagrams: ",
     "Generated needs.json: ",
-    "Generated proposals: ",
     "Generated report: ",
     "Generated result: ",
     "Generated test tables: ",
@@ -120,19 +119,6 @@ CASES: dict[str, tuple[tuple[str, ...], ...]] = {
     "change-report json": (("change-report", "--format", "json", "--project", "{manifest}"),),
     "experiment allocation": (("experiment", "allocation", "--project", "{manifest}"),),
     "experiment allocation json": (("experiment", "allocation", "--format", "json", "--project", "{manifest}"),),
-    "experiment trace": (("experiment", "trace", "--project", "{manifest}"),),
-    "experiment trace json": (("experiment", "trace", "--format", "json", "--project", "{manifest}"),),
-    "experiment trace --apply --dry-run": (
-        ("experiment", "trace", "--project", "{manifest}"),
-        (
-            "experiment",
-            "trace",
-            "--apply={project}/dist/experiments/trace/proposals.json",
-            "--dry-run",
-            "--project",
-            "{manifest}",
-        ),
-    ),
     "passport": (("passport", "--project", "{manifest}"),),
     "import component --dry-run": (
         (

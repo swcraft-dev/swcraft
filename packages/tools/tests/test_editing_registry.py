@@ -245,6 +245,7 @@ EXPECTED_COLLECTIONS = {
     ("memory", "satisfies"): ("list", "whole_value", None),
     ("partition", "satisfies"): ("list", "whole_value", None),
     ("requirement", "derived_from"): ("list", "whole_value", None),
+    ("requirement", "delivered"): ("map", "whole_value", None),
     # A component's variables and areas by `name`; an access entry by the
     # variable or area it names.
     ("swc", "variables"): ("list", "field", "name"),
@@ -270,10 +271,10 @@ def _declared_collections() -> dict[tuple[str, str], tuple[str, str, str | None]
     return found
 
 
-def test_forty_seven_collections_publish_their_member_identity() -> None:
+def test_forty_eight_collections_publish_their_member_identity() -> None:
     # The declared collections; a collection field added or retired moves it.
     assert _declared_collections() == EXPECTED_COLLECTIONS
-    assert len(EXPECTED_COLLECTIONS) == 47
+    assert len(EXPECTED_COLLECTIONS) == 48
 
 
 def test_composite_collections_publish_the_swc_runnable_pair() -> None:

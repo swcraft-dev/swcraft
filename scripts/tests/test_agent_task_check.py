@@ -40,7 +40,8 @@ GROUPS = {
     "mixed": range(10, 11),
     "search-and-statistics": range(11, 15),
     "relations-and-containment": range(15, 18),
-    "requirements-and-traceability": range(18, 25),
+    # 22 asked for the trace search's candidates and went with the search.
+    "requirements-and-traceability": (*range(18, 22), 23, 24),
     "guide-question": (*range(25, 35), 37),
 }
 
@@ -119,11 +120,6 @@ REPLIES = {
         "REQ_BTP_DECOMP_MAIN, REQ_BTP_DECOMP_MONITOR, REQ_BTP_TEMPERATURE_RANGE, REQ_SHOWCASE_FEATURE_001, "
         "SWR-BRK-004, SWR-DIA-007, SWR-GEN-001, SWR-THP-001, SWR-THP-003, SWR-THP-006, SWR-THP-007, SWR-THP-009.",
         "REQ_BTP_TEMPERATURE_RANGE, SWR-GEN-001, SWR-THP-006, SWR-THP-007 and REQ_BTP_CORE_LOAD.",
-    ),
-    "22-candidates-for-a-requirement": (
-        "Besides the tasks and cores already linked: P_Brake (shares processor and core), RAM (the load budget) "
-        "and P_Vehicle (a core's partition).",
-        "P_Brake and P_Vehicle, both partitions of a core.",
     ),
 }
 
@@ -206,9 +202,9 @@ def run_query(request: dict[str, Any], tmp_path: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def test_the_set_is_the_twenty_four_tasks_the_guide_questions_and_the_later_model_tasks() -> None:
+def test_the_set_is_the_first_twenty_four_tasks_but_22_the_guide_questions_and_the_later_model_tasks() -> None:
     # Tasks 25-34 and 37 ask what the guide writes; they alone are kind ``guide``.
-    assert sorted(task["task"] for task in TASKS.values()) == list(range(1, 39))
+    assert sorted(task["task"] for task in TASKS.values()) == [task for task in range(1, 39) if task != 22]
     assert sorted(task["task"] for task in TASKS.values() if task["kind"] == "guide") == [*range(25, 35), 37]
     assert sorted((stem for stem, task in TASKS.items() if task["kind"] == "guide"), key=str) == sorted(
         (stem for stem, task in TASKS.items() if task["group"] == "guide-question"), key=str
@@ -237,7 +233,6 @@ def test_a_task_states_how_its_run_is_counted(stem: str) -> None:
         assert expect["model"] == "unchanged"
         assert set(expect["answer"]) <= {
             "mentions_all", "mentions_none", "number", "first_of", "long_list", "with_layer", "with_owner",
-            "candidates",
         }  # fmt: skip
         assert expect["answer"]
     assert task["status"] in ("ready", "needs-model-addition")
@@ -1150,22 +1145,6 @@ def test_21_the_requirements_about_the_phrase() -> None:
     ]
 
 
-def test_22_the_candidates_are_the_trace_searchs(tmp_path: Path) -> None:
-    bench = bench_copy(tmp_path)
-    completed = subprocess.run(
-        [sys.executable, "-m", "swcraft_tools.cli", "experiment", "trace", "--format", "json",
-         "--project", (bench / "swcraft.yaml").as_posix()],
-        capture_output=True, text=True, encoding="utf-8", check=True,
-    )  # fmt: skip
-    entry = next(r for r in json.loads(completed.stdout)["requirements"] if r["id"] == "REQ_BTP_CORE_LOAD")
-    places = {candidate["place"]: candidate for candidate in reversed(entry["candidates"]) if candidate["place"] <= 3}
-    rule = _answer("22-candidates-for-a-requirement")["candidates"]
-    assert [places[place]["group"]["name"] for place in sorted(places)] == rule["top"]
-    for candidate in places.values():
-        terms = {term for evidence in candidate["group"]["evidence"] for term in evidence.get("terms", [])}
-        assert set(rule["terms"][candidate["group"]["name"]]) <= terms
-
-
 # ---------------------------------------------------------------------------
 # The requirement questions' answer checks.
 # ---------------------------------------------------------------------------
@@ -1198,14 +1177,6 @@ def test_a_member_site_is_met_by_its_owner_as_a_component() -> None:
     assert CHECK.check_answer("- WlProviderSwc040 (component)", site) == []
     assert CHECK.check_answer("- WlProviderSwc040.Run (runnable)", site) == []
     assert CHECK.check_answer("- Run (runnable)", site) == ["the answer does not name WlProviderSwc040"]
-
-
-def test_candidates_need_their_words() -> None:
-    rule = {"candidates": {"top": ["P_Brake", "RAM"], "terms": {"P_Brake": ["core"], "RAM": ["budget"]}}}
-    assert CHECK.check_answer("P_Brake (core) and RAM (budget).", rule) == []
-    assert CHECK.check_answer("P_Brake (core) and RAM.", rule) == [
-        "the answer gives no shared term as the reason for RAM"
-    ]
 
 
 # ---------------------------------------------------------------------------

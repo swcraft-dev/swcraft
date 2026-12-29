@@ -1,0 +1,92 @@
+[
+  {
+    "text": "Stop the pump.<br>Then close the valve.",
+    "shown": [
+      "Stop the pump.",
+      null,
+      "Then close the valve."
+    ]
+  },
+  {
+    "text": "A<br/>B<BR />C<Br>D",
+    "shown": [
+      "A",
+      null,
+      "B",
+      null,
+      "C",
+      null,
+      "D"
+    ]
+  },
+  {
+    "text": "Line<br><br>gap<br>",
+    "shown": [
+      "Line",
+      null,
+      null,
+      "gap",
+      null
+    ]
+  },
+  {
+    "text": "<br>",
+    "shown": [
+      null
+    ]
+  },
+  {
+    "text": "flow &lt; 3 &amp;&amp; pressure &gt; 2",
+    "shown": [
+      "flow < 3 && pressure > 2"
+    ]
+  },
+  {
+    "text": "&quot;open&quot; or &apos;shut&apos;&nbsp;valve",
+    "shown": [
+      "\"open\" or 'shut' valve"
+    ]
+  },
+  {
+    "text": "&#65;&#x42;&#X43; and &#x1F6A6;",
+    "shown": [
+      "ABC and 🚦"
+    ]
+  },
+  {
+    "text": "&lt;br&gt; stays text",
+    "shown": [
+      "<br> stays text"
+    ]
+  },
+  {
+    "text": "&amp;lt; once",
+    "shown": [
+      "&lt; once"
+    ]
+  },
+  {
+    "text": "&#7;&#x1F;&#127;&#x85;&#0;",
+    "shown": [
+      "&#7;&#x1F;&#127;&#x85;&#0;"
+    ]
+  },
+  {
+    "text": "&#xD800; &#x110000; &#12345678; &#x;",
+    "shown": [
+      "&#xD800; &#x110000; &#12345678; &#x;"
+    ]
+  },
+  {
+    "text": "<b>bold</b> &copy; &AMP; &amp <br  /> <br/ > <brx>",
+    "shown": [
+      "<b>bold</b> &copy; &AMP; &amp <br  /> <br/ > <brx>"
+    ]
+  },
+  {
+    "text": "plain text",
+    "shown": [
+      "plain text"
+    ]
+  }
+]

@@ -1,0 +1,24 @@
+{
+  "case": "output-consumer-doors",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/output/consumer/doors.json",
+  "mapping": "packages/tools/tests/fixtures/contracts/requirements-interchange/output/team.needs-mapping.yaml",
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/doors.json",
+    "--project",
+    "swcraft.yaml",
+    "--mapping",
+    "../source/team.needs-mapping.yaml"
+  ],
+  "exit": 0,
+  "stdout": "Requirements import: baseline SYS-2.1 (from the file)\nMapping: ../source/team.needs-mapping.yaml\nSummary: 3 added, 0 changed, 0 removed, 0 stubs created, 0 source updates\n\nAdded:\n  SYS_REQ[12] (v1)\n  SYS_REQ[13] (v1)\n  [[SYS_REQ_14]] (v1)\n",
+  "stderr": "",
+  "written": [
+    "SYS_REQ[12].yaml",
+    "SYS_REQ[13].yaml",
+    "[[SYS_REQ_14]].yaml"
+  ],
+  "removed": []
+}

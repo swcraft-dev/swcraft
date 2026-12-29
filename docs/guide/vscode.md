@@ -84,20 +84,22 @@ have to guess which project a button is about to act on:
 Under it are three sections. Model and Experiments are always expanded; Setup is expanded until
 the project is set up, and then folds away:
 
-- **Model** — Build, Check Model, Diagrams, Test Tables, which generates the tables of components and
+- **Model** — Build, Check Model, Diagrams, Link Requirements, which opens the tab where you approve
+  which element each requirement belongs to and write the links into the model, its line saying how
+  many approved links wait to be written ([below](#linking-requirements)), Test Tables, which generates the tables of components and
   task scheduling the test team verifies and opens them in a read-only tab, each component and task a
   group of rows and each row's `row_uuid` drawn whole ([its page](test-tables.md)),
   Change Report ([its page](change-report.md)),
   Resource Report, which fills the **Resources** view below the panel and opens the report of each
   core's and memory's budget in a tab ([below](#the-resources-view)), Architecture Metrics, which opens
   the report of the architecture's state and where it is heading in a tab ([its page](metrics.md)),
+  Traceability, which opens the page of your requirements, the elements they are linked to and the
+  chains between them in a tab ([below](#traceability)),
   Export Component, Import Component ([below](#importing-a-component)), Import Requirements
   ([below](#importing-requirements)), Assign UUIDs, which gives a UUID to every element of the
   model that lacks one ([below](#uuids-in-the-editor)).
 - **Experiments** — Allocation (CARMA), which asks where a component could move and opens the
-  answer in the Markdown preview ([below](#experiments)), and Trace Links, which searches for the
-  links between your requirements and your model's elements and shows them in the **Trace Links**
-  view below the panel ([below](#trace-links)).
+  answer in the Markdown preview ([below](#experiments)).
 - **Setup** — Install Toolchain, Update Toolchain, Onboard Project.
 
 What depends on an element is not a tree item: you ask it from the element's own file, with
@@ -116,7 +118,7 @@ Two more commands are not in the tree, because they are help rather than steps: 
 ([below](#when-something-is-missing)). They are in the `…` menu at the top of the SWCraft view,
 which VS Code shows when the pointer is over the view or the view has focus.
 
-Below the panel, after **Trace Links**, **Resources** and **Impact**, the **Pending Change Sets**
+Below the panel, after **Resources** and **Impact**, the **Pending Change Sets**
 view lists every proposal an assistant is waiting for you to review — a change set, a plan for a large
 change, an item of one — and the question whether to stop a plan, with their count on its badge
 ([below](#review-in-vs-code)).
@@ -125,8 +127,8 @@ Most items run the matching command-line command and print its output verbatim i
 **SWCraft** output channel — nothing is re-rendered — except the model check of **Check Model**
 and **Build**, whose findings go to the **Problems** panel and whose last line in the channel is
 the extension's summary of the run, and **Resource Report**, whose answer fills the
-**Resources** view and opens in a tab, and is never printed into the channel. **Build** runs six of those commands one
-after another, and the first one that fails ends the run. When all six pass, the channel then also
+**Resources** view and opens in a tab, and is never printed into the channel. **Build** runs seven of those commands one
+after another, and the first one that fails ends the run. When all seven pass, the channel then also
 shows one `swcraft resource-report` run, its command line and closing line and never its report:
 that run fills the Resources view and opens no tab ([below](#out-of-date-a-failed-run-and-the-log)). A model check whose only findings are
 warnings has not failed: **Check Model** succeeds and **Build** goes on to its next step, and the
@@ -169,8 +171,9 @@ only opens its panel if something went wrong. **Diagrams** runs nothing afterwar
 the files it wrote — and saving a
 model file runs nothing either — it only marks what is out of date. Either way the extension never
 writes a model file itself: the command line is the only thing that changes your model on its
-own, **Import Component** and **Import Requirements** each run the command line's import only after
-its dry run has shown you what it would change and you clicked **Write**, **Assign UUIDs**, its
+own, **Import Component** runs the command line's import only after its dry run has shown you what
+it would change and you clicked **Write**, **Import Requirements** only after its summary has shown
+you what it would change and you clicked **Import**, **Assign UUIDs**, its
 lens and its quick fix run `swcraft uuid`, which adds or replaces `uuid` lines and nothing else
 ([below](#uuids-in-the-editor)), and a quick fix ([below](#the-red-squiggles-are-not-the-gate)) changes the open file
 only when you pick it, for you to save.
@@ -182,27 +185,30 @@ the bottom of the window. Every command that runs the command line shows it — 
 quick fix), **Change Report**, **Impact of This Element** (and
 the Impact view's **Refresh**), **Resource Report** (and the
 Resources view's **Refresh**, which runs the same report and opens no tab), **Architecture Metrics**,
+**Traceability** (its tab's **Draw the traceability** and **Reload**),
 **Allocation (CARMA)**,
-**Trace Links** (and the view's **Apply…** and **Choose Another Element…**),
+**Link Requirements**
+(and its tab's **Write N approved to the model…**),
 **Onboard Project**, **Check Editor Tooling**, **Install Toolchain** and **Update Toolchain** as
 well as **Build** and **Diagrams** — and the status-bar text names the command: `Check Model — running…`.
 **Check Editor Tooling** is an entry in the `…` menu, not a tree item, so it has no item to read
 `running…` on: the progress bar and the status-bar text are its two places. Neither is **Impact of
 This Element**, asked from an element's file: its two places are the same, its status-bar text
 `Impact — running…`. **Build**
-names the step it is on instead — `Build — 3/6 generate arxml` — and
-moves on as each of its six steps starts; it reads `Build — waiting…` while it waits for a diagram
+names the step it is on instead — `Build — 3/7 generate arxml` — and
+moves on as each of its seven steps starts; it reads `Build — waiting…` while it waits for a diagram
 generation already running in the window. **Diagrams** reads `generating diagrams…` with no
 fraction, because the command writes nothing and reports nothing until every view is drawn, and so
 does every other command: none of them reports its progress, so none of them shows a fraction. A
 command that asks you something first — which component to export, which file to import, which
 name to trace, which folder to onboard, which archive to install from, the test team's folder on
 the first **Test Tables** press — says nothing while it waits
-for your answer; **Import Requirements** shows it once for its dry run and once more for the import
-you approve, and nothing while it asks — both runs read `Import Requirements — running…`, so the
-text alone does not tell you which of the two is running. **Import Component** does the same, with
-one more run when you ask for an update's preview: every run of it reads `Import Component —
-running…`.
+for your answer; **Import Requirements** shows it only for the import you approve, and reads
+`Import Requirements — running…` then: the checks its form runs while you answer show none of the
+three, and its tab says what it is doing instead (*Reading needs.json…*, *Checking the answers…*,
+*Preparing the summary…*). **Import Component** shows it once for its dry run and once more for the
+import you approve, with one more run when you ask for an update's preview: every run of it reads
+`Import Component — running…`, so the text alone does not tell you which of them is running.
 No run can be cancelled from the panel. Choosing **Open Guide** in the `…` menu shows none of the
 three: it starts a server that keeps running rather than a run that ends.
 
@@ -317,9 +323,9 @@ clients' files are written. Each client gets its own:
   `.github/copilot-instructions.md`, and Copilot's model guard, `.github/hooks/swcraft.json`.
 - **Codex:** the instructions in `AGENTS.md`, the server line in `.codex/config.toml`, and Codex's
   model guard, `.codex/hooks.json`.
-- **Claude Code:** `CLAUDE.md`, which has Claude Code read `AGENTS.md` (written too, the same file
-  Codex reads), the server line in `.mcp.json`, and the guard's hook with the server's approval in
-  `.claude/settings.json`.
+- **Claude Code:** the instructions in `CLAUDE.md`, the same text as `AGENTS.md` (written too, the
+  file Codex reads), the server line in `.mcp.json`, and the guard's hook with the server's approval
+  in `.claude/settings.json`.
 - **Kiro:** the server line in `.kiro/settings/mcp.json`, the instructions in
   `.kiro/steering/swcraft.md`, and Kiro's model guard, `.kiro/hooks/swcraft-guard.json` — what they
   hold, and the steps Kiro needs once, are on [In Kiro](kiro.md#kiro).
@@ -356,20 +362,39 @@ replaced where it is still SWCraft's own; a file of your own is kept, never merg
 onboarding output and its closing message name it with the guide section that says what to add by
 hand. None of them is written through a link.
 
-**Copilot with Codex or Claude Code.** Copilot reads a project's `AGENTS.md` and `CLAUDE.md` too —
-instructions written for the other two clients, sent along with Copilot's own. VS Code has two settings
-that stop it from attaching the two files, `"chat.useAgentsMdFile": false` and
-`"chat.useClaudeMdFile": false`, and when Copilot is chosen together with Codex or Claude Code,
-onboarding also writes `.vscode/settings.json` holding them. **They do not reach the Copilot that VS
-Code 1.150 carries**, which reads the files by itself: in a project with both clients' files, one
-request of the SWCraft Architect agent was read, and `.github/copilot-instructions.md`, `AGENTS.md`
-and `CLAUDE.md` were all in it, `AGENTS.md` twice, the second time evidently through the line of
-`CLAUDE.md` that names it. All of them say the same about the model, so this costs length and changes
-no rule. The settings file is written only where
+**Copilot with Codex or Claude Code.** Copilot reads a project's `AGENTS.md` and `CLAUDE.md` too, and
+no setting of VS Code keeps them out of the Copilot agent's requests: `"chat.useAgentsMdFile"` and
+`"chat.useClaudeMdFile"` apply to VS Code's local agent only. So when Copilot is chosen together with
+Codex or Claude Code, Copilot reads SWCraft's instructions from `AGENTS.md`, once:
+
+- the SWCraft Architect agent's profile under `.github/agents/` holds only its name, its description
+  and its tools, without the instructions;
+- `CLAUDE.md` is the same text as `AGENTS.md`, and Copilot leaves out an instruction file identical to
+  one it has read (by Copilot's own documentation, and seen once in a request of a project set up for
+  Copilot and Claude Code);
+- `.vscode/settings.json` takes `"chat.useClaudeMdFile": false`, so VS Code's local agent reads
+  `AGENTS.md` alone too.
+
+The profile without the instructions is written only where Copilot will read them from `AGENTS.md`:
+when the project's `AGENTS.md` is SWCraft's (its first line SWCraft's marker, or written in the same
+run), and when `.vscode/settings.json` does not hold `"chat.useAgentsMdFile": false`. The settings
+file is read as VS Code reads it, as JSON with comments: comments, trailing commas and a leading BOM are
+taken, and a line comment, the one that opens with two slashes, ends with its line whether the line
+ends in CR, LF or both. Otherwise the profile keeps the instructions in full, and onboarding (or
+`swcraft init`) says why: *AGENTS.md is not SWCraft's, so .github/agents/swcraft-architect.agent.md keeps SWCraft's
+instructions for Copilot in full.*, or the same with *.vscode/settings.json holds
+"chat.useAgentsMdFile": false, which keeps Copilot off AGENTS.md*. Remove that setting and run
+**Onboard Project** again to have one copy. A settings file that cannot be read so (not UTF-8, a
+comment never closed, or no JSON object) may hold the setting, so it keeps the full profile too, with
+*.vscode/settings.json cannot be read as JSON with comments and may hold "chat.useAgentsMdFile":
+false, which keeps Copilot off AGENTS.md*: correct the file and run **Onboard Project** again. A
+setting of the same name in your user settings is not read.
+
+Copilot alone, or with Kiro, keeps the whole profile. The settings file is written only where
 the project has none (or completed, in a folder onboarding has just set up from nothing, where the
 scaffolder wrote it a moment before); **an existing settings file is never edited**. Onboarding then
-names the file and the two settings: add them to it by hand. `swcraft init` does the same and leaves
-a settings file it keeps without them.
+names the file and the setting: add the setting by hand. `swcraft init` does the same and leaves
+a settings file it keeps without it.
 
 **Kiro with Codex or Claude Code** shows a warning of its own: Kiro reads `AGENTS.md` too, so it
 reads SWCraft's instructions twice ([Kiro with Codex or Claude
@@ -398,8 +423,8 @@ Code's hook](model-guard.md#copilot-runs-claude-codes-hook)).
 Open any file under a layer directory and the editor starts helping immediately. The
 extension ships one schema per layer and associates it **by path** — `**/tasks/*.yaml`,
 `**/interfaces/*.yaml`, `**/swc/**/*.yaml`, and so on — so a project that renamed its model
-directory still gets them. Two files outside the layers get the same help: `swcraft.yaml`, and a
-requirements import's mapping file, by its name — any file whose name ends in `needs-mapping.yaml`
+directory still gets them. `swcraft.yaml`, outside the layers, gets the same help, the
+requirements import's answers under `requirements_import` included
 ([Importing requirements](cli.md#importing-requirements)).
 
 | Where | What you get |
@@ -1036,9 +1061,9 @@ guard judges what the Copilot one leaves alone:
   than to read it with a command that runs nothing and writes nothing the
   assistant names: `cat`, `head`, `tail`, `wc`, `less`, `more`, `file`, `stat`, `ls` or `grep`, which
   write nothing, or `swcraft` with a command that only reads or checks and writes nothing
-  (`check-model`, `diff`, `impact`, `list`, `metrics`, `query`, `resource-report`) and no output
-  option, which for `metrics` and `resource-report` includes `--report`: it writes a file, so it is no
-  reading command. Such a
+  (`check-model`, `diff`, `impact`, `list`, `metrics`, `query`, `resource-report`, and `links view`)
+  and no output option, which for `metrics` and `resource-report` includes `--report`: it writes a
+  file, so it is no reading command. Such a
   command still reads when started through `command`, `env`, `exec`, `builtin`, `nice`, `nohup`,
   `stdbuf` or `timeout`, each named by its bare name: a command named by a path, such as
   `notes/cat` or `cat` by its absolute path, may be any program and is no reading one. `env` setting a variable
@@ -1051,7 +1076,7 @@ guard judges what the Copilot one leaves alone:
   to, whatever name a command gives it.
   So `cat swcraft.yaml` and `swcraft check-model --project
   swcraft.yaml` are fine. `swcraft validate --project swcraft.yaml` and `swcraft generate arxml`,
-  `diagrams` or `needs` with `--project swcraft.yaml` are fine too, as long as every output
+  `diagrams`, `needs` or `trace` with `--project swcraft.yaml` are fine too, as long as every output
   `swcraft.yaml` names — `outputs.arxml`, the previous ARXML kept beside it as
   `<name>_old.arxml`, `outputs.needs`, `dist_root` and `views_root` — lies outside the model
   directory and the guard's own files: `validate` is the gate, so the assistant must be able to
@@ -1074,6 +1099,10 @@ guard judges what the Copilot one leaves alone:
   denied, `ls arch` is fine, and so is a path beside the model inside it, such as `rm -rf
   arch/other`. Removing the folder would remove the model with it. Nothing changes when the model
   directory sits directly in the project folder;
+- **denies** an edit in `requirement-links/`, where your requirement-link approvals wait to be
+  written into the model, and a shell command naming that folder other than to read it, with the
+  same reading commands: approvals are yours to make, never the assistant's
+  ([The links store](model-guard.md#the-links-store));
 - **allows** every other edit and command — `cat dist/model.arxml`, say — and every other tool, SWCraft's own included. Where the project's
   `swcraft.yaml` is there but cannot be read or is not valid, the guard cannot tell where the model
   is, so it denies every edit and shell command, an edit or a `cat` of `swcraft.yaml` included.
@@ -1230,7 +1259,8 @@ each of its file, search and shell tools — `Read`, `Grep`, `Glob`, `Edit`, `Wr
   them — and a shell command naming one other than to read it, with the same reading commands as
   under Codex. So the assistant cannot edit `.claude/commands/`, a skill, `.mcp.json`, Kiro's server
   settings or Kiro's agents either: make those edits by hand. A folder holding your model directory
-  inside the project, such as `arch` for `arch/model`, is protected the same way, as under Codex;
+  inside the project, such as `arch` for `arch/model`, is protected the same way, as under Codex, and
+  so is `requirement-links/`, where your link approvals wait;
 - **denies** `PowerShell` whatever it runs: the guard reads bash, not PowerShell, and a command it
   cannot read is denied. On Windows, let Claude Code use its `Bash` tool in a SWCraft project;
 - **denies** a path into the review's own folder — the `reviews` folder in your SWCraft folder,
@@ -1350,8 +1380,8 @@ choice only Copilot's files are written, and none of these.
 | `.mcp.json` | Claude Code | starts SWCraft's server as `swcraft mcp-serve`, the project's `swcraft.yaml` next to it, with `SWCRAFT_REVIEW` set to `panel` |
 | `.claude/settings.json` | Claude Code | the model guard's hook ([under Claude Code](#the-model-guard-under-claude-code)); `enabledMcpjsonServers` approving the `swcraft` server of `.mcp.json`; and `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` set to `0`, so a call waiting for your review stays in the chat's foreground |
 | `.codex/config.toml` | Codex | the same server line, with `tool_timeout_sec = 86400` (Codex waits a day for the review), `default_tools_approval_mode = "approve"`, and `project_doc_max_bytes = 131072`, so Codex reads all of `AGENTS.md` |
-| `AGENTS.md` | Codex, and Claude Code through `CLAUDE.md` | the assistant profile's instructions, opened by a few lines for these two clients: their own file and shell tools stay off the model, the guard, and the guard's files of every client |
-| `CLAUDE.md` | Claude Code | one line that has Claude Code read `AGENTS.md`, so both clients read one text |
+| `AGENTS.md` | Codex, and Copilot beside Codex or Claude Code | the assistant profile's instructions, opened by a few lines for Codex and Claude Code: their own file and shell tools stay off the model, the guard, and the guard's files of every client |
+| `CLAUDE.md` | Claude Code | the same text as `AGENTS.md`, byte for byte, so both clients read one text |
 
 `swcraft` is found on your path, as in every server line SWCraft gives, and `swcraft.yaml` is named
 relative to the folder the client starts the server in — which is why these clients are started
@@ -1765,8 +1795,7 @@ with a line in the **SWCraft** output channel, and the next run asks for it agai
 <!-- purpose: The Resources view: memory and CPU budgets in the editor, with the report beside them -->
 
 **Model → Resource Report** (`swcraft.resourceReport`) runs `swcraft resource-report` on the open
-project. One press does three things: it fills the **Resources** view, below the panel and the
-Trace Links view, it opens that view, and it opens the report in a tab
+project. One press does three things: it fills the **Resources** view, below the panel, it opens that view, and it opens the report in a tab
 ([below](#the-report-tab)). It answers whenever you press it, with or without a Build. The `↻` in
 the view's title bar updates the view only, and a green **Build** fills the view as well, without
 opening it and without a report tab ([below](#out-of-date-a-failed-run-and-the-log)).
@@ -1878,7 +1907,7 @@ them. **Resource Report** fills the view, opens it and opens the report tab; **R
 view only and writes no file. A press during a report's own run is refused with *a run is in
 progress; try again when it ends*. A press during the refresh after a green **Build** waits for it:
 **Refresh** then opens the view, and **Resource Report** runs the report once more, because that
-refresh wrote no report for a tab to open. One run starts by itself: a green **Build**, one whose six steps all passed, warnings or not, runs the
+refresh wrote no report for a tab to open. One run starts by itself: a green **Build**, one whose seven steps all passed, warnings or not, runs the
 report once after it has finished and its build report has opened. The view fills or updates
 whether it is open or collapsed and loses its *out of date* mark, and no report tab opens: the one
 tab a green **Build** opens is its build report. That run moves no focus: a view you left collapsed stays collapsed. The status bar
@@ -2045,89 +2074,150 @@ validate` is the gate.
 
 ## Importing requirements { #importing-requirements }
 
-<!-- purpose: Importing requirements from the editor: the file, the mapping, the dry run and one click -->
+<!-- purpose: Importing requirements from the editor: the file, the form's questions, the summary, Import -->
 
 **Model → Import Requirements** (`swcraft.importRequirements`) runs
 `swcraft import requirements` on the open project. [Importing requirements](cli.md#importing-requirements)
-is about the file, the mapping, what the import changes and its report; this section is about the
-button. It never applies anything before you have read the dry run's report and clicked **Write**:
+is about the file, the answers in `swcraft.yaml`, what the import changes and its report; this
+section is about the button. It asks its questions in a form, in the tab *Import Requirements*,
+shows a summary of what the import would do, and imports only when you click **Import** there.
+Until then nothing is written — not the requirements, and not `swcraft.yaml`: your answers are
+stored by the import itself, together with the requirements, and leaving the form stores none.
 
 1. **Pick the file.** A file dialog opens at the workspace folder, showing `.json` files; you choose
    the team's `needs.json`. Cancelling it ends the command, and nothing runs.
-2. **Pick the mapping.** A list asks how the team's needs map to SWCraft's: the mapping you used last
-   (marked *last used*), **Choose another mapping file…**, which opens a dialog showing YAML files, and
-   **SWCraft's own names (no mapping)**. The first time, only the last two are offered. Your choice is
-   remembered at once in the setting `swcraft.requirementsImport.mapping`, in the workspace folder's
-   settings (`.vscode/settings.json`, which your version control shows): a path relative to the project
-   directory, or an absolute one for a file outside it. *SWCraft's own names* clears it. Only that
-   file's value is read: one set in your user settings is not offered. A team can
-   commit that file so that every architect imports with the same mapping. Escape ends the command,
-   and nothing runs.
-3. **The delivery's version.** A box asks for the version this delivery records in each
-   requirement's `baseline`. It comes **filled with the version the file names** (its
-   `current_version`): press Enter to record that one, or type another — the team's commit, say. When
-   the file names no version, the box is empty and you must enter one; an empty answer is not
-   accepted. Escape ends the command, and nothing runs.
-4. **The dry run.** The item runs the import with `--dry-run`, which writes nothing:
+2. **SWCraft reads it.** The tab opens on the file's name and *Reading needs.json…* while the
+   command line reads the file and your project, writing nothing. What it still asks decides the
+   next page: the source page for a file it cannot place, the questions page while a question is
+   open — all six at a file's first import — and the summary when nothing is left to ask.
+3. **The source page** comes only for a file SWCraft cannot tell apart from the files your project
+   already holds ([Two files in one project](cli.md#two-files-in-one-project)). Headed *needs.json is
+   new to SWCraft*, it says how many requirements the project already has and from which files, and
+   asks *What is this file?*:
+   - **Another file with other requirements** — a new source: the requirements already imported
+     stay, and the file's questions are asked once, as for a first import. A field *Its name in
+     SWCraft* stands under it when a name has to be chosen: when the file names no project, when
+     another source already records its project, or when its project cannot be a name. It comes
+     filled with the name SWCraft offers (the file's name without `.json`), and you can change it;
+     a name already taken is refused in red under the choices.
+   - **A new version of** a file the project knows, one choice per known source — *What is no longer
+     in it is removed. You see the changes before the import.*
 
-   ```text
-   $ swcraft import requirements --source=<path>/needs.json --mapping=<path>/team.needs-mapping.yaml --project swcraft.yaml --dry-run
-   ```
+   SWCraft reads the file again with your choice (*Checking the file…*) and goes on to the
+   questions.
+4. **The questions page.** Headed *First import of needs.json* — *SWCraft asks this once. The next
+   files are read the same way.* — it asks:
+   - *Which values of type are requirements?* — tick the types that are; the others are not
+     imported, such as a team's test cases.
+   - *Which field holds the ASIL?* — and under it, for each value of the fields you ticked that is
+     not spelled as a level already, a choice of *ASIL A* to *ASIL D*, *QM* or *No level*, with how
+     many times the value occurs.
+   - *Which field holds the parent requirements?*
+   - *Which field holds the document?*
+   - *Which field holds the status?* — and under it *Which of its values mean: leave out?*, a list of
+     the field's values: a requirement with a value you tick there is not imported.
+   - *Which other fields should be kept?* — optional (below).
 
-   The version you kept as the file names it is not passed — the command takes the file's own, and
-   the report's first line says `(from the file)`; a version you typed is passed as
-   `--baseline=<your text>`.
+   Each answer is one list with checkboxes, opened with a click. A list of more than twelve rows has
+   a search box over the names and the example values, and Esc or a click outside the list closes
+   it. The field questions show the same list: every field the file's requirements fill, in the
+   file's order, each with an example value; a field no requirement fills is not offered. You can
+   tick several fields for one answer, as [Importing requirements](cli.md#importing-requirements)
+   explains. A field spelled as
+   SWCraft spells it — `asil`, `derived_from`, `document`, `status` — is ticked already, with
+   *same name as in SWCraft* beside the closed list, and you can change it like any other.
 
-   Its report opens first, every time, in the tab *Requirements Import Report*, which looks like the
-   tab where you review an assistant's change set: the report on top, the buttons under it. The
-   report is Markdown, like SWCraft's other reports: the command writes it as a Markdown file
-   (`--report` with a `.md` path in a temporary folder of its own, outside your project, deleted as
-   soon as the tab has read it), and the extension's lines stand as text under it. A run that
-   writes no report, a refusal, shows the command's own output in a code block instead, and so does
-   an older toolchain, which writes its plain-text report into that file. VS Code's built-in Markdown support renders it; if that is
-   turned off, the tab says so in one line and shows the same report as plain text. The
-   report is not saved anywhere, so closing the tab asks nothing. A line the command prints that
-   starts with `Warning:` also stands in a yellow block above the report. A run the command refuses
-   — a file that breaks the format, a mapping it refuses, an id of one of your architecture
-   requirements — shows its `Error:` lines there, ending with *Nothing was written.*, with no buttons:
-   the item reads `failed`, and a warning names it. Read it before you write: a delivery is the
-   complete set, so a requirement the file no longer holds is in its *Removed* list.
-5. **One click decides.** Under the report, whose count is its summary line, stand **Write** and
-   **Cancel**. They stay there, in the tab, until you click one. You are asked every time, a dry run
-   whose report says `No change.` included; applying that changes nothing. Only **Write** imports.
-   **Cancel** closes the tab, as **Reject** does in a change set's review tab, and applies and
-   records nothing; closing the tab is the same. Run the import again to apply it later.
-6. **After writing.** The buttons are disabled while the import runs. The item runs the same
-   command again without `--dry-run` — a second run over the model as it is by then, not a replay
-   of the first — and its report replaces the dry run's in the same tab, with **Write** and
-   **Cancel** gone. The item reads `imported 12:41`, and the tab offers **Check Model** beside the
-   import's count, which runs only if you click it; the import does not check the model itself. If
-   the import itself is refused or fails — the model or the file changed since the dry run, say —
-   its `Error:` lines are in the report, ending with *The import did not complete. Check what it
-   changed with Change Report or git status.*, the tab has no button, the item reads `failed`, and a
-   warning names it. When the command line says the import was applied and only its report failed,
-   the last line is *The import was applied, but its report could not be shown. Check what it
-   changed with Change Report or git status.* instead.
+   **There is no such field** is the last row of the four field lists, and ticking it unticks the
+   others: it says the file has no such field. The page then says under the question what will be
+   missing, in the command line's own sentence:
+   - the ASIL: *No ASIL: the requirements take no part in the safety checks.*
+   - the parents: *No parent: there is no chain to the requirements they derive from.*
+   - the document: *No document: every requirement is in one group, without a document.*
+   - the status: *No status: no requirement is left out because of its status.*
 
-**What the button does not do.** It reads no model file and has no import logic of its own: what
-changes and what is refused is the command line's. Of the needs file it reads one key, the version
-the box is filled with; whether the file is a valid delivery is the command line's to say, so a file
-the box read a version from can still be refused by the dry run, and a file it could not read leaves
-the box empty. It does not check the remembered mapping before the run: a file that is gone, or one
-inside your model directory, is the command line's refusal in the dry run's report, and the next
-import offers it again beside **Choose another mapping file…**. It does not compare the import with its dry run,
-so a model or a file changed in between gives the import's own result, which its report shows. It
-does not save your open editors: a requirement file you have open with unsaved edits shows VS Code's
-own "changed on disk" question when you save it. It remembers the mapping between runs, never the
-needs file, and it does not
-wait for a **Build** or a **Check Model** started while its buttons wait: each runs at once, so a
-**Build** running beside the import can read the requirements while the import is changing them.
-Another **Import Requirements** started while the buttons wait takes the same tab, and the first
-one's buttons then apply nothing. One started while an import's run is busy — its dry run, or the
-import itself after **Write** — is refused with a notification, *SWCraft: Import Requirements is
-already running in this window — wait for it to finish.*, before its file dialog opens, or when you
-pick its file if that run started while the dialog was open: two runs of this import never write
-at once. An **Import Component**, or a `swcraft import` run in a terminal, can still run beside it.
+   Every change is checked by the command line at once, with your answers so far, writing nothing
+   (*Checking the answers…*). Two fields of one answer that disagree on a requirement show a red
+   line under their question, with the count and one example, ending *Keep one of the fields.*; a
+   field you ticked that no requirement fills shows *No requirement of this file fills …*.
+   **Show summary** stays disabled while a question is left, and the line beside it counts them
+   (*2 questions left*) or says *Nothing is written yet.*
+5. **The summary** of a new file, *Check before the import*: how many requirements of each type
+   will be imported and what is left out, by type and by status value; the ASIL levels with their
+   counts and the spellings they come from, and an amber *No value* line for each type with
+   requirements that fill none of the ASIL fields (the parents, the document and the status get the
+   same line); the other answers — the source, the parents, the document, the status, *Also kept,
+   and given to the AI*, which names `type` and the fields of the sixth answer, and *Not kept*,
+   which names the team's fields that are not stored (six, then *and N more*), with a count of the
+   fields every requirement leaves empty; and one requirement as an example, *In the file* as the
+   team's file holds it beside *In SWCraft* as the import would write it. Under it stand **Import N
+   requirements** and **Change answers**.
+6. **A later delivery** of a known file shows the changes page instead: *New version of needs.json*,
+   *N new, N changed, N removed*, then **Import**, **Show changes** and **Change answers**. **Show
+   changes** shows the command line's dry-run report, with **Import** and **Back** under it. When
+   the import would write nothing at all — no requirement, no link, no answer, no file of the model
+   — the page says *Nothing changes.* and offers no **Import**; when it counts no requirement but
+   still writes something (a stub's description, say), it says *The import still updates what Show
+   changes lists.* A file of the known source that comes from another project now says so in one
+   line: *`<source>` is recognised by the project … from now on*. A value the file brings that no answer covers yet — a new status value, say — is
+   asked first, alone, on the questions page (*One value is new. Everything else is read as
+   before.*); everything else is read with the answers you gave.
+7. **The delivery's version.** Every requirement records which delivery it came from. When the file
+   names its version, the summary and the changes page say so in one line, *Delivery: 1.1, from the
+   file*. When it names none, they ask *Which version is this file?* in a field, and **Import** stays
+   disabled until it is filled; your text becomes the requirements' `baseline` (`--baseline`). The
+   first click on **Import** prepares the summary again with that version (*Preparing the
+   summary…*), and you click **Import** again on the summary it gives. The form asks the version
+   only when the file has none: to record another version over the file's own — the team's commit,
+   say — import on the command line with `--baseline`.
+8. **Import** runs the import, with your answers, the source you chose and the version, and imports
+   exactly what the summary showed. If the file, the answers or the model changed after the summary
+   was shown, nothing is written and the summary comes back, recomputed, with *The file, the answers
+   or the model changed after this summary was shown. Check it again.* in red. The import stores
+   your answers in `swcraft.yaml` together with the requirements. When it succeeds, the tab shows
+   *N requirements imported*, what was left out, the counts of a later delivery and the sentences of
+   the answers given as *There is no such field*, with **Link Requirements**, which opens the [Link
+   Requirements](#linking-requirements) tab, and **Check Model** beside it; the item reads
+   `imported 12:41`. The output channel gets the command's lines but does not open. If the import
+   is refused or fails, its `Error:` lines are in the tab, ending with *The import did not complete.
+   Check what it changed with Change Report or git status.*, the tab has no button, the item reads
+   `failed`, a warning names it, and the output channel opens.
+
+**Change answers**, on the summary and on the changes page, goes back to the questions with all six
+of them and your answers kept: *Answers for needs.json* — *Change any answer. Nothing is written
+until you import.* This is also how you change an answer without a new delivery: import the file
+you imported last again, choose **Change answers**, change what you want, and **Import**. The import
+stores the new answers, and a field you add to or take out of the sixth answer is added to or taken
+out of the requirements, with no version raised.
+
+**The sixth question**, *Which other fields should be kept?*, is optional: an empty answer blocks
+nothing, and it never holds **Show summary** back. It offers every field of the list, those you
+chose for the other answers included. Its answer decides which other fields of the team's are
+stored with each requirement, and what SWCraft gives the AI with a requirement's text when it
+proposes links. A field you do not choose is not stored, so a field you add later is filled only
+when you import its file again. It decides what is stored, not who may read it: a stored field is
+part of the requirement like any other.
+
+**Leaving and coming back.** Closing the tab ends the import at any page, and nothing is written;
+Esc only closes an open list. When the command line still finds a question open as you import — the
+file or `swcraft.yaml` changed meanwhile — the form reads the file again and shows the questions it
+asks, your answers kept. A check the command line refuses — a file it cannot read, answers in
+`swcraft.yaml` it cannot use, a project pinned to another release — shows its `Error:` lines in the
+tab with *Nothing was written.*, with no button; a refusal of a value of the file also lists every key of the
+file and what would become of it, as the command line does.
+
+**What the button does not do.** It reads no model file and no needs file, and has no import logic of
+its own: every question, count, sentence and refusal on its pages is the command line's. It never
+writes `swcraft.yaml`; only the import does. It does not save your open editors: a requirement file
+you have open with unsaved edits shows VS Code's own "changed on disk" question when you save it. It
+remembers nothing between runs, the needs file included, and it does not wait for a **Build** or a
+**Check Model** started while a page waits for you: each runs at once, so a **Build** running beside
+the import can read the requirements while the import is changing them. Another **Import
+Requirements** started while a page waits for you takes the same tab, and the first one ends with
+nothing written. One started while the import itself runs, after **Import**, is refused with a
+notification, *SWCraft: Import Requirements is already running in this window — wait for it to
+finish.*, before its file dialog opens, or when you pick its file if that run started while the
+dialog was open: two runs of this import never write at once. An **Import Component**, or a
+`swcraft import` run in a terminal, can still run beside it.
 
 ## Importing a component { #importing-a-component }
 
@@ -2136,8 +2226,7 @@ at once. An **Import Component**, or a `swcraft import` run in a terminal, can s
 **Model → Import Component** (`swcraft.importComponent`), directly under **Export Component**, runs
 `swcraft import component` on the open project. [Exchanging with other tools](cli.md#exchanging-with-other-tools)
 is about the file, what the import writes and refuses, and its report; this section is about the
-button. It works as **Import Requirements** does, above: nothing is written before you have seen
-the dry run's report and clicked **Write**.
+button. Nothing is written before you have seen the dry run's report and clicked **Write**.
 
 1. **Pick the file.** A file dialog opens at the workspace folder, showing `.arxml` files; you
    choose one. Cancelling it ends the command, and nothing runs.
@@ -2147,12 +2236,16 @@ the dry run's report and clicked **Write**.
    $ swcraft import component --source=<path>/SpeedSensor.arxml --project swcraft.yaml --dry-run
    ```
 
-   Its report opens first, every time, in the tab *Component Import Report*, in the same form as
-   the requirements import's tab: the line under the title names the run and the file, the report
-   is Markdown headed by the file's name, and the buttons stand under it. The report is the one the
-   command writes, never saved, and a `Warning:` line the command prints also stands in a yellow
-   block above it.
-3. **One click decides.** Under the report stand **Write** and **Cancel**, every time, a report
+   Its report opens first, every time, in the tab *Component Import Report*, which looks like the
+   tab where you review an assistant's change set: the line under the title names the run and the
+   file, the report is Markdown headed by the file's name, and its buttons stay at the bottom of the
+   tab while the report scrolls; a report that replaces another opens at its top. The
+   report is the one the command writes (`--report` with a `.md` path in a temporary folder of its
+   own, outside your project, deleted as soon as the tab has read it), never saved, and a
+   `Warning:` line the command prints also stands in a yellow block above it. VS Code's built-in
+   Markdown support renders it; if that is turned off, the tab says so in one line and shows the
+   same report as plain text.
+3. **One click decides.** At the bottom of the tab stand **Write** and **Cancel**, every time, a report
    that says the component is `unchanged` included. Only **Write** imports. **Cancel** closes the
    tab, as **Reject** does in a change set's review tab, and writes nothing; closing the tab is the
    same.
@@ -2241,139 +2334,472 @@ one, nor a **Build** for it; the channel says so in one line.
 The item does not watch your model: a report is not marked out of date when the model changes, and
 saving a file runs nothing. Press it again for a new answer.
 
-## Trace links { #trace-links }
+## Linking requirements { #linking-requirements }
 
-<!-- purpose: Linking requirements to model elements in the Trace Links view -->
+<!-- purpose: Linking requirements to elements in the Link Requirements tab, then writing the links -->
 
-**Experiments → Trace Links** in the panel is where you link your requirements to the elements of
-your model. It holds two nodes, **Labelling** and **Review**: you choose each one's documents there,
-and the work happens in the **Trace Links** view below the panel, which shows the documents of the
-mode you clicked last — its title line says which, *Labelling · SRS Thermal Protection*. [Experiments](experiments.md#trace-links-which-elements-could-a-requirement-be-linked-to)
-is about the search behind it and its report; this section is about the panel.
+**Model → Link Requirements** in the panel, or *SWCraft: Link Requirements*
+(`swcraft.linkRequirements`) in the palette, opens the tab *Link Requirements*: one per window, where
+you go through your requirements document by document, approve which element or elements each one
+belongs to, and then write the approved links into the model in a step of its own. The tab runs
+`swcraft links view` and reads `requirement-links/` when it opens, when you run the command again
+while it is open, after a write, and when another program changes that folder; it keeps your
+approvals there ([Requirement links](cli.md#requirement-links) is the command line behind it).
+Nothing reaches the model until you press **Write** under the preview of every link. While approved
+links wait to be written, the panel's item says how many: *41 approved, not in the model*. Closed and
+opened again, the tab comes back to the document you left.
 
-### Labelling and Review { #labelling-and-review }
+The proposals come from the AI agent you already work with — GitHub Copilot, Codex, Claude Code or
+Kiro — when you ask it to, one document at a time ([Proposals from your AI agent](#proposals-from-your-ai-agent)).
+In a project set up for no agent, and for any requirement no proposal reaches, you choose each
+element by hand ([below](#linking-by-hand)).
 
-<!-- purpose: Choosing Labelling or Review for a document in the Trace Links view -->
+When `swcraft links view` refuses — a project pinned to another SWCraft release, two elements or two
+documents it cannot tell apart, a project it cannot read — the tab does not open: a warning says so,
+and the SWCraft output channel has the reason. A file of `requirement-links/` the tab cannot read is
+one line under its document's name in *All documents*, its approvals are not shown, and the tab never
+writes it; in that document, approving, choosing an element, *Put back* and **Undo** change nothing
+and say so in the line at the bottom of the tab.
 
-- **Labelling** is for a document whose requirements are not linked yet: you link them by hand,
-  and the search orders them so that the ones that teach it the most come first. Nothing is ticked
-  for you, and an element shows without its band: `runnable:BrakeThermalProtection.EvaluateThermalProtection`.
-- **Review** is for a document the search can already propose for, because enough of its
-  requirements are linked: each element shows its band and a short reason, and **Mark strong** can
-  tick the strong ones for you. A coloured dot before an element repeats its band: green *strong*,
-  yellow *medium*, grey *weak*.
+### The documents { #the-documents }
 
-**Click Labelling or Review** to switch the Trace Links view to that mode and choose its documents:
-the view opens, and a list opens with every document, the ones
-with no link yet first, each with its count (*12 requirements · none linked*). Tick the ones you
-want for that mode and press Enter; Esc changes nothing. Choosing again replaces that mode's
-documents. A document is in one mode at a time: one ticked here leaves the other mode, and the list
-marks it (*in Review*) before you choose. Requirements with no document can be labelled only
-together with every document; ticked for Labelling without them, they are left out and a message
-says so. The palette's *SWCraft: Trace Link Search…* asks for the mode and opens the same list.
+<!-- purpose: Reading the tab's list of documents: each one's progress and its next step -->
 
-The panel searches only when it must: when no proposals file is there yet, or when a chosen document
-is not in the file in the mode you chose. Otherwise a choice only changes what is shown. **New
-Search…** (the Trace Links view's `…` menu, or Trace Links's context menu in the panel) searches again for the documents both modes hold. The search
-reads the configuration file the setting `swcraft.experiments.trace.config` names, as the allocation
-experiment does (empty: the defaults), and the Labelling documents are passed for that run only — the
-file is never rewritten, and the report records the choice as *from the command line*.
+The tab opens on **All documents**: how many requirements in how many documents, a bar of the
+whole, its key — *approved*, *ready to approve*, *need your decision*, *not started* — and a table
+with one row per document. A row shows the document's name (the last meaningful part of its
+`document` value, the full value small under it), its own bar, and one next step. **Find a document**
+above the table keeps the rows whose name or value holds what you type, in any case; with `*` (any
+run of characters) or `?` (one character) it is a mask over the whole value, so
+`*/persistency/*` finds the documents under a `persistency` folder. **Escape** clears it.
 
-If the last search's proposals file still holds decisions you have not applied, a question comes
-before a search:
+- **Review N, decide M** (or **Review N**, or **Decide M**) — something waits for you; the button
+  opens the document and approves nothing: you approve inside it.
+- **Approved** — every requirement of it is approved or linked in the model.
+- **Propose links** — nothing waits for you and some requirements have no proposal: your AI agent
+  proposes them ([below](#proposals-from-your-ai-agent)), or, with no agent set up, you link them by
+  hand ([below](#linking-by-hand)). With an agent set up, a second **Propose links** stands beside
+  the next step while requirements of the document still have no proposal.
 
-- **Apply…** applies them (below) and then searches, as long as nothing is left unapplied;
-- **Discard and Search** searches anyway and overwrites them;
-- **Cancel** runs nothing.
+While an agent proposes for a document, and after, its row reads *The AI has proposed 240 of 4,000.*
+and *The AI's last part was saved at 14:02.* (*on 2026-12-23 at 14:02* on another day).
 
-If the command line refuses to overwrite the previous proposals file all the same — it reads that
-file more strictly than the panel does, so a file edited by hand can be one it cannot read — the panel
-asks once whether to discard it and search. And a choice that takes a document out of both modes
-while it holds decisions not applied asks first, since they would be out of sight: **Apply…**,
-**Discard Them** (that document's decisions only) or Cancel.
+Inside a document, the left side lists what it holds: **Ready to approve**, one entry per element
+with its kind and how many requirements are proposed for it; **Not started**; **Needs your
+decision**; and **Approved**, one entry per element with a check mark. A document opens on the first
+of these that holds something: its first group to approve, else *Not started*, else its unclear
+requirements. The header keeps *All documents*, the document's name and *X of Y approved*.
 
-### Reading the tree { #reading-the-tree_1 }
+### A group of proposals { #a-group-of-proposals }
 
-<!-- purpose: Reading the Trace Links tree: documents, requirements, proposed elements and what is left -->
+<!-- purpose: Approving a group of requirements proposed for one element, or taking rows out of it -->
 
-Each mode node in the panel counts what is left: *2 documents · 9 of 24 to go*. A requirement counts
-as done when it is linked, when you ticked an element for it, or when you rejected every element
-proposed. In the view, each document holds its requirements as `ID  Title`, marked *ticked*,
-*linked*, *rejected* or *nothing found*, followed by the first words of the requirement's text. Hover
-a requirement for its whole text, or **click it** to open its file in a preview tab; the next one you
-click replaces it in the same tab, and the focus stays in the tree. The view never splits the editor:
-everything it opens goes into one preview tab of the editor you are in.
+An entry under *Ready to approve* opens its group: *Link these N requirements to* and the element's
+name, with its kind (*component*, *port of Valve*, *runnable of Valve*), and **Approve N links**;
+they stay at the top while you scroll. Under them stands why it was proposed (*Why the AI proposes
+it: …* when the rows share one reason), then *About this component*: the element's description, *It
+has the ports* and *It has the runnables* — beside the rows in a wide tab, one line you unfold in a
+narrower one. Each row is the requirement's id and title and its whole text, its ``code``,
+*emphasis* and **strong** markup shown as such, a word in single backticks as code, and a Sphinx
+role such as `` :term:`watchdog` `` as its text alone (`` :term:`Processes <Process>` `` as
+*Processes*), and an admonition such as `.. note::` as **Note:** before its text (likewise
+**Attention:**, **Caution:**, **Danger:**, **Error:**, **Hint:**, **Important:**, **Tip:** and
+**Warning:**; any other directive stands as written), a line break written as `<br>` as a line break, and a
+character written as `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&nbsp;` or a numeric reference such as `&#176;` as
+that character (any other tag or reference stands as written); the requirement itself is not changed. A word of the element's name or description is
+marked where it stands in two of the rows or more, unless it is common in the project (in more than
+a tenth of its elements or of its documents). Click a row for its other fields, or **Expand all**. Under SWCraft's own fields —
+the safety level, the parents, the version and the revision; not the document, which is named above
+the rows — stand the fields the
+import kept under the requirements team's own names: the team's type, the fields your answers in
+`swcraft.yaml` chose to keep, then the status fields, each with its value, an empty one left out.
+Past the fifth, **Show N more fields** shows the rest.
 
-Under a requirement:
+- **Not here** on a row opens *Where does it belong?*: **Another element…**, **No element** or
+  **Cancel**; on a row the AI proposed, the three elements it proposed most often in this document
+  come first. Moving a row approves it for that element at once: it is saved and counted by **Write**
+  whether or not you approve the rest of the group. The row stays in the group, reading *Moved to X.
+  Put back*, until you approve the group or the tab reads its folder again; **Put back** returns it to
+  the group.
+- **A requirement in several groups.** When your AI agent names several elements for one requirement — *a
+  confirmed fault shall be stored and shown to the driver* belongs to the fault memory and to the lamp — the
+  requirement stands in the group of each. Approving a group approves that group's link of it, so two groups
+  approved are two links in the model; the document's figures count the requirement once, approved when each of
+  its links is. *Not here* in one group moves that group's link alone, and its *Where does it belong?* does not
+  offer the requirement's other elements, saying *Also proposed for X.* or *Also linked to X.* instead. In place
+  of **No element** it offers **Remove link** while another link of the requirement stays: the row reads *Link
+  removed. Put back*, and the line at the bottom *REQ-7: link to Lamp removed.* On the last link left, **No
+  element** stands again. After the tab reads its folder again, a moved link stands under its new element, and a
+  removed one at the end of its own element's approved list, with **Put back**. A link beside the ones the AI
+  proposed, to an element it did not name for that requirement, can be added only in the model file: the tab can
+  move a link to another element, but adds none.
+- **Approve N links** approves exactly the rows you see, and N counts them. A group longer than 500
+  shows 500 and **Show the next 500**; its button then reads *Approve these 500 of 812 links*, and
+  the rest stay ready.
+- A group of requirements no element fits reads *No element of the model fits these* and offers
+  **Confirm: no element for N**.
+- An entry under *Approved* lists what you approved for that element, *N requirements approved
+  for*, each row with **Change**.
+- **Undo**, at the bottom, takes back the last approval, move or *Put back*. It reaches back only to
+  the last time the tab read its folder: running the command again, a write, or another program's
+  change of an approvals file clears it; a part your agent saves does not.
 
-- the **three** strongest proposals. They stay where they are: ticking or rejecting one brings no
-  other in. In Review an element reads like `strong·port:BrakeController.pTemp  names pTemp`: its band and
-  kind, highlighted, then its name and, greyed, the first of its reasons (*like SWR-BRK-001* — the linked requirements of the same document that
-  link there, *similar to …*, *terms brake, temperature*); hover it for all of them;
-- the elements you chose yourself and the links awaiting confirmation;
-- **More candidates (N)**: the requirement's other proposals, unfolding in place as rows like the
-  three above, with checkboxes; it opens by itself when one of them is decided. At its end, or under
-  the requirement when there is nothing more, **Any element of the model…** opens a list of the
-  model's elements, the ones the search did not propose — for a component the component itself or one
-  of its ports and runnables.
+### A large group, topic by topic { #a-large-group-topic-by-topic }
 
-A requirement that is **linked** already shows its links and nothing to decide. A link reads like
-`linked·port:DiagnosticManager.pBrakeDiagnostics`, with a check.
+<!-- purpose: Approving a group of more than 50 proposed requirements one topic at a time -->
 
-**Click an element** to open its file at its line, in the same preview tab. The click
-never changes a decision.
+When the AI proposes more than 50 of a document's requirements for one element and gives them
+topics — short phrases saying what they are about — the group is read one topic at a time. The
+element stays one entry under *Ready to approve*, reading *N topics*, its topics still to approve, and
+how many requirements wait;
+choose it, and its topics still to approve are listed under it, each with its count. Only the
+element you are on is unfolded, so the list is no wider than before.
 
-### Deciding { #deciding }
+- A topic opens like a group: *Link these N requirements to* the element, the topic under its name,
+  and *Topic 2 of 6. The AI put these together because they are about the same thing.* in place of
+  the AI's reason. **Approve N links** approves exactly that topic's rows on screen.
+- The topics stand in the order of their size, the largest first. **Other**, last, holds the
+  requirements the AI gave no topic: *These fit none of the topics.*
+- After an approval the line at the bottom names the topic (*5 requirements approved for
+  Launch_Manager, topic “Run targets”.*) and the element's next topic still to approve is shown. An
+  approved topic leaves the list. Approving never undoes the split or reorders the topics, even
+  once fewer than 51 requirements are left, and neither does reading the folder again.
+- **Not here**, **Put back** and **Undo** work inside a topic as in any group.
+- The element's entry under *Approved* lists its requirements topic by topic, each topic under a
+  heading.
 
-<!-- purpose: Ticking, rejecting and undoing proposed links in the Trace Links view -->
+A group of 50 or fewer, or one with no topic at all, is one list, as above. Topics are the AI's: you
+cannot rename or merge them here. Two topics the AI spelled differently in case or spacing only are
+one topic; two worded differently stay two.
 
-- **Tick** an element to accept it; untick to take it back.
-- **Reject** one with the ✕ on its line or from its context menu; it shows *rejected*, and ↺ undoes it.
-  Apply records a rejection, and the element is not proposed again while the requirement stays as it is.
-- **Mark strong** (the view's title bar, while it shows Review) ticks every *strong* element of the
-  Review documents nobody
-  has decided yet. It is a preselection, nothing more: read them and untick any you do not accept.
-  The decisions file records them as accepted from a preselection.
-- **Clear** (the view's `…` menu) undoes every decision not yet applied, after asking.
-- A link **awaiting confirmation** has a checkbox too: tick it once you have checked that the link
-  still holds for the requirement's new version.
+### Needs your decision { #needs-your-decision }
 
-Every decision is saved into the proposals file within a moment, and nowhere else — not into your
-model and not into the editor's own storage; the two lists of documents are a view preference of the
-workspace. An element already applied or found stale shows that and cannot be changed. If the
-proposals file changes on disk while the panel is open (a search or an Apply from the terminal), the
-tree reloads; a change you made at that same moment is not saved, and a message says so. While the
-proposals file has unsaved changes in an editor, the panel refuses to save over it. Trace Links itself
-says what is waiting: *2 ticked, 1 rejected, not yet written*, and the Trace Links view starts with a
-row **Apply 2 ticked links…** while anything waits.
+<!-- purpose: Deciding unclear requirements and approvals the tab handed back, one at a time -->
 
-### Applying { #applying }
+*Needs your decision* shows its requirements one at a time — *Unclear requirement 2 of 5, ID* — with
+the text, its candidates and a reason for each. Press a candidate, or its number key (1 to
+9); **Another element…** and **No element** are there too, and **Decide later** moves on without
+deciding. Besides the unclear ones it holds:
 
-<!-- purpose: Applying the decided links: the dry run's report, Write and Cancel, and what Write writes -->
+- **an approval handed back**, with its reason on top: the requirement changed since you approved it,
+  the element is no longer in the model, the element is an external stub, which is never linked, the
+  element is a composition, to which nothing is linked, or a
+  write left the approval out for good, with that write's reason. It stays in the approvals file as it
+  was until you decide again.
+- **a requirement linked in the model at an older version** — *Changed since it was linked to X.* It
+  offers X again (*Linked at version 1; approving it again moves the link to version 2.*) and
+  **Decide later**.
+- **a requirement the model links to another element than your approval** — a colleague's link that
+  came with git: *Linked in the model to A; your approval of B is not written.* It offers A again
+  (*The model's own link: nothing to write.*, or, when A's link names another version or none,
+  *Approving it again moves the link to version 2.*) and **Decide later**. Until you approve A, your approval
+  of B stays in the file and **Write** leaves it out: the preview lists it under *Stale, skipped*.
 
-**Apply…** (the row at the top of the Trace Links view, or the ✓ in its title bar) runs the command
-line's dry run and opens its report in the tab *Trace Apply Report* — the same tab, with the same
-buttons, as the requirements import's report: the report on top, **Write** and **Cancel** under it,
-and no question in a dialog. The report says what Write would do: how many links it writes into
-how many files, the rejections it records and the links you must add by hand.
-**Write** writes exactly what the dry run showed: if anything changed in between, the command refuses
-and writes nothing, and you run Apply again. Its report then replaces the dry run's in the same tab,
-with the buttons gone, and the SWCraft output channel gets one line saying what was written.
-**Cancel** closes the tab and writes nothing; closing the tab is the same. A dry run with nothing to
-write says `No change.` and offers no **Write**; so does a dry run the command refuses, which shows
-its `Error:` lines. The tab is not saved anywhere, and the next Apply report replaces it. While the
-report waits for your click, the Trace Links view takes no new decision.
+When the model's link is held by an external stub, which the tab does not list, such a requirement
+offers only the line naming the file that holds the link and **Decide later**.
 
-Apply adds only the `satisfies` lines to each file: every other line — your comments, your key order,
+A requirement the model already links counts as approved: it is listed under each element linked to
+it, counted once, and has nothing to write — unless you approved it for one of those elements and that
+element's link names another version of it or none: **Write** then moves the link to the version. In place of **Change** it reads *The link is in the
+model; to change it, edit Pump's file.* — **Write** only adds links, so to change a link already in the model
+you edit that element's file.
+
+### Proposals from your AI agent { #proposals-from-your-ai-agent }
+
+<!-- purpose: Having your AI agent propose links for a document, how far to trust them, what it is sent -->
+
+**Propose links** on a document asks your AI agent to propose the element or elements each of its
+requirements belongs to, for each that has none yet. The agent proposes; you approve every link in the tab, and the model gets links
+only when you press **Write** ([below](#writing-the-links-into-the-model)). Nothing the agent does
+writes a link or an approval.
+
+- **Which agent.** The tab looks at the project's files: an agent is set up when a file only that
+  client uses is there — for GitHub Copilot `.github/agents/swcraft-architect.agent.md`,
+  `.github/copilot-instructions.md` or `.github/hooks/swcraft.json`; for Codex `.codex/config.toml` or
+  `.codex/hooks.json`; for Claude Code `CLAUDE.md`, `.mcp.json` or `.claude/settings.json`; for Kiro one
+  of its three files under `.kiro/`. `AGENTS.md`, which Codex and Claude Code share, counts for
+  neither. With one agent set up, **Propose links** uses it. With several, a list asks *SWCraft: which
+  AI agent should propose the links?* every time: the agent you chose last stands first, marked
+  *last chosen*, so Enter keeps it, and **Set up another agent…**, always last, runs **Onboard
+  Project** and opens no chat. Closing the list opens nothing: *No AI agent was chosen, so no chat was
+  opened.* With none, **Propose links** opens the document for you to link by hand
+  ([below](#linking-by-hand)). The `.codex/hooks.json` an earlier release wrote into every project
+  counts for Codex: delete it if you do not use Codex.
+- **The prompt.** The tab opens the document on **Not started** and puts one fixed prompt, the same
+  for every agent and every model, into the agent's chat: *Propose requirement links for the document
+  "requirements/thermal-protection" with SWCraft's propose_links tool, part by part, until it
+  answers done.* It is **never sent**: a run uses your agent's quota, so you press Enter in the chat
+  yourself (*The prompt is in GitHub Copilot's chat: press Enter there to start.*). Copilot's chat
+  opens in the SWCraft Architect agent, which has no file editing and no terminal, Claude Code's in a
+  tab of its own, Kiro's in its chat input. Codex's chat cannot be given text, so its view opens and
+  the prompt goes to the clipboard: *Paste this into Codex's chat.* When the clipboard refuses, the
+  prompt is a line in the SWCraft output channel to copy from.
+- **Part by part.** SWCraft hands the agent the document in parts of up to 100 requirements, spread
+  over the document, in its own order; the agent cannot pick which requirements it answers. It must
+  answer every requirement of a part: in the group of the element of the model obliged to fulfil it, the
+  element that must do what it asks and not the one that receives the result — a software component,
+  or a port or a runnable of one, which links its component too; a requirement that obliges several
+  components in a group of each; in a group of *no element* when no element of the list is obliged; or as
+  unclear with two or three candidate elements,
+  each with a reason, when it is not sure which element is right. SWCraft states these rules in its answer
+  to every part. The same element twice for a requirement, *no element* beside an element, and unclear beside
+  a group are refused. A part
+  handed in with a fault is refused, naming its faults (past fifty, it counts the rest), and the agent corrects it in the same turn;
+  nothing of a refused part is saved, so no proposal names an element the model does not hold, nor one
+  that is no component, port or runnable.
+- **While it works.** The tab shows each saved part at once: its groups under *Ready to approve*, its
+  unclear requirements under *Needs your decision*, and the row's progress. You can approve while the
+  agent works. A stop, a crash or a usage limit loses nothing saved: **Propose links** again carries on
+  from the part that was open. The prompt's line at the bottom goes once the agent has handed in a
+  part. A requirement whose text changed since the agent answered it reads *Changed since proposed.*
+  under *Not started* and is proposed again; so is one the agent proposed for an element no longer in
+  its list (renamed, removed, now an external stub, or no component, port or runnable), which reads
+  *The AI proposed an element no longer in its list.* and is not counted as proposed. When a re-import changes a field SWCraft gives
+  the AI beside a requirement's text, the requirement keeps its proposal on screen, is not counted as
+  proposed, and is proposed again at the next **Propose links** unless you approved it or the model
+  already links it. A saved part shows without reading the model again, and keeps your **Undo** steps and *Moved to* rows wherever the part changed nothing.
+- **Who proposed.** Above the AI's groups, and above an unclear requirement it answered, stands who
+  proposed — *Proposed by GitHub Copilot.*, or *Proposed by GitHub Copilot; the agent says it runs …*
+  when the agent named its model: no chat tells SWCraft which model it runs, so that is the agent's own
+  word. Copilot is named by its label; another chat is named as it names itself to SWCraft, and one
+  that gives no name reads *Proposed by a client that gave no name.*
+
+**What the agent is sent.** Through SWCraft's tool, the agent reads, for every part: the document's
+name; each requirement's id, title and text, its safety level when set, and the fields the import kept
+under the team's own names (the team's type and the fields your answers chose to keep); the elements
+it proposed so far, each with the beginning of two of its requirements' texts and its topics; and the
+list of the model's components, ports and runnables, each with its name, kind and description, and a
+component's port and runnable names, which the agent reads once and again when the model changes. The agent passes what it
+reads to the provider of the model it runs on, as with anything else in that chat: **the texts of your requirements and the
+names and descriptions of your elements leave your computer.** Whether that is allowed for your
+requirements is your company's decision, not SWCraft's.
+
+**How good the proposals are.** SWCraft cannot tell whether a proposal is right, and it does not
+measure your agent. The proposals were measured on one public project, Eclipse S-CORE: the 413
+requirements its developers linked to a component, with no link in the model beforehand, two whole
+runs per model. Claude Opus 5.6 and gpt-6.2-sol linked 85 to 87 % of them to the right component; a
+requirement they answered as unclear is not counted as right. Where the requirement's text names its
+component they were right in 178 to 180 of 180, where it does not in 174 to 178 of 233, about three
+in four. Smaller models, Claude Haiku 5.5 and gpt-6-luna, were right in 78 to 83 %. That is one
+project, which the models may know from training; it links each requirement to one component, so it
+does not show how well several components are found; and your requirements may do worse, above all
+where their texts do not name the component. So read every proposal before you approve it.
+
+### Linking by hand { #linking-by-hand }
+
+<!-- purpose: Choosing each requirement's element yourself, for a document nothing proposes -->
+
+With no AI agent set up, **Propose links** opens the document on **Not started**, with the line *No AI
+agent is set up for this project: choose each requirement's element, or set one up with Onboard
+Project.* With an agent set up, the line reads *Not proposed yet: Propose links asks your AI agent to
+propose them, or choose each requirement's element.*, with **Propose links** at the top right. Each row
+has **Choose element**, which opens *Where does it belong?*: **Another element…**, **No element** or
+**Cancel**. Nothing is ranked or proposed for you.
+
+**Another element…** is one list of every element of the model a requirement may be linked to — each
+component, port and runnable, interface, task and hardware element, but no composition, since nothing
+is linked to one — each by its full name (`DiagnosticManager.ProcessDiagnosticEvent`) with its kind
+beside it. Type to filter it — any
+part of the name, case ignored, so a port or a runnable is found by its component's name too — move
+with the arrow keys and press Enter, or click one. The choice approves the requirement at once: it is
+listed under *Approved* for that element, and its row in *Not started* reads *Moved to X. Put back*
+until the tab reads its folder again.
+
+### Writing the links into the model { #writing-the-links-into-the-model }
+
+<!-- purpose: Writing the approved links into the model: the preview of every link, Write and Cancel -->
+
+**Write N approved to the model…**, at the bottom of the tab, counts the approved links of every
+document that are not in the model yet; an approved *no element* writes nothing and is not counted.
+It saves your last change and runs the dry run, which writes nothing:
+
+```text
+$ swcraft links apply --project swcraft.yaml --dry-run
+```
+
+Its preview opens in the tab *Write links to the model*: first *N links for M elements* and
+*Nothing is written until you press Write.*, then *Allocated levels raised*, a table of each component
+whose level the links raise (now, after writing), then *Links by element*, one fold per element with its
+number of links, *Already in the model: N* on one line, and last each approval it leaves out, under
+*Stale, skipped* or *Not written, edit by hand*, folded by element with why. **Write** and **Cancel**
+stay at the bottom of the tab however long the preview is, and nothing on the page slides sideways; the
+previews of the imports keep their buttons in view the same way. **Write** runs the command again with
+`--expect-plan` and the dry run's digest, so it writes exactly the plan you read: if anything the plan
+holds changed in between — an approval of a link included — it refuses and writes nothing, and you
+press **Write N approved to the model…** again. What was written then replaces the preview in the same
+form: *N links written for M elements*, *Already in the model: N* on one line, the levels raised (before
+and after), the links folded by element with their number, what was left out, stale or not written,
+folded the same way, and last the time of the write; a write that only marked approvals says *No link was
+written.* The SWCraft output
+channel gets one line (*SWCraft: wrote 7 links into 2 files.*), and the tab reads the model again. A
+write that succeeds leaves the output channel closed; one that fails, or cannot start, opens it with
+the reason. **Cancel** closes
+the preview and writes nothing. A dry run with nothing to write says *No change: there is no link to
+write.* and offers no **Write**. While a run is under way the tab takes no action and says so.
+
+Write adds only the `satisfies` lines to each file: every other line — your comments, your key order,
 your quoting — stays as it was. A `satisfies` list written in a form it does not edit
 (a list in brackets over several lines, a list written through a YAML alias, or any list of a file
 starting with a byte-order mark, for example) is left alone, while the other lists of the same file
 are still written: the dry run's report says how many links must be added by hand
 and names each one. And if an edited file would not read
-back as exactly what it held plus the new links, Apply writes nothing at all and says which file.
+back as exactly what it held plus the new links, Write writes nothing at all and says which file.
 
-The view's `…` menu also has **Open Report** (the search's `report.md` in the Markdown
-preview) and **Open Proposals File** (the JSON, in an ordinary editor).
+A document whose every requirement is approved ends on *All N requirements are approved*, with
+**Write to the model…** and **All documents**. Once its approved links are all in the model, it reads
+*The approved links are in the model. Choose an element on the left to look at it again.* and
+**Write to the model…** is disabled.
+
+### Where the work is kept { #where-the-work-is-kept }
+
+<!-- purpose: What the tab keeps on this computer, what deleting it loses, and who may edit it -->
+
+Every approval — a group approved, an element chosen, *Put back*, **Undo** — is saved within a
+moment into the document's approvals file in `requirement-links/`, beside `swcraft.yaml` — never into
+the model. Your agent's proposals go into the document's proposals file there, written by SWCraft as
+each part is handed in, also never into the model. The order **Decide later** gives, the unfolded
+rows and the **Undo** steps are not saved. If
+another program changes that folder while the tab is open, the tab reads it again and stays on the
+document and the list you are on while that list still holds something; a change you made at that
+same moment to a file another program changed is not saved, and its line says so. While another
+program — `swcraft links apply`, or the tab of a second window — is writing a document's approvals,
+the tab keeps your change, with its **Undo** step, and tries again each second; after eight tries it
+says *your last change in X is not saved yet: another program is writing its approvals. The tab keeps
+it and saves it with your next change.* Only when the window closes in that moment is the change lost,
+and its line says so. Your agent's proposals have a lock of their own, so the agent and your approvals
+never wait on each other. The folder is ignored by git ([Where the work is
+kept](cli.md#where-the-link-work-is-kept)), so:
+
+- **Work not yet written stays on this computer.** A colleague receives the links once they are
+  written into the model, with the model.
+- **Deleting the folder loses the proposals and the approvals not yet written, never a link** in the
+  model.
+- **An approved *no element*** writes nothing into the model, so on another computer that
+  requirement is *Not linked*.
+
+The tab does not watch the model. After you edit an element's file, or pull a colleague's links with
+git, run *SWCraft: Link Requirements* again (or write) and the tab reads the model again.
+
+The model guard keeps assistants from changing the folder under Codex, Claude Code and Kiro, though
+not from reading it ([The links store](model-guard.md#the-links-store)). Under Copilot, or through a
+script, an assistant could still edit an approvals file. What protects the model then is that you read the preview of
+every link and press **Write** yourself.
+
+## Traceability { #traceability }
+
+<!-- purpose: Seeing which requirements are linked, to which elements, and where a chain breaks -->
+
+**Model → Traceability** in the panel, or *SWCraft: Show Traceability* (`swcraft.showTraceability`)
+in the palette, opens the tab *Traceability*: one per window, showing the page `swcraft generate
+trace` wrote last, `trace.html` in the folder your manifest names as `dist_root` (`dist/` in a
+scaffolded project; [Generating](cli.md#generating) is the command). Opening the tab runs nothing.
+When the project has no page yet, the tab says so and offers **Draw the traceability**, which runs
+`swcraft generate trace` once and then shows the page. The tab shows a line of its own with
+**Reload** in place of a page it will not run: *This page was drawn by another SWCraft release* (after
+an upgrade, until the page is drawn again — also when moon restores an older page from its cache in
+a project without a `toolchain_version` pin), *This page is not one SWCraft drew*, or a
+`swcraft.yaml` whose output paths SWCraft refuses.
+
+The page only shows. It is drawn from the model's files alone, so a link approved in the
+[Link Requirements](#linking-requirements) tab appears once it is written into the model, and a
+requirement approved there as *no element* is *Not linked* here.
+
+### What the page shows { #what-the-page-shows }
+
+<!-- purpose: Reading the traceability page: the counts, the picture, the list and a requirement's chain -->
+
+- **Three counts**, each a button that filters the list: *Linked* (every link naming the
+  requirement is confirmed), *Confirm again* (at least one is not, and the requirement's row says
+  why: *the id is declared twice*, *the version suffix is not a version*, *no version stated*, or
+  a version that moved on, such as *linked at version 1, now version 2*) and *Not linked* (no element names it).
+- **The picture** *Where the requirements go*: the documents on the left, the elements their
+  requirements are linked to on the right, a wider band for more links. With more than twelve
+  elements, the eleven with the most links keep a band of their own and the others share one,
+  *Other: N components*; the documents follow the same rule. The picture keeps a greatest height,
+  so a large model does not draw it many screens high.
+- **The list** *Requirements*, by requirement or by component, narrowed by a document, a component
+  and the search box (a requirement without a `document` is listed under *No document*): 25 rows at a time with *Show 25 more*, and by component ten components at a
+  time with *Show 10 more components*.
+- **Document names**: each document is named as the Link Requirements tab names it, the last meaningful part
+  of its `document` value; hover over the name for the whole value, which is also shown wherever two
+  documents would get the same name. A requirement's title and text show a `<br>` as a line break and a
+  character reference such as `&amp;` as its character, as the Link Requirements tab does.
+- **A requirement's chain**, opened by a click on its row: system requirement → software
+  requirement → component → port or runnable, with a visible gap where it breaks. *Show its parent*
+  adds one level further up per click. A parent the model does not hold, or one delivered as a
+  stub, shows its id and *The text was not delivered with the requirements.* A parent already on the
+  chain is marked *repeats, already on this chain* and not opened again, and a parent named as an
+  element (`hardware:Core0`) is shown as that element. In the tab a name in
+  the chain opens its YAML file beside it.
+- **Links to requirements the model does not hold**: a link to a stub or to an id no requirement
+  declares, with the element and the id, in a section of its own below the list.
+
+Whether a link is confirmed is decided by the same rule `swcraft generate needs` uses for the
+requirements team's `needs.json`, so the two agree on it, with one exception: a requirement that
+derives both from an id no requirement declares and from a component whose id in `needs.json` is
+that same id (`SWC-Ctl` and `swc:Ctl`) is one confirmed parent in `needs.json` and two parents
+here, the id not delivered and the component. The page checks nothing: a model
+`swcraft check-model` refuses is drawn as it is, and no count on it is a verdict — `swcraft
+validate` is the gate.
+
+### Choosing what the list shows { #choosing-what-the-list-shows }
+
+<!-- purpose: Filtering the traceability list by a band, a name or a count, and clearing the filter -->
+
+A click on a band, on a document's or a component's name in the picture, on one of the three counts,
+or on a parent's name used as a filter selects it and narrows the list. A click on another one
+selects that one; a second click on the one already selected changes nothing. **Clear filter**
+clears the selection and the search text: there is one beside the search box, and one at the picture
+while a filter is set, whose place stays free while it is hidden, so the picture does not move. A
+click on an empty place of the picture clears it too. A click that opens or closes a row, or *Show
+its parent* and *Hide its parent*, changes no selection. The counts and every name that is a
+button do the same on Enter and Space.
+
+### When the model changes { #when-the-model-changes }
+
+<!-- purpose: When the traceability tab shows Reload, what Reload runs, and where its log goes -->
+
+Saving a model file draws nothing. While the page is current, the tab shows the page alone. Once the
+model or `swcraft.yaml` changed after the page was drawn — a save, a `swcraft` command in a
+terminal, another editor, or a checkout as far as VS Code's file watcher reports its files, while
+the window is open — a bar appears above it: *The model changed
+after this page was drawn. Reload to draw the model as it is now.*, with **Reload**. **Reload** runs
+`swcraft generate trace` once: while it draws, the bar reads *Drawing the traceability…* and the
+button waits, then the new page comes without the bar — or with it, when the model changed again
+while it was drawn. The **Traceability** item reads `running…` meanwhile and `drawn` with the time
+after.
+
+A run that succeeds writes its lines to the **SWCraft** output channel and leaves the channel closed.
+A run that fails opens the channel and shows its `Error:` line and **Reload** in the tab, in place
+of the page: the tab never shows an older page as the model. **Build** draws the page too, after `generate needs`, and an open tab
+then shows the new one; a **Build** that stops earlier has removed the page with the other outputs,
+and the tab offers **Draw the traceability**.
+
+**What the bar does not see.** A current page shows no **Reload**, so to draw the page anyway, run
+`swcraft generate trace` (or **Build**) and then *SWCraft: Show Traceability*, which reads the page
+afresh.
+
+- A file moved or copied into the model with its old modification time kept (`mv`, `cp -p`, an
+  unpacked archive), or changed on a file system that keeps times only to a second or two.
+- A path VS Code's `files.watcherExclude` setting leaves out, and a file reached through a link that
+  points out of the model folder.
+- A model change while `swcraft.yaml` is one SWCraft refuses: only the manifest is watched until it
+  is repaired, and the tab shows its own line for it.
+- A page rewritten outside the tab while it is open (`swcraft generate trace` in a terminal, the
+  assistant's `build`): the tab keeps the page it read, and its bar, until *SWCraft: Show
+  Traceability* or **Reload**.
+- On a shared folder whose server clock runs ahead of this machine's, the bar can stay after
+  **Reload** for that lead.
+
+A change made while the window was closed is noticed when the tab opens.
+
+### The file outside VS Code { #the-file-outside-vs-code }
+
+<!-- purpose: Opening trace.html in a browser, sharing it, and what it loads -->
+
+`trace.html` is one file that holds everything it shows and loads nothing from the network, so any
+browser opens it from the disk; there a name is plain text, where the tab opens its file. The same
+model gives the same file byte for byte, with no time in it and no location of your computer.
 
 ## The full command list { #the-full-command-list }
 
@@ -2390,12 +2816,13 @@ preview) and **Open Proposals File** (the JSON, in an ordinary editor).
 | `swcraft.impact` | SWCraft: Impact of This Element (with an element file in the editor) |
 | `swcraft.resourceReport` | SWCraft: Resource Report |
 | `swcraft.metrics` | SWCraft: Architecture Metrics |
+| `swcraft.showTraceability` | SWCraft: Show Traceability ([above](#traceability)) |
 | `swcraft.exportComponent` | SWCraft: Export Component |
 | `swcraft.importComponent` | SWCraft: Import Component |
 | `swcraft.importRequirements` | SWCraft: Import Requirements |
 | `swcraft.assignUuids` | SWCraft: Assign UUIDs ([above](#uuids-in-the-editor)) |
 | `swcraft.experimentAllocation` | SWCraft: Allocation Experiment (CARMA) |
-| `swcraft.experimentTrace` | SWCraft: Trace Link Search… |
+| `swcraft.linkRequirements` | SWCraft: Link Requirements |
 | `swcraft.onboardProject` | SWCraft: Onboard Project |
 | `swcraft.installToolchain` | SWCraft: Install Toolchain |
 | `swcraft.updateToolchain` | SWCraft: Update Toolchain |
@@ -2410,11 +2837,7 @@ context menu and on the `diagram` link above an element's name, never in the pan
 needs an element and a cursor the panel does not have; every other command of the list is an item of the
 tree. The **assign UUIDs** lens and the quick fix **Assign UUIDs** run a command of their own,
 `swcraft.assignElementUuids`, and the quick fix **Give this element new UUIDs** another,
-`swcraft.renewElementUuids`; neither is in the palette, because each needs the element it was offered on. The Trace Links tree's own commands — *New Search…*,
-*Choose Documents…*, *Other Element…*, *Mark Strong*, *Clear*, *Apply…*, *Open Report*, *Open
-Proposals File*, *Accept (Tick)*, *Reject*, *Undo Reject*, *Open Element*, *Choose Another Element…*
-and *Remove Choice* — are in the Trace Links view's title bar and menus or on the panel's Trace Links nodes, and not in the
-palette, because each acts on the view or a node. So are the Resources view's *Refresh* — the same
+`swcraft.renewElementUuids`; neither is in the palette, because each needs the element it was offered on. Nor are the Resources view's *Refresh* — the same
 run as **Resource Report**, which is in the palette, with no file and no tab — and *Open Element*,
 a row's click, and the Impact view's *Refresh* and *Open Element*, a row's click.
 

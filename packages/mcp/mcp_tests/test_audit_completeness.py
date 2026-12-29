@@ -673,6 +673,8 @@ RETAINED_CALLS: dict[str, RetainedCall] = {
     "architecture_metrics": RetainedCall({"since": "HEAD"}, '"response": "metrics"'),
     # The second question added after the table: read-only, unaudited, and it reads no project at all.
     "guide": RetainedCall({"search": "reading"}, '"response": "guide"'),
+    # The third: it writes no model file and no record; the example's one requirement is linked, so none is left.
+    "propose_links": RetainedCall({"document": "no-document"}, '"done": true'),
     "build": RetainedCall({}, "needs.json generated"),
     "validate": RetainedCall({}, "ARXML generated"),
     "export_component": RetainedCall({"swc_name": "ExampleSWC"}, "Component export report: ExampleSWC"),
@@ -734,6 +736,34 @@ class TestTheOtherRetainedToolsAreUnauditedAsBefore:
         rendered = json.dumps(structured) if isinstance(structured, dict) else "\n".join(texts)
         assert "ERROR:" not in rendered, rendered
         assert invocation.marker in rendered, rendered
+        assert log_bytes(committed_project) == before
+
+    def test_a_part_issued_and_handed_in_appends_nothing_to_the_log(self, committed_project: Path) -> None:
+        """``propose_links`` writes its proposals file and still no record, the part's issue and its save included."""
+        requirement = {
+            "id": "REQ_EXAMPLE_002",
+            "title": "A second example requirement",
+            "description": "The system shall report the example value.",
+            "req_type": "req",
+            "version": 1,
+            "source": "architecture",
+        }
+        create = {"operation": "create", "address": {"layer": "requirements", "element": requirement["id"]}}
+        baseline = call("discover").structured["baseline"]
+        structured, _texts = call_reviewed(
+            ScriptedHuman(True), "change_set", baseline=baseline, operations=[{**create, "value": requirement}]
+        )
+        assert structured["status"] == "committed", structured
+        before = log_bytes(committed_project)
+
+        part = call("propose_links", document="no-document").structured["part"]
+        assert [entry["id"] for entry in part["requirements"]] == [requirement["id"]]
+        group = {"element": "swc:ExampleSWC", "requirements": [requirement["id"]], "reason": "it reports the value"}
+        hand_in = {"token": part["token"], "model": "unknown", "groups": [group], "unclear": []}
+        handed = call("propose_links", document="no-document", hand_in=hand_in).structured
+
+        assert handed["handed_in"]["token"] == part["token"] and handed["done"] is True
+        assert (committed_project / "requirement-links").is_dir(), "the hand-in was saved"
         assert log_bytes(committed_project) == before
 
 

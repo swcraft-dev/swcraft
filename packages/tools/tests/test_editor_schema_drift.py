@@ -14,11 +14,13 @@ rendering rules and corpus oracle), and ``package.json``'s association block
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from repo_paths import REPO_ROOT
 from swcraft_tools import __version__
-from swcraft_tools.editor_schema import editor_artifacts
+from swcraft_tools.editor_schema import TRACE_PAGE_SCRIPT_ARTIFACT, editor_artifacts
+from swcraft_tools.writer import trace_page
 
 SCHEMAS_DIR = REPO_ROOT / "vscode_extension" / "schemas"
 
@@ -61,3 +63,9 @@ def test_no_committed_artifact_carries_the_product_version() -> None:
         relative for relative, path in _committed_files().items() if __version__ in path.read_text(encoding="utf-8")
     ]
     assert not carriers, f"artifacts embedding the product version {__version__!r}: {carriers}"
+
+
+def test_the_committed_trace_page_hash_is_the_shipped_scripts() -> None:
+    """A changed ``trace_page.js`` without a regenerated hash file would be refused by the tab as another release's."""
+    committed = json.loads((SCHEMAS_DIR / TRACE_PAGE_SCRIPT_ARTIFACT).read_text(encoding="utf-8"))
+    assert committed == {"sha256": trace_page.page_script_sha256()}, REGENERATE

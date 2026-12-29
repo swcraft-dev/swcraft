@@ -274,33 +274,44 @@ def undeclared_keys(
 MANIFEST_KIND = "manifest"
 
 
-def undeclared_manifest_keys(text: str, document: Any, keys: Mapping[str, frozenset[str]]) -> tuple[UndeclaredKey, ...]:
+def undeclared_manifest_keys(
+    text: str, document: Any, keys: Mapping[str, frozenset[str]], *, any_key: str
+) -> tuple[UndeclaredKey, ...]:
     """Every key of a manifest that it does not declare, in document order.
 
-    *keys* is ``project.manifest_keys()``: under ``""`` the top-level keys, under a
-    declared key whose value is itself a mapping of settings (``outputs``) that
-    mapping's keys. A top-level key outside ``keys[""]`` is one result of kind
-    :data:`MANIFEST_KIND` with an empty locator; a key inside a nested mapping
-    outside its set is one result of kind ``manifest.<key>`` with the locator
-    ``(("field", <key>),)``. A non-mapping manifest, or a non-mapping value under a
-    nested key, gives no result.
+    *keys* is ``project.manifest_keys()``: under ``""`` the top-level keys, under the dotted path of a
+    declared key whose value is itself a mapping of settings (``outputs``) that mapping's keys, and under
+    ``<path>.<any_key>`` (*any_key* is ``project.ANY_KEY``) the keys of each value of a map of settings
+    (``requirements_import.sources.*``). A
+    top-level key outside ``keys[""]`` is one result of kind :data:`MANIFEST_KIND` with an empty locator; a
+    key inside a nested mapping outside its set is one result of kind ``manifest.<path>`` with the locator's
+    ``("field", <key>)`` steps down to that mapping, a map's own key among them. A non-mapping manifest, or
+    a non-mapping value where a mapping of settings is declared, gives no result.
     """
-    top = keys.get("", frozenset())
+
+    def mapping(value: Any, path: str, locator: tuple[LocatorStep, ...], reading: _Reading) -> Iterator[UndeclaredKey]:
+        declared = keys.get(path, frozenset())
+        kind = f"{MANIFEST_KIND}.{path}" if path else MANIFEST_KIND
+        for key, item in reading.mapping_items(value) or ():
+            if key not in declared:
+                yield UndeclaredKey(kind=kind, key=key, locator=locator)
+                continue
+            inner = f"{path}.{key}" if path else key
+            if inner in keys:
+                yield from mapping(item, inner, (*locator, ("field", key)), reading)
+            elif (members := f"{inner}.{any_key}") in keys:
+                for name, member in reading.mapping_items(item) or ():
+                    yield from mapping(member, members, (*locator, ("field", key), ("field", name)), reading)
 
     def walk(value: Any, reading: _Reading) -> Iterator[UndeclaredKey]:
-        items = reading.mapping_items(value)
-        for key, item in items or ():
-            if key not in top:
-                yield UndeclaredKey(kind=MANIFEST_KIND, key=key, locator=())
-                continue
-            nested = keys.get(key)
-            if nested is None:
-                continue
-            for inner, _ in reading.mapping_items(item) or ():
-                if inner not in nested:
-                    yield UndeclaredKey(kind=f"{MANIFEST_KIND}.{key}", key=inner, locator=(("field", key),))
+        return mapping(value, "", (), reading)
 
     return _collect(text, document, walk)
+
+
+def declared_path(item: UndeclaredKey) -> str:
+    """The path of *keys* the mapping holding a manifest result *item* is declared under: ``""`` at the top."""
+    return item.kind.removeprefix(MANIFEST_KIND).removeprefix(".")
 
 
 def nearest_declared_key(key: str, declared: Iterable[str], held: Iterable[str]) -> str | None:

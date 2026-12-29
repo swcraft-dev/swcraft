@@ -237,6 +237,8 @@ _ELEMENT_SPECS: tuple[tuple[type[BaseModel], dict, dict], ...] = (
             "baseline": "BL-7",
             "revision": "1.3",
             "stub": True,
+            # What its tool delivered, kept under the tool's names.
+            "delivered": {"type": "swreq", "state": "approved"},
         },
     ),
     (
@@ -428,6 +430,8 @@ _TWO_FIELD_ALTERNATIVES: dict[type[BaseModel], tuple[dict, ...]] = {
         {"range": None, "data_constr_ref": "D"},
     ),
     EnumDataType: ({"literals": None, "compu_method_ref": "T"},),
+    # A source key loads only on an imported requirement.
+    Requirement: ({"source": "external", "import_source": "brake-requirements"},),
 }
 
 
@@ -827,6 +831,11 @@ ADDED_FIELDS_12_10: dict[str, frozenset[str]] = {
 #: entries' are member fields.
 ADDED_FIELDS_12_11: dict[str, frozenset[str]] = {_adapter_layer_of(Task): frozenset({"uuid"})}
 
+#: The requirement's kept fields (`delivered`) and its source (`import_source`).
+ADDED_FIELDS_12_12: dict[str, frozenset[str]] = {
+    production_registry().kind("requirement").layer: frozenset({"delivered", "import_source"})
+}
+
 #: Every added field the frozen vocabulary cannot carry, per layer, derived so a new table cannot be forgotten.
 ADDED_FIELDS: dict[str, frozenset[str]] = {
     layer: ADDED_FIELDS_4_0.get(layer, frozenset())
@@ -846,6 +855,7 @@ ADDED_FIELDS: dict[str, frozenset[str]] = {
     | ADDED_FIELDS_12_2.get(layer, frozenset())
     | ADDED_FIELDS_12_10.get(layer, frozenset())
     | ADDED_FIELDS_12_11.get(layer, frozenset())
+    | ADDED_FIELDS_12_12.get(layer, frozenset())
     for layer in (
         ADDED_FIELDS_4_0.keys()
         | ADDED_FIELDS_4_4.keys()
@@ -864,6 +874,7 @@ ADDED_FIELDS: dict[str, frozenset[str]] = {
         | ADDED_FIELDS_12_2.keys()
         | ADDED_FIELDS_12_10.keys()
         | ADDED_FIELDS_12_11.keys()
+        | ADDED_FIELDS_12_12.keys()
     )
 }
 

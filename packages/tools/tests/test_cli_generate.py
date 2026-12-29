@@ -124,7 +124,7 @@ class TestCliGenerate:
             main()
 
         assert exc_info.value.code == 2
-        expected = "invalid choice: 'c4' (choose from 'arxml', 'diagrams', 'needs', 'test-tables')"
+        expected = "invalid choice: 'c4' (choose from 'arxml', 'diagrams', 'needs', 'trace', 'test-tables')"
         assert expected in capsys.readouterr().err
         assert not (tmp_path / "views").exists()
 
@@ -142,8 +142,22 @@ class TestCliGenerate:
 
         assert result.returncode == 2
         assert result.stdout == ""
-        assert "invalid choice: 'rst' (choose from 'arxml', 'diagrams', 'needs', 'test-tables')" in result.stderr
+        assert (
+            "invalid choice: 'rst' (choose from 'arxml', 'diagrams', 'needs', 'trace', 'test-tables')" in result.stderr
+        )
         assert not (tmp_path / "dist").exists()
+
+    def test_cli_generate_trace_calls_the_writer(self, tmp_path: Path, monkeypatch) -> None:
+        """swcraft generate trace --project <yaml> -> generate_trace_page(model_root, <dist_root>/trace.html, name)."""
+        manifest = write_project_manifest(tmp_path)
+        monkeypatch.setattr("sys.argv", ["swcraft", "generate", "trace", "--project", str(manifest)])
+
+        with patch("swcraft_tools.writer.trace_page.generate_trace_page") as mock_generate:
+            main()
+
+        mock_generate.assert_called_once_with(
+            str(tmp_path / "model"), str(tmp_path / "dist" / "trace.html"), "test-project"
+        )
 
     def test_cli_generate_needs_calls_writer(self, tmp_path: Path, monkeypatch) -> None:
         """swcraft generate needs --project <yaml> -> generate_needs with the resolved paths and the manifest's name."""
@@ -512,9 +526,9 @@ class TestCliArxmlVersion:
         assert exc_info.value.code == 1
         assert not (tmp_path / "dist" / "model.arxml").exists()
 
-    @pytest.mark.parametrize("fmt", ["diagrams", "needs"])
+    @pytest.mark.parametrize("fmt", ["diagrams", "needs", "trace"])
     def test_the_flag_applies_to_arxml_only(self, tmp_path: Path, monkeypatch, fmt: str) -> None:
-        # The diagrams and the needs.json have no AUTOSAR version; accepting the flag there
+        # The diagrams, the needs.json and the trace page have no AUTOSAR version; accepting the flag there
         # would claim an effect the run cannot have.
         manifest = write_version_project(tmp_path, None)
         monkeypatch.setattr(

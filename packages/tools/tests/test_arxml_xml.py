@@ -24,6 +24,7 @@ from swcraft_tools.arxml_version import ArxmlVersion
 from swcraft_tools.writer.arxml_xml import (
     AR_NAMESPACE,
     INDENT,
+    SWC_LAYER,
     XML_DECLARATION,
     XSI_NAMESPACE,
     ArxmlDocument,
@@ -49,7 +50,7 @@ from swcraft_tools.writer.arxml_xml import (
 
 def _swc_with_empty_ports(document: ArxmlDocument) -> None:
     """Add a port-less SWC — an *empty* ``PORTS`` element."""
-    swc = document.component_types.create_element("APPLICATION-SW-COMPONENT-TYPE", "PortlessSwc")
+    swc = document.component_types.create_element("APPLICATION-SW-COMPONENT-TYPE", "PortlessSwc", layer=SWC_LAYER)
     sub_element(swc, "PORTS")
 
 
@@ -452,9 +453,9 @@ class TestArxmlDocument:
         guards for an emitter added later.
         """
         document = ArxmlDocument()
-        document.component_types.create_element("APPLICATION-SW-COMPONENT-TYPE", "Foo")
+        document.component_types.create_element("APPLICATION-SW-COMPONENT-TYPE", "Foo", layer=SWC_LAYER)
         with pytest.raises(ValueError, match="Duplicate SHORT-NAME 'Foo'"):
-            document.component_types.create_element("SWC-IMPLEMENTATION", "Foo")
+            document.component_types.create_element("SWC-IMPLEMENTATION", "Foo", layer=SWC_LAYER)
 
     def test_add_element_claims_the_name_too(self):
         """Both entry points share one claim, so neither is a way around it."""

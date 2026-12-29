@@ -24,8 +24,6 @@ TESTS_DIR = Path(__file__).resolve().parent
 CLASS_B_MODULES = (
     "test_extension_parity_vector.py",
     "test_resource_panel_fixtures.py",
-    "test_trace_panel_fixtures.py",
-    "test_trace_search_showcase_shape.py",
 )
 
 WRITTEN = "written.txt"

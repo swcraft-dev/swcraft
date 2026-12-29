@@ -8,13 +8,14 @@ import sys
 from collections.abc import Mapping
 from importlib.resources import files as resource_files
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import TypeAdapter
 
 from swcraft_tools import element_identity
 from swcraft_tools.agent_clients import ClientTable, load_client_table
+from swcraft_tools.agents_md import written_by_swcraft
 from swcraft_tools.cli.messages import error_text
 from swcraft_tools.cli.project_args import check_toolchain_pin
 from swcraft_tools.element_identity import UUID_FIELD
@@ -23,7 +24,7 @@ from swcraft_tools.model_registry import ModelRegistry, current_registry
 from swcraft_tools.project import require_project, resolved_path
 from swcraft_tools.reader import read_compositions, read_hardware, read_swc_model
 from swcraft_tools.schema import Composition, Hardware
-from swcraft_tools.writer.arxml_generation import IMPLEMENTATION_SUFFIX
+from swcraft_tools.validator import component_type_claims
 from swcraft_tools.yaml_load import load_yaml_document
 
 # ---------------------------------------------------------------------------
@@ -66,6 +67,11 @@ _DEFAULT_SETTINGS_ROOTS = ("model", "dist", "views")
 
 #: Characters a glob reads as syntax; a root holding one gets no ``cSpell.ignorePaths`` entry.
 _GLOB_METACHARACTERS = frozenset("*?[]{}()!\\")
+
+
+#: The project's ``AGENTS.md`` and the VS Code setting that keeps Copilot from reading it.
+_AGENTS_MD = "AGENTS.md"
+_AGENTS_MD_SETTING = "chat.useAgentsMdFile"
 
 
 def _vscode_settings(model_root: str, dist_root: str, views_root: str) -> dict:
@@ -283,6 +289,117 @@ def _drop_unchosen_client_files(plan: dict[str, str | bytes], table: ClientTable
         plan.pop(relative, None)
 
 
+def _companion_profile_text(table: ClientTable) -> str:
+    """Return the companion rule's agent profile, the file beside the client table."""
+    asset = resource_files("swcraft_tools") / _TEMPLATE_PACKAGE_DIR / table.companion.profile_asset
+    return asset.read_text(encoding="utf-8")
+
+
+#: The characters JSON reads as white space between its tokens.
+_JSON_WHITE_SPACE = frozenset(" \t\n\r")
+
+
+def _without_comments(text: str) -> str:
+    """Return *text*, JSON with comments as VS Code writes its settings, as JSON: its comments and trailing commas gone.
+
+    A line comment ``//``, ended by a CR or an LF, and a block comment ``/* */`` outside a string each become one
+    space; a comma whose next token closes an object or array is dropped when a value precedes it. A string is
+    copied whole, so a ``//`` inside one is text. Raises ``ValueError`` on a block comment never closed; any other
+    fault is left to the JSON parser.
+    """
+    out: list[str] = []
+    last = ""  # the last token character copied: a string counts as '"'
+    comma: int | None = None  # where in *out* a comma that may be trailing stands
+    index, length = 0, len(text)
+    while index < length:
+        char = text[index]
+        if char == '"':
+            end = index + 1
+            while end < length and text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            out.append(text[index : end + 1])
+            index, last, comma = end + 1, '"', None
+        elif text.startswith("//", index):
+            ends = [end for end in (text.find("\n", index), text.find("\r", index)) if end != -1]
+            index = min(ends, default=length)
+            out.append(" ")
+        elif text.startswith("/*", index):
+            close = text.find("*/", index + 2)
+            if close == -1:
+                raise ValueError("a block comment is never closed")
+            index = close + 2
+            out.append(" ")
+        else:
+            if char in "}]" and comma is not None:
+                out[comma] = " "
+            if char == ",":
+                comma = len(out) if last and last not in "{[,:" else None
+            elif char not in _JSON_WHITE_SPACE:
+                comma = None
+            if char not in _JSON_WHITE_SPACE:
+                last = char
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
+def _refuse_constant(name: str) -> Any:
+    raise ValueError(f"{name} is no JSON value")
+
+
+def _agents_md_setting(settings: Path) -> Literal["off", "not-off", "unreadable"]:
+    """Return whether the settings file *settings* holds :data:`_AGENTS_MD_SETTING` false, as VS Code reads it.
+
+    Read as JSON with comments (:func:`_without_comments`): strict UTF-8, a leading BOM dropped, ``NaN`` and the
+    infinities refused as VS Code's parser refuses them. ``"unreadable"`` when the file cannot be read so or holds no
+    object; ``"not-off"`` when it is no regular file, through a link too, or an object without the key false, a text
+    of white space and comments alone being an empty object. The case table both readers are held to is
+    ``packages/tools/tests/fixtures/vscode_settings/agents_md_setting_cases.json``.
+    """
+    if not settings.is_file():
+        return "not-off"
+    try:
+        text = _without_comments(settings.read_bytes().decode("utf-8").removeprefix("\ufeff"))
+        held = json.loads(text, parse_constant=_refuse_constant) if text.strip() else {}
+    except (OSError, ValueError):  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+        return "unreadable"
+    if not isinstance(held, dict):
+        return "unreadable"
+    return "off" if held.get(_AGENTS_MD_SETTING) is False else "not-off"
+
+
+def _full_profile_reason(target: Path, table: ClientTable, plan: Mapping[str, str | bytes]) -> str | None:
+    """Return why the project in *target* keeps the full Copilot profile beside Codex or Claude Code, else ``None``.
+
+    The companion profile, the frontmatter alone, leaves Copilot the instructions of ``AGENTS.md`` only, so it is
+    written only when ``AGENTS.md`` is SWCraft's once the run is done: a regular file whose first line is the marker
+    (:func:`~swcraft_tools.agents_md.written_by_swcraft`), or absent and in *plan*, so this run writes it; and when
+    the kept settings file, read as VS Code reads it (:func:`_agents_md_setting`), does not set
+    :data:`_AGENTS_MD_SETTING` false. A settings file that cannot be read so keeps the full profile too: it may set
+    it. Not reached: a user-level setting.
+    """
+    file = table.companion.file
+    verdict = _agents_md_setting(target / file)
+    if verdict == "off":
+        return f'{file} holds "{_AGENTS_MD_SETTING}": false, which keeps Copilot off {_AGENTS_MD}'
+    if verdict == "unreadable":
+        return (
+            f'{file} cannot be read as JSON with comments and may hold "{_AGENTS_MD_SETTING}": false, which keeps '
+            f"Copilot off {_AGENTS_MD}"
+        )
+    agents_md = target / _AGENTS_MD
+    if _linked_component(target, _AGENTS_MD) is not None:
+        agents_md_is_swcrafts = False
+    elif agents_md.is_file():
+        try:
+            agents_md_is_swcrafts = written_by_swcraft(agents_md.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            agents_md_is_swcrafts = False
+    else:
+        agents_md_is_swcrafts = not agents_md.exists() and _AGENTS_MD in plan
+    return None if agents_md_is_swcrafts else f"{_AGENTS_MD} is not SWCraft's"
+
+
 def _linked_component(target: Path, relative: str) -> Path | None:
     """The first of *relative*'s components under *target* that is a link, or ``None``.
 
@@ -419,10 +536,9 @@ def _withheld_root_composition(model_root: Path, plan: Mapping[str, str | bytes]
 
     :func:`_withheld_hardware_elements`' rule for ``compositions/`` (``composition.multiple-roots``,
     ``composition.duplicate-name``): withheld when the layer declares a root or the name, or when ``swc/``
-    claims the name in the shared ``/ComponentTypes`` ``SHORT-NAME`` namespace (a component, or a generated
-    ``{name}_Implementation`` of a non-external one; an external stub emits no implementation, as in the
-    writer). An unreadable ``compositions/`` or ``swc/`` withholds it. Not reached: no other composition
-    rule is checked and no existing file is touched.
+    claims the name in the package the scaffolded composition is written in (a component, or one of its
+    generated forms, by ``validator.component_type_claims``). An unreadable ``compositions/`` or ``swc/``
+    withholds it. Not reached: no other composition rule is checked and no existing file is touched.
 
     Returns:
         ``(relative path, reason)`` pairs in :data:`_ROOT_COMPOSITION_PLAN_FILES` order.
@@ -443,24 +559,19 @@ def _withheld_root_composition(model_root: Path, plan: Mapping[str, str | bytes]
 
     names = {composition.name for composition in declared}
     roots = [composition.name for composition in declared if composition.root]
-    # The `swc/` half of the `/ComponentTypes` namespace; only non-external components emit an
-    # implementation.
-    component_names = {swc.name for swc in components}
-    implementations = {f"{swc.name}{IMPLEMENTATION_SUFFIX}": swc.name for swc in components if not swc.external}
+    claims = component_type_claims(components)
 
     withheld: list[tuple[str, str]] = []
     for relative in candidates:
         element = _ROOT_COMPOSITION.validate_python(load_yaml_document(_plan_entry_text(plan, relative)))
+        claim = claims.get((element.package, element.name))
         if element.name in names:
             withheld.append((relative, f"compositions/ already declares '{element.name}'"))
-        elif element.name in component_names:
+        elif claim is not None and claim.form is None:
             withheld.append((relative, f"swc/ already declares the component type '{element.name}'"))
-        elif element.name in implementations:
+        elif claim is not None:
             withheld.append(
-                (
-                    relative,
-                    f"swc/ generates the SHORT-NAME '{element.name}' for component '{implementations[element.name]}'",
-                )
+                (relative, f"swc/ generates the SHORT-NAME '{element.name}' for component '{claim.component}'")
             )
         elif element.root and roots:
             withheld.append((relative, f"compositions/ already declares the root '{roots[0]}'"))
@@ -528,7 +639,9 @@ def cmd_init(args: argparse.Namespace) -> None:
     writes gains a fresh ``uuid`` as its last line; no other element gets one.
 
     ``.vscode/settings.json`` is the one derived write: rendered from the roots of the manifest in place,
-    plus the client table's companion keys when they apply. With a profile, ``args.client`` (default: the
+    plus the client table's companion keys when they apply, which also put its agent profile in place of the
+    template's when ``AGENTS.md`` is SWCraft's (:func:`_full_profile_reason`; a ``Note:`` line on stderr says why
+    not). With a profile, ``args.client`` (default: the
     table's ``default``) chooses which client files are written; a conflicting set prints its warnings on
     stderr after the files, and a written hook its notice. Reading the manifest checks its pin: a mismatch
     refuses (exit 1) before any later write.
@@ -556,6 +669,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         plan: dict[str, str | bytes]
         plan = {**_default_file_plan(name)} if profile is None else _template_file_plan(profile, name)
         companion: dict[str, Any] = {}
+        full_profile_reason: str | None = None
         client_warnings: tuple[str, ...] = ()
         if profile is not None:
             table = load_client_table()
@@ -571,6 +685,9 @@ def cmd_init(args: argparse.Namespace) -> None:
             _drop_unchosen_client_files(plan, table, chosen)
             if table.companion.applies(chosen):
                 companion = table.companion.settings
+                full_profile_reason = _full_profile_reason(target, table, plan)
+                if full_profile_reason is None:
+                    plan[table.companion.profile_file] = _companion_profile_text(table)
             client_warnings = table.warnings_for(chosen)
 
         # swcraft.yaml first — it is the file that makes the directory a project.
@@ -615,6 +732,12 @@ def cmd_init(args: argparse.Namespace) -> None:
         for line in client_warnings:
             print(f"Warning: {line}", file=sys.stderr)
         _print_hook_notices(table, written)
+        if full_profile_reason is not None:
+            kept = table.companion.profile_file
+            print(
+                f"Note: {full_profile_reason}, so {kept} keeps SWCraft's instructions for Copilot in full.",
+                file=sys.stderr,
+            )
 
 
 def add_init_parser(subparsers: argparse._SubParsersAction) -> None:

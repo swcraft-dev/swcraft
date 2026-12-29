@@ -2521,7 +2521,7 @@ RETURNS_EVENT = "ASYNCHRONOUS-SERVER-CALL-RETURNS-EVENT"
 def queued_implicit_read_reason(member: str, port_name: str) -> SkipReason:
     """``[constr_2020]``'s line: an implicit read of a queued data element, imported as stated."""
     return SkipReason(
-        f"DATA-READ-ACCESS reads queued data element '{member}' through port '{port_name}' implicitly; "
+        f"an implicit read (DATA-READ-ACCESSS) of queued data element '{member}' through port '{port_name}'; "
         "the read is imported as the file states it, and the model is one check-model refuses "
         "(rule:swc.access.queued-implicit-read)",
         SkipCategory.EXPORT_DEFECT,
@@ -2532,7 +2532,7 @@ def queued_implicit_read_reason(member: str, port_name: str) -> SkipReason:
 def implicit_read_enable_update_reason(member: str, port_name: str) -> SkipReason:
     """``[constr_1103]``'s line: an implicit read of an element whose port's com-spec states ``enableUpdate``."""
     return SkipReason(
-        f"DATA-READ-ACCESS reads data element '{member}' through port '{port_name}' implicitly, and the port's "
+        f"an implicit read (DATA-READ-ACCESSS) of data element '{member}' through port '{port_name}', whose "
         "com-spec states ENABLE-UPDATE true for it; the read is imported as the file states it, and the model "
         "is one check-model refuses (rule:swc.access.implicit-read-enable-update)",
         SkipCategory.EXPORT_DEFECT,

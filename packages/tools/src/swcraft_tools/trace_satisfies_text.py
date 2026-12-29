@@ -1,4 +1,4 @@
-"""The trace Apply's edit of a model file: only the ``satisfies`` lines change, every other byte stays.
+"""Apply's edit of a model file: only the ``satisfies`` lines change, every other byte stays.
 
 Each holder's change -- members appended, a member confirmed at a new version -- is an edit of the file's
 **text**, located through the composed node tree, whose positions count characters.

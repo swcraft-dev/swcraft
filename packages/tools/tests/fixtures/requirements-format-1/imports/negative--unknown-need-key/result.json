@@ -1,0 +1,18 @@
+{
+  "case": "negative--unknown-need-key",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/unknown-need-key.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/unknown-need-key.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/unknown-need-key.json: /versions/SRS-1/needs/SWR-1/priority: unknown key: map it under 'fields' in --mapping, or list it under 'ignore'; a need is read from id, type, title, content, asil, document, revision, derived_from, status\n",
+  "written": [],
+  "removed": []
+}

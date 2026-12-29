@@ -294,6 +294,12 @@ _COMPOSER_RESULT_TYPE = "ConsistencyResult"
 #: `with_records`. A record type and a result rebuilder, not checks.
 _MANIFEST_FINDING_NAMES = frozenset({"ConsistencyIssue", "with_records"})
 
+#: The per-package naming rule the import, the validator and the writer share, which `init` reads
+#: to refuse a scaffold whose names would collide. A shared rule, not a check the composer runs,
+#: and `init` alone reads it.
+_NAME_CLAIMS = "component_type_claims"
+_NAME_CLAIMS_READER = "packages/tools/src/swcraft_tools/cli/init_command.py"
+
 #: The restated list as the CLI once carried it, the positive control for the scan below.
 _THE_DEFECT = (
     "check_cross_layer_consistency already calls check_connector_consistency, "
@@ -317,6 +323,19 @@ def _cli_modules() -> list[ast.Module]:
     return [ast.parse(path.read_text(encoding="utf-8")) for path in paths]
 
 
+def _names_in(module: ast.Module) -> set[str]:
+    """Every name the module binds, reads, imports or reaches as an attribute."""
+    names: set[str] = set()
+    for node in ast.walk(module):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.alias):
+            names.add(node.name)
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+    return names
+
+
 def test_the_composed_checks_are_read_from_the_composer_itself() -> None:
     """The derivation, before anything is asserted with it."""
     checks = _composed_checks()
@@ -328,6 +347,9 @@ def test_the_composed_checks_are_read_from_the_composer_itself() -> None:
 
 def test_the_one_composed_check_the_cli_names_is_named_only_where_it_composes() -> None:
     """The allowance is spent exactly once, by the function it is pinned to.
+
+    The CLI's validator imports are the closed list the assertion's message enumerates, and the
+    shared naming rule among them is named by `init` alone.
 
     What it does **not** reach: prose. It reads the AST, because the question is which
     *function* names the check and text has no scopes.
@@ -366,14 +388,25 @@ def test_the_one_composed_check_the_cli_names_is_named_only_where_it_composes() 
     }
 
     allowance = {_COMPOSER, _REPORT_COMPOSED, _COMPOSER_RESULT_TYPE} | _COMPUTED_VALUE_NAMES
-    assert imported == allowance | _MANIFEST_FINDING_NAMES, (
+    assert imported == allowance | _MANIFEST_FINDING_NAMES | {_NAME_CLAIMS}, (
         f"{_CLI_SOURCE} imports {sorted(imported)} from the validator; the composer, the one "
         "composed check the report renders, the composer's result type the gate helpers are typed "
-        "with, the computed-value vocabulary `--request` hands on and the manifest finding's record "
-        "type and rebuilder are the whole allowance"
+        "with, the computed-value vocabulary `--request` hands on, the manifest finding's record "
+        f"type and rebuilder and the per-package naming rule `{_NAME_CLAIMS}` are the whole allowance"
     )
     assert not _COMPUTED_VALUE_NAMES & composed, "a computed-value name became a composed check"
     assert not _MANIFEST_FINDING_NAMES & composed, "a manifest finding name became a composed check"
+    assert _NAME_CLAIMS not in composed, f"`{_NAME_CLAIMS}` became a composed check"
+
+    paths = sorted((REPO_ROOT / _CLI_SOURCE).rglob("*.py"), key=lambda path: path.as_posix())
+    claim_readers = [
+        path.relative_to(REPO_ROOT).as_posix()
+        for path in paths
+        if _NAME_CLAIMS in _names_in(ast.parse(path.read_text(encoding="utf-8")))
+    ]
+    assert claim_readers == [_NAME_CLAIMS_READER], (
+        f"{_CLI_SOURCE}: only `{_NAME_CLAIMS_READER}` may name `{_NAME_CLAIMS}`; found {claim_readers}"
+    )
 
 
 def test_the_cli_still_calls_the_composer(

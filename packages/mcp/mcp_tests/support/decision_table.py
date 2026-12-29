@@ -24,8 +24,9 @@ PROJECTIONS_PATH = (
 )
 
 #: Tools with no row: each answers a question no existing tool's parameter reaches. ``change_plan`` has a
-#: person approve how a large change is divided, before any change set of it exists.
-ADDED_QUESTIONS: frozenset[str] = frozenset({"architecture_metrics", "change_plan", "guide"})
+#: person approve how a large change is divided, before any change set of it exists; ``propose_links`` hands out a
+#: requirements document part by part and saves the AI's proposals, which ``find`` cannot, since it only reads.
+ADDED_QUESTIONS: frozenset[str] = frozenset({"architecture_metrics", "change_plan", "guide", "propose_links"})
 
 
 def load_projections() -> dict[str, list[str]]:

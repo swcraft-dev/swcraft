@@ -59,11 +59,12 @@ def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.Argument
 def _invocations(parser: argparse.ArgumentParser) -> list[str]:
     """How every action of one parser is written, derived from argparse and not from the generator.
 
-    A second implementation on purpose: an oracle calling the generator's renderer would agree by construction.
+    A second implementation on purpose: an oracle calling the generator's renderer would agree by construction. An
+    action whose help is ``argparse.SUPPRESS`` is left out, as ``--help`` leaves it out.
     """
     written = []
     for action in parser._actions:
-        if isinstance(action, argparse._SubParsersAction):
+        if isinstance(action, argparse._SubParsersAction) or action.help == argparse.SUPPRESS:
             continue
         if action.option_strings:
             written.append(", ".join(action.option_strings))
@@ -127,7 +128,9 @@ def test_every_help_string_is_carried_verbatim() -> None:
         f"{name} {action.dest}"
         for name, owner in parsers.items()
         for action in owner._actions
-        if not isinstance(action, argparse._SubParsersAction) and _flat(action.help) not in flat
+        if not isinstance(action, argparse._SubParsersAction)
+        and action.help != argparse.SUPPRESS
+        and _flat(action.help) not in flat
     ]
     assert missing == [], f"help strings the page does not carry verbatim: {missing}"
 
@@ -288,6 +291,34 @@ def test_the_uuid_tuple_is_declared_disjoint_and_on_the_page() -> None:
     assert cli._behaviour_sentence("passport") not in section
 
 
+def test_the_links_tuple_is_declared_disjoint_and_on_the_page() -> None:
+    """``swcraft links``: declared, in no other tuple, its own sentence on its section, not read-only."""
+    declared = set(_subcommands(_parser()))
+    tuple_ = set(cli.WRITES_REQUIREMENT_LINKS)
+    assert tuple_ == {"links"}
+    assert tuple_ <= declared
+    for other in (
+        cli.WRITES_NOTHING,
+        cli.WRITES_ONLY_WITH_REPORT,
+        cli.ALWAYS_EXITS_ZERO,
+        cli.REFUSES_AN_UNANSWERABLE_REQUEST,
+        cli.REFUSES_A_MODEL_CHECK_MODEL_REFUSES,
+        cli.ANSWERS_A_HOOK_ON_STDOUT,
+        cli.WRITES_A_CHANGE_REPORT,
+        cli.WRITES_A_PASSPORT,
+        cli.WRITES_UUIDS,
+    ):
+        assert tuple_ & set(other) == set()
+    sentence = cli._behaviour_sentence("links")
+    section = _page().split("## `swcraft links`")[1].split("\n## ")[0]
+    assert sentence and sentence in section
+    # Neither read-only sentence: `apply` writes, and a pin mismatch refuses.
+    for read_only in ("check-model", "list"):
+        assert cli._behaviour_sentence(read_only) not in section
+    for choice in ("view", "apply", "--dry-run", "--expect-plan", "--report"):
+        assert f"`{choice}`" in section, choice
+
+
 def test_the_hook_sentence_states_its_exit_rule_per_host() -> None:
     """``swcraft guard``'s exit rule is per host: exit 2 and one stderr line for a Kiro denial, 0 elsewhere.
 
@@ -326,24 +357,9 @@ def test_the_experiment_tuple_is_declared_disjoint_and_on_the_page() -> None:
     assert "a model `check-model` refuses" in sentence
     assert "a project pinned to another SWCraft release" in sentence
     assert "exits 2 before the command runs" in sentence
-    assert "for `trace` also `proposals.json`, which each run rewrites whole" in sentence
-    assert "every other finding, an error included, is reported and refuses nothing" in sentence
-    assert "a KIND other than `allocation` and `trace`" in sentence
-    # Re-stated, not widened: the one form that writes into the model is named with what it writes.
-    assert "A search writes nothing into the model; `trace --apply FILE` is the one form that does" in sentence
-    assert "and nothing into the model:" not in sentence
-    assert "records the decisions in `trace-decisions.yaml`" in sentence
-    assert "and with `--dry-run` writes nothing" in sentence
-    assert "for `--apply` also a malformed or unreadable proposals or decisions file" in sentence
-    # The search's two refusals of its files: the decisions file, and a previous proposals file it cannot
-    # read, which `--discard-pending` overrides like a pending one.
-    assert "a malformed or unreadable `trace-decisions.yaml`" in sentence
-    assert (
-        "one it cannot read as a proposals file or one changed while the search ran, unless `--discard-pending` "
-        "is given"
-    ) in sentence
-    assert "unless `--discard-pending` is given" in sentence
-    assert "except a file the rollback could not restore, which the error names" in sentence
+    assert "`report.md` and `result.json`, and nothing into the model" in sentence
+    assert "a KIND other than `allocation` — exits 2" in sentence
+    assert "trace" not in sentence
     assert "This command writes no file." not in section
     assert "always succeeds" not in section
 
@@ -412,6 +428,24 @@ def test_an_option_added_to_the_parser_changes_the_rendered_bytes() -> None:
     after = cli.cli_page(parser=parser)
     assert after != before
     assert "`--invented`" in after
+
+
+def test_an_option_with_suppressed_help_renders_no_row() -> None:
+    """A client's channel or a retired option kept to be refused by name is not on the page, as not in ``--help``."""
+    parser = _parser()
+    validate = _subcommands(parser)["validate"]
+    validate.add_argument("--invented", default=None, help=argparse.SUPPRESS)
+    assert "--invented" not in validate.format_help()
+    assert "`--invented`" not in cli.cli_page(parser=parser)
+
+
+def test_the_retired_mapping_option_is_declared_and_suppressed() -> None:
+    """``import`` still declares ``--mapping``, so it is refused by name, and the page renders no row for it."""
+    action = next(
+        action for action in _subcommands(_parser())["import"]._actions if "--mapping" in action.option_strings
+    )
+    assert action.help == argparse.SUPPRESS
+    assert "`--mapping`" not in _page()
 
 
 def test_a_subcommand_added_to_the_parser_gets_a_section_and_a_row() -> None:

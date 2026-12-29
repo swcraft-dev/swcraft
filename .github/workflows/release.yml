@@ -70,6 +70,10 @@ permissions:
 
 env:
   PROTO_CLI_VERSION: "0.61.3"
+  # proto's publisher renamed its GitHub organisation from moonrepo to titon on 2026-12-28, and
+  # GitHub redirects no container image: this release's built-in ghcr.io/moonrepo answers
+  # "Not authorized" to every plugin download. proto 0.65.3 and later need no variable.
+  PROTO_BUILTIN_REGISTRY_NAMESPACE: titon
 
 jobs:
   linux:

@@ -187,7 +187,7 @@
     },
 
     "expectedResponse": {
-      "description": "An example's expectation: the response shape the accepted exchange must produce. Narrowed to the nine SUCCESS shapes on purpose (a `read` is answered in one of four: one address, several — `readManyResponse` —, none, the model map, or a count — `countResponse`; a `find` in `findResponse` or, in its `text` form, `findTextResponse`, or, in its `for_requirement` form, `findCandidatesResponse`) — protocol.schema.json's `$defs/response` union also admits `errorResult`, so referencing it here would let a file under examples/ state a rejection while `kind: \"example\"` says the exchange is accepted. A rejection is a negative, and its expectation is `expectedError`.",
+      "description": "An example's expectation: the response shape the accepted exchange must produce. Narrowed to the eight SUCCESS shapes on purpose (a `read` is answered in one of four: one address, several — `readManyResponse` —, none, the model map, or a count — `countResponse`; a `find` in `findResponse` or, in its `text` form, `findTextResponse`) — protocol.schema.json's `$defs/response` union also admits `errorResult`, so referencing it here would let a file under examples/ state a rejection while `kind: \"example\"` says the exchange is accepted. A rejection is a negative, and its expectation is `expectedError`.",
       "type": "object",
       "properties": {
         "response": {
@@ -199,7 +199,6 @@
             { "$ref": "protocol.schema.json#/$defs/countResponse" },
             { "$ref": "protocol.schema.json#/$defs/findResponse" },
             { "$ref": "protocol.schema.json#/$defs/findTextResponse" },
-            { "$ref": "protocol.schema.json#/$defs/findCandidatesResponse" },
             { "$ref": "protocol.schema.json#/$defs/changeSetResponse" }
           ]
         },

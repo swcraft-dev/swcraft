@@ -102,6 +102,8 @@ from swcraft_tools.validator import (
     NameSpaceMembers,
     async_call_records,
     async_call_subject,
+    component_type_claims,
+    component_types_package,
     composite_map_difference,
     mapped_pointer,
     name_space_collisions,
@@ -389,7 +391,7 @@ def skip_reserved_device_names(final: FinalElements) -> list[ReservedSkip]:
                 LAYER_COMPOSITIONS,
                 composition.name,
                 final.mapped.composition_source_paths.get(
-                    final.reconciled.swc_source_names.get(composition.name, composition.name), ""
+                    final.reconciled.composition_source_names.get(composition.name, composition.name), ""
                 ),
                 "COMPOSITION-SW-COMPONENT-TYPE",
             )
@@ -925,8 +927,7 @@ def place_final_packages(final: FinalElements, reserved_skips: Sequence[Reserved
     like one of SWCraft's roots, which the rule cannot tell from SWCraft's layout.
 
     Raises:
-        ValueError: a member with no source package to move to -- unreachable here,
-            and refused rather than guessed.
+        ValueError: when a member to be moved has no source package, being declared in its home itself.
     """
     skipped = {(entry.layer, entry.name) for entry in reserved_skips}
     type_paths = final.registry.source_paths
@@ -948,7 +949,7 @@ def place_final_packages(final: FinalElements, reserved_skips: Sequence[Reserved
         **{(LAYER_SWC, imported.swc.name): imported.path for imported in final.reconciled.swcs},
         **{
             (LAYER_COMPOSITIONS, c.name): final.mapped.composition_source_paths[
-                final.reconciled.swc_source_names.get(c.name, c.name)
+                final.reconciled.composition_source_names.get(c.name, c.name)
             ]
             for c in final.reconciled.compositions
         },
@@ -1023,19 +1024,27 @@ def refuse_package_level_collisions(source: str, space: NameSpaceMembers) -> Non
     """Refuse, with nothing written, a placed model that still holds a package-level name-space group.
 
     A fail-closed check (``validator.name_space_collisions`` over the package name
-    spaces), so a case the placement rules did not foresee is refused rather than
-    written as a project the writer refuses. A group **below** the package level
-    is not this import's to refuse: the source's owner is the model's, and such a
-    pair imports and is reported by ``check-model``.
+    spaces, and ``validator.component_type_claims`` for a composition named exactly
+    like a component or its generated form in one package), so a case the placement
+    rules did not foresee is refused rather than written as a project the writer
+    refuses. A group **below** the package level is not this import's to refuse: the
+    source's owner is the model's, and such a pair imports and is reported by
+    ``check-model``.
     """
     collisions = [
-        collision for collision in name_space_collisions(space) if collision.level == NAME_SPACE_LEVEL_PACKAGE
+        collision.sentence for collision in name_space_collisions(space) if collision.level == NAME_SPACE_LEVEL_PACKAGE
+    ]
+    claims = component_type_claims(space.swcs)
+    collisions += [
+        f"composition '{composition.name}' and a component, or a component's generated form, of that name, "
+        f"both in package '{component_types_package(composition.package)}'"
+        for composition in space.compositions
+        if (composition.package, composition.name) in claims
     ]
     if collisions:
         raise ValueError(
             f"Import aborted with nothing written: '{source}' would leave names equal ignoring case in one "
-            "package of the generated ARXML, which package placement could not keep apart -- "
-            + "; ".join(collision.sentence for collision in collisions)
+            "package of the generated ARXML, which package placement could not keep apart -- " + "; ".join(collisions)
         )
 
 

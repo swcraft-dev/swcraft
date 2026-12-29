@@ -68,7 +68,6 @@ REJECTED_LINES = 3
 DEPENDENT_ON_THE_PAIR = [
     "Elements without a description, 1 of 1",
     "Requirements about a topic, 1 of 1",
-    "Elements that could realise a requirement, 1 of 1",
     "find 4 names (exact, lower, prefix, misspelt)",
     "find 16 names (the 16 largest SWCs)",
     "find text (two words of the largest SWC's name)",
@@ -362,21 +361,18 @@ class TestNameDependentCalls:
                 for request in recipe.requests
             )
             assert (recipe.title in measure_forms.text_dependent_recipes()) is asks_by_text, recipe.title
-        assert {"Requirements about a topic", "Elements that could realise a requirement"} <= (
-            measure_forms.text_dependent_recipes()
-        )
+        assert "Requirements about a topic" in measure_forms.text_dependent_recipes()
 
     @pytest.mark.parametrize(
         ("request_", "expected"),
         [
             ({"text": "<TOPIC>"}, True),
-            ({"for_requirement": "<REQUIREMENT>", "candidates": 3}, True),
             ({"address": {"layer": "swc"}, "where": [{"field": "description", "exists": False}]}, True),
             ({"address": {"layer": "swc"}, "join": [{"with": {"where": [{"field": "title", "equals": "x"}]}}]}, True),
             ({"address": {"layer": "swc"}, "where": [{"field": "name", "equals": "<COMPONENT>"}]}, False),
             ({"name": "<ELEMENT>", "form": "count"}, False),
         ],
-        ids=["text", "for-requirement", "description", "joined-title", "name", "impact"],
+        ids=["text", "description", "joined-title", "name", "impact"],
     )
     def test_follows_text_reads_every_depth(self, request_: dict[str, Any], expected: bool) -> None:
         assert measure_forms.follows_text(request_) is expected

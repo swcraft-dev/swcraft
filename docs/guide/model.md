@@ -833,8 +833,19 @@ package: Legacy
 `package` places that element, and the names generated for it, in a sub-package of its layer's
 package — here `/DataTypes/Implementation/Legacy/float32` — and every reference to it follows. The
 name and every reference in the model stay as they are. An import sets it for you when an export kept
-such a pair in two packages of its own, and when it placed an element in a sub-package laid out the
-way SWCraft writes one; the value must be a legal AUTOSAR name, one word with no spaces.
+such a pair in two packages of its own — or a component and a composition of one name, below — and
+when it placed an element in a sub-package laid out the way SWCraft writes one; the value must be a legal AUTOSAR name, one word with no spaces.
+
+Components and compositions are both written into `/ComponentTypes`, so a component and a composition
+may share a name only when they are written in two packages. A composition `BrakeSystem` beside a
+component `BrakeSystem` is reported by `swcraft check-model` and refused by `swcraft generate arxml`,
+naming the package, until one of them sets `package` — which writes it in
+`/ComponentTypes/<package>/`, with every reference to it — or one is renamed. The same holds for a
+composition named like the `{component}_Implementation` or `{component}_Timing` SWCraft generates for a
+component, which is written in that component's package. An external component has no `package`, so
+its name is taken in `/ComponentTypes` itself. Two components, or two compositions, of one name are
+refused whatever their `package`: the rest of the model names a component, and a composition, by its
+name alone.
 
 Every component must say whether its behaviour can be stopped and restarted, with
 `handle_termination_and_restart` — `no_support`, `can_be_terminated` or
@@ -1038,6 +1049,15 @@ sees**; `version` is SWCraft's own change counter, the number a `satisfies` link
 never shown in place of `revision`. The three fields are a record and nothing more: no check
 reads them, a change to one never moves `version`, and each is written to the file only when it
 is set.
+
+**A requirement the import writes also keeps what the team delivered.** `delivered` holds, under the
+requirements team's own names and as its file spells them, the team's `type`, the values of its
+status fields and the other fields the project's answers chose to keep (`rev: '4'`, `reviewer: A.
+Lang`); `import_source` names the source in `swcraft.yaml`'s `requirements_import` the requirement
+came from ([Importing requirements](cli.md#importing-requirements)). The import writes both; a
+requirement you write here leaves them out, and `import_source` is refused on an architecture
+requirement and on a stub. A change in the team's type moves `version`; a change in any
+other field of `delivered` does not.
 
 **A stub is a placeholder for a parent that is not there yet.** When a requirement you
 [import](cli.md#importing-requirements) names a parent in `derived_from` that neither the import nor the model holds, the import writes

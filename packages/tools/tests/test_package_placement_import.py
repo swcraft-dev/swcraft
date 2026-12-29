@@ -14,7 +14,8 @@ a ``package`` on the one that moves: the last segment of its own source package.
   fail-closed check; the round trip;
 * **``import component``**: a placed element kept, a collider placed, a root twin refused, target
   elements never moved, the package level checked once over the model the import leaves, and
-  ``--update``'s carries;
+  ``--update``'s carries; a component beside a target composition of its name, or of its generated
+  form, refused only in a package certain to be shared and otherwise placed;
 * **the dumps**: ``package`` kept through an edit that does not touch it.
 
 What it does **not** reach: real tool exports (the closed suites), and the name-space rule itself.
@@ -39,6 +40,7 @@ from model_files import (
     write_project_manifest,
 )
 from project_support import files_of, init_project
+from swcraft_tools import element_identity
 from swcraft_tools.arxml_import import orchestrator, run_import
 from swcraft_tools.arxml_import.reconcile import (
     CASE_VARIANT_PACKAGE,
@@ -53,7 +55,10 @@ from swcraft_tools.arxml_import.report import package_placement_heading
 from swcraft_tools.arxml_reader import SkipCategory, StandardRule
 from swcraft_tools.component_exchange import export_component, import_component
 from swcraft_tools.component_exchange.import_ import ReservedNameError
-from swcraft_tools.component_exchange.name_policies import reserved_name_violations
+from swcraft_tools.component_exchange.name_policies import (
+    compositions_in_the_components_package,
+    reserved_name_violations,
+)
 from swcraft_tools.data_description import read_data_description
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH
 from swcraft_tools.reader import (
@@ -66,6 +71,7 @@ from swcraft_tools.reader import (
 )
 from swcraft_tools.schema import (
     ApplicationDataType,
+    Composition,
     EnumDataType,
     EnumLiteral,
     SRInterface,
@@ -74,6 +80,8 @@ from swcraft_tools.schema import (
 )
 from swcraft_tools.validator import NAME_SPACE_LEVEL_PACKAGE, NameSpaceMembers, name_space_collisions
 from swcraft_tools.writer import generate_arxml
+from swcraft_tools.writer.arxml_generation.model_checks import check_component_type_names
+from swcraft_tools.writer.arxml_xml import find_element
 from swcraft_tools.writer.elements import element_to_dict
 
 _NS = "http://autosar.org/schema/r4.0"
@@ -442,6 +450,18 @@ class TestThePlacementDecision:
         )
         assert decision == CaseVariantPlacement()
 
+    def test_a_root_member_named_like_a_kept_sub_package_moves_to_its_segment(self) -> None:
+        decision = place_case_variants(
+            "DataTypes", [_member("x", "/DataTypes/Lib/x", package="Lib"), _member("lib", "/Acme/Types/lib")]
+        )
+        assert _placed(decision) == {"lib": "Types"}
+
+    def test_a_root_member_at_the_plain_root_path_beside_a_sub_package_is_left_to_the_fail_closed_check(self) -> None:
+        decision = place_case_variants(
+            "DataTypes", [_member("x", "/DataTypes/Lib/x", package="Lib"), _member("Lib", "/DataTypes/Lib")]
+        )
+        assert decision == CaseVariantPlacement()
+
 
 # ---------------------------------------------------------------------------
 # import model
@@ -469,7 +489,7 @@ class TestImportModelPlacesACaseOnlyPair:
         assert report.total_skipped == 0
         assert not any("sint8" in entry.path for entry in report.skip_entries)
         text = report.render()
-        heading = text.index("Placed in a sub-package to keep a case-insensitive name unique (1;")
+        heading = text.index("Placed in a sub-package to keep a name unique in its package (1;")
         assert text.index("Files suffixed for a case-insensitive collision") < heading
         # The report no longer closes with a baseline-requirement line.
         assert "Generated baseline requirement" not in text
@@ -711,6 +731,23 @@ class TestTheFailClosedCheckAfterPlacement:
 
         assert files_of(model_root) == before
 
+    def test_an_exact_component_and_composition_pair_left_in_one_package_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Placement disabled: the component and the root composition of one name stay in ``/ComponentTypes``."""
+        monkeypatch.setattr(orchestrator, "place_case_variants", lambda root, members: CaseVariantPlacement())
+        project = tmp_path / "project"
+        model_root = make_empty_model_root(project)
+        before = files_of(model_root)
+        manifest = write_project_manifest(project)
+        source = tmp_path / "export.arxml"
+        source.write_text(_export(_EXACT_PAIR), encoding="utf-8", newline="\n")
+
+        with pytest.raises(ValueError, match=r"composition 'Brake' and a component, or a component's generated form"):
+            run_import(str(source), str(manifest))
+
+        assert files_of(model_root) == before
+
 
 class TestTheRoundTripInProcess:
     """Import, build, import the output: equal models, equal ``package`` values."""
@@ -948,7 +985,7 @@ def _move_to_package(arxml: Path, name: str, root: str, package: str) -> None:
     raise AssertionError(f"no element {name!r} in {arxml}")
 
 
-def _target(tmp_path: Path, name: str = "target") -> Path:
+def target_model_root(tmp_path: Path, name: str = "target") -> Path:
     return init_project(tmp_path / name) / "model"
 
 
@@ -962,7 +999,7 @@ class TestImportComponentCreate:
         _fix_native_declarations(source)
         write_model_element(source, {"name": "Speed_T", "kind": "value_type", "base": "f32_base", "package": "Legacy"})
         arxml = _exported(tmp_path, source, "placed")
-        model_root = _target(tmp_path)
+        model_root = target_model_root(tmp_path)
 
         report = import_component(str(arxml), str(model_root))
 
@@ -974,7 +1011,7 @@ class TestImportComponentCreate:
         _fix_native_declarations(source)
         arxml = _exported(tmp_path, source, "collider")
         _move_to_package(arxml, "Speed_T", "DataTypes/Implementation", "AppTypes")
-        model_root = _target(tmp_path)
+        model_root = target_model_root(tmp_path)
         write_model_element(model_root, {"name": "speed_t", "kind": "value_type", "base": "uint8"})
         write_model_element(
             model_root,
@@ -1004,7 +1041,7 @@ class TestImportComponentCreate:
         source = _source(tmp_path, "root_twin")
         _fix_native_declarations(source)
         arxml = _exported(tmp_path, source, "root_twin")
-        model_root = _target(tmp_path)
+        model_root = target_model_root(tmp_path)
         # The twin is a value type, of the incoming Speed_T's layer: a base type lies in another package.
         write_model_element(model_root, {"name": "speed_t", "kind": "value_type", "base": "uint8"})
         write_model_element(
@@ -1023,7 +1060,7 @@ class TestImportComponentCreate:
         _fix_native_declarations(source)
         write_model_element(source, {"name": "Speed_T", "kind": "value_type", "base": "f32_base", "package": "Legacy"})
         arxml = _exported(tmp_path, source, "reused")
-        model_root = _target(tmp_path)
+        model_root = target_model_root(tmp_path)
         write_source_yaml(
             model_element_path(model_root, "f32_base", kind="base_type"),
             _read(source, model_element_storage_name("f32_base", kind="base_type")),
@@ -1045,7 +1082,7 @@ class TestImportComponentCreate:
         _fix_native_declarations(source)
         write_model_element(source, {"name": "Speed_T", "kind": "value_type", "base": "f32_base", "package": "Legacy"})
         arxml = _exported(tmp_path, source, "created")
-        model_root = _target(tmp_path)
+        model_root = target_model_root(tmp_path)
         # A value type, of the incoming Speed_T's layer: its package holds both `legacy` and `Legacy`.
         write_model_element(model_root, {"name": "legacy", "kind": "value_type", "base": "uint8"})
         write_model_element(
@@ -1061,12 +1098,37 @@ class TestImportComponentCreate:
 
         assert files_of(model_root) == before
 
+    def test_a_created_definition_named_like_a_target_sub_package_is_placed(self, tmp_path: Path) -> None:
+        source = _source(tmp_path, "sub_package")
+        _fix_native_declarations(source)
+        arxml = _exported(tmp_path, source, "sub_package")
+        _move_to_package(arxml, "Speed_T", "DataTypes/Implementation", "AppTypes")
+        model_root = target_model_root(tmp_path)
+        write_model_element(model_root, {"name": "Gear_T", "kind": "value_type", "base": "uint8", "package": "speed_t"})
+        write_model_element(
+            model_root,
+            {"name": "uint8", "kind": "base_type", "size": 8, "encoding": "NONE", "native_declaration": "uint8"},
+        )
+
+        report = import_component(str(arxml), str(model_root))
+
+        assert {dt.name: dt.package for dt in read_data_types(str(model_root))}["Speed_T"] == "AppTypes"
+        assert report.package_placement_lines == [
+            "data type 'Speed_T' (/AppTypes/Speed_T) placed in /DataTypes/Implementation/AppTypes"
+        ]
+        assert _package_collisions(model_root) == []
+        output = tmp_path / "out" / "model.arxml"
+        generate_arxml(str(model_root), str(output))
+        root = ET.parse(output).getroot()
+        assert find_element(root, "/DataTypes/Implementation/AppTypes/Speed_T") is not None
+        assert find_element(root, "/DataTypes/Implementation/speed_t/Gear_T") is not None
+
     def test_a_case_only_component_beside_a_target_composition_is_placed(self, tmp_path: Path) -> None:
         source = _source(tmp_path, "component")
         _fix_native_declarations(source)
         arxml = _exported(tmp_path, source, "component")
         _move_to_package(arxml, "PlaceSwc", "ComponentTypes", "Swcs")
-        model_root = _target(tmp_path)
+        model_root = target_model_root(tmp_path)
         write_source_yaml(model_root / "compositions" / "placeswc.yaml", {"name": "placeswc", "title": "t"})
 
         import_component(str(arxml), str(model_root))
@@ -1080,7 +1142,7 @@ class TestImportComponentUpdate:
         source = _source(tmp_path, "update", package="Other")
         _fix_native_declarations(source)
         arxml = _exported(tmp_path, source, "update")
-        model_root = _target(tmp_path)
+        model_root = target_model_root(tmp_path)
         import_component(str(arxml), str(model_root))
         stored = model_root / "swc" / "components" / "PlaceSwc.yaml"
         document = _read(model_root, "swc/components/PlaceSwc.yaml")
@@ -1098,7 +1160,7 @@ class TestImportComponentUpdate:
         source = _source(tmp_path, "shared")
         _fix_native_declarations(source)
         arxml = _exported(tmp_path, source, "shared")
-        model_root = _target(tmp_path)
+        model_root = target_model_root(tmp_path)
         import_component(str(arxml), str(model_root))
         target_file = model_element_path(model_root, "Speed_T", kind="value_type")
         write_source_yaml(
@@ -1171,3 +1233,524 @@ class TestACaseOnlyElementPairIsPlaced:
         }
         assert report.package_placement_lines == [f"{noun} 'probeform' (/ProbeB/probeform) placed in {home}/ProbeB"]
         assert _package_collisions(model_root) == []
+
+
+# ---------------------------------------------------------------------------
+# A component and a composition of one name
+# ---------------------------------------------------------------------------
+
+
+def _swc(name: str, path: str, **kwargs: Any) -> PlacementMember:
+    """A component member, claiming its generated ``SWC-IMPLEMENTATION`` beside its own name."""
+    return PlacementMember("swc", name, path, (f"{name}_Implementation",), **kwargs)
+
+
+def _comp(name: str, path: str, **kwargs: Any) -> PlacementMember:
+    return PlacementMember("compositions", name, path, **kwargs)
+
+
+def _placed_by_layer(decision: CaseVariantPlacement) -> dict[tuple[str, str], str]:
+    return {(placed.declaration.layer, placed.declaration.name): placed.package for placed in decision.placed}
+
+
+def _placements(decision: CaseVariantPlacement) -> list[tuple[str, str, str]]:
+    """Every placement in decision order, a member placed twice listed twice."""
+    return [(placed.declaration.layer, placed.declaration.name, placed.package) for placed in decision.placed]
+
+
+class TestTheDecisionKeepsAComponentAndACompositionApart:
+    def test_an_exact_pair_of_two_layers_is_a_collision_and_the_first_by_path_stays(self) -> None:
+        decision = place_case_variants(
+            "ComponentTypes", [_swc("Brake", "/Acme/Swcs/Brake"), _comp("Brake", "/Acme/Compositions/Brake")]
+        )
+        assert _placed_by_layer(decision) == {("swc", "Brake"): "Swcs"}
+        assert decision.same_package == () and decision.unplaceable == ()
+
+    def test_the_member_at_the_plain_root_path_stays_whatever_its_layer(self) -> None:
+        decision = place_case_variants(
+            "ComponentTypes", [_swc("Brake", "/Acme/Swcs/Brake"), _comp("Brake", "/ComponentTypes/Brake")]
+        )
+        assert _placed_by_layer(decision) == {("swc", "Brake"): "Swcs"}
+
+    def test_the_result_does_not_depend_on_the_order_of_the_members(self) -> None:
+        members = [
+            _swc("Brake", "/Acme/Z/Brake"),
+            _comp("Brake", "/Acme/A/Brake"),
+            _comp("brake_implementation", "/Acme/M/brake_implementation"),
+        ]
+        forward = place_case_variants("ComponentTypes", members)
+        backward = place_case_variants("ComponentTypes", list(reversed(members)))
+        assert _placed_by_layer(forward) == _placed_by_layer(backward) == {("swc", "Brake"): "Z"}
+
+    def test_a_composition_named_like_a_components_generated_form_is_a_collision(self) -> None:
+        decision = place_case_variants(
+            "ComponentTypes",
+            [_swc("Pedal", "/Acme/A/Pedal"), _comp("Pedal_Implementation", "/Acme/B/Pedal_Implementation")],
+        )
+        assert _placed_by_layer(decision) == {("compositions", "Pedal_Implementation"): "B"}
+
+    def test_a_component_in_two_groups_moves_once(self) -> None:
+        """Its own name meets one composition, its generated form another: the first group decides it."""
+        decision = place_case_variants(
+            "ComponentTypes",
+            [
+                _swc("Gear", "/Acme/Z/Gear"),
+                _comp("Gear", "/Acme/A/Gear"),
+                _comp("Gear_Implementation", "/Acme/B/Gear_Implementation"),
+            ],
+        )
+        assert _placements(decision) == [("swc", "Gear", "Z")]
+
+    def test_a_component_one_group_keeps_stays_in_the_next(self) -> None:
+        decision = place_case_variants(
+            "ComponentTypes",
+            [
+                _swc("Gear", "/ComponentTypes/Gear"),
+                _comp("Gear", "/Acme/A/Gear"),
+                _comp("Gear_Implementation", "/Acme/B/Gear_Implementation"),
+            ],
+        )
+        assert _placed_by_layer(decision) == {
+            ("compositions", "Gear"): "A",
+            ("compositions", "Gear_Implementation"): "B",
+        }
+
+    @pytest.mark.parametrize(
+        ("members", "expected"),
+        [
+            pytest.param(
+                [
+                    _swc("B", "/X/B"),
+                    _comp("B", "/Y/B"),
+                    _comp("B_Implementation", "/ComponentTypes/B_Implementation"),
+                ],
+                [("compositions", "B", "Y"), ("swc", "B", "X")],
+                id="kept-by-its-own-name",
+            ),
+            pytest.param(
+                [
+                    _swc("A", "/Foo/A"),
+                    _swc("a", "/Zoo/a"),
+                    _comp("A_Implementation", "/ComponentTypes/A_Implementation"),
+                ],
+                [("swc", "a", "Zoo"), ("swc", "A", "Foo")],
+                id="kept-against-a-case-variant",
+            ),
+            pytest.param(
+                [
+                    PlacementMember("swc", "A", "/Foo/A", ("A_Implementation", "A_Timing")),
+                    _comp("A_Implementation", "/X/A_Implementation"),
+                    _comp("A_Timing", "/ComponentTypes/A_Timing"),
+                ],
+                [("compositions", "A_Implementation", "X"), ("swc", "A", "Foo")],
+                id="kept-by-its-implementation",
+            ),
+        ],
+    )
+    def test_a_component_an_earlier_group_kept_moves_for_a_member_with_no_segment(
+        self, members: list[PlacementMember], expected: list[tuple[str, str, str]]
+    ) -> None:
+        """A member declared in the home itself has nowhere to go, so the component kept before moves, once."""
+        for order in (members, list(reversed(members))):
+            decision = place_case_variants("ComponentTypes", order)
+
+            assert _placements(decision) == expected
+            assert decision.unplaceable == () and decision.same_package == ()
+
+    def test_a_fixed_member_moves_a_component_an_earlier_group_kept(self) -> None:
+        decision = place_case_variants(
+            "ComponentTypes",
+            [_swc("Gear", "/Acme/A/Gear"), _swc("gear", "/Acme/B/gear"), _comp("Gear_Implementation", "", fixed=True)],
+        )
+
+        assert _placements(decision) == [("swc", "gear", "B"), ("swc", "Gear", "A")]
+        assert decision.unplaceable == ()
+
+    def test_a_fixed_composition_stays_and_the_exact_component_moves(self) -> None:
+        decision = place_case_variants(
+            "ComponentTypes", [_comp("Brake", "", fixed=True), _swc("Brake", "/ComponentTypes/Incoming/Brake")]
+        )
+        assert _placed_by_layer(decision) == {("swc", "Brake"): "Incoming"}
+
+    @pytest.mark.parametrize("component", ["Brake", "Actuator"], ids=["the-pair", "no-pair"])
+    def test_a_composition_named_like_a_kept_sub_package_moves_and_the_component_keeps_it(self, component: str) -> None:
+        members = [
+            _swc(component, f"/ComponentTypes/Brake/{component}", package="Brake"),
+            _comp("Brake", "/Acme/Compositions/Brake"),
+        ]
+        for order in (members, list(reversed(members))):
+            decision = place_case_variants("ComponentTypes", order)
+
+            assert _placements(decision) == [("compositions", "Brake", "Compositions")]
+            assert decision.unplaceable == () and decision.same_package == ()
+
+    def test_a_component_whose_generated_form_names_a_kept_sub_package_moves(self) -> None:
+        decision = place_case_variants(
+            "ComponentTypes",
+            [
+                _comp("Root", "/ComponentTypes/Pedal_Implementation/Root", package="Pedal_Implementation"),
+                _swc("Pedal", "/Acme/Swcs/Pedal"),
+            ],
+        )
+        assert _placements(decision) == [("swc", "Pedal", "Swcs")]
+
+    def test_a_generated_form_groups_only_in_the_component_types_home(self) -> None:
+        """Another home's generated claim stays the reserved-name pass's; placement never reads it."""
+        decision = place_case_variants(
+            "PortInterfaces",
+            [
+                PlacementMember("interfaces", "ISig", "/Acme/A/ISig", ("ISig_v_Init",)),
+                PlacementMember("interfaces", "ISig_v_Init", "/Acme/B/ISig_v_Init"),
+            ],
+        )
+        assert decision == CaseVariantPlacement()
+
+
+def _behaving_component(name: str) -> str:
+    """A component whose behaviour states its termination handling, so the imported project generates."""
+    return (
+        f"<APPLICATION-SW-COMPONENT-TYPE><SHORT-NAME>{name}</SHORT-NAME><INTERNAL-BEHAVIORS><SWC-INTERNAL-BEHAVIOR>"
+        f"<SHORT-NAME>{name}_InternalBehavior</SHORT-NAME>"
+        "<HANDLE-TERMINATION-AND-RESTART>NO-SUPPORT</HANDLE-TERMINATION-AND-RESTART>"
+        "<SUPPORTS-MULTIPLE-INSTANTIATION>false</SUPPORTS-MULTIPLE-INSTANTIATION></SWC-INTERNAL-BEHAVIOR></INTERNAL-BEHAVIORS></APPLICATION-SW-COMPONENT-TYPE>"
+    )
+
+
+def _placing_composition(name: str, component_path: str, dest: str = "APPLICATION-SW-COMPONENT-TYPE") -> str:
+    return (
+        f"<COMPOSITION-SW-COMPONENT-TYPE><SHORT-NAME>{name}</SHORT-NAME><COMPONENTS><SW-COMPONENT-PROTOTYPE>"
+        f'<SHORT-NAME>part</SHORT-NAME><TYPE-TREF DEST="{dest}">{component_path}</TYPE-TREF>'
+        "</SW-COMPONENT-PROTOTYPE></COMPONENTS></COMPOSITION-SW-COMPONENT-TYPE>"
+    )
+
+
+def _layer_packages(model_root: Path) -> dict[tuple[str, str], str | None]:
+    """Every component's and composition's ``package``, by ``(layer, name)``."""
+    root = str(model_root)
+    return {
+        **{("swc", swc.name): swc.package for swc in read_swc_model(root)},
+        **{("compositions", c.name): c.package for c in read_compositions(root)},
+    }
+
+
+#: Component ``Brake`` in ``/Acme/A/Parts`` and the root composition ``Brake`` placing it, in ``/Acme/Z/Top``: the
+#: component's path sorts first, so the root composition is the one placed.
+_EXACT_PAIR = {
+    "/Acme/A/Parts": [_behaving_component("Brake")],
+    "/Acme/Z/Top": [_placing_composition("Brake", "/Acme/A/Parts/Brake")],
+}
+
+
+class TestImportModelKeepsAComponentAndACompositionOfOneName:
+    def test_both_are_written_and_the_root_composition_is_placed(self, tmp_path: Path) -> None:
+        model_root, report = _import(tmp_path, _export(_EXACT_PAIR))
+
+        assert _layer_packages(model_root) == {("swc", "Brake"): None, ("compositions", "Brake"): "Top"}
+        (composition,) = read_compositions(str(model_root))
+        assert composition.root and [(m.name, m.type) for m in composition.members] == [("part", "Brake")]
+        assert report.package_placement_lines == [
+            "composition 'Brake' (/Acme/Z/Top/Brake) placed in /ComponentTypes/Top"
+        ]
+        assert report.rename_lines == [] and report.total_skipped == 0
+        assert "Placed in a sub-package to keep a name unique in its package (1;" in report.render()
+
+    def test_the_imported_pair_generates_each_at_its_own_path(self, tmp_path: Path) -> None:
+        model_root, _report = _import(tmp_path, _export(_EXACT_PAIR))
+
+        assert _package_collisions(model_root) == []
+        output = tmp_path / "out" / "model.arxml"
+        generate_arxml(str(model_root), str(output))
+        root = ET.parse(output).getroot()
+        component = find_element(root, "/ComponentTypes/Brake")
+        composition = find_element(root, "/ComponentTypes/Top/Brake")
+        assert component is not None and component.tag == f"{{{_NS}}}APPLICATION-SW-COMPONENT-TYPE"
+        assert composition is not None and composition.tag == f"{{{_NS}}}COMPOSITION-SW-COMPONENT-TYPE"
+        assert [(reference.get("DEST"), reference.text) for reference in composition.iter(f"{{{_NS}}}TYPE-TREF")] == [
+            ("APPLICATION-SW-COMPONENT-TYPE", "/ComponentTypes/Brake")
+        ]
+
+    def test_two_runs_over_permuted_files_give_equal_models(self, tmp_path: Path) -> None:
+        first, _ = _import(tmp_path, _export(_EXACT_PAIR), "forward")
+        second, _ = _import(tmp_path, _export(dict(reversed(list(_EXACT_PAIR.items())))), "backward")
+
+        for reader in (read_swc_model, read_compositions):
+            assert [without_uuids(e).model_dump() for e in reader(str(first))] == [
+                without_uuids(e).model_dump() for e in reader(str(second))
+            ]
+        assert _layer_packages(first) == _layer_packages(second)
+
+    def test_a_forced_second_import_keeps_the_uuids_and_the_choice(self, tmp_path: Path) -> None:
+        model_root, _ = _import(tmp_path, _export(_EXACT_PAIR))
+        before = {(e.name, e.uuid) for e in [*read_swc_model(str(model_root)), *read_compositions(str(model_root))]}
+        source = tmp_path / "project.arxml"
+
+        run_import(str(source), str(model_root.parent / "swcraft.yaml"), force=True)
+
+        after = {(e.name, e.uuid) for e in [*read_swc_model(str(model_root)), *read_compositions(str(model_root))]}
+        assert after == before and all(uuid for _name, uuid in after)
+        assert _layer_packages(model_root) == {("swc", "Brake"): None, ("compositions", "Brake"): "Top"}
+
+    def test_a_composition_named_like_a_generated_form_of_another_package_is_placed_never_renamed(
+        self, tmp_path: Path
+    ) -> None:
+        model_root, report = _import(
+            tmp_path,
+            _export(
+                {
+                    "/Acme/Swcs": [_behaving_component("Pedal")],
+                    "/Acme/Top": [_placing_composition("Pedal_Implementation", "/Acme/Swcs/Pedal")],
+                }
+            ),
+        )
+
+        assert _layer_packages(model_root) == {("swc", "Pedal"): None, ("compositions", "Pedal_Implementation"): "Top"}
+        assert report.rename_lines == []
+        assert report.package_placement_lines == [
+            "composition 'Pedal_Implementation' (/Acme/Top/Pedal_Implementation) placed in /ComponentTypes/Top"
+        ]
+
+    def test_a_component_kept_by_its_own_name_moves_for_a_composition_of_the_home_itself(self, tmp_path: Path) -> None:
+        """``B_Implementation`` is declared in ``/ComponentTypes`` itself and has no segment to move to."""
+        model_root, report = _import(
+            tmp_path,
+            _export(
+                {
+                    "/X": [_behaving_component("B")],
+                    "/Y": [_placing_composition("B", "/X/B")],
+                    "/ComponentTypes": [_placing_composition("B_Implementation", "/Y/B")],
+                }
+            ),
+        )
+
+        assert _layer_packages(model_root) == {
+            ("swc", "B"): "X",
+            ("compositions", "B"): "Y",
+            ("compositions", "B_Implementation"): None,
+        }
+        assert report.package_placement_lines == [
+            "composition 'B' (/Y/B) placed in /ComponentTypes/Y",
+            "SWC 'B' (/X/B) placed in /ComponentTypes/X",
+        ]
+        assert report.rename_lines == [] and report.total_skipped == 0
+        assert _package_collisions(model_root) == []
+
+    def test_a_declaration_of_one_path_twice_is_refused(self, tmp_path: Path) -> None:
+        """A file never hands the importer a one-package pair: its reader drops the second declaration of the path.
+
+        The root ``Vehicle`` places the path as a composition, and still the import refuses and writes nothing.
+        """
+        source = _export(
+            {
+                "/Acme/Parts": [_behaving_component("Brake"), _placing_composition("Brake", "/x")],
+                "/Acme/Top": [
+                    _placing_composition("Vehicle", "/Acme/Parts/Brake", dest="COMPOSITION-SW-COMPONENT-TYPE")
+                ],
+            }
+        )
+
+        with pytest.raises(ValueError, match=r"/Acme/Parts/Brake twice in one package.*\[constr_2508\]"):
+            _import(tmp_path, source)
+
+        assert [path for path in (tmp_path / "project" / "model").rglob("*") if path.is_file()] == []
+
+
+# ---------------------------------------------------------------------------
+# import component: a component beside a target composition of its name
+# ---------------------------------------------------------------------------
+
+
+def composition_beside(model_root: Path, name: str, package: str | None = None) -> None:
+    """Write the target's composition *name*, in the sub-package *package* when given."""
+    document: dict[str, Any] = {
+        "name": name,
+        "title": "t",
+        **({} if package is None else {"package": package}),
+        "uuid": element_identity.mint_uuid(),
+    }
+    write_source_yaml(model_root / "compositions" / f"{name}.yaml", document)
+
+
+def incoming_export(
+    tmp_path: Path, tag: str, *, package: str | None = None, moved_to: str | None = None, **swc: Any
+) -> Path:
+    """``PlaceSwc``'s export: at ``/ComponentTypes/{package}/PlaceSwc``, or moved to ``/{moved_to}/PlaceSwc``."""
+    source = _source(tmp_path, tag, **({} if package is None else {"package": package}), **swc)
+    _fix_native_declarations(source)
+    arxml = _exported(tmp_path, source, tag)
+    if moved_to is not None:
+        _move_to_package(
+            arxml, "PlaceSwc", "ComponentTypes" if package is None else f"ComponentTypes/{package}", moved_to
+        )
+    return arxml
+
+
+#: A runnable declaring a ``wcet``, so the component generates ``{name}_Timing`` beside ``{name}_Implementation``.
+_A_BUDGETED_RUNNABLE = [
+    {
+        "name": "Tick",
+        "events": [{"type": "timing", "period": 0.01}],
+        "writes": [{"port": "pSpeed", "element": "speed"}],
+        "wcet": "100us",
+        "wcet_type": "gross",
+    }
+]
+
+
+def _held(model_root: Path, *, package: str | None) -> None:
+    """Rewrite the target's ``PlaceSwc`` into *package* with no ports, so an update has something to change."""
+    stored = model_root / "swc" / "components" / "PlaceSwc.yaml"
+    document = {
+        key: value for key, value in _read(model_root, "swc/components/PlaceSwc.yaml").items() if key != "package"
+    }
+    write_source_yaml(stored, {**document, "ports": [], **({} if package is None else {"package": package})})
+
+
+def _written_apart(model_root: Path) -> None:
+    """The writer's own name check accepts the imported project: no pair shares a package."""
+    check_component_type_names(read_swc_model(str(model_root)), read_compositions(str(model_root)))
+
+
+class TestImportComponentBesideATargetCompositionOfItsName:
+    """A target composition collides with the incoming component only in the package both are written in.
+
+    Where that package is certain before placement (an update keeps the target's, a create at
+    SWCraft's layout names its own) the reserved-name step refuses one shared; otherwise placement
+    moves the created component and the target composition stays."""
+
+    @pytest.mark.parametrize("composition", ["PlaceSwc", "PlaceSwc_Implementation"])
+    def test_one_from_another_package_is_placed_in_its_segment(self, tmp_path: Path, composition: str) -> None:
+        arxml = incoming_export(tmp_path, "swcs", moved_to="Swcs")
+        model_root = target_model_root(tmp_path)
+        composition_beside(model_root, composition)
+        occupant = (model_root / "compositions" / f"{composition}.yaml").read_bytes()
+
+        report = import_component(str(arxml), str(model_root))
+
+        (swc,) = read_swc_model(str(model_root))
+        assert (swc.name, swc.package) == ("PlaceSwc", "Swcs")
+        assert report.package_placement_lines == ["SWC 'PlaceSwc' (/Swcs/PlaceSwc) placed in /ComponentTypes/Swcs"]
+        assert (model_root / "compositions" / f"{composition}.yaml").read_bytes() == occupant
+        _written_apart(model_root)
+
+    @pytest.mark.parametrize("composition", ["PlaceSwc", "PlaceSwc_Implementation"])
+    def test_one_at_its_own_sub_package_keeps_it_beside_a_root_composition(
+        self, tmp_path: Path, composition: str
+    ) -> None:
+        arxml = incoming_export(tmp_path, "kept", package="P")
+        model_root = target_model_root(tmp_path)
+        composition_beside(model_root, composition)
+
+        report = import_component(str(arxml), str(model_root))
+
+        (swc,) = read_swc_model(str(model_root))
+        assert swc.package == "P" and report.package_placement_lines == []
+        _written_apart(model_root)
+
+    @pytest.mark.parametrize("composition", ["PlaceSwc", "PlaceSwc_Implementation"])
+    def test_one_at_the_root_beside_a_composition_of_a_sub_package_is_accepted(
+        self, tmp_path: Path, composition: str
+    ) -> None:
+        arxml = incoming_export(tmp_path, "root")
+        model_root = target_model_root(tmp_path)
+        composition_beside(model_root, composition, "Q")
+
+        report = import_component(str(arxml), str(model_root))
+
+        (swc,) = read_swc_model(str(model_root))
+        assert swc.package is None and report.package_placement_lines == []
+        _written_apart(model_root)
+
+    @pytest.mark.parametrize(
+        ("package", "composition", "match"),
+        [
+            pytest.param(None, "PlaceSwc", "also declared as a composition.*set package on one of them", id="root"),
+            pytest.param("P", "PlaceSwc", "also declared as a composition.*set package on one of them", id="sub"),
+            pytest.param(None, "PlaceSwc_Implementation", "SWC-IMPLEMENTATION name auto-generated", id="root-form"),
+            pytest.param("P", "PlaceSwc_Implementation", "SWC-IMPLEMENTATION name auto-generated", id="sub-form"),
+            pytest.param(None, "PlaceSwc_Timing", "SWC-TIMING name auto-generated", id="root-timing"),
+            pytest.param("P", "PlaceSwc_Timing", "SWC-TIMING name auto-generated", id="sub-timing"),
+        ],
+    )
+    def test_one_certain_to_share_the_compositions_package_is_refused_with_nothing_written(
+        self, tmp_path: Path, package: str | None, composition: str, match: str
+    ) -> None:
+        arxml = incoming_export(tmp_path, "shared", package=package, runnables=_A_BUDGETED_RUNNABLE)
+        model_root = target_model_root(tmp_path)
+        composition_beside(model_root, composition, package)
+        before = files_of(model_root)
+
+        with pytest.raises(ReservedNameError, match=match):
+            import_component(str(arxml), str(model_root))
+
+        assert files_of(model_root) == before
+
+    @pytest.mark.parametrize(
+        ("held", "exported", "composition_package"),
+        [
+            pytest.param("P", None, None, id="target-in-P-beside-a-root-composition"),
+            pytest.param(None, "Q", "Q", id="target-at-the-root-beside-a-composition-in-Q"),
+        ],
+    )
+    @pytest.mark.parametrize("composition", ["PlaceSwc", "PlaceSwc_Implementation"])
+    def test_an_update_keeps_the_targets_package_and_is_judged_there(
+        self,
+        tmp_path: Path,
+        held: str | None,
+        exported: str | None,
+        composition_package: str | None,
+        composition: str,
+    ) -> None:
+        arxml = incoming_export(tmp_path, "update", package=exported)
+        model_root = target_model_root(tmp_path)
+        import_component(str(arxml), str(model_root))
+        _held(model_root, package=held)
+        composition_beside(model_root, composition, composition_package)
+
+        report = import_component(str(arxml), str(model_root), update=True)
+
+        assert report.swc_action == "updated"
+        written = _read(model_root, "swc/components/PlaceSwc.yaml")
+        assert written.get("package") == held and written["ports"]
+        _written_apart(model_root)
+
+
+class TestTheCertainPackage:
+    """``compositions_in_the_components_package``: the compositions an incoming component is judged against."""
+
+    _COMPOSITIONS = (
+        Composition(name="X", title="t"),
+        Composition(name="X_Implementation", title="t", package="P"),
+        Composition(name="Y", title="t", package="Q"),
+    )
+
+    @pytest.mark.parametrize(
+        ("path", "existing", "expected"),
+        [
+            pytest.param("/ComponentTypes/X", None, {"X"}, id="create-at-the-root"),
+            pytest.param("/ComponentTypes/P/X", None, {"X_Implementation"}, id="create-in-a-sub-package"),
+            pytest.param("/Swcs/X", None, set(), id="create-elsewhere-is-placements"),
+            pytest.param("/ComponentTypes/A/B/X", None, set(), id="create-deeper-is-placements"),
+            pytest.param("/ComponentTypes/1bad/X", None, set(), id="create-under-an-illegal-segment-is-placements"),
+            pytest.param("/ComponentTypes/x", None, set(), id="create-at-a-leaf-of-another-case-is-placements"),
+            pytest.param("/ComponentTypes/P/x", None, set(), id="create-in-a-sub-package-another-case-is-placements"),
+            pytest.param("/Swcs/X", SWComponent(name="X", package="Q"), {"Y"}, id="update-keeps-the-targets"),
+            pytest.param("/ComponentTypes/P/X", SWComponent(name="X"), {"X"}, id="update-at-the-root"),
+        ],
+    )
+    def test_the_package_is_the_targets_or_the_layouts_or_none(
+        self, path: str, existing: SWComponent | None, expected: set[str]
+    ) -> None:
+        assert compositions_in_the_components_package(SWComponent(name="X"), path, existing, self._COMPOSITIONS) == (
+            expected
+        )
+
+    def test_an_update_whose_kept_root_meets_a_root_composition_is_refused(self) -> None:
+        """No valid target holds the pair, so the predicate is held on its own: the target's root wins over the path."""
+        swc = SWComponent(name="X")
+        beside = compositions_in_the_components_package(
+            swc, "/ComponentTypes/Q/X", swc, [Composition(name="X", title="t")]
+        )
+
+        (line,) = reserved_name_violations(swc, [], {"X": swc}, beside, {}, [], {})
+
+        assert "also declared as a composition" in line and "set package on one of them" in line

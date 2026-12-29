@@ -1,10 +1,10 @@
 // The SWCraft Activity Bar tree driven through a recording fake host over a temporary tree: the
 // project node, the sections and Setup's state, the command items with their status, running and
-// out-of-date marks, and *Trace Links* with its pending line and mode nodes.
+// out-of-date marks, and *Link Requirements* with its pending line.
 //
 // What these do not reach: the host's VS Code implementation in commands.ts (one expression per
 // member), treeAdapter.ts's conversion of a record into a `vscode.TreeItem` (the collapsible
-// state, the `ThemeIcon` and `ThemeColor`, `traceTreeItem`), the `createTreeView` registration
+// state, the `ThemeIcon` and `ThemeColor`), the `createTreeView` registration
 // and what VS Code draws.
 
 import assert from "node:assert/strict";
@@ -12,13 +12,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 
-import { ActivityTree, type SwcraftTreeNode, type TreeItemRecord } from "./activityTree";
-import { EXPERIMENT_KINDS } from "./commandCore";
+import { ActivityTree, type SwcraftTreeNode } from "./activityTree";
 import { AGENT_PROFILE_RELATIVE_PATH } from "./healthCheck";
 import { FakeActivityTreeHost, temporaryDirectories } from "./hostFakes";
-import { PROJECT_ROOT } from "./testSupport";
-import { isRefusal, pendingLine, readProposals } from "./traceCore";
-import type { TraceElement } from "./traceLinks";
 import {
   ARTIFACT_DEFINITIONS,
   type ArtifactMemento,
@@ -72,32 +68,6 @@ function commandNode(tree: ActivityTree, commandId: string): SwcraftTreeNode & {
   assert.fail(`no item runs ${commandId}`);
 }
 
-/** A record that draws a `vscode.TreeItem` of its own, not a trace element. */
-function drawn(record: TreeItemRecord): Exclude<TreeItemRecord, { trace: TraceElement }> {
-  assert.ok(!("trace" in record), "a tree item record, not a trace element");
-  return record;
-}
-
-/** A Trace Links proposals file holding ticked and rejected decisions. */
-function tickedProposals() {
-  const read = readProposals(
-    fs.readFileSync(
-      path.join(
-        PROJECT_ROOT,
-        "..",
-        "packages",
-        "tools",
-        "tests",
-        "fixtures",
-        "trace_panel",
-        "ticked_proposals.json",
-      ),
-    ),
-  );
-  assert.ok(!isRefusal(read), isRefusal(read) ? read.error : "");
-  return read;
-}
-
 /** Put Setup's three facts on disk under *root*; *as* "dir" makes each a directory instead. */
 function setUp(host: FakeActivityTreeHost, root: string, as: "file" | "dir" = "file"): void {
   const executable = path.join(root, "home", "bin", "swcraft");
@@ -135,11 +105,11 @@ test("the root is the project node, drawn from the workspace and its manifest", 
   const host = new FakeActivityTreeHost(root);
   const project = treeOver(host).tree;
   const noManifest = buildProjectNode({ workspaceRoot: root, hasManifest: false });
-  assert.equal(drawn(project.item({ kind: "project" })).label, noManifest.label);
+  assert.equal(project.item({ kind: "project" }).label, noManifest.label);
   assert.equal(host.queries.get(`hasManifestAt ${root}`), 1);
   host.manifests.add(root);
   const detected = buildProjectNode({ workspaceRoot: root, hasManifest: true });
-  const record = drawn(project.item({ kind: "project" }));
+  const record = project.item({ kind: "project" });
   assert.equal(record.label, detected.label);
   assert.equal(record.description, detected.description);
 });
@@ -184,7 +154,7 @@ test("a section record takes its expansion and its id from the descriptor", () =
     id: "section:true",
     contextValue: "swcraftSectionNode",
   });
-  const expanded = drawn(tree.item({ kind: "section", descriptor: descriptor(false) }));
+  const expanded = tree.item({ kind: "section", descriptor: descriptor(false) });
   assert.equal(expanded.collapsible, "expanded");
   assert.equal(expanded.id, "section:false");
 });
@@ -202,7 +172,7 @@ test("Setup collapses once its three facts hold as files, and the record advance
   // Nothing set up yet: expanded, generation 0, and the state written to the memento.
   const first = setupOf();
   assert.equal(first.collapsedByDefault, false);
-  assert.equal(drawn(tree.item({ kind: "section", descriptor: first })).collapsible, "expanded");
+  assert.equal(tree.item({ kind: "section", descriptor: first }).collapsible, "expanded");
   assert.deepEqual(memento.writes, [SETUP_SECTION_KEY]);
 
   // A directory at the executable's and at the profile's path is no file setup writes.
@@ -215,10 +185,7 @@ test("Setup collapses once its three facts hold as files, and the record advance
   setUp(host, done);
   const collapsed = setupOf();
   assert.equal(collapsed.collapsedByDefault, true);
-  assert.equal(
-    drawn(tree.item({ kind: "section", descriptor: collapsed })).collapsible,
-    "collapsed",
-  );
+  assert.equal(tree.item({ kind: "section", descriptor: collapsed }).collapsible, "collapsed");
   assert.equal(collapsed.id, setupSectionId({ collapsedByDefault: true, generation: 1 }));
   assert.deepEqual(memento.values.get(SETUP_SECTION_KEY), {
     collapsedByDefault: true,
@@ -280,11 +247,11 @@ test("the tree draws an artifact item's icon from its descriptor's icon", () => 
   const { tree } = treeOver(host);
   const outOfDate = commandNode(tree, arxml.commandId);
   assert.deepEqual(outOfDate.descriptor.icon, OUT_OF_DATE_ICON);
-  assert.deepEqual(drawn(tree.item(outOfDate)).icon, OUT_OF_DATE_ICON);
+  assert.deepEqual(tree.item(outOfDate).icon, OUT_OF_DATE_ICON);
 
   host.artifactStates = { [arxml.artifact]: "current" };
   const current = commandNode(tree, arxml.commandId);
-  assert.equal(drawn(tree.item(current)).icon, undefined, "a current artifact is not marked");
+  assert.equal(tree.item(current).icon, undefined, "a current artifact is not marked");
 });
 
 test("the tree draws the running set", () => {
@@ -292,7 +259,7 @@ test("the tree draws the running set", () => {
   const host = new FakeActivityTreeHost(folder());
   const { tree } = treeOver(host);
   host.runningCommands.start(arxml.commandId);
-  const record = drawn(tree.item(commandNode(tree, arxml.commandId)));
+  const record = tree.item(commandNode(tree, arxml.commandId));
   assert.equal(record.description, RUNNING_TEXT);
   host.runningCommands.finish(arxml.commandId);
 
@@ -301,10 +268,7 @@ test("the tree draws the running set", () => {
   const expected = buildTree(Object.fromEntries(host.commandStatuses), host.clock)
     .flatMap((section) => section.items)
     .find((item) => item.commandId === arxml.commandId);
-  assert.equal(
-    drawn(tree.item(commandNode(tree, arxml.commandId))).description,
-    expected?.description,
-  );
+  assert.equal(tree.item(commandNode(tree, arxml.commandId)).description, expected?.description);
 });
 
 test("a command item runs its command and unfolds nothing", () => {
@@ -324,29 +288,18 @@ test("a command item runs its command and unfolds nothing", () => {
   assert.deepEqual(tree.children(node), []);
 });
 
-test("Trace Links shows the pending line and unfolds into the mode nodes, which unfold nothing", () => {
+test("Link Requirements' pending line takes the place of its last run's while it holds; a run under way still reads as one", () => {
   const host = new FakeActivityTreeHost(folder());
   const { tree } = treeOver(host);
-  // The trace experiment's own item, so the root is bound to that command and no other.
-  const node = commandNode(tree, EXPERIMENT_KINDS.trace.commandId);
-  const idle = drawn(tree.item(node));
-  assert.equal(idle.collapsible, "expanded");
-  assert.equal(idle.id, node.descriptor.id);
-  assert.equal(idle.contextValue, "trace.root");
-  assert.equal(idle.command, undefined, "it holds the modes and runs nothing");
-  assert.equal(idle.description, node.descriptor.description, "nothing pending");
-
-  host.proposals = tickedProposals();
-  const pending = pendingLine(host.proposals);
-  assert.ok(pending !== undefined);
-  assert.equal(drawn(tree.item(node)).description, pending);
-
-  const mode: TraceElement = { kind: "message", text: "a mode node" };
-  host.traceChildren = [mode];
-  const children = tree.children(node);
-  assert.deepEqual(children, [{ kind: "trace", element: mode }]);
-  assert.deepEqual(tree.item(children[0]), { trace: mode });
-  assert.deepEqual(tree.children(children[0]), [], "the work is the Trace Links view's");
+  const node = commandNode(tree, "swcraft.linkRequirements");
+  assert.equal(tree.item(node).description, node.descriptor.description, "no note");
+  host.linkingNote = "41 approved, not in the model";
+  assert.equal(tree.item(node).description, "41 approved, not in the model");
+  const other = commandNode(tree, "swcraft.checkModel");
+  assert.equal(tree.item(other).description, other.descriptor.description, "its item alone");
+  host.runningCommands.start("swcraft.linkRequirements");
+  const running = commandNode(tree, "swcraft.linkRequirements");
+  assert.equal(tree.item(running).description, RUNNING_TEXT);
 });
 
 test("disposing the tree clears the pending status timers", () => {

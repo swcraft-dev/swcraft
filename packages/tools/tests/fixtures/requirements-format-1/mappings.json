@@ -1,0 +1,319 @@
+[
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/examples/description-from-title.yaml",
+    "mapping": {
+      "types": {
+        "req": "req",
+        "spec": "spec"
+      },
+      "fields": {
+        "title": "title",
+        "description": "title",
+        "asil": "asil",
+        "document": "document",
+        "revision": "revision",
+        "derived_from": "derived_from",
+        "status": "status"
+      },
+      "removed_status": [
+        "rejected"
+      ],
+      "ignore": []
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/examples/fields-only.yaml",
+    "mapping": {
+      "types": {
+        "req": "req",
+        "spec": "spec"
+      },
+      "fields": {
+        "title": "title",
+        "description": "content",
+        "asil": "safety",
+        "document": "document",
+        "revision": "revision",
+        "derived_from": "parent",
+        "status": "status"
+      },
+      "removed_status": [
+        "rejected"
+      ],
+      "ignore": []
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/examples/ignore-list-key.yaml",
+    "mapping": {
+      "types": {
+        "req": "req",
+        "spec": "spec"
+      },
+      "fields": {
+        "title": "title",
+        "description": "content",
+        "asil": "asil",
+        "document": "document",
+        "revision": "revision",
+        "derived_from": "derived_from",
+        "status": "status"
+      },
+      "removed_status": [
+        "rejected"
+      ],
+      "ignore": [
+        "verifies"
+      ]
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/examples/team.needs-mapping.yaml",
+    "mapping": {
+      "types": {
+        "sysreq": "req",
+        "swreq": "req",
+        "spec": "spec",
+        "test": "ignore"
+      },
+      "fields": {
+        "title": "title",
+        "description": "content",
+        "asil": "safety",
+        "document": "docname",
+        "revision": "rev",
+        "derived_from": "parent",
+        "status": "state"
+      },
+      "removed_status": [
+        "rejected",
+        "obsolete"
+      ],
+      "ignore": [
+        "verifies",
+        "component",
+        "reviewer"
+      ]
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/examples/types-only.yaml",
+    "mapping": {
+      "types": {
+        "sysreq": "req",
+        "test": "ignore"
+      },
+      "fields": {
+        "title": "title",
+        "description": "content",
+        "asil": "asil",
+        "document": "document",
+        "revision": "revision",
+        "derived_from": "derived_from",
+        "status": "status"
+      },
+      "removed_status": [
+        "rejected"
+      ],
+      "ignore": []
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/blank-value.yaml",
+    "refused": {
+      "path": "fields/asil",
+      "sentence": "must not be blank"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/duplicate-key.yaml",
+    "refused": {
+      "path": "types/sysreq",
+      "sentence": "the key is written twice in one mapping"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/empty.yaml",
+    "refused": {
+      "path": null,
+      "sentence": "the mapping file is empty: a mapping that says nothing is no mapping"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/field-id.yaml",
+    "refused": {
+      "path": "fields/id",
+      "sentence": "'id' cannot be mapped: a need's id is its identity, read from the key 'id' and never translated"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/field-reads-version.yaml",
+    "refused": {
+      "path": "fields/revision",
+      "sentence": "'version' cannot be named here: SWCraft keeps its own change counter, and a need's 'version' is refused"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/field-type.yaml",
+    "refused": {
+      "path": "fields/type",
+      "sentence": "'type' cannot be mapped: a need's type is read from the key 'type' and mapped under 'types'"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/ignore-backlink.yaml",
+    "refused": {
+      "path": "ignore/1",
+      "sentence": "'parent_back' cannot be named here: a key ending in '_back' is the build's mirror of a link and never a field; list the link's own name instead"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/ignore-read-key.yaml",
+    "refused": {
+      "path": "ignore/1",
+      "sentence": "'parent' is both read and ignored"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/ignore-source.yaml",
+    "refused": {
+      "path": "ignore/0",
+      "sentence": "'source' cannot be named here: every imported requirement is written 'source: external', and a need's 'source' is refused"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/not-utf8.yaml",
+    "refused": {
+      "path": null,
+      "sentence": "not UTF-8 text (invalid continuation byte at byte 26)"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/removed-status-empty.yaml",
+    "refused": {
+      "path": "removed_status",
+      "sentence": "must not be empty: list a status the team never uses to mean that no status removes"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/removed-status-repeat.yaml",
+    "refused": {
+      "path": "removed_status/2",
+      "sentence": "'rejected' is listed twice"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/type-mapped-to-requirement.yaml",
+    "refused": {
+      "path": "types/sysreq",
+      "sentence": "must be req, spec or ignore"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/types-empty.yaml",
+    "refused": {
+      "path": "types",
+      "sentence": "must not be empty: an empty list of types would refuse every need"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/unknown-field.yaml",
+    "refused": {
+      "path": "fields/parents",
+      "sentence": "unknown key: 'fields' holds only title, description, asil, document, revision, derived_from, status"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/mapping/negative/unknown-top-level-key.yaml",
+    "refused": {
+      "path": "type",
+      "sentence": "unknown key: the mapping holds only types, fields, removed_status, ignore"
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/output/roundtrip.needs-mapping.yaml",
+    "mapping": {
+      "types": {
+        "arch_req": "req",
+        "arch_spec": "spec",
+        "arch_element": "ignore"
+      },
+      "fields": {
+        "title": "title",
+        "description": "content",
+        "asil": "asil",
+        "document": "document",
+        "revision": "revision",
+        "derived_from": "derived_from",
+        "status": "status"
+      },
+      "removed_status": [
+        "rejected"
+      ],
+      "ignore": [
+        "satisfies",
+        "satisfies_unconfirmed",
+        "derived_from_unconfirmed",
+        "swcraft_path",
+        "uuid"
+      ]
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/output/team.needs-mapping.yaml",
+    "mapping": {
+      "types": {
+        "sysreq": "req",
+        "test": "ignore"
+      },
+      "fields": {
+        "title": "title",
+        "description": "content",
+        "asil": "safety",
+        "document": "document",
+        "revision": "revision",
+        "derived_from": "parent",
+        "status": "status"
+      },
+      "removed_status": [
+        "rejected"
+      ],
+      "ignore": [
+        "satisfies",
+        "satisfies_unconfirmed",
+        "derived_from",
+        "derived_from_unconfirmed",
+        "asil",
+        "swcraft_path",
+        "uuid"
+      ]
+    }
+  },
+  {
+    "file": "packages/tools/tests/fixtures/contracts/requirements-interchange/sphinx-build/team.needs-mapping.yaml",
+    "mapping": {
+      "types": {
+        "sysreq": "req",
+        "swreq": "req",
+        "test": "ignore"
+      },
+      "fields": {
+        "title": "title",
+        "description": "content",
+        "asil": "safety",
+        "document": "docname",
+        "revision": "rev",
+        "derived_from": "parent",
+        "status": "status"
+      },
+      "removed_status": [
+        "rejected",
+        "obsolete"
+      ],
+      "ignore": [
+        "verifies",
+        "reviewer"
+      ]
+    }
+  }
+]

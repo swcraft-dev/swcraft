@@ -57,8 +57,9 @@ them that a project or a script has to follow is a step below, never a footnote.
 
 <!-- purpose: The steps each release asks of an existing project, written for the release you install -->
 
-Find the release your project was last used with, then take every subsection **after** it, oldest
-first, up to the installed release; then do *The procedure* below. A release that is not listed
+Find the release your project was last used with: every subsection **after** it, oldest first, up to
+the last one — titled *From* the release before the one you install — is step 3 of *The procedure*
+below, taken once the new release is installed and the project's pin raised. A release that is not listed
 asks nothing of a project beyond *The procedure* — the archive, the pin, *Onboard Project* and the
 check.
 
@@ -117,7 +118,7 @@ name the core a component's task runs on. Add the core, or move the task.
 **Before:** each project built its own environment — a `.venv/`, a `bootstrap.py`, a
 `requirements-swcraft.txt`. **Now:** SWCraft is installed once per machine and a project installs
 nothing; the release a project is built with is its `toolchain_version` pin (*The procedure*,
-step 3). The model itself does not change.
+step 2). The model itself does not change.
 
 1. **Delete what nothing reads any more**: `.venv/`, `bootstrap.py`, `requirements-swcraft.txt`,
    `clean_outputs.py`, and the `.vscode/mcp.json` the old template wrote, with the
@@ -189,7 +190,8 @@ composition belongs to it.
    resolved a path through `/ComponentTypes/SwCraftComposition/…`: the path now runs through your
    root's name.
 
-**Check:** `swcraft check-model` until it exits 0; a composition named like a component is
+**Check:** `swcraft check-model` until it exits 0; a composition named like a component in the same
+package — both in `/ComponentTypes` while neither sets `package` — is
 `rule:name.duplicate-component-type` (or `rule:name.composition-implementation-collision`). The
 generated ARXML changes once: the composition's name and the paths built from it, and the members in
 the order you declared them.
@@ -465,7 +467,8 @@ not load and is never converted:
 3. **A project imported from an AUTOSAR export** deletes `model/requirements/REQ-ARXML-IMPORT.yaml`
    (or `REQ-RHAPSODY-IMPORT.yaml`), the placeholder the import used to write, and links its
    components to real requirements.
-4. **The requirements output** is the file `outputs.needs` names — *From 0.21.0* has the step.
+4. **The requirements output** is the file `outputs.needs` names — [0.22.0](#upgrading-from-0-21-0),
+   step 1, has the step.
 
 **Check:** `swcraft check-model`. Links to confirm and requirements nothing satisfies are warnings,
 which build anyway; a pipeline that wants them to stop the build runs it with
@@ -481,9 +484,9 @@ which build anyway; a pipeline that wants them to stop the build runs it with
    the rule is gone, and `--warnings-as-errors` no longer stops a model whose only findings were
    components without a link. A requirement nothing satisfies is still a warning, and still refused
    under the flag.
-2. **Once you apply trace links, commit `trace-decisions.yaml`** beside `swcraft.yaml` with the model
-   files the apply changed: it records every decision, and a pair you rejected is not proposed again
-   while the requirement stays at that version.
+2. **`trace-decisions.yaml`**, which applying trace links wrote beside `swcraft.yaml` from this release
+   on, is read by nothing today: the trace link search that read it is gone, so delete the file
+   ([below](#upgrading-from-0-26-x), step 5).
 
 *History:* [the 0.18.0 release note](release-notes/0.18.0.md).
 
@@ -509,7 +512,8 @@ which build anyway; a pipeline that wants them to stop the build runs it with
    - `find` with more than three names answers sixteen candidates in all, and adds
      `existing_links_more` and `existing_links_read` when a requirement has more than sixteen
      links; `true` or `"2"` is no longer accepted as an integer for `read`'s `limit` or `find`'s
-     `candidates`.
+     `candidates`. Today `find` takes names or text alone: its requirement form, with
+     `candidates` and `existing_links`, is gone ([below](#upgrading-from-0-26-x), step 5).
 
 *History:* [the 0.19.0 release note](release-notes/0.19.0.md).
 
@@ -574,14 +578,15 @@ undeclared key in a model file or in `swcraft.yaml` was dropped without a word. 
    mechanism written in, or the entry is deleted and the finding it answered comes back. A pipeline
    under `--warnings-as-errors` also gives every variable a runnable reads an `init`.
 4. **The requirements import** reads the team's own `needs.json`. Pass `--baseline` when the file
-   names no `current_version`; when the team's file uses need types or field names of its own, write
-   a mapping file and pass it with `--mapping` (VS Code asks for it). A delivery is the complete
-   set: a requirement the new delivery no longer holds is removed, and the links that named it are
-   reported. The requirements team's side — its `conf.py` lines and the keys its import ignores — is
-   in [Publishing the architecture to the requirements
+   names no `current_version`; the import asks once what the file's need types and fields mean and
+   keeps the answers in `swcraft.yaml` ([below](#upgrading-from-0-26-x), steps 1 to 3). A delivery
+   is the complete set: a requirement the new delivery no longer holds is removed, and the links that
+   named it are reported. The requirements team's side, its `conf.py` lines, is in [Publishing the
+   architecture to the requirements
    team](cli.md#publishing-the-architecture-to-the-requirements-team). A link to an id holding `.`
-   or `[` is refused.
-5. **A pending trace-link proposals file**: run the search again before applying it.
+   is refused.
+5. **A pending trace-link proposals file**: the trace link search is gone today, and the file is
+   read by nothing ([below](#upgrading-from-0-26-x), step 5).
 6. **Exchange component files only between projects on the installed release**: an earlier release
    refuses every component file this one writes, so upgrade both sides. A model imported earlier
    gains its variables, exclusive areas and `data` events when it is imported again.
@@ -614,9 +619,8 @@ carries their files, and all three are guarded.
    model guard, and the opening lines of `AGENTS.md` name Kiro's guarded folders. A file of that name you wrote yourself is kept and named in the onboarding
    output: add SWCraft's part to it by hand, as [Codex and Claude Code in VS
    Code](vscode.md#codex-and-claude-code-in-vs-code) says. With Copilot and one of the other two,
-   the project's `.vscode/settings.json` takes `"chat.useAgentsMdFile": false` and
-   `"chat.useClaudeMdFile": false`; an existing settings file is never edited, so the onboarding
-   output names the two — add them by hand ([Turning a folder into a
+   the project's `.vscode/settings.json` takes `"chat.useClaudeMdFile": false`; an existing settings
+   file is never edited, so the onboarding output names it — add it by hand ([Turning a folder into a
    project](vscode.md#turning-a-folder-into-a-project) says what they do and what they do not reach).
    Commit the new files with the
    project.
@@ -642,10 +646,8 @@ carries their files, and all three are guarded.
    `.kiro/agents/` yourself.** Codex's guard now also denies its edits of these, as Claude Code's and
    Kiro's do — and of the `.github` and `.kiro` folders that hold some of them, so a command removing
    `.github` is denied too — so no assistant can switch off another's guard.
-7. **A trace-link proposals file with decisions not yet applied**: the search now compares an
-   element without its fields left at their defaults, so every proposal you decided and did not
-   apply reports itself stale once, *changed since the search*. Run the search again and decide
-   those proposals anew. Undecided proposals, confirmed links and applied ones are not affected.
+7. **A trace-link proposals file with decisions not yet applied**: the trace link search is gone
+   today, and the file is read by nothing ([below](#upgrading-from-0-26-x), step 5).
 8. **If `outputs.needs` points at or below `dist/test-tables/`** (in your manifest's `dist_root`),
    move it: `swcraft generate test-tables` writes its tables into that folder, so every command that
    reads the project refuses such an `outputs.needs`. Write another name under `outputs:`, or delete
@@ -736,10 +738,10 @@ need's `uuid` field and its id — so a rename keeps them, for every element tha
    column name. **Check:** the run prints a line for `components.csv` and one for `scheduling.csv`,
    and no `Error:`.
 4. **Tell the requirements team to declare `uuid`.** Their `conf.py` adds the field `uuid` to
-   `needs_fields`, with `"parse_dynamic_functions": False`, and their mapping adds `uuid` to its
-   `ignore` list; without the first, their `-W` build fails on SWCraft's file, and without the
-   second, `swcraft import requirements` refuses their next delivery. Both blocks, as they stand
-   now, are on [the command-line page](cli.md#publishing-the-architecture-to-the-requirements-team).
+   `needs_fields`, with `"parse_dynamic_functions": False`; without it, their `-W` build fails on
+   SWCraft's file. Your import needs no answer for it: a key no answer names is not kept, and the
+   report names it. The block, as it stands now, is on [the command-line
+   page](cli.md#publishing-the-architecture-to-the-requirements-team).
 5. **The requirements team re-points its links once.** Every need of a component, interface,
    composition, port or runnable holding a UUID now has a UUID-form id, `SWC-<uuid>`,
    `PORT-<uuid>` and so on, so a link the team wrote to its old id stops resolving. The old id is the
@@ -765,9 +767,9 @@ need's `uuid` field and its id — so a rename keeps them, for every element tha
 
 *History:* [its release note](release-notes/0.25.0.md).
 
-### From 0.25.x — plans for large changes, script runs and refusals { #upgrading-from-0-25-x }
+### 0.26.0 — plans for large changes, script runs and refusals { #upgrading-from-0-25-x }
 
-<!-- purpose: Upgrading from 0.25.x: the extension, agent files, kiro-cli, agent scripts, refusal codes -->
+<!-- purpose: Upgrading from before 0.26.0: the extension, agent files, kiro-cli, agent scripts, refusal codes -->
 
 **Before:** an assistant could propose a change of any size at once, a scripted `swcraft agent chat`
 run took the answer to each change from the script, and a refusal's text opened with the reason.
@@ -799,14 +801,138 @@ and a refusal opens with what to do next. The model itself needs no change.
    Python script that calls `swcraft_tools.editing.engine.handle_request` passes the scope, the review
    and the notes as `host=HostChannel(...)`.
 
+*History:* [its release note](release-notes/0.26.0.md).
+
+### From 0.26.x — the import asks instead of a mapping file; the trace link search is gone { #upgrading-from-0-26-x }
+
+<!-- purpose: Upgrading from 0.26.x: import answers instead of a mapping file, no trace search, onboard again -->
+
+**Before:** `swcraft import requirements --mapping FILE` read a mapping file of your own that said
+how the team's need types and keys become your requirements (`types`, `fields`, `removed_status`,
+`ignore`); without it a file in SWCraft's own names was read as it is, and a key the import neither
+read nor was told to leave out was refused. In VS Code, **Import Requirements** asked for the mapping
+file and remembered it in the setting `swcraft.requirementsImport.mapping`. **Now:** there is no
+mapping file. The import asks about the file once and keeps your answers in `swcraft.yaml`, under
+`requirements_import`; until a question has an answer it is refused with exit 3, printing the lines
+to add ([Importing requirements](cli.md#importing-requirements)). A key no answer names is no longer
+refused: it is not kept, and the report names it. SWCraft's own trace link search, with its Trace
+Links view, is gone: your AI agent proposes the links instead (step 5). Your model needs no edit by
+hand; the import of step 3 rewrites your requirements and `swcraft.yaml` in a form the release you
+had does not read ([Going back](#going-back)).
+
+These steps are runs of the new release, whose import refuses a project pinned to another one: install
+it and raise the project's pin first ([The procedure](#the-procedure), steps 1 and 2).
+
+1. **Drop `--mapping`** from every import in your scripts. It is refused by name: `Error: --mapping
+   is gone: SWCraft asks once and keeps the answers in swcraft.yaml under requirements_import; run
+   without it.` The mapping file itself is read by nothing any more, but it says your answers in
+   step 2: keep it until the import of step 3 has run, then delete it, and in VS Code the value the
+   setting `swcraft.requirementsImport.mapping` holds in `.vscode/settings.json`, which nothing reads
+   either. **Import Requirements** now asks for the file, then asks its questions in
+   a form in its tab ([In VS Code](vscode.md#importing-requirements)), and asks for a version only
+   when the file names none.
+2. **Answer the questions once.** Run the dry run of the delivery you imported last,
+   `swcraft import requirements --source needs.json --project swcraft.yaml --dry-run`, with the
+   `--baseline` your scripts passed when the file names no `current_version`, and keep it on the
+   runs of step 3 too: once the questions are answered, the import needs a delivery version. It is
+   refused
+   with the questions open and prints the `requirements_import:` lines to add to `swcraft.yaml`.
+   In VS Code, **Import Requirements** on the same file asks the same questions in its form instead.
+   Your mapping file says the answers:
+   - each type under `types` mapped to `req` or `spec` is answered `requirement`, each mapped to
+     `ignore` `not imported`; without `types`, `req` and `spec` are answered `requirement`;
+   - the key `fields` read `asil` from is the field under `asil`, with `{}` (its values were levels
+     already); the one it read `derived_from` from goes under `parent`, the one it read `document`
+     from under `document`. A key spelled exactly `asil`, `derived_from` or `document` that at least
+     one need fills is answered by its name already;
+   - under `status`, each value of the status field is answered `removes` when `removed_status`
+     listed it (`rejected` when there was no `removed_status`) and `kept` otherwise;
+   - `ignore` needs no answer: a key no answer names is not kept;
+   - `revision` is read only from a key spelled `revision`. A team that kept its revision under
+     another name (`rev`) names that field under `context`, which keeps it under its own name;
+   - `title` and `description` are read only from the keys `title` and `content`: a mapping that read
+     them from other keys has the team's file, or your converter, write them there.
+3. **Check, then import.** This check is made on the command line: in VS Code the file's first
+   import shows the summary page, which lists no changed requirement. Run the dry run again. On the delivery you imported last it adds and
+   removes nothing, and says in its header that the file takes over the requirements you imported
+   before (`N requirements of no source taken over by …`): from now on they belong to this file's
+   entry under `requirements_import`. Each of them is listed under *Changed*, raised by one version,
+   with `delivered.type` and `import_source` among its fields: the team's type is kept for the first
+   time, and a requirement's type is compared. So the links to these requirements ask to be confirmed
+   again, once, and *Links now needing confirmation* lists them. The same entries show the team's
+   status now kept under `delivered`, `req_type` back to `req` for a requirement imported as `spec`,
+   and `revision` when it came from another key. A requirement listed as changed in its title, text,
+   ASIL or parents, added or removed shows an answer that says something else than your mapping did.
+   Then run the import without `--dry-run`: it writes the requirements and stores your answers in
+   `swcraft.yaml`. Commit both, and confirm the links again (they are `swcraft check-model`'s
+   warnings).
+4. **Scripts that read the report:** the `Mapping:` line is gone, and *Keys of the needs file* names
+   each key's fate in the new words; the header gains a line when no status value removes a
+   requirement and one when the run stores its answers, and a dry run prints its plan's digest on a
+   `Plan:` line after the summary. A run refused because a question is open exits 3, not 1. The
+   `Summary:` line is unchanged.
+5. **The trace link search is gone.** Which element each requirement belongs to is approved in the
+   [Link Requirements](vscode.md#linking-requirements) tab, where your AI agent proposes it document
+   by document, and **Write** puts the approved links into the model. So:
+   - `swcraft experiment trace`, with `--apply`, `--documents` and `--labelling`, is refused as an
+     unknown kind (exit 2): drop it from your scripts. `swcraft experiment allocation` is unchanged.
+   - `trace-decisions.yaml` beside `swcraft.yaml`, a search's `proposals.json` (under
+     `dist/experiments/` unless its configuration named another `output`) and a configuration file
+     of the trace kind are read by nothing: delete them. A decision in them that you never applied is
+     not carried over: decide that requirement again in the tab. The links already in your model stay
+     as they are.
+   - In VS Code the **Trace Links** view, its **Mark strong** and the panel's *Experiments → Trace
+     Links* are gone, and the setting `swcraft.experiments.trace.config` is read by nothing: delete it
+     from `.vscode/settings.json`. A link awaiting confirmation is confirmed in the tab, by the quick
+     fix on its warning, or through your assistant.
+   - A client of your own that called the assistant's `find` with `for_requirement` or `candidates`
+     is refused: `find` takes names or text alone, and the tool that proposes a document's links is
+     `propose_links`.
+6. **Run SWCraft: Onboard Project again, once, with the same clients**, in a project made with an
+   earlier release, and commit the rewritten files: this is [The procedure](#the-procedure)'s step 4,
+   which then needs no second run. Its instruction files tell the assistant to ask
+   `find` for a requirement's elements, which is now refused. Copilot's agent profile and instructions
+   are replaced whatever they hold, so copy out any change of yours first; `AGENTS.md`, `CLAUDE.md`
+   and Kiro's steering file are replaced only while their first line still says Onboard Project wrote
+   them, and one without that line is kept and named in the output: delete the sentence about
+   `for_requirement` from it by hand. In every project set up for Claude Code, `CLAUDE.md` then holds
+   the same text as `AGENTS.md` instead of a line naming it.
+
+   **A project set up for Copilot together with Codex or Claude Code** takes one edit first: delete the
+   line `"chat.useAgentsMdFile": false` from `.vscode/settings.json`, which onboarding never edits:
+   with it, VS Code's local agent would read the instructions nowhere, and onboarding keeps the full
+   profile and says so. Keep `"chat.useClaudeMdFile": false`. For a project made with `swcraft init
+   --integration moon`, copying `.github/agents/swcraft-architect.agent.md` and `CLAUDE.md` from a
+   fresh scaffold made with the same `--client` values does the same as onboarding. The agent's profile
+   then holds only its name, description and tools, so that Copilot reads the instructions once, from
+   `AGENTS.md`; a `CLAUDE.md` you wrote yourself is kept. Where `AGENTS.md` is your own, not SWCraft's,
+   onboarding keeps the full profile, so that Copilot still reads SWCraft's instructions, and says so;
+   copy the profile from a scaffold only where `AGENTS.md` is SWCraft's. A project for Copilot alone or
+   with Kiro, and one without Copilot, needs no such edit.
+7. **Optional, the traceability page in `moon run :build`:** a project made with an earlier release
+   keeps its `moon.yml`, whose build draws no `trace.html`. To have it drawn, copy the template's
+   `generate-trace` task into your `moon.yml` and add `generate-trace` to the `deps` of
+   `validate-arxml` and of `build`. `swcraft generate trace` and the panel's **Build** draw the page
+   without it.
+
+**A component and a composition of one name** need no change. `swcraft check-model` now reports
+such a pair only when both are written in one package, so a composition and a component of one name
+in two packages — one of them with a `package` of its own — pass it, and `swcraft generate arxml`
+writes each at its own path; a project that passed before passes unchanged and generates the same
+file. An export holding such a pair in two of its packages, which the whole-model import used to stop
+on or import without the composition, is now imported whole; to get that composition, import the
+export again. A composition named like a component's generated `_Implementation` or `_Timing` in
+another package of the export, which earlier releases imported under a changed name, keeps its own
+name on the next import and is placed in a sub-package instead; the composition's file and every
+reference to it change with it. An export declaring a component and a composition at one path — one
+name in one of its packages — is now refused, naming the path; it imported before with one of the two
+lost, or was refused as having no root composition.
+
 ## The procedure { #the-procedure }
 
-<!-- purpose: Upgrading step by step: steps by version, installer, the toolchain_version pin, editor assets, check -->
+<!-- purpose: Upgrading step by step: installer, the toolchain_version pin, steps by version, editor assets, check -->
 
-1. **Take the steps of every release after yours** in *Upgrading by version* above, oldest first,
-   up to the release you install. A release with no subsection asks nothing more than the steps
-   below.
-2. **Run the new archive's installer** — the same file, the same double-click as the first
+1. **Run the new archive's installer** — the same file, the same double-click as the first
    install — and open a new terminal. The new release is installed beside the one you had, the
    `current` link moves to it, the extension is handed to VS Code, and only then is the old
    release removed. Nothing is deleted before the replacement works, which is what makes an
@@ -817,8 +943,13 @@ and a refusal opens with what to do next. The model itself needs no change.
    Close VS Code first if you can. On Windows a directory the editor still has open cannot be
    removed, and the installer says so in one sentence and carries on: the new release is
    already the current one, and the leftover directory goes on the next run. It is untidiness,
-   not a failed upgrade.
-3. **Raise the project's pin, if it has one.** A project may name the release it is built with,
+   not a failed upgrade. If VS Code was open, quit it and start it again, or run **Developer: Reload
+   Window** in each of its windows, before the next step: until then a window runs the extension of
+   the release you had.
+
+   Keep the archive you came from: once the new release works, the installer removes the one you
+   had, and that archive is the way back ([Going back](#going-back)).
+2. **Raise the project's pin, if it has one.** A project may name the release it is built with,
    as `toolchain_version` in its `swcraft.yaml`. When that name and the installed release
    disagree, every `swcraft` command that writes or gates refuses and says both numbers; the read-only
    ones report it and answer anyway. Editing that one line is the whole of the upgrade on the
@@ -826,18 +957,25 @@ and a refusal opens with what to do next. The model itself needs no change.
    next build regenerate instead of handing you the previous release's outputs from its cache.
 
    A project without the field pins nothing and is upgraded by upgrading the machine.
+3. **Take the steps of every release after yours** in *Upgrading by version* above, oldest first,
+   up to the release you install. Each is written for the installed release and run with it, after
+   the two steps above: none needs the release you had, and every command of a step that writes or
+   checks refuses a project still pinned to another release. Where a subsection asks you to run
+   *Onboard Project*, run it once, as step 4, after every subsection's other steps. Make the edits of
+   `swcraft.yaml` this upgrade asks for yourself: the guard does not let Codex edit it
+   ([The model guard under Codex](vscode.md#the-model-guard-under-codex)). A release with no
+   subsection asks nothing more than the steps below.
 4. **Refresh the project's editor assets.** Run **SWCraft: Onboard Project**
-   (`swcraft.onboardProject`) once: it brings the assistant profile, the Copilot instructions
-   and the model guard (`.github/hooks/swcraft.json`) up to date. It overwrites all three, so
-   keep a copy of anything you changed in them. It also writes Codex's model guard,
-   `.codex/hooks.json`, which a project set up earlier does not have: running this command is how
-   it gets one. A `.codex/hooks.json` you already have that is not SWCraft's is left as it is, and
+   (`swcraft.onboardProject`) once, with the clients the project is set up for. When Copilot is
+   among them, it brings the assistant profile, the Copilot instructions and the model guard
+   (`.github/hooks/swcraft.json`) up to date. It overwrites all three, so keep a copy of anything you
+   changed in them. When Codex is among them, it also writes Codex's model guard,
+   `.codex/hooks.json`, which a project set up earlier does not have: running this command is how it
+   gets one. A `.codex/hooks.json` you already have that is not SWCraft's is left as it is, and
    the command says so — add the SWCraft guard's entry to it by hand. If you use Codex, trust the
    hook whenever the file is new or replaced — in Codex's settings in VS Code, with `/hooks` in a
    terminal ([Once per client](vscode.md#once-per-client)); until then the guard does not run and
-   Codex does not say so. Make the edits of `swcraft.yaml` this upgrade asks for yourself:
-   the guard does not let Codex edit it
-   ([The model guard under Codex](vscode.md#the-model-guard-under-codex)). The chat configuration itself needs nothing — the extension registers SWCraft's
+   Codex does not say so. The chat configuration itself needs nothing — the extension registers SWCraft's
    server with the editor rather than writing a file into your project. If an assistant
    reports changes which never appear in your files, [The assistant](assistant.md) explains
    why that is fail-closed rather than broken.

@@ -1,0 +1,962 @@
+{
+  "kind": "requirements-questions",
+  "schemaVersion": 1,
+  "source": {
+    "project": "Brake system requirements",
+    "key": "Brake system requirements",
+    "recognisedBy": "first source",
+    "known": [],
+    "proposedName": "Brake system requirements"
+  },
+  "currentVersion": "SYS-2.1",
+  "needCount": 6,
+  "readNeeds": 5,
+  "types": [
+    {
+      "name": "swreq",
+      "count": 3,
+      "example": "Brake request latency",
+      "typeNames": [
+        "Software Requirement"
+      ]
+    },
+    {
+      "name": "sysreq",
+      "count": 2,
+      "example": "Braking distance",
+      "typeNames": [
+        "System Requirement"
+      ]
+    },
+    {
+      "name": "test",
+      "count": 1,
+      "example": "Brake request latency test",
+      "typeNames": [
+        "Test Case"
+      ]
+    }
+  ],
+  "keys": [
+    {
+      "key": "arch",
+      "held": 5,
+      "filled": 5,
+      "example": {},
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": {},
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "completion",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "constraints",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "constraints_error",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "constraints_passed",
+      "held": 5,
+      "filled": 5,
+      "example": true,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": true,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "constraints_results",
+      "held": 5,
+      "filled": 5,
+      "example": {},
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": {},
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "content",
+      "held": 5,
+      "filled": 5,
+      "example": "The software shall forward a brake request within 10 ms, as :need:`SYS_001` requires.",
+      "linkField": false,
+      "fate": "description",
+      "distinctValues": 5,
+      "values": [
+        {
+          "value": "The software shall forward a brake request within 10 ms, as :need:`SYS_001` requires.",
+          "count": 1
+        },
+        {
+          "value": "The software shall reject a brake request outside 0 to 100 %.",
+          "count": 1
+        },
+        {
+          "value": "The software shall switch the brake light on with every brake request.",
+          "count": 1
+        },
+        {
+          "value": "The vehicle **shall** stop within 40 m from 100 km/h.\n:np:`(p1) The brake request reaches the actuator within 50 ms.`",
+          "count": 1
+        },
+        {
+          "value": "The vehicle shall hold on a 20 % slope.",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "docname",
+      "held": 5,
+      "filled": 5,
+      "example": "index",
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": "index",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "doctype",
+      "held": 5,
+      "filled": 5,
+      "example": ".rst",
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": ".rst",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "duration",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "external_css",
+      "held": 5,
+      "filled": 5,
+      "example": "external_link",
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": "external_link",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "external_url",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "has_dead_links",
+      "held": 5,
+      "filled": 5,
+      "example": false,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": false,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "has_forbidden_dead_links",
+      "held": 5,
+      "filled": 5,
+      "example": false,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": false,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "id",
+      "held": 5,
+      "filled": 5,
+      "example": "SW_001",
+      "linkField": false,
+      "fate": "identity",
+      "distinctValues": 5,
+      "values": [
+        {
+          "value": "SW_001",
+          "count": 1
+        },
+        {
+          "value": "SW_002",
+          "count": 1
+        },
+        {
+          "value": "SW_003",
+          "count": 1
+        },
+        {
+          "value": "SYS_001",
+          "count": 1
+        },
+        {
+          "value": "SYS_002",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "is_external",
+      "held": 5,
+      "filled": 5,
+      "example": false,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": false,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "is_import",
+      "held": 5,
+      "filled": 5,
+      "example": false,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": false,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "is_modified",
+      "held": 5,
+      "filled": 5,
+      "example": false,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": false,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "jinja_content",
+      "held": 5,
+      "filled": 5,
+      "example": false,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": false,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "layout",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "lineno",
+      "held": 5,
+      "filled": 5,
+      "example": 22,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 5,
+      "values": [
+        {
+          "value": 22,
+          "count": 1
+        },
+        {
+          "value": 31,
+          "count": 1
+        },
+        {
+          "value": 38,
+          "count": 1
+        },
+        {
+          "value": 4,
+          "count": 1
+        },
+        {
+          "value": 15,
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "links",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": true,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "links_back",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "mirror",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "modifications",
+      "held": 5,
+      "filled": 5,
+      "example": 0,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": 0,
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "parent",
+      "held": 5,
+      "filled": 3,
+      "example": [
+        "SYS_001.p1"
+      ],
+      "linkField": true,
+      "fate": "field",
+      "distinctValues": 5,
+      "values": [
+        {
+          "value": "SYS_001.p1",
+          "count": 1
+        },
+        {
+          "value": "SW_001",
+          "count": 1
+        },
+        {
+          "value": "SYS_001[status==\"approved\"]",
+          "count": 1
+        },
+        {
+          "value": "SYS_001",
+          "count": 1
+        },
+        {
+          "value": "SYS_001.p1[[tags[0]==\"brake\"]]",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "parent_back",
+      "held": 5,
+      "filled": 2,
+      "example": [
+        "SW_002"
+      ],
+      "linkField": false,
+      "fate": "mirror",
+      "distinctValues": 3,
+      "values": [
+        {
+          "value": "SW_002",
+          "count": 2
+        },
+        {
+          "value": "SW_001",
+          "count": 1
+        },
+        {
+          "value": "SW_003",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "parent_need",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "parent_needs",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": true,
+      "fate": "built",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "parent_needs_back",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "mirror",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "parts",
+      "held": 5,
+      "filled": 5,
+      "example": {},
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 2,
+      "values": [
+        {
+          "value": {},
+          "count": 4
+        },
+        {
+          "value": {
+            "p1": {
+              "content": " The brake request reaches the actuator within 50 ms.",
+              "id": "p1",
+              "parent_back": [
+                "SW_001",
+                "SW_003"
+              ]
+            }
+          },
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "post_content",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "post_template",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "pre_content",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "pre_template",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "rev",
+      "held": 5,
+      "filled": 3,
+      "example": "2",
+      "linkField": false,
+      "fate": "kept",
+      "distinctValues": 3,
+      "values": [
+        {
+          "value": "2",
+          "count": 1
+        },
+        {
+          "value": "3",
+          "count": 1
+        },
+        {
+          "value": "1",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "reviewer",
+      "held": 5,
+      "filled": 1,
+      "example": "R. Team",
+      "linkField": false,
+      "fate": "kept",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": "R. Team",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "safety",
+      "held": 5,
+      "filled": 3,
+      "example": "B(C)",
+      "linkField": false,
+      "fate": "field",
+      "distinctValues": 3,
+      "values": [
+        {
+          "value": "B(C)",
+          "count": 1
+        },
+        {
+          "value": "QM",
+          "count": 1
+        },
+        {
+          "value": "C",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "section_name",
+      "held": 5,
+      "filled": 5,
+      "example": "Brake system requirements",
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": "Brake system requirements",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "sections",
+      "held": 5,
+      "filled": 5,
+      "example": [
+        "Brake system requirements"
+      ],
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": "Brake system requirements",
+          "count": 5
+        }
+      ]
+    },
+    {
+      "key": "signature",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "status",
+      "held": 5,
+      "filled": 5,
+      "example": "approved",
+      "linkField": false,
+      "fate": "field",
+      "distinctValues": 3,
+      "values": [
+        {
+          "value": "approved",
+          "count": 2
+        },
+        {
+          "value": "open",
+          "count": 2
+        },
+        {
+          "value": "obsolete",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "style",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "tags",
+      "held": 5,
+      "filled": 1,
+      "example": [
+        "brake"
+      ],
+      "linkField": false,
+      "fate": "not kept",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": "brake",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "template",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": false,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "title",
+      "held": 5,
+      "filled": 5,
+      "example": "Brake request latency",
+      "linkField": false,
+      "fate": "title",
+      "distinctValues": 5,
+      "values": [
+        {
+          "value": "Brake request latency",
+          "count": 1
+        },
+        {
+          "value": "Brake request plausibility",
+          "count": 1
+        },
+        {
+          "value": "Brake light",
+          "count": 1
+        },
+        {
+          "value": "Braking distance",
+          "count": 1
+        },
+        {
+          "value": "Parking hold",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "key": "type",
+      "held": 5,
+      "filled": 5,
+      "example": "swreq",
+      "linkField": false,
+      "fate": "identity",
+      "distinctValues": 2,
+      "values": [
+        {
+          "value": "swreq",
+          "count": 3
+        },
+        {
+          "value": "sysreq",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "key": "type_name",
+      "held": 5,
+      "filled": 5,
+      "example": "Software Requirement",
+      "linkField": false,
+      "fate": "built",
+      "distinctValues": 2,
+      "values": [
+        {
+          "value": "Software Requirement",
+          "count": 3
+        },
+        {
+          "value": "System Requirement",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "key": "verifies",
+      "held": 5,
+      "filled": 0,
+      "example": null,
+      "linkField": true,
+      "fate": "not kept",
+      "distinctValues": 0,
+      "values": []
+    },
+    {
+      "key": "verifies_back",
+      "held": 5,
+      "filled": 2,
+      "example": [
+        "TC_001"
+      ],
+      "linkField": false,
+      "fate": "mirror",
+      "distinctValues": 1,
+      "values": [
+        {
+          "value": "TC_001",
+          "count": 2
+        }
+      ]
+    }
+  ],
+  "fields": [
+    {
+      "key": "docname",
+      "filled": 5,
+      "example": "index"
+    },
+    {
+      "key": "parent",
+      "filled": 3,
+      "example": [
+        "SYS_001.p1"
+      ]
+    },
+    {
+      "key": "rev",
+      "filled": 3,
+      "example": "2"
+    },
+    {
+      "key": "reviewer",
+      "filled": 1,
+      "example": "R. Team"
+    },
+    {
+      "key": "safety",
+      "filled": 3,
+      "example": "B(C)"
+    },
+    {
+      "key": "status",
+      "filled": 5,
+      "example": "approved"
+    },
+    {
+      "key": "tags",
+      "filled": 1,
+      "example": [
+        "brake"
+      ]
+    }
+  ],
+  "levels": [
+    "QM",
+    "A",
+    "B",
+    "C",
+    "D",
+    "QM(A)",
+    "QM(B)",
+    "QM(C)",
+    "QM(D)",
+    "A(B)",
+    "A(C)",
+    "A(D)",
+    "B(B)",
+    "B(C)",
+    "B(D)",
+    "C(C)",
+    "C(D)",
+    "D(D)",
+    "not set"
+  ],
+  "answers": {
+    "types": {
+      "answer": {
+        "swreq": "requirement",
+        "sysreq": "requirement",
+        "test": "not imported"
+      },
+      "origin": "draft"
+    },
+    "asil": {
+      "answer": {
+        "safety": {}
+      },
+      "origin": "draft"
+    },
+    "parent": {
+      "answer": [
+        "parent"
+      ],
+      "origin": "draft"
+    },
+    "document": {
+      "answer": [],
+      "origin": "draft"
+    },
+    "status": {
+      "answer": {
+        "status": {
+          "approved": "kept",
+          "open": "kept",
+          "obsolete": "removes"
+        }
+      },
+      "origin": "draft"
+    },
+    "context": {
+      "answer": [
+        "rev",
+        "reviewer"
+      ],
+      "origin": "draft"
+    }
+  },
+  "contextQuestion": {
+    "optional": true,
+    "choices": [
+      "docname",
+      "parent",
+      "rev",
+      "reviewer",
+      "safety",
+      "status",
+      "tags"
+    ]
+  },
+  "openQuestions": [],
+  "clashes": [],
+  "consequences": [
+    {
+      "answer": "asil",
+      "sentence": "No ASIL: the requirements take no part in the safety checks"
+    },
+    {
+      "answer": "parent",
+      "sentence": "No parent: there is no chain to the requirements they derive from"
+    },
+    {
+      "answer": "document",
+      "sentence": "No document: every requirement is in one group, without a document"
+    },
+    {
+      "answer": "status",
+      "sentence": "No status: no requirement is left out because of its status"
+    }
+  ]
+}

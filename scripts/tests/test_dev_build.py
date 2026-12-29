@@ -120,7 +120,7 @@ class TestBuildCommand:
 
 class TestBuildPlan:
     def test_step_sequence_and_order(self, tmp_path):
-        """clean -> check-model -> generate arxml/diagrams/needs -> (schema) -> validate."""
+        """clean -> check-model -> generate arxml/diagrams/needs/trace -> (schema) -> validate."""
         steps = _DEV.plan_build(dev_context(tmp_path))
         assert _labels(steps) == [
             "remove the previous outputs (examples/basic)",
@@ -128,6 +128,7 @@ class TestBuildPlan:
             "generate arxml (examples/basic)",
             "generate diagrams (examples/basic)",
             "generate needs (examples/basic)",
+            "generate trace (examples/basic)",
             "provision the AUTOSAR XSD (optional)",
             "validate the generated ARXML",
         ]
@@ -186,7 +187,7 @@ class TestReferenceOutputsMatchTheManifest:
     """``dev.py`` cannot read the manifest's YAML, so its mirrored output paths are pinned here."""
 
     def test_the_mirrored_paths_are_exactly_the_manifest_outputs(self):
-        """The mirrored paths are the manifest's ARXML and ``needs.json`` outputs and every diagram file.
+        """The mirrored paths are the manifest's ARXML and needs outputs, every diagram file and the trace page.
 
         The diagram files are those the generator writes for this model, held to the generator's golden
         output, so a model change that adds or removes a view fails here by name instead of leaving a stale
@@ -197,13 +198,15 @@ class TestReferenceOutputsMatchTheManifest:
         )
         golden = REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "diagrams_golden" / "basic"
         views = {f"{manifest['views_root']}/{entry.name}" for entry in golden.iterdir()}
-        assert set(_DEV.REFERENCE_OUTPUTS) == {manifest["outputs"]["arxml"]} | views | {manifest["outputs"]["needs"]}
+        trace = f"{manifest['dist_root']}/trace.html"
+        expected = {manifest["outputs"]["arxml"]} | views | {manifest["outputs"]["needs"], trace}
+        assert set(_DEV.REFERENCE_OUTPUTS) == expected
         assert len(_DEV.REFERENCE_OUTPUTS) == len(set(_DEV.REFERENCE_OUTPUTS))
         assert "views/model.c4" not in _DEV.REFERENCE_OUTPUTS
 
     def test_the_views_sit_between_the_arxml_and_the_needs_json_in_the_generators_order(self):
         views = [output for output in _DEV.REFERENCE_OUTPUTS if output.startswith("views/")]
-        assert _DEV.REFERENCE_OUTPUTS == ("dist/model.arxml", *views, "dist/needs.json")
+        assert _DEV.REFERENCE_OUTPUTS == ("dist/model.arxml", *views, "dist/needs.json", "dist/trace.html")
         assert not any(output.startswith("dist/needs/") for output in _DEV.REFERENCE_OUTPUTS)
         assert views[-2:] == ["views/report.txt", "views/index.html"]
 
@@ -420,7 +423,7 @@ class TestRealReferenceBuild:
 
         log = _execute(_DEV.plan_build(context), env=_offline_env())
 
-        assert [code for _, code, _ in log] == [0] * 7, log
+        assert [code for _, code, _ in log] == [0] * 8, log
         _DEV.verify_build_outputs(context)
         for path in _DEV.reference_outputs(repo_root):
             assert path.stat().st_size > 0, path
@@ -475,7 +478,7 @@ class TestRealReferenceBuild:
         context = _real_context(repo_root)
 
         first = _execute(_DEV.plan_build(context), env=_offline_env())
-        assert [code for _, code, _ in first] == [0] * 7, first
+        assert [code for _, code, _ in first] == [0] * 8, first
         outputs = _DEV.reference_outputs(repo_root)
         assert all(path.is_file() for path in outputs)
         (arxml,) = [path for path in outputs if path.suffix == ".arxml"]

@@ -62,6 +62,7 @@ import {
   HOOK_ASSET_NAME,
   hookPath,
   INSTRUCTIONS_ASSET_NAME,
+  MARKDOWN_MARKER_LINE,
   planAgentProfileNotice,
 } from "./onboarding";
 import { onboardingAssetsDir } from "./onboardProject";
@@ -315,6 +316,102 @@ test("the health check passes the hook reading and the PATH probe into HealthInp
     }),
   });
   assert.deepEqual(unset.events, toolingEvents(differing, [other.installed, other.onPath]));
+});
+
+/**
+ * Check Editor Tooling over a project set up beside Codex whose `AGENTS.md` holds *agentsMd* and
+ * whose profile is the bundled *held* asset; the events and the input they are expected from,
+ * the profile row compared with the bundled *expected* asset.
+ */
+async function besideCodex(
+  agentsMd: string,
+  held: (profile: { asset: string }) => string,
+  expected: (profile: { asset: string }) => string,
+): Promise<{ events: string[]; expectedEvents: string[]; agentProfile: ResourceHealth }> {
+  const box = machine({ onPath: true });
+  const extensionPath = install({ schemas: SCHEMAS });
+  const bundled = (name: string) =>
+    fs.readFileSync(path.join(onboardingAssetsDir(extensionPath), name));
+  const { profile } = loadClientTable(onboardingAssetsDir(extensionPath)).copilotCompanionSettings;
+  const dir = project({
+    ".github/copilot-instructions.md": "mine\n",
+    ".codex/config.toml": "",
+    "AGENTS.md": agentsMd,
+  });
+  fs.mkdirSync(path.dirname(hookPath(dir)), { recursive: true });
+  fs.writeFileSync(hookPath(dir), asset(HOOK_ASSET_NAME));
+  fs.mkdirSync(path.dirname(agentProfilePath(dir)), { recursive: true });
+  fs.writeFileSync(agentProfilePath(dir), bundled(held(profile)));
+  const fake = host(box, extensionPath);
+  fake.project = dir;
+  fake.setting = box.onPath;
+  await new EditorHealth(fake).checkEditorTooling();
+  const agentProfile = checkAgentProfile(bundled(held(profile)), bundled(expected(profile)));
+  const input = healthInput(fake, extensionPath, {
+    toolchain: toolchainRow(box.onPath, "setting", { pathResolution: box.onPath }),
+    agentProfile,
+    modelGuard: checkModelGuard({
+      hook: fs.readFileSync(hookPath(dir)),
+      bundled: bundled(HOOK_ASSET_NAME),
+      pathResolution: box.onPath,
+      pathVersion: printed(VERSION),
+      extensionVersion: VERSION,
+    }),
+  });
+  return { events: fake.events, expectedEvents: toolingEvents(input, [box.onPath]), agentProfile };
+}
+
+test("the agent profile row compares a project set up beside Codex over SWCraft's AGENTS.md with the companion profile", async () => {
+  const { events, expectedEvents, agentProfile } = await besideCodex(
+    `${MARKDOWN_MARKER_LINE}\n# SWCraft\n`,
+    (profile) => profile.asset,
+    (profile) => profile.asset,
+  );
+  assert.equal(agentProfile.status, "ok");
+  assert.deepEqual(events, expectedEvents);
+});
+
+test("the agent profile row compares a project beside Codex over its own AGENTS.md with the whole profile", async () => {
+  // The companion profile there leaves Copilot without SWCraft's instructions: the row says so.
+  const { events, expectedEvents, agentProfile } = await besideCodex(
+    "# Our own agents\n",
+    (profile) => profile.asset,
+    () => AGENT_ASSET_NAME,
+  );
+  assert.equal(agentProfile.status, "warning");
+  assert.deepEqual(events, expectedEvents);
+});
+
+test("an unreadable client table is a channel line, and the agent profile row is a problem, never a silent pass", async () => {
+  const box = machine({ onPath: true });
+  const extensionPath = install({ schemas: SCHEMAS });
+  const assets = onboardingAssetsDir(extensionPath);
+  fs.writeFileSync(path.join(assets, "clients.json"), "not json", "utf8");
+  const dir = project({ ".github/copilot-instructions.md": "mine\n" });
+  fs.mkdirSync(path.dirname(agentProfilePath(dir)), { recursive: true });
+  fs.writeFileSync(agentProfilePath(dir), asset(AGENT_ASSET_NAME));
+  const fake = host(box, extensionPath);
+  fake.project = dir;
+  fake.setting = box.onPath;
+  await new EditorHealth(fake).checkEditorTooling();
+  const unreadable = fake.events.filter((event) =>
+    event.startsWith("channel SWCraft: the bundled client table could not be read ("),
+  );
+  assert.equal(unreadable.length, 1, fake.events.join("\n"));
+  assert.ok(
+    unreadable[0].endsWith("so the Copilot rows were judged without it. Reinstall the extension."),
+  );
+  assert.ok(
+    fake.events.indexOf(unreadable[0]) < fake.events.indexOf("channel shown"),
+    "before the report",
+  );
+  // The bundled profile to compare with is not known, so the row is the bundled profile's problem.
+  const row = checkAgentProfile(asset(AGENT_ASSET_NAME), undefined);
+  assert.equal(row.status, "missing");
+  assert.ok(
+    fake.events.some((event) => event.startsWith("channel ") && event.includes(row.message)),
+    fake.events.join("\n"),
+  );
 });
 
 test("the health check reads PATH once: an edit of PATH during a probe reaches neither row", async () => {

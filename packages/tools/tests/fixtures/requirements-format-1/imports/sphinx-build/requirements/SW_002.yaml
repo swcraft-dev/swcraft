@@ -1,0 +1,11 @@
+id: SW_002
+title: Brake request plausibility
+description: The software shall reject a brake request outside 0 to 100 %.
+req_type: req
+version: 1
+source: external
+derived_from:
+- SW_001@1
+- SYS_001@1
+document: index
+baseline: SYS-2.1

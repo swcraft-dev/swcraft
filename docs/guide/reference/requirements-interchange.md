@@ -8,14 +8,14 @@
 
 `swcraft import requirements --source FILE` reads one JSON file: a strict profile of the Sphinx-Needs `needs.json` format. A converter from your requirements tool writes it, and the schema below is the one SWCraft ships, in JSON Schema Draft 2020-12, for checking a converter's output before you import it.
 
-The schema cannot express every rule. Its own `description` names the ones SWCraft's reader checks as well, and `swcraft import requirements --dry-run` is the complete check: it reads the file and reports what the import would change, writing nothing.
+The schema cannot express every rule. Its own `description` names the ones SWCraft's reader checks as well, and `swcraft import requirements --dry-run` is the complete check: it reads the file through the answers kept in `swcraft.yaml` and reports what the import would change, writing nothing. While a question is still open, the dry run names it and reads no need.
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://swcraft.dev/contracts/requirements-interchange/requirements-interchange.schema.json",
   "title": "SWCraft requirements interchange file",
-  "description": "A Sphinx-Needs needs.json (format 1), as 'swcraft import requirements --source FILE' reads it with no --mapping: SWCraft's own names, and Sphinx-Needs' own keys allowed beside them. current_version selects one of versions; its name is the baseline (the empty name states none), and its needs are imported. This schema judges every version alike; SWCraft's reader validates the selected version alone, and checks every other one only to be an object whose needs is an object. Seven rules are checked by SWCraft's reader alone: a need's id equals the key it is filed under, needs_amount equals the number of needs, a non-empty current_version names a key of versions, no JSON object repeats a key, a need's id, each parent id and current_version hold no lone surrogate, a key ending in _back mirrors a key that is read or allowed, and each parent id follows the requirement id rule. Under a --mapping, this schema does not judge the file.",
+  "description": "A Sphinx-Needs needs.json (format 1), as 'swcraft import requirements --source FILE' reads it in SWCraft's own names: the keys asil, document, status and derived_from answer their questions by their exact names, and every ASIL value is spelled as a level. Every other key the team fills in holds a field value: a string, a number, true or false, or a list of them, or null; swcraft.yaml answers which of them are kept; the keys Sphinx-Needs writes itself that the import does not keep, and any key ending in _back, are allowed with any value. Which types are imported and what each status value means are answered in swcraft.yaml, never by this schema. current_version selects one of versions; its name is the baseline (the empty name states none), and its needs are imported. This schema judges every version alike; SWCraft's reader validates the selected version alone, and checks every other one only to be an object whose needs is an object. Six rules are checked by SWCraft's reader alone: a need's id equals the key it is filed under, needs_amount equals the number of needs, a non-empty current_version names a key of versions, no JSON object repeats a key, a need's id, each parent id, each kept field and current_version hold no lone surrogate, and each parent id follows the requirement id rule.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -124,9 +124,18 @@ The schema cannot express every rule. Its own `description` names the ones SWCra
       }
     },
     "need": {
-      "description": "A need: the keys SWCraft reads, typed; every key Sphinx-Needs 9.2.0 writes itself and any key ending in _back allowed with any value; any other key refused.",
+      "description": "A need: id, title, content and type, read with no setting; asil, document, status, revision and derived_from, typed as SWCraft's own names read them; every key Sphinx-Needs 9.2.0 writes itself that the import does not keep, and any key ending in _back, allowed with any value; any other key a field value or null.",
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/fieldValue"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
       "required": [
         "id",
         "title",
@@ -141,17 +150,15 @@ The schema cannot express every rule. Its own `description` names the ones SWCra
           "$ref": "#/$defs/text"
         },
         "content": {
-          "description": "The requirement's text as written: Sphinx-Needs' raw directive body, markup included; it becomes the description.",
-          "$ref": "#/$defs/text"
+          "description": "The requirement's text as written: Sphinx-Needs' raw directive body, markup included; it becomes the description. An empty or blank body (a directive with no text) is an empty description.",
+          "type": "string"
         },
         "type": {
-          "enum": [
-            "req",
-            "spec"
-          ]
+          "description": "The team's own type, kept in delivered; swcraft.yaml answers whether its needs are imported.",
+          "type": "string"
         },
         "status": {
-          "description": "Read and not stored; exactly \"rejected\" removes the requirement.",
+          "description": "The status, when no answer names another field; swcraft.yaml answers what each value means: kept, or removes the requirement. Kept in delivered as written.",
           "type": [
             "string",
             "null"
@@ -209,11 +216,6 @@ The schema cannot express every rule. Its own `description` names the ones SWCra
         "docname": true,
         "lineno": true,
         "lineno_content": true,
-        "tags": true,
-        "collapse": true,
-        "hide": true,
-        "layout": true,
-        "style": true,
         "arch": true,
         "is_import": true,
         "is_external": true,
@@ -231,14 +233,10 @@ The schema cannot express every rule. Its own `description` names the ones SWCra
         "id_parent": true,
         "id_complete": true,
         "jinja_content": true,
-        "template": true,
-        "pre_template": true,
-        "post_template": true,
         "pre_content": true,
         "post_content": true,
         "has_dead_links": true,
         "has_forbidden_dead_links": true,
-        "constraints": true,
         "constraints_results": true,
         "constraints_passed": true,
         "constraints_error": true,
@@ -247,10 +245,7 @@ The schema cannot express every rule. Its own `description` names the ones SWCra
         "section_name": true,
         "signature": true,
         "parent_need": true,
-        "links": true,
         "parent_needs": true,
-        "duration": true,
-        "completion": true,
         "url": true,
         "user": true,
         "avatar": true,
@@ -267,6 +262,28 @@ The schema cannot express every rule. Its own `description` names the ones SWCra
       "patternProperties": {
         "_back$": true
       }
+    },
+    "fieldValue": {
+      "description": "A field value, as a Sphinx-Needs project's own field holds it: a string, a number, true or false, or a list of them.",
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        }
+      ]
     }
   }
 }

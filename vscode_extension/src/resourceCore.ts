@@ -264,7 +264,7 @@ export function isResourceRefusal(
 //
 // The colours are the theme ids the panel's other views use (`charts.green`, `charts.yellow`,
 // `errorForeground`), plus `charts.blue` for an `info` finding; the icons are the Problems panel's
-// `error` / `warning` / `info` and the Trace Links view's `check`.
+// `error` / `warning` / `info` and a `check`.
 
 /** A ThemeIcon by id, with an optional ThemeColor id. */
 export interface ResourceIcon {

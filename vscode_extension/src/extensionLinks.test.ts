@@ -1,7 +1,7 @@
 // The extension's links driven through a recording fake host and a real `GuideSession` over a
 // fake `swcraft docs` child: Open Guide and the guide page every guide link opens (the serve on
 // the guide's own channel, the mapped address, the one guide tab, the fallbacks, the refusal),
-// the `UriHandler`'s two routes over a temporary model, the rule links' map and their bounded
+// the `UriHandler`'s three routes (two over a temporary model), the rule links' map and their bounded
 // wait, and the guide's spawner.
 //
 // What these do not reach: the host's VS Code implementation in commands.ts (one expression per
@@ -47,6 +47,8 @@ import {
   RULE_LINK_CALL_LIMIT_MS,
   RULES_PAGE,
   RuleLinkResolver,
+  TRACE_URI_PATH,
+  traceLinkAction,
   type UriParts,
 } from "./helpLinks";
 import {
@@ -57,6 +59,7 @@ import {
   type FakeLink,
   settle,
 } from "./testSupport";
+import { TRACE_TAB_COMMAND } from "./tracePageTab";
 
 const EXTENSION_ID = "swcraft.swcraft-vscode";
 const SERVED = "http://127.0.0.1:4321/";
@@ -315,6 +318,26 @@ test("the URI handler takes the model route first: a model link opens with no gu
         member: null,
       },
     ]);
+  }
+});
+
+test("the URI handler's trace route runs Show Traceability, spawns nothing and opens no guide session", async () => {
+  const { host, links } = setup();
+  await links.handleUri({
+    scheme: "vscode",
+    authority: EXTENSION_ID,
+    path: TRACE_URI_PATH,
+    query: "windowId=1",
+  });
+  assert.deepEqual(host.events, [`execute ${TRACE_TAB_COMMAND} []`]);
+
+  const forged = setup();
+  const link = { scheme: "vscode", authority: "someone.else", path: TRACE_URI_PATH, query: "" };
+  await forged.links.handleUri(link);
+  const action = traceLinkAction(link, EXTENSION_ID);
+  assert.equal(action.kind, "log");
+  if (action.kind === "log") {
+    assert.deepEqual(forged.host.events, [`channel ${action.line}`]);
   }
 });
 

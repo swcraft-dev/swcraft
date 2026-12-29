@@ -857,7 +857,7 @@ def test_duplicate_runnable_name_second_skipped_first_kept():
     assert "duplicate runnable name" in reason.lower()
 
 
-# A negative MIN-START-INTERVAL is skip+reported: `r.min_start_interval or 0.0` substitutes only falsy values.
+# A negative MINIMUM-START-INTERVAL is skip+reported: `r.min_start_interval or 0.0` substitutes only falsy values.
 
 
 def test_negative_min_start_interval_is_skipped_not_crashed():
@@ -897,11 +897,11 @@ def test_negative_min_start_interval_is_skipped_not_crashed():
 
     reason = _skip_reason(swc_skip_log, "/Pkg/Components/BadIntervalSwc/Behavior/Run1")
     assert reason is not None
-    assert "min-start-interval" in reason.lower()
+    assert "minimum-start-interval" in reason.lower()
 
 
-# A NaN PERIOD/MIN-START-INTERVAL passes `<= 0`/`< 0` guards: it would crash the import for PERIOD or write
-# `nan` for MIN-START-INTERVAL. Built via the raw dataclasses, past `parse_float_literal`'s NaN filter, to
+# A NaN PERIOD/MINIMUM-START-INTERVAL passes `<= 0`/`< 0` guards: it would crash the import for PERIOD or write
+# `nan` for MINIMUM-START-INTERVAL. Built via the raw dataclasses, past `parse_float_literal`'s NaN filter, to
 # pin the guard in `map_swcs` itself.
 
 
@@ -974,7 +974,7 @@ def test_nan_min_start_interval_is_skipped_not_silently_written():
 
     reason = _skip_reason(swc_skip_log, "/Pkg/Components/NanIntervalSwc/Behavior/Run1")
     assert reason is not None
-    assert "min-start-interval" in reason.lower()
+    assert "minimum-start-interval" in reason.lower()
 
 
 # The runnable's access points (DATA-RECEIVE-POINT-BY-ARGUMENTS / -BY-VALUES / DATA-SEND-POINTS /
@@ -1712,7 +1712,7 @@ class TestAccessSkips:
         _model, swcs, swc_skip_log = _map_fragment(tmp_path, _access_fragment(extra_runnables=extra))
         assert [r.name for r in _by_swc_name(swcs, "Control").swc.runnables] == ["ControlRun"]
         interval_reason, duplicate_reason = [e.reason for e in swc_skip_log if e.path == bad_path]
-        assert "MIN-START-INTERVAL must be >= 0 and finite" in interval_reason
+        assert "MINIMUM-START-INTERVAL must be >= 0 and finite" in interval_reason
         assert "duplicate runnable name 'Bad'" in duplicate_reason
         [(path, reason)] = _access_skips(swc_skip_log)
         assert path == f"{bad_path}/R_rSpeed_valid"

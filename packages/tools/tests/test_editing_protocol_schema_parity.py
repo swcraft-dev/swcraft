@@ -194,35 +194,6 @@ SYNTHETIC_RESPONSES: dict[str, dict[str, Any]] = {
         ],
         "value": {"count": 0, "identities": []},
     },
-    # The count of links left out and the read that pages them, carried together
-    # beside a full list of sixteen, with `places` at "none": the branch the shipped
-    # `find-for-requirement-existing-links-bounded` vector does not take.
-    "find-for-requirement-links-left-out": {
-        "response": "find",
-        "baseline": "rev1:9f4c2a7be3d18056",
-        "for_requirement": "REQ_EXAMPLE_002",
-        "neighbours": 0,
-        "places": "none",
-        "existing_links": [
-            {
-                "address": {"layer": "interfaces", "element": f"ILink{index:02d}"},
-                "target": {"kind": "interface", "owner": None, "name": f"ILink{index:02d}"},
-                "member": "REQ_EXAMPLE_002@1",
-                "version": 1,
-                "confirmed": True,
-            }
-            for index in range(1, protocol.FIND_EXISTING_LINKS_MAX + 1)
-        ],
-        "existing_links_more": 4,
-        "existing_links_read": {
-            "operation": "read",
-            "address": {"layer": "requirements"},
-            "form": "index",
-            "where": [{"field": "id", "equals": "REQ_EXAMPLE_002"}],
-            "limit": 50,
-            "derived": ["realised_by"],
-        },
-    },
     "change-set-committed": {
         "response": "change_set",
         "status": "committed",
@@ -890,32 +861,6 @@ class TestTheKernelParserAgrees:
         schema = _load(PROTOCOL_PATH)["$defs"]["readManyRequest"]
         assert schema["properties"]["addresses"]["maxItems"] == protocol.READ_BATCH_MAX == 16
         assert schema["properties"]["addresses"]["minItems"] == 1
-
-    def test_the_schemas_existing_links_bound_is_the_protocols(self) -> None:
-        """``existing_links``' ``maxItems``, and its ``minItems`` beside a count, are ``FIND_EXISTING_LINKS_MAX``."""
-        schema = _load(PROTOCOL_PATH)["$defs"]["findCandidatesResponse"]
-        assert schema["properties"]["existing_links"]["maxItems"] == protocol.FIND_EXISTING_LINKS_MAX == 16
-        listed = schema["dependentSchemas"]["existing_links_more"]["properties"]["existing_links"]
-        assert listed == {"minItems": protocol.FIND_EXISTING_LINKS_MAX}
-
-    @pytest.mark.parametrize(
-        ("listed", "left_out", "taken"),
-        [(16, False, True), (17, False, False), (16, True, True), (17, True, False), (15, True, False)],
-        ids=["sixteen", "seventeen", "sixteen-and-a-count", "seventeen-and-a-count", "fifteen-and-a-count"],
-    )
-    def test_the_schema_and_the_parser_take_a_count_only_beside_sixteen_links(
-        self, listed: int, left_out: bool, taken: bool
-    ) -> None:
-        """At most sixteen links, and ``existing_links_more`` only beside exactly sixteen -- on both sides."""
-        document = copy.deepcopy(SYNTHETIC_RESPONSES["find-for-requirement-links-left-out"])
-        document["existing_links"] = [document["existing_links"][0]] * listed
-        if not left_out:
-            del document["existing_links_more"], document["existing_links_read"]
-        assert RESPONSE_VALIDATOR.is_valid(document) is taken
-        assert _parser_takes_response(document) is taken
-        if not taken:
-            with pytest.raises(EnvelopeError):
-                protocol.FindCandidatesResponse.from_json(document)
 
     def test_the_schema_and_both_parsers_take_max_entries_and_refuse_one_more(self) -> None:
         """Eight self-joins are a request on all three; a ninth is refused by all three."""

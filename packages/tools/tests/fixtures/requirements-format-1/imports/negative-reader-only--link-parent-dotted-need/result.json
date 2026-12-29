@@ -1,0 +1,18 @@
+{
+  "case": "negative-reader-only--link-parent-dotted-need",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative-reader-only/link-parent-dotted-need.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/link-parent-dotted-need.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/link-parent-dotted-need.json: /versions/SRS-1/needs/SWR-1/derived_from/0: 'SYS.REQ.12' names the need 'SYS.REQ.12', whose id holds '.': Sphinx-Needs 9.2.0 reads a link to it as the need 'SYS' and a part, under every configuration, so it cannot link such an id and SWCraft does not support it as a parent\n",
+  "written": [],
+  "removed": []
+}

@@ -75,7 +75,7 @@ EXCLUSIVE_AREAS = Marker("EXCLUSIVE-AREAS", "exclusive areas and exclusive area 
 DATA_EVENTS = Marker("DATA-EVENTS", "data-received events declared")
 
 #: The implicit access marker, the seventh ``SD``: an implicit access is written as
-#: a ``DATA-READ-ACCESS`` or ``DATA-WRITE-ACCESS``, so an explicit form means
+#: a ``DATA-READ-ACCESSS`` or ``DATA-WRITE-ACCESSS`` entry, so an explicit form means
 #: *explicit*. Exports before contract ``12.7.0`` wrote every access explicitly.
 #: ``ACCESS-POINTS``' text ``explicit`` is a capability token, not a claim about accesses.
 IMPLICIT_ACCESS = Marker("IMPLICIT-ACCESS", "implicit reads and writes declared")

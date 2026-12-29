@@ -120,9 +120,9 @@ READ_ONLY_TOOLS = frozenset(
 )
 
 #: The MCP tools that write into the project (``build`` and ``validate`` move the previous ARXML
-#: aside) or have a person asked about writing (``change_plan``), so need ``"project": "fresh"``.
-#: The two sets' union is held equal to the server's tools.
-WRITING_TOOLS = frozenset({"change_set", "change_plan", "build", "validate", "export_component"})
+#: aside, ``propose_links`` saves into the links store) or have a person asked about writing
+#: (``change_plan``), so need ``"project": "fresh"``. The two sets' union is held equal to the server's tools.
+WRITING_TOOLS = frozenset({"change_set", "change_plan", "build", "validate", "export_component", "propose_links"})
 
 #: How long one ``swcraft`` step may run before it fails, well under the tree's whole budget.
 CLI_TIMEOUT_SECONDS = 60

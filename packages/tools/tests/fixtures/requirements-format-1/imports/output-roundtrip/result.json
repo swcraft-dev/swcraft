@@ -1,0 +1,25 @@
+{
+  "case": "output-roundtrip",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/output/needs.json",
+  "mapping": "packages/tools/tests/fixtures/contracts/requirements-interchange/output/roundtrip.needs-mapping.yaml",
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/needs.json",
+    "--project",
+    "swcraft.yaml",
+    "--mapping",
+    "../source/roundtrip.needs-mapping.yaml"
+  ],
+  "exit": 0,
+  "stdout": "Requirements import: baseline SYS-2.1 (from the file)\nMapping: ../source/roundtrip.needs-mapping.yaml\nNot imported: 5 needs of a type the mapping ignores (arch_element)\nSummary: 2 added, 0 changed, 0 removed, 2 stubs created, 0 source updates\n\nAdded:\n  AR_001 (v1)\n  AS_001 (v1)\n\nStubs created:\n  SYS_001 (v1), named by AR_001\n  SWC-2eb833c9-26d0-4118-9c85-429e7af60c9c (v1), named by AR_001\n",
+  "stderr": "",
+  "written": [
+    "AR_001.yaml",
+    "AS_001.yaml",
+    "SWC-2eb833c9-26d0-4118-9c85-429e7af60c9c.yaml",
+    "SYS_001.yaml"
+  ],
+  "removed": []
+}

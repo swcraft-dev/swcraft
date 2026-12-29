@@ -10,7 +10,6 @@ import type {
   TreeItemCollapsible,
   TreeItemRecord,
 } from "./activityTree";
-import { traceTreeItem } from "./traceAdapter";
 
 const COLLAPSIBLE_STATES: Readonly<Record<TreeItemCollapsible, vscode.TreeItemCollapsibleState>> = {
   expanded: vscode.TreeItemCollapsibleState.Expanded,
@@ -18,11 +17,8 @@ const COLLAPSIBLE_STATES: Readonly<Record<TreeItemCollapsible, vscode.TreeItemCo
   none: vscode.TreeItemCollapsibleState.None,
 };
 
-/** The `vscode.TreeItem` that draws *record*: a trace node through `traceTreeItem`. */
+/** The `vscode.TreeItem` that draws *record*. */
 function treeItemOf(record: TreeItemRecord): vscode.TreeItem {
-  if ("trace" in record) {
-    return traceTreeItem(record.trace);
-  }
   const item = new vscode.TreeItem(record.label, COLLAPSIBLE_STATES[record.collapsible]);
   if (record.id !== undefined) {
     item.id = record.id;

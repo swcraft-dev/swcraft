@@ -1,7 +1,7 @@
 """Each of the agent task benchmark's search and containment questions is ONE ``read`` the server answers.
 
 What is deterministic the server computes, so the agent never compares two lists in its head.
-Each question of ``packages/tools/tests/fixtures/agent-bench/tasks/`` 11 to 22 is asked as the one
+Each question of ``packages/tools/tests/fixtures/agent-bench/tasks/`` 11 to 21 is asked as the one
 request that answers it (``benchmark_question_support.question_requests``) on the small bench,
 held to the task's own expected answer, to its recorded wire size and to having no ``page``
 block -- one read, not the first page of one. The large-bench twin is
@@ -22,7 +22,6 @@ from typing import Any
 import pytest
 from benchmark_question_support import (
     ask,
-    candidates_for,
     counted,
     found_by_text,
     question_requests,
@@ -53,8 +52,6 @@ RECORDED_WIRE_BYTES = {
     "20": 766,
     # One `find` by `text`.
     "21": 2_322,
-    # One `find` for the requirement.
-    "22": 2_614,
 }
 
 
@@ -212,13 +209,3 @@ def test_21_the_requirements_about_a_topic(bench: Path) -> None:
     expected = _task("21-requirements-about-a-topic")["expect"]["answer"]
     assert found == sorted(expected["mentions_all"])
     assert not set(found) & set(expected["mentions_none"])
-
-
-def test_22_the_candidates_for_a_requirement(bench: Path) -> None:
-    """One ``find`` for the requirement: the trace search's three places, each with a term it shares."""
-    found, size = candidates_for("REQ_BTP_CORE_LOAD", bench)
-    assert size == RECORDED_WIRE_BYTES["22"], f"question 22 answers {size} wire bytes"
-    expected = _task("22-candidates-for-a-requirement")["expect"]["answer"]["candidates"]
-    assert list(found) == expected["top"]
-    for group, terms in expected["terms"].items():
-        assert set(terms) <= set(found[group]), group

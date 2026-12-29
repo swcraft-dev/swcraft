@@ -370,11 +370,15 @@ CONSISTENCY_RULES: dict[str, str] = {
     "name.duplicate-data-element": "One interface declaring a data element name twice.",
     "name.duplicate-operation": "One interface declaring an operation name twice.",
     "name.duplicate-argument": "One operation declaring an argument name twice.",
-    # The `swc` and `compositions` layers share one `/ComponentTypes` `SHORT-NAME` namespace.
-    "name.duplicate-component-type": "A composition name also declared as an SWC.",
+    # A component and a composition share a `SHORT-NAME` name space only where both are written in one package.
+    "name.duplicate-component-type": (
+        "A composition and a component of one name written in one package of the generated ARXML "
+        "(`/ComponentTypes`, or one sub-package both name in `package`)."
+    ),
     "name.duplicate-requirement": "Two requirement files declaring one `id`, which no link can name unambiguously.",
     "name.composition-implementation-collision": (
-        "A composition name colliding with a component's generated `_Implementation`."
+        "A composition name colliding with a component's generated `_Implementation` in the package both are "
+        "written in."
     ),
     # A component's generated `_Timing` is a third sibling in `/ComponentTypes`, reserved only where it is emitted.
     "name.swc-timing-collision": (
@@ -382,7 +386,7 @@ CONSISTENCY_RULES: dict[str, str] = {
     ),
     "name.composition-timing-collision": (
         "A composition name colliding with the generated `_Timing` of a component one of whose runnables "
-        "declares a `wcet`."
+        "declares a `wcet`, in the package both are written in."
     ),
     # Minted by `check_name_uniqueness`: the generated `_Init` constant is a sibling of the interfaces.
     "interface.init-constant-name-collision": (

@@ -853,12 +853,12 @@ class UnresolvedReferences:
 
         The first reference element below the node at *occurrence* whose local tag
         is the referrer's ``attribute`` and whose text is *target*, without entering
-        a child with a ``SHORT-NAME`` of its own (another occurrence). A node the
-        reader did not index, or one holding no such reference, falls back to
-        :meth:`_dest_of` over the referring declaration.
+        a child with a ``SHORT-NAME`` of its own (another occurrence); of a path two
+        declarations share, each one's in document order. A node the reader did not
+        index, or one holding no such reference, falls back to :meth:`_dest_of` over
+        the referring declaration.
         """
-        raw = self._model.path_index.get(occurrence)
-        if raw is not None:
+        for raw in self._model.declarations_at(occurrence):
             for node in _own_descendants(raw.node):
                 if local_tag(node.tag) == referrer.attribute and (node.text or "").strip() == target:
                     return node.get("DEST") or ""
@@ -875,14 +875,12 @@ class UnresolvedReferences:
 
         Read off the live node, since the reader models most references as the path
         string alone. The first reference below the referring element whose text is
-        *target* is the one read.
+        *target* is the one read, below each declaration at the path in document order.
         """
-        raw = self._model.path_index.get(referring_path)
-        if raw is None:
-            return ""
-        for node in raw.node.iter():
-            if (node.text or "").strip() == target:
-                return node.get("DEST") or ""
+        for raw in self._model.declarations_at(referring_path):
+            for node in raw.node.iter():
+                if (node.text or "").strip() == target:
+                    return node.get("DEST") or ""
         return ""
 
 

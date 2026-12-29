@@ -519,12 +519,11 @@ LIST_KEYS = (
     "findings",
     "topology",
     "undeclared_first",
-    "existing_links",
 )
 
 #: The top-level keys of an answer whose integer is printed as it stands: each a count of elements
 #: the reply's structure gives, never a number the model holds.
-COUNT_KEYS = ("neighbours", "undeclared", "declared_zero")
+COUNT_KEYS = ("undeclared", "declared_zero")
 
 #: ``resource_report``'s ``fits`` verdict as a closed token: ``true``, ``false`` or ``null``.
 FITS_TOKENS: dict[object, str] = {True: "yes", False: "no", None: "unknown"}
@@ -950,7 +949,7 @@ NAME_DEPENDENT_CALLS: frozenset[str] = frozenset(
 )
 
 #: The request arguments that ask by text.
-TEXT_ARGUMENTS = frozenset({"text", "for_requirement"})
+TEXT_ARGUMENTS = frozenset({"text"})
 
 #: The fields whose content the passport does not record: a filter over one (``exists`` included)
 #: counts what the generator happened to write there, not what the passport states.

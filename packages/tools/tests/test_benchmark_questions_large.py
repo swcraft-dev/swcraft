@@ -1,4 +1,4 @@
-"""Questions 11 to 22 as one call each on the agent task benchmark's large bench (marked ``slow``).
+"""Questions 11 to 21 as one call each on the agent task benchmark's large bench (marked ``slow``).
 
 The twin of ``test_benchmark_questions_in_one_read.py``: the same requests
 (``benchmark_question_support.question_requests``) with the large bench's names, held to the
@@ -23,7 +23,6 @@ from typing import Any
 import pytest
 from benchmark_question_support import (
     ask,
-    candidates_for,
     counted,
     found_by_text,
     question_requests,
@@ -58,7 +57,6 @@ RECORDED_WIRE_BYTES = {
     "19": 657,
     "20": 513,
     "21": 449,
-    "22": 1_582,
 }
 
 
@@ -283,16 +281,6 @@ def test_the_values_agree_with_the_trace_rules_on_the_large_bench(bench: Path) -
     unallocated, stale = values
     assert unallocated == ["Rq16abcdef", "Rq17abcdef", "Rq18abcdef", "Rq19abcdef"]
     assert sum(stale.values()) == 2
-
-
-def test_22_the_candidates_for_the_hub_requirement(bench: Path) -> None:
-    """One ``find`` for Rq17abcdef: the search ranks the components whose descriptions share its words."""
-    found, size = candidates_for("Rq17abcdef", bench)
-    assert size == RECORDED_WIRE_BYTES["22"], f"question 22 answers {size} wire bytes"
-    expected = _task("22-candidates-for-a-requirement")["expect"]["answer"]["candidates"]
-    assert list(found) == expected["top"]
-    for group, terms in expected["terms"].items():
-        assert set(terms) <= set(found[group]), group
 
 
 # The benchmark's task 24: one `change_set` confirming every link at the new version

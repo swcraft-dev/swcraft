@@ -106,7 +106,7 @@
       ]
     },
     "typeName": {
-      "description": "The published type vocabulary, byte-for-byte as `registry._type_name` / `_scalar_type_name` produce it: a scalar (`string`, `number`, `integer`, `boolean`), an element-kind name (`connector_endpoint`), `value` for a named recursive alias (a scalar, a list, or a mapping, which may nest — `InitValue`, contract `3.1.0`), `list[<member>]` with ` | `-separated members for a discriminated union, or `map[<key>, <value>]`. A structurally equivalent re-spelling is a defect, not a variant: these strings are shipped in the `discover` vectors.",
+      "description": "The published type vocabulary, byte-for-byte as `registry._type_name` / `_scalar_type_name` produce it: a scalar (`string`, `number`, `integer`, `boolean`), an element-kind name (`connector_endpoint`), `value` for a named recursive alias (a scalar, a list, or a mapping, which may nest — `InitValue`, contract `3.1.0`), `field_value` for the one named alias of a value a requirements tool delivered (a scalar or a list of scalars — `FieldValue`, contract `12.12.0`), `list[<member>]` with ` | `-separated members for a discriminated union, or `map[<key>, <value>]`. A structurally equivalent re-spelling is a defect, not a variant: these strings are shipped in the `discover` vectors.",
       "type": "string",
       "pattern": "^([a-z][a-z0-9_]*|list\\[[a-z][a-z0-9_]*( \\| [a-z][a-z0-9_]*)*\\]|map\\[[a-z][a-z0-9_]*, [a-z][a-z0-9_]*\\])$"
     },

@@ -1,0 +1,18 @@
+{
+  "case": "negative-reader-only--backlink-of-unknown-key",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative-reader-only/backlink-of-unknown-key.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/backlink-of-unknown-key.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/backlink-of-unknown-key.json: /versions/SRS-1/needs/SWR-1/verifies_back: unknown key: it mirrors the link 'verifies', which is neither read nor ignored; map 'verifies' under 'fields' in --mapping, or list it under 'ignore'\n",
+  "written": [],
+  "removed": []
+}

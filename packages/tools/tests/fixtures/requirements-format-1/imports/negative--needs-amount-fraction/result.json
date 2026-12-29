@@ -1,0 +1,18 @@
+{
+  "case": "negative--needs-amount-fraction",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/needs-amount-fraction.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/needs-amount-fraction.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/needs-amount-fraction.json: /versions/SRS-1/needs_amount: must be an integer\n",
+  "written": [],
+  "removed": []
+}

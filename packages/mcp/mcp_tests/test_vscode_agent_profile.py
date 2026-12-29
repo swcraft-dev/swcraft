@@ -23,7 +23,7 @@ import pytest
 import yaml
 from decision_table import load_projections
 from repo_scripts import agent_recipes_module
-from swcraft_mcp.server import find, impact_of, resource_report
+from swcraft_mcp.server import BUILD_OUTPUTS, find, impact_of, resource_report
 from swcraft_tools.authorization import SafetyChangeKind
 
 AGENT_FILE_RELATIVE_PATH = "examples/basic/.github/agents/swcraft-architect.agent.md"
@@ -50,7 +50,7 @@ BUNDLED_AGENT_ASSETS = {
     TEMPLATE_HOOK_RELATIVE_PATH: "vscode_extension/fixtures/agents/swcraft.hooks.json",
     TEMPLATE_CODEX_HOOK_RELATIVE_PATH: "vscode_extension/fixtures/agents/swcraft.codex-hooks.json",
     # The files Codex and Claude Code read. CLAUDE.md's asset is ``swcraft.claude.md`` so a Claude Code
-    # session reading ``fixtures/agents/`` loads no CLAUDE.md that imports the architect profile.
+    # session reading ``fixtures/agents/`` loads no CLAUDE.md holding the architect profile's body.
     f"{TEMPLATE_ROOT_RELATIVE_PATH}/.mcp.json": "vscode_extension/fixtures/agents/swcraft.mcp.json",
     f"{TEMPLATE_ROOT_RELATIVE_PATH}/.claude/settings.json": (
         "vscode_extension/fixtures/agents/swcraft.claude-settings.json"
@@ -65,6 +65,11 @@ BUNDLED_AGENT_ASSETS = {
     f"{TEMPLATE_ROOT_RELATIVE_PATH}/.kiro/settings/mcp.json": "vscode_extension/fixtures/agents/swcraft.kiro-mcp.json",
     f"{TEMPLATE_ROOT_RELATIVE_PATH}/.kiro/hooks/swcraft-guard.json": (
         "vscode_extension/fixtures/agents/swcraft.kiro-hook.json"
+    ),
+    # The profile written for Copilot beside Codex or Claude Code: the frontmatter alone, beside the
+    # client table for the same reason as the table.
+    "packages/tools/src/swcraft_tools/templates/swcraft-architect.companion.agent.md": (
+        "vscode_extension/fixtures/agents/swcraft-architect.companion.agent.md"
     ),
     # The client table: ``swcraft init --client`` reads the package's copy, Onboard Project this one.
     # It sits beside the template, so ``swcraft init`` never copies it into a project.
@@ -193,6 +198,24 @@ class TestSwcraftArchitectAgentFile:
         lower_body = body.lower()
         assert "ask the user" in lower_body
         assert "yaml" in lower_body
+
+
+class TestTheCompanionProfile:
+    """The profile Copilot gets beside ``AGENTS.md`` grants what the whole profile grants, and nothing else."""
+
+    COMPANION_RELATIVE_PATH = "packages/tools/src/swcraft_tools/templates/swcraft-architect.companion.agent.md"
+
+    def test_its_frontmatter_is_the_template_profile_s(self):
+        root = _repo_root()
+        companion = (root / self.COMPANION_RELATIVE_PATH).read_text(encoding="utf-8")
+        template = (root / TEMPLATE_AGENT_FILE_RELATIVE_PATH).read_text(encoding="utf-8")
+        assert _load_frontmatter(companion) == _load_frontmatter(template)
+        assert _load_frontmatter(companion)["tools"] == ["swcraft/*", "view"]
+
+    def test_it_holds_no_instruction(self):
+        companion = (_repo_root() / self.COMPANION_RELATIVE_PATH).read_text(encoding="utf-8")
+        assert companion.startswith("---\n") and companion.endswith("\n---\n")
+        assert companion.count("\n---\n") == 1, "the companion profile carries text after its frontmatter"
 
 
 class TestCopilotInstructionsFile:
@@ -489,6 +512,39 @@ class TestTheDocumentsNameNoRetiredCommand:
         assert found, "neither document names a SWCraft command; the extractor has gone blind"
 
 
+#: Each client's instruction file: Copilot's profile, the AGENTS.md Codex and Claude Code read, Kiro's
+#: steering file, each with its bundled copy, the example's profile and ``swcraft-agent``'s prompt.
+CLIENT_INSTRUCTION_FILES = (
+    *PROFILE_HOMES,
+    f"{TEMPLATE_ROOT_RELATIVE_PATH}/AGENTS.md",
+    BUNDLED_AGENT_ASSETS[f"{TEMPLATE_ROOT_RELATIVE_PATH}/AGENTS.md"],
+    f"{TEMPLATE_ROOT_RELATIVE_PATH}/.kiro/steering/swcraft.md",
+    BUNDLED_AGENT_ASSETS[f"{TEMPLATE_ROOT_RELATIVE_PATH}/.kiro/steering/swcraft.md"],
+    "packages/agent/src/swcraft_agent/agent-system-prompt.md",
+)
+
+
+def _contributed_title(command: str) -> str:
+    """The title the extension's manifest gives *command*."""
+    manifest = json.loads((_repo_root() / "vscode_extension" / "package.json").read_text(encoding="utf-8"))
+    return next(entry["title"] for entry in manifest["contributes"]["commands"] if entry["command"] == command)
+
+
+class TestEachClientIsToldHowToShowTheTraceability:
+    """Each client's instructions name the trace page's ``build`` argument and its tab's command once.
+
+    Both are read from the product: the argument from ``BUILD_OUTPUTS``, the title from the manifest.
+    What it does not reach: the sentence around them, and whether an agent follows it.
+    """
+
+    @pytest.mark.parametrize("relative", CLIENT_INSTRUCTION_FILES)
+    def test_the_file_names_the_trace_output_and_the_tab_once(self, relative: str) -> None:
+        assert "trace" in BUILD_OUTPUTS
+        text = _normalized((_repo_root() / relative).read_text(encoding="utf-8"))
+        assert text.count(json.dumps(["trace"])) == 1, relative
+        assert text.count(_contributed_title("swcraft.showTraceability")) == 1, relative
+
+
 class TestTheProfileEnumeratesEveryKindTheServerClassifies:
     """Keyed by :class:`SafetyChangeKind`, so a kind added without a sentence in the profile fails here.
 
@@ -563,8 +619,8 @@ class TestRecipeArguments:
             assert len(arguments) == 1, "one question per call"
 
     def test_the_find_recipes_send_only_arguments_the_find_tool_takes(self) -> None:
-        """One recipe by `text`, one by `for_requirement`, never `names` beside either."""
+        """One recipe, by `text`, never `names` beside it."""
         blocks = self._recipe_blocks("find")
-        assert [sorted(arguments) for arguments in blocks] == [["text"], ["candidates", "for_requirement"]], blocks
+        assert [sorted(arguments) for arguments in blocks] == [["text"]], blocks
         for arguments in blocks:
             assert set(arguments) <= set(inspect.signature(find).parameters)

@@ -965,7 +965,7 @@
     {
       "kind": "requirement",
       "field": "req_type",
-      "description": "`req` for a requirement, `spec` for a specification item; an architecture requirement is published as the need type `arch_req` or `arch_spec`.",
+      "description": "`req` for a requirement, `spec` for a specification item; an architecture requirement is published as the need type `arch_req` or `arch_spec`. The requirements import does not set it: an imported requirement keeps `req`, and the type its requirements tool gave it is kept in `delivered` under `type`.",
       "unit": null,
       "reference": null,
       "immutable": null

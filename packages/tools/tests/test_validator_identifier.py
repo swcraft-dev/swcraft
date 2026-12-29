@@ -210,6 +210,26 @@ IDENTIFIER_LAYER_DIRS = {
 } | IDENTIFIER_LAYER_DIRS_ADDED_SINCE
 
 
+def _reached_attribute_calls(functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef], start: str) -> set[str]:
+    """Every ``a.b(...)`` call spelled in *start* or in a module function of *functions* it reaches by a bare name."""
+    reached: set[str] = set()
+    calls: set[str] = set()
+    pending = [start]
+    while pending:
+        name = pending.pop()
+        if name in reached:
+            continue
+        reached.add(name)
+        for node in ast.walk(functions[name]):
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Attribute):
+                calls.add(ast.unparse(node.func))
+            elif isinstance(node.func, ast.Name) and node.func.id in functions:
+                pending.append(node.func.id)
+    return calls
+
+
 def _is_a_layer_report(func: ast.expr) -> bool:
     """Whether a call to *func* reports a name under a layer token, its third argument.
 
@@ -1432,21 +1452,15 @@ class TestTheCheckReachesEveryGate:
         assert BAD_NAME in capsys.readouterr().err
 
     def test_the_mcp_validate_and_build_tools_route_through_the_aggregation_point(self) -> None:
-        """Both MCP tools call ``check_cross_layer_consistency``.
+        """Both MCP tools reach ``check_cross_layer_consistency``, in their body or a module function it calls.
 
         So wiring the check there is what carries it to the agent surface — asserted on the source rather than by
-        starting a server."""
+        starting a server. That every gated output list runs it before a write is `mcp`'s behavioural test of
+        ``build``'s ``outputs``."""
         module = ast.parse(SERVER_PY.read_text(encoding="utf-8"))
-        by_name = {
-            node.name: node for node in ast.walk(module) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        }
+        by_name = {node.name: node for node in module.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
         for tool in ("validate", "build"):
-            calls = {
-                ast.unparse(node.func)
-                for node in ast.walk(by_name[tool])
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-            }
-            assert "validator.check_cross_layer_consistency" in calls, tool
+            assert "validator.check_cross_layer_consistency" in _reached_attribute_calls(by_name, tool), tool
 
     def test_the_template_build_graph_runs_check_model(self) -> None:
         graph = yaml.safe_load(TEMPLATE_MOON_YML.read_text(encoding="utf-8"))

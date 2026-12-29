@@ -37,9 +37,9 @@ let one loose on a model you care about. What it says, in short:
   holds and how many of something it holds, where a name you used is in the model, what depends
   on what, whether the budgets hold and whether a new component fits. And the requirement
   questions: which elements realise a requirement, which requirements nothing realises or have
-  links waiting for confirmation, which requirements are about a topic, and which elements could
-  be linked to one — the last is the trace link search's own ranking, which the assistant explains
-  and does not re-rank.
+  links waiting for confirmation, and which requirements are about a topic. Which element a
+  requirement could be linked to is not among them: that is the assistant's own proposal, made
+  through the tool below.
   None of these touch a file. Every answer is bounded: an answer too large to send is refused
   with the smaller questions that would answer it — asking what the whole model can express *with
   every description* is one such, and the refusal points at the same question one layer at a
@@ -52,6 +52,10 @@ let one loose on a model you care about. What it says, in short:
   export, the planning half of a component import. They write into the generated output
   directory, never into the model.
 - **One asks you to approve a plan** for a large change. It changes nothing in the model itself.
+- **One proposes requirement links**, a document part by part, when you ask for it from the Link
+  Requirements tab. It saves the assistant's proposals beside the model, in `requirement-links/`,
+  and writes no model file: you approve every link, and only **Write** puts links into the model
+  ([below](#proposing-requirement-links)).
 - **Exactly one can change the model, and it is the subject of the rest of this page.**
 
 The same tools reach every one of the model's fifteen layers, and no layer has a tool of its own.
@@ -232,7 +236,7 @@ longer *"is this valid?"*.
 
 ## The review, and the one guarantee worth knowing { #the-review-and-the-one-guarantee-worth-knowing }
 
-<!-- purpose: Approving or rejecting a proposal in the review tab, and what nothing can apply without you -->
+<!-- purpose: How to approve or reject a proposal in the review tab, and what nothing can apply without you -->
 
 The question does not come in the chat. VS Code opens a **SWCraft review tab** by itself, on
 the project the assistant is working on, with the change in it and **Approve** and **Reject**
@@ -429,6 +433,57 @@ In every case the refusal names the code, the element and the reason — and rep
 violation it found, not just the first, so a restatement does not have to be a guessing game.
 Your model is byte-identical throughout. There is nothing to roll back, because nothing was
 ever rolled forward.
+
+## Asking for the traceability { #asking-for-the-traceability }
+
+<!-- purpose: Asking the assistant for the traceability page, and opening the page it wrote -->
+
+Ask in words — *show me the traceability*, *which requirements are not linked yet* — and the
+assistant draws the page: it calls `build` with `outputs: ["trace"]`, which writes `trace.html` into
+the project's output folder and nothing else. That call skips the model check, because the page
+shows a model with faults too, and its success means the page was written; a model it cannot read
+is still refused. The answer names the file by its place in the project and carries a `vscode:` link
+that opens the [Traceability](vscode.md#traceability) tab on that page — the link opens the tab and
+runs nothing, and the first time you click one, VS Code may ask whether to allow the extension to
+open it. Copilot's chat has shown links of this kind as links you can click; where a chat shows it
+as plain text, and in Kiro, whose window such a link does not reach, *SWCraft: Show Traceability* in
+the Command Palette opens the same tab.
+
+The page is the same one `swcraft generate trace` writes, and like every answer of the assistant it
+is no verdict: `swcraft validate` is the gate.
+
+## Proposing requirement links { #proposing-requirement-links }
+
+<!-- purpose: How the assistant proposes links for a requirements document, and what it sends its provider -->
+
+**Propose links** in the [Link Requirements](vscode.md#proposals-from-your-ai-agent) tab puts a fixed
+prompt into your assistant's chat, unsent; you start it with Enter. The assistant then calls
+`propose_links` with the document: SWCraft answers the document's next part — up to 100
+requirements, in an order SWCraft chooses — and the assistant hands each part back with its
+answer: every requirement in the group of the element obliged to fulfil it, the element that must do
+what it asks and not the one that receives the result — a software component, or a port or a runnable
+of one, which links its component too; a requirement that obliges several components in a group of each,
+so that it stands in each one's group in the tab — in a group of *no element* when no element of the list
+is obliged, or as unclear with two or three candidates when it is not sure
+which element is right, each with a reason, and a short topic for each group, one
+line of up to 60 characters, reusing a topic SWCraft shows from earlier parts when one fits, so a
+large group can be approved topic by topic in the tab ([A large group, topic by
+topic](vscode.md#a-large-group-topic-by-topic)); and the model it says it runs on. SWCraft
+states these rules in its answer to every part. A
+part with a fault is refused, naming its faults (past fifty, it counts the rest), and the assistant corrects it in the same turn; a
+part that passes is saved and the next one comes back, until the tool answers that the document is
+done. A stopped run loses nothing: the open part is answered again the next time.
+
+The tool writes no model file, approves nothing and writes no audit record: what it saves is a
+proposal, which you approve in the tab, and the links reach the model only when you press **Write**
+there. It refuses a hand-in that names an element the model does not hold, or one that is no
+component, port or runnable, so every proposal names a component, a port or a runnable your model held
+when the part was handed in. Nothing is linked to a composition.
+
+**What leaves your computer.** The assistant reads the texts of your requirements — id, title, text,
+safety level and the fields the import kept — and the names and descriptions of your model's
+elements, and sends what it reads to the provider of the model it runs on, as everything in that chat
+is sent. Whether your requirements may go there is your company's decision, not SWCraft's.
 
 ## The record { #the-record }
 

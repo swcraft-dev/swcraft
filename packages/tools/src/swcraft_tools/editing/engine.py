@@ -78,7 +78,7 @@ from swcraft_tools.editing.change_plans import (
 )
 from swcraft_tools.editing.delta import project_delta
 from swcraft_tools.editing.dependents import DependentsNotApplicable, dependent_removals
-from swcraft_tools.editing.diagnosis import CONSISTENCY_VIOLATION, emitted_identifier_violations, subject_address
+from swcraft_tools.editing.diagnosis import emitted_identifier_violations, subject_address
 from swcraft_tools.editing.discovery import LayerNotDeclaredError, discover
 from swcraft_tools.editing.identities import settle_identities
 from swcraft_tools.editing.link_confirmation import LinkConfirmationNotApplicable, link_confirmations
@@ -128,7 +128,6 @@ from swcraft_tools.editing.protocol import (
     DiscoverForm,
     DiscoverRequest,
     ErrorResult,
-    FindForRequirementRequest,
     FindRequest,
     FindResponse,
     FindTextRequest,
@@ -176,12 +175,6 @@ from swcraft_tools.editing.staging import (
     TargetVanished,
     baseline_token,
     stage,
-)
-from swcraft_tools.editing.trace_candidates import (
-    CandidatesRefused,
-    RequirementIsStub,
-    RequirementNotFound,
-    candidates_for,
 )
 from swcraft_tools.model_state import RetiredStorageError, StorageDirectoryRefusal, refuse_retired_storage
 from swcraft_tools.project import SwcraftProject, require_project
@@ -326,7 +319,7 @@ def handle_request(
                 return _answer_count(loaded, parsed, registry)
             if isinstance(parsed, ModelMapRequest):
                 return _answer_map(loaded, registry)
-            if isinstance(parsed, (FindRequest, FindTextRequest, FindForRequirementRequest)):
+            if isinstance(parsed, (FindRequest, FindTextRequest)):
                 return _answer_find(loaded, parsed, registry)
             scope = _approved_scope(host.approved_scope)
             run = _ChangeSetRun(
@@ -613,14 +606,13 @@ def _with_nearest(
 
 def _answer_find(
     project: SwcraftProject,
-    request: FindRequest | FindTextRequest | FindForRequirementRequest,
+    request: FindRequest | FindTextRequest,
     registry: reg.Registry,
 ) -> dict[str, Any]:
     """``find``: each name's candidates across every layer and the member collections, and the baseline token.
 
     The ``text`` form answers the requirements whose text holds every word of the
-    phrase (:func:`~swcraft_tools.editing.resolve.find_text`); the
-    ``for_requirement`` form, the trace search's ranking (:func:`_answer_candidates`).
+    phrase (:func:`~swcraft_tools.editing.resolve.find_text`).
     Every answer echoes the client's input, so it is measured and refused
     ``over-budget`` above the response budget (:func:`_within_budget`).
 
@@ -633,8 +625,6 @@ def _answer_find(
         snapshot = load_snapshot(str(project.resolved_model_root))
     except ElementParseError as unparseable:
         raise _unparseable_model(unparseable, registry) from unparseable
-    if isinstance(request, FindForRequirementRequest):
-        return _answer_candidates(project, snapshot, baseline, request, registry)
     if isinstance(request, FindTextRequest):
         candidates, more = find_text(snapshot, request.text, registry)
         found = FindTextResponse(
@@ -646,42 +636,6 @@ def _answer_find(
         return _within_budget(found.to_json(), None, 0 if isinstance(candidates, str) else len(candidates))
     response = FindResponse(baseline=baseline, results=tuple(resolve_names(snapshot, request.names, registry)))
     return _within_budget(response.to_json(), None, len(request.names))
-
-
-def _answer_candidates(
-    project: SwcraftProject,
-    snapshot: ModelSnapshot,
-    baseline: str,
-    request: FindForRequirementRequest,
-    registry: reg.Registry,
-) -> dict[str, Any]:
-    """``find`` with ``for_requirement``: the trace search's places for one requirement, or the refusal it is owed.
-
-    An unknown id is ``broken-reference`` naming the nearest ids; a stub is
-    ``schema-violation``; an ambiguous identity or an unreadable decisions file is
-    ``consistency-violation`` with no address, since what needs repair is the
-    project. The answer is measured like every ``find``; places and listed links
-    are bounded (``candidates``, ``FIND_EXISTING_LINKS_MAX``), so a heavily linked
-    requirement still gets a bounded reply.
-    """
-    try:
-        found = candidates_for(project, snapshot, baseline, request.for_requirement, request.candidates)
-    except RequirementNotFound as missing:
-        violation = Violation(error=BROKEN_REFERENCE, message=str(missing), addresses=(missing.address,))
-        (violation,) = _with_nearest((violation,), snapshot, registry)
-        raise ProtocolError(ErrorResult(primary=violation)) from missing
-    except RequirementIsStub as stub:
-        violation = Violation(error=SCHEMA_VIOLATION, message=str(stub), addresses=(stub.address,))
-        raise ProtocolError(ErrorResult(primary=violation)) from stub
-    except CandidatesRefused as refused:
-        violation = Violation(error=CONSISTENCY_VIOLATION, message=str(refused))
-        raise ProtocolError(ErrorResult(primary=violation)) from refused
-    except ElementParseError as unparseable:
-        # The ambiguity check's second read of the model root: a file that stopped parsing
-        # after the snapshot was loaded is refused as the snapshot's own load refuses it.
-        raise _unparseable_model(unparseable, registry) from unparseable
-    places = 0 if isinstance(found.places, str) else len(found.places)
-    return _within_budget(found.to_json(), None, places + len(found.existing_links))
 
 
 def _answer_count(project: SwcraftProject, request: CountRequest, registry: reg.Registry) -> dict[str, Any]:

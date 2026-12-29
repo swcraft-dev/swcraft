@@ -313,6 +313,7 @@ source_modules = [
     "swcraft_tools.cli.handover",
     "swcraft_tools.cli.import_commands",
     "swcraft_tools.cli.init_command",
+    "swcraft_tools.cli.links_command",
     "swcraft_tools.cli.messages",
     "swcraft_tools.cli.passport_command",
     "swcraft_tools.cli.project_args",

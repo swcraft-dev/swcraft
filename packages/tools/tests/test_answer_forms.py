@@ -1,10 +1,9 @@
 """Answers bounded by the question, never by the model.
 
-The forms tested here run on the agent task benchmark's bench: ``find`` (by name, by ``text`` and
-``for_requirement``), the nearest names a ``broken-reference`` carries, ``remove`` ``with_dependents``,
-``confirm_links``, the delta's ``origin`` rule and ``form: "count"``. Where the benchmark has a checker
-or a reference rule, the answer is decided by it; ``for_requirement`` is held to ``trace_search.rank``
-under ``run_trace``'s own inputs. The bounded model map is tested in ``test_read_batch_and_map.py``.
+The forms tested here run on the agent task benchmark's bench: ``find`` (by name and by ``text``),
+the nearest names a ``broken-reference`` carries, ``remove`` ``with_dependents``, ``confirm_links``,
+the delta's ``origin`` rule and ``form: "count"``. Where the benchmark has a checker or a reference
+rule, the answer is decided by it. The bounded model map is tested in ``test_read_batch_and_map.py``.
 """
 
 from __future__ import annotations
@@ -28,23 +27,19 @@ from swcraft_tools.editing.delta import summarize_response
 from swcraft_tools.editing.diagnosis import BROKEN_REFERENCE, RULE_CODES
 from swcraft_tools.editing.engine import ChangeSetProposal, HostChannel, _mark_server_entries, handle_request
 from swcraft_tools.editing.protocol import (
-    FIND_CANDIDATES_DEFAULT,
-    FIND_CANDIDATES_MAX,
     FIND_CANDIDATES_TOTAL,
-    FIND_EXISTING_LINKS_MAX,
     FIND_MAX,
     FIND_TEXT_MAX,
     CountRequest,
     CreateOperation,
     DeltaEntry,
     EnvelopeError,
-    FindCandidatesResponse,
     RemoveOperation,
     UpdateOperation,
     candidates_per_name,
     parse_response,
 )
-from swcraft_tools.editing.read import HINT_PAGE_SIZE, RESPONSE_BUDGET_WIRE_BYTES, measure
+from swcraft_tools.editing.read import RESPONSE_BUDGET_WIRE_BYTES, measure
 from swcraft_tools.editing.resolve import (
     CANDIDATES_PER_NAME,
     MEMBER_COLLECTIONS,
@@ -54,20 +49,7 @@ from swcraft_tools.editing.resolve import (
     _word_pairing,
     _words,
 )
-from swcraft_tools.editing.trace_candidates import links_read, project_ranking
 from swcraft_tools.model_state import load_model_state
-from swcraft_tools.project import require_project
-from swcraft_tools.trace_records import read_decisions, rejected_pairs
-from swcraft_tools.trace_search import (
-    ExistingLink,
-    Ranking,
-    TargetAddress,
-    TraceConfig,
-    build_index,
-    project_name_words,
-    rank,
-    score_figure,
-)
 from swcraft_tools.yaml_load import load_yaml_document
 
 
@@ -535,9 +517,7 @@ class TestFindText:
 
     def test_names_and_text_together_name_both_forms(self, bench: Path) -> None:
         answer = handle_request({"operation": "find", "names": ["Brake"], "text": "brake"}, project=bench)
-        assert answer["message"] == (
-            "a find request carries exactly one of ['names', 'text', 'for_requirement'], not ['names', 'text']"
-        )
+        assert answer["message"] == ("a find request carries exactly one of ['names', 'text'], not ['names', 'text']")
 
     def test_an_answer_over_the_response_budget_is_refused(self, bench: Path) -> None:
         """The phrase is echoed, and nothing bounds its length."""
@@ -545,313 +525,6 @@ class TestFindText:
         assert answer["error"] == "over-budget"
         assert answer["measured"]["wire_bytes"] > RESPONSE_BUDGET_WIRE_BYTES
         assert measure(answer) < 1_000
-
-
-def _find_for(project: Path, requirement: str, candidates: int | None = None) -> dict[str, Any]:
-    request: dict[str, Any] = {"operation": "find", "for_requirement": requirement}
-    if candidates is not None:
-        request["candidates"] = candidates
-    return handle_request(request, project=project)
-
-
-#: A search target's kind -> the layer of the element holding its ``satisfies`` list: the oracle's own table.
-_HOLDER_LAYERS = {
-    "swc": "swc",
-    "port": "swc",
-    "runnable": "swc",
-    "interface": "interfaces",
-    "composition": "compositions",
-    "task": "tasks",
-    "processor": "hardware",
-    "core": "hardware",
-    "memory": "hardware",
-    "partition": "hardware",
-}
-
-
-def _holder(target: Any) -> dict[str, Any]:
-    """The protocol address of the element or member *target* names, spelled by the oracle itself."""
-    layer = _HOLDER_LAYERS[target.kind]
-    if target.owner is None:
-        return Address(layer=layer, element=target.name).to_json()
-    steps = (FieldStep(f"{target.kind}s"), MemberStep(target.name))
-    return Address(layer=layer, element=target.owner, path=steps).to_json()
-
-
-def _ranked_as_the_experiment(
-    project: Path, requirement: str, candidates: int, *, name_words: bool = True
-) -> dict[str, Any]:
-    """The oracle: ``trace_search.rank`` under the inputs ``run_trace`` passes, written out field by field.
-
-    The model is read by ``load_model_state`` as ``_prepare`` reads it, not the engine's snapshot, and the
-    wire shape is built from the :class:`~swcraft_tools.trace_search.Ranking`, never through
-    ``trace_candidates``' projection, the code under test.
-    """
-    loaded = require_project(str(project / "swcraft.yaml"))
-    state = load_model_state(loaded.resolved_model_root)
-    words = project_name_words(loaded) if name_words else frozenset()
-    index = build_index(state, TraceConfig(), rejected_pairs(read_decisions(loaded)), words)
-    ranking = rank(index, index.requirements[requirement], candidates)
-    places = [
-        {
-            "group": {"kind": place.group.kind, "name": place.group.name},
-            "score": score_figure(place.score),
-            "evidence": [dict(record) for record in place.evidence],
-            "rows": [
-                {
-                    "address": _holder(row.address),
-                    "target": {"kind": row.address.kind, "owner": row.address.owner, "name": row.address.name},
-                    "score": score_figure(row.score),
-                    "band": row.band,
-                    "evidence": [dict(record) for record in row.evidence],
-                }
-                for row in place.rows
-            ],
-        }
-        for place in ranking.ranked[:candidates]
-    ]
-    links = [
-        {
-            "address": _holder(link.target),
-            "target": {"kind": link.target.kind, "owner": link.target.owner, "name": link.target.name},
-            "member": link.member,
-            "version": link.version,
-            "confirmed": link.confirmed,
-        }
-        for link in index.links.get(requirement, ())
-    ]
-    return {"neighbours": ranking.neighbours, "places": places or "none", "existing_links": links}
-
-
-def _ranking_part(answer: dict[str, Any]) -> dict[str, Any]:
-    return {key: answer[key] for key in ("neighbours", "places", "existing_links")}
-
-
-def _group_names(answer: dict[str, Any]) -> list[str]:
-    places = answer["places"]
-    return [] if places == "none" else [place["group"]["name"] for place in places]
-
-
-def _text_terms(place: dict[str, Any]) -> list[str]:
-    return [term for record in place["evidence"] if record["kind"] == "text" for term in record["terms"]]
-
-
-class TestFindForRequirement:
-    """``find`` with ``for_requirement``: the trace search's places one to one, in its order.
-
-    The oracle is the search itself, called as ``run_trace`` calls it (:func:`_ranked_as_the_experiment`).
-    """
-
-    def test_the_places_are_the_searchs_under_run_traces_inputs(self, bench: Path) -> None:
-        answer = _find_for(bench, "REQ_BTP_CORE_LOAD")
-        assert set(answer) == {"response", "baseline", "for_requirement", "neighbours", "places", "existing_links"}
-        assert answer["response"] == "find"
-        assert answer["baseline"] == _baseline(bench)
-        assert answer["for_requirement"] == "REQ_BTP_CORE_LOAD"
-        assert _ranking_part(answer) == _ranked_as_the_experiment(bench, "REQ_BTP_CORE_LOAD", FIND_CANDIDATES_DEFAULT)
-        assert len(answer["places"]) == FIND_CANDIDATES_DEFAULT
-
-    def test_question_22s_three_places_each_with_a_shared_term(self, bench: Path) -> None:
-        task = json.loads(
-            (AGENT_TASK_BENCH.parent / "tasks" / "22-candidates-for-a-requirement.json").read_text(encoding="utf-8")
-        )
-        expected = task["expect"]["answer"]["candidates"]
-        answer = _find_for(bench, "REQ_BTP_CORE_LOAD")
-        assert _group_names(answer) == expected["top"]
-        for place in answer["places"]:
-            assert set(expected["terms"][place["group"]["name"]]) <= set(_text_terms(place))
-        linked = {link["target"]["name"] for link in answer["existing_links"]}
-        assert linked == {entry.split(" ")[-1] for entry in task["reference"]["linked"]}
-        assert all(link["confirmed"] for link in answer["existing_links"])
-
-    def test_a_row_carries_the_address_a_change_set_takes_and_the_searchs_target(self, bench: Path) -> None:
-        answer = _find_for(bench, "SWR-THP-007", FIND_CANDIDATES_MAX)
-        rows = [row for place in answer["places"] for row in place["rows"]]
-        assert rows
-        for row in rows:
-            target, address = row["target"], row["address"]
-            assert row["band"] in ("strong", "medium", "weak")
-            assert row["score"]["d"] == 1_000_000
-            if target["owner"] is None:
-                assert address == {"layer": address["layer"], "element": target["name"]}
-            else:
-                field = {"port": "ports", "runnable": "runnables"}[target["kind"]]
-                assert address == {
-                    "layer": "swc",
-                    "element": target["owner"],
-                    "path": [{"field": field}, {"member": target["name"]}],
-                }
-            read = handle_request({"operation": "read", "address": address}, project=bench)
-            assert read["response"] == "read", read
-
-    @pytest.mark.parametrize("candidates", [1, FIND_CANDIDATES_MAX])
-    def test_candidates_bounds_the_places_as_the_search_cuts_them(self, bench: Path, candidates: int) -> None:
-        answer = _find_for(bench, "SWR-THP-007", candidates)
-        assert _ranking_part(answer) == _ranked_as_the_experiment(bench, "SWR-THP-007", candidates)
-        assert 1 <= len(answer["places"]) <= candidates
-
-    def test_a_rejected_target_is_never_a_row(self, bench: Path) -> None:
-        """A reject planted in the copy's ``trace-decisions.yaml`` at the current version takes the target out."""
-        before = _find_for(bench, "REQ_BTP_CORE_LOAD")
-        assert _group_names(before)[0] == "P_Brake"
-        decisions = bench / "trace-decisions.yaml"
-        text = decisions.read_text(encoding="utf-8")
-        planted = (
-            "- requirement: REQ_BTP_CORE_LOAD\n  version: 1\n  target:\n    kind: partition\n    owner: null\n"
-            "    name: P_Brake\n  decision: reject\n"
-        )
-        decisions.write_text(text + planted, encoding="utf-8", newline="\n")
-        after = _find_for(bench, "REQ_BTP_CORE_LOAD")
-        assert "P_Brake" not in _group_names(after)
-        assert _ranking_part(after) == _ranked_as_the_experiment(bench, "REQ_BTP_CORE_LOAD", FIND_CANDIDATES_DEFAULT)
-
-    def test_the_project_name_words_are_dropped_as_the_experiment_drops_them(self, bench: Path) -> None:
-        """The bench is ``vehicle-control-showcase``: "vehicle" in a requirement's text is no term."""
-        (bench / "model" / "requirements" / "REQ_TEST_VEHICLE.yaml").write_text(
-            "id: REQ_TEST_VEHICLE\ntitle: Vehicle state broadcast\n"
-            "description: The vehicle shall broadcast its vehicle speed state.\n"
-            "req_type: req\nversion: 1\nsource: architecture\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        answer = _find_for(bench, "REQ_TEST_VEHICLE")
-        assert _ranking_part(answer) == _ranked_as_the_experiment(bench, "REQ_TEST_VEHICLE", FIND_CANDIDATES_DEFAULT)
-        assert all("vehicle" not in _text_terms(place) for place in answer["places"])
-        with_the_word = _ranked_as_the_experiment(bench, "REQ_TEST_VEHICLE", FIND_CANDIDATES_DEFAULT, name_words=False)
-        assert any("vehicle" in _text_terms(place) for place in with_the_word["places"])
-        assert with_the_word["places"] != answer["places"]
-
-    def test_a_requirement_sharing_no_term_with_any_element_answers_none(self, bench: Path) -> None:
-        (bench / "model" / "requirements" / "REQ_TEST_NOTHING.yaml").write_text(
-            "id: REQ_TEST_NOTHING\ntitle: Quokka xylophone\n"
-            "description: Zeppelin marmalade quibbles over a lighthouse.\n"
-            "req_type: req\nversion: 1\nsource: architecture\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        answer = _find_for(bench, "REQ_TEST_NOTHING")
-        assert answer["response"] == "find", answer
-        assert answer["places"] == "none"
-        assert answer["existing_links"] == []
-        assert FindCandidatesResponse.from_json(answer).to_json() == answer
-        assert _ranking_part(answer) == _ranked_as_the_experiment(bench, "REQ_TEST_NOTHING", FIND_CANDIDATES_DEFAULT)
-
-    def test_an_unknown_requirement_is_refused_naming_the_nearest_ids(self, bench: Path) -> None:
-        answer = _find_for(bench, "REQ_BTP_CORE_LOAF")
-        assert answer["error"] == "broken-reference", answer
-        assert answer["addresses"] == [{"layer": "requirements", "element": "REQ_BTP_CORE_LOAF"}]
-        assert "nearest: REQ_BTP_CORE_LOAD" in answer["message"]
-        assert str(bench) not in json.dumps(answer)
-
-    def test_a_stub_is_refused(self, bench: Path) -> None:
-        answer = _find_for(bench, "HAZ_BTP_BRAKE_FADE")
-        assert answer["error"] == "schema-violation", answer
-        assert answer["addresses"] == [{"layer": "requirements", "element": "HAZ_BTP_BRAKE_FADE"}]
-        assert "stub" in answer["message"]
-
-    def test_an_ambiguous_identity_is_refused_as_the_experiment_refuses_it(self, bench: Path) -> None:
-        requirements = bench / "model" / "requirements"
-        text = (requirements / "SWR-THP-007.yaml").read_text(encoding="utf-8")
-        (requirements / "SWR-THP-007-copy.yaml").write_text(text, encoding="utf-8", newline="\n")
-        answer = _find_for(bench, "REQ_BTP_CORE_LOAD")
-        assert answer["error"] == "consistency-violation", answer
-        assert "addresses" not in answer
-        assert "ambiguous" in answer["message"] and "name.duplicate-requirement" in answer["message"]
-        assert str(bench) not in json.dumps(answer)
-
-    def test_an_unreadable_decisions_file_is_refused_by_its_role_never_its_path(self, bench: Path) -> None:
-        (bench / "trace-decisions.yaml").write_text("formatVersion: [\n", encoding="utf-8", newline="\n")
-        answer = _find_for(bench, "REQ_BTP_CORE_LOAD")
-        assert answer["error"] == "consistency-violation", answer
-        assert "addresses" not in answer
-        assert "trace decisions file cannot be read" in answer["message"]
-        wire = json.dumps(answer)
-        assert str(bench) not in wire and "trace-decisions.yaml" not in wire
-
-    @pytest.mark.parametrize("where", ["from", "key"])
-    def test_a_decision_record_quoting_a_location_is_refused_by_its_record_alone(self, bench: Path, where: str) -> None:
-        """The reader's sentence quotes a record's values, its pointer names a key: neither travels."""
-        location = bench.as_posix()
-        extra = f"  from: '{location}'\n" if where == "from" else f"  '{location}': 1\n"
-        (bench / "trace-decisions.yaml").write_text(
-            "formatVersion: 1\ndecisions:\n- requirement: REQ_BTP_CORE_LOAD\n  version: 1\n"
-            "  target:\n    kind: partition\n    owner: null\n    name: P_Brake\n"
-            f"  decision: {'confirm' if where == 'from' else 'reject'}\n{extra}",
-            encoding="utf-8",
-            newline="\n",
-        )
-        answer = _find_for(bench, "REQ_BTP_CORE_LOAD")
-        assert answer["error"] == "consistency-violation", answer
-        assert "(record decisions/0 is not one the format holds;" in answer["message"]
-        assert "swcraft experiment trace" in answer["message"]
-        assert location not in json.dumps(answer) and str(bench) not in json.dumps(answer)
-
-    def test_a_file_that_stops_parsing_after_the_snapshot_is_refused_as_the_snapshot_refuses_it(
-        self, bench: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The ambiguity check's second read of the model root meets a broken file: a refusal, never a raise."""
-        broken = bench / "model" / "requirements" / "SWR-THP-007.yaml"
-        loaded = engine.load_snapshot
-
-        def load_then_break(model_root: str) -> Any:
-            snapshot = loaded(model_root)
-            broken.write_text("id: [oops\n", encoding="utf-8", newline="\n")
-            return snapshot
-
-        monkeypatch.setattr(engine, "load_snapshot", load_then_break)
-        answer = _find_for(bench, "REQ_BTP_CORE_LOAD")
-        monkeypatch.setattr(engine, "load_snapshot", loaded)
-        refused = handle_request({"operation": "find", "names": ["Brake"]}, project=bench)
-        assert "error" in refused
-        assert answer == refused
-
-    @pytest.mark.parametrize(
-        "request_",
-        [
-            {"operation": "find", "names": ["Brake"], "text": "brake", "for_requirement": "REQ_BTP_CORE_LOAD"},
-            {"operation": "find", "text": "brake", "for_requirement": "REQ_BTP_CORE_LOAD"},
-            {"operation": "find", "names": ["Brake"], "candidates": 3},
-            {"operation": "find", "text": "brake", "candidates": 3},
-            {"operation": "find", "candidates": 3},
-            {"operation": "find", "for_requirement": ""},
-            {"operation": "find", "for_requirement": 7},
-            {"operation": "find", "for_requirement": "REQ_BTP_CORE_LOAD", "candidates": 0},
-            {"operation": "find", "for_requirement": "REQ_BTP_CORE_LOAD", "candidates": FIND_CANDIDATES_MAX + 1},
-            {"operation": "find", "for_requirement": "REQ_BTP_CORE_LOAD", "candidates": True},
-            {"operation": "find", "for_requirement": "REQ_BTP_CORE_LOAD", "candidates": 2.5},
-        ],
-        ids=[
-            "three-forms",
-            "text-and-requirement",
-            "candidates-with-names",
-            "candidates-with-text",
-            "candidates-alone",
-            "empty-id",
-            "not-a-string",
-            "zero",
-            "eleven",
-            "boolean",
-            "fraction",
-        ],
-    )
-    def test_a_malformed_requirement_find_is_a_schema_violation(self, bench: Path, request_: dict[str, Any]) -> None:
-        answer = handle_request(request_, project=bench)
-        assert answer["error"] == "schema-violation", answer
-
-    def test_an_integral_float_candidates_is_the_integer(self, bench: Path) -> None:
-        """``candidates: 2.0`` is the integer ``2``, as the schema's ``type: integer`` reads it."""
-        request_ = {"operation": "find", "for_requirement": "REQ_BTP_CORE_LOAD"}
-        as_float = handle_request(request_ | {"candidates": 2.0}, project=bench)
-        assert "error" not in as_float, as_float
-        assert as_float == handle_request(request_ | {"candidates": 2}, project=bench)
-
-    def test_three_forms_together_name_every_form(self, bench: Path) -> None:
-        request_ = {"operation": "find", "names": ["Brake"], "text": "brake", "for_requirement": "REQ_BTP_CORE_LOAD"}
-        answer = handle_request(request_, project=bench)
-        assert answer["message"] == (
-            "a find request carries exactly one of ['names', 'text', 'for_requirement'], "
-            "not ['names', 'text', 'for_requirement']"
-        )
 
 
 class TestTheWordTier:
@@ -2727,126 +2400,3 @@ class TestTheThreeExpansionsInOrder:
             ("create", "swc", "ExampleSWC"),
             ("create", "swc", "Logger"),
         ]
-
-
-#: The requirement the bounded-links tests link from many interfaces (copies of one that links it).
-_HUB_REQUIREMENT = "REQ_BTP_TEMPERATURE_RANGE"
-#: Interfaces added to the bench, each linking the hub: past the bound, and past the response
-#: budget had the list stayed unbounded (each link is about 270 bytes on the wire).
-_HUB_LINKS_ADDED = 400
-
-
-def _link_the_hub_from_many_interfaces(project: Path) -> None:
-    template = project / "model" / "interfaces" / "IBrakeDiagnostics.yaml"
-    text = template.read_text(encoding="utf-8")
-    for index in range(_HUB_LINKS_ADDED):
-        name = f"IHubLink{index:03d}"
-        body = text.replace("name: IBrakeDiagnostics\n", f"name: {name}\n", 1)
-        (template.parent / f"{name}.yaml").write_text(body, encoding="utf-8", newline="\n")
-
-
-class TestFindForRequirementBoundsTheExistingLinks:
-    """``existing_links`` is bounded, so a hub requirement is answered rather than refused.
-
-    ``existing_links_more`` counts the rest and ``existing_links_read`` is followed to the end.
-    """
-
-    @pytest.fixture
-    def hub(self, bench: Path) -> Path:
-        _link_the_hub_from_many_interfaces(bench)
-        return bench
-
-    def test_the_answer_lists_the_bound_counts_the_rest_and_names_the_read(self, hub: Path) -> None:
-        answer = _find_for(hub, _HUB_REQUIREMENT)
-        assert answer["response"] == "find", answer
-        every = _ranked_as_the_experiment(hub, _HUB_REQUIREMENT, FIND_CANDIDATES_DEFAULT)["existing_links"]
-        assert len(every) > _HUB_LINKS_ADDED
-        assert answer["existing_links"] == every[:FIND_EXISTING_LINKS_MAX]
-        assert answer["existing_links_more"] == len(every) - FIND_EXISTING_LINKS_MAX
-        assert answer["existing_links_read"] == {
-            "operation": "read",
-            "address": {"layer": "requirements"},
-            "form": "index",
-            "where": [{"field": "id", "equals": _HUB_REQUIREMENT}],
-            "limit": HINT_PAGE_SIZE,
-            "derived": ["realised_by"],
-        }
-        assert measure(answer) < RESPONSE_BUDGET_WIRE_BYTES
-        assert measure(answer | {"existing_links": every}) > RESPONSE_BUDGET_WIRE_BYTES, "the unbounded list"
-        assert FindCandidatesResponse.from_json(answer).to_json() == answer
-
-    def test_following_the_read_returns_every_link(self, hub: Path) -> None:
-        answer = _find_for(hub, _HUB_REQUIREMENT)
-        request = dict(answer["existing_links_read"])
-        rows: list[dict[str, Any]] = []
-        while True:
-            page = handle_request(request, project=hub)
-            assert page["response"] == "read", page
-            rows.extend(row["derived"]["realised_by"] for row in page["value"]["identities"])
-            if "next" not in page["page"]:
-                break
-            request = dict(answer["existing_links_read"]) | {"after": page["page"]["next"]}
-        every = _ranked_as_the_experiment(hub, _HUB_REQUIREMENT, FIND_CANDIDATES_DEFAULT)["existing_links"]
-        assert len(rows) == len(every)
-        assert sorted((row["layer"], row["element"], row["stated"]) for row in rows) == sorted(
-            (link["address"]["layer"], link["address"]["element"], link["version"]) for link in every
-        )
-
-    def test_a_requirement_within_the_bound_carries_neither_key(self, bench: Path) -> None:
-        answer = _find_for(bench, _HUB_REQUIREMENT)
-        assert 0 < len(answer["existing_links"]) <= FIND_EXISTING_LINKS_MAX
-        assert "existing_links_more" not in answer and "existing_links_read" not in answer
-
-    def test_a_malformed_suffix_beside_the_bare_id_is_two_links_here_and_one_row_there(self, hub: Path) -> None:
-        """The stated difference: the search keeps one link per member string, ``realised_by`` one row per site."""
-        first = hub / "model" / "interfaces" / "IHubLink000.yaml"
-        text = first.read_text(encoding="utf-8")
-        both = f"- {_HUB_REQUIREMENT}@x\n- {_HUB_REQUIREMENT}\n"
-        first.write_text(text.replace(f"- {_HUB_REQUIREMENT}@1\n", both, 1), encoding="utf-8", newline="\n")
-        answer = _find_for(hub, _HUB_REQUIREMENT)
-        request = dict(answer["existing_links_read"])
-        rows: list[dict[str, Any]] = []
-        while True:
-            page = handle_request(request, project=hub)
-            assert page["response"] == "read", page
-            rows.extend(row["derived"]["realised_by"] for row in page["value"]["identities"])
-            if "next" not in page["page"]:
-                break
-            request = dict(answer["existing_links_read"]) | {"after": page["page"]["next"]}
-        assert len(answer["existing_links"]) + answer["existing_links_more"] == len(rows) + 1
-        merged = [row for row in rows if row["element"] == "IHubLink000"]
-        assert merged == [merged[0]] and merged[0]["stated"] is None
-
-
-def _synthetic_links(count: int) -> tuple[ExistingLink, ...]:
-    return tuple(
-        ExistingLink(TargetAddress("interface", None, f"ILink{index:02d}"), 1, True, "REQ_X@1")
-        for index in range(count)
-    )
-
-
-class TestProjectRankingAtTheBound:
-    """:func:`project_ranking` at exactly :data:`FIND_EXISTING_LINKS_MAX` links and at one more."""
-
-    RANKING = Ranking(requirement="REQ_X", neighbours=0, ranked=(), candidates=FIND_CANDIDATES_DEFAULT)
-
-    def _answer(self, count: int) -> dict[str, Any]:
-        response = project_ranking(
-            self.RANKING, _synthetic_links(count), baseline="rev1:9f4c2a7be3d18056", for_requirement="REQ_X"
-        )
-        answer = response.to_json()
-        assert FindCandidatesResponse.from_json(answer).to_json() == answer
-        return answer
-
-    def test_sixteen_links_carry_neither_key(self) -> None:
-        answer = self._answer(FIND_EXISTING_LINKS_MAX)
-        assert len(answer["existing_links"]) == FIND_EXISTING_LINKS_MAX
-        assert "existing_links_more" not in answer and "existing_links_read" not in answer
-
-    def test_seventeen_links_list_sixteen_count_one_and_name_the_read(self) -> None:
-        answer = self._answer(FIND_EXISTING_LINKS_MAX + 1)
-        assert [link["target"]["name"] for link in answer["existing_links"]] == [
-            f"ILink{index:02d}" for index in range(FIND_EXISTING_LINKS_MAX)
-        ]
-        assert answer["existing_links_more"] == 1
-        assert answer["existing_links_read"] == links_read("REQ_X").to_json()

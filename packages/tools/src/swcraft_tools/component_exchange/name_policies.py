@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from swcraft_tools.arxml_import.reconcile import (
     data_type_key,
     folded_stem,
+    home_package,
+    kept_package,
 )
 from swcraft_tools.arxml_import.report import (
     PLACEMENT_WHAT,
@@ -30,6 +32,7 @@ from swcraft_tools.arxml_reader import ImportModel
 from swcraft_tools.identifier import MAX_IDENTIFIER_LENGTH, check_identifier, short_name_key
 from swcraft_tools.schema import (
     CallReturnedEvent,
+    Composition,
     CSInterface,
     DataDescriptionElement,
     DataEvent,
@@ -378,13 +381,16 @@ def _swc_name_claims(
 ) -> list[str]:
     """The ``/ComponentTypes`` names the merged model would carry twice or generate twice.
 
-    The namespace is the ``swc`` layer and the ``compositions`` layer: a component type, its
-    ``SWC-IMPLEMENTATION`` and a composition are siblings in one ``AR-PACKAGE``. The base set is the
-    components that actually emit an implementation: an ``external: true`` component emits nothing,
-    so refusing ``Stub_Implementation`` would make the guard stricter than the writer. A composition
-    claims a name and generates none. ``{base}_Timing`` is generated only where a runnable declares a
-    ``wcet``; the incoming name is a base when *swc*, as written, emits one. A pair wholly inside the
-    target is not reported.
+    The components' names are one name space whatever their package (two components of one name are
+    unsupported). A composition and a component, or the component's generated ``SWC-IMPLEMENTATION``,
+    collide only as siblings in one ``AR-PACKAGE``: *target_composition_names* holds the target's
+    compositions written in the package the incoming component is certainly written in
+    (:func:`compositions_in_the_components_package`); a pair whose package is not yet known is
+    placement's. The base set is the components that actually emit an implementation: an
+    ``external: true`` component emits nothing, so refusing ``Stub_Implementation`` would make the
+    guard stricter than the writer. A composition claims a name and generates none. ``{base}_Timing``
+    is generated only where a runnable declares a ``wcet``; the incoming name is a base when *swc*, as
+    written, emits one. A pair wholly inside the target is not reported.
     """
     violations: list[str] = []
 
@@ -413,9 +419,35 @@ def _swc_name_claims(
     if swc.name in target_composition_names:
         violations.append(
             f"SWC name '{swc.name}' is also declared as a composition in the target project; a composition, "
-            "a component and a component's generated SWC-IMPLEMENTATION are siblings in one AR-PACKAGE"
+            "a component and a component's generated SWC-IMPLEMENTATION are siblings in one AR-PACKAGE -- set "
+            "package on one of them to write it in another sub-package, or rename one"
         )
     return violations
+
+
+def compositions_in_the_components_package(
+    swc: SWComponent,
+    source_path: str,
+    existing: SWComponent | None,
+    compositions: Iterable[Composition],
+) -> set[str]:
+    """Return the names of *compositions* written in the package the incoming component is certainly written in.
+
+    The package is certain for a component the target holds, *existing*: the import keeps its
+    ``package``, so the file's path says nothing about it. For a created component it is certain when
+    *source_path* is SWCraft's layout, ``/ComponentTypes/{name}`` (the home itself) or
+    ``/ComponentTypes/{package}/{name}``. Any other path leaves the package to placement, which keeps a
+    created component apart from a composition of its name or of a name it generates, so none is
+    returned.
+    """
+    if existing is not None:
+        package = existing.package
+    else:
+        home = home_package("swc", swc)
+        package = kept_package(home, swc.name, source_path)
+        if package is None and source_path != f"/{home}/{swc.name}":
+            return set()
+    return {composition.name for composition in compositions if composition.package == package}
 
 
 def _data_type_name_claims(
@@ -543,6 +575,8 @@ def reserved_name_violations(
 
     Args:
         swc: the SWC **as it will be written**, the kept behaviour and carried budgets applied.
+        target_composition_names: the target's compositions written in the package *swc* is certainly
+            written in (:func:`compositions_in_the_components_package`).
         target_types: the target's data types by ``(layer, name)``.
 
     Returns:

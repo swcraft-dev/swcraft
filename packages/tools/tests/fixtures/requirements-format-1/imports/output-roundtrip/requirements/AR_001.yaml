@@ -1,0 +1,11 @@
+id: AR_001
+title: Brake request handling
+description: BrakeCtrl shall forward a brake request to the actuator within 10 ms.
+req_type: req
+version: 1
+source: external
+derived_from:
+- SYS_001@1
+- SWC-2eb833c9-26d0-4118-9c85-429e7af60c9c@1
+asil: B
+baseline: SYS-2.1

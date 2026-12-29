@@ -301,6 +301,33 @@ def test_every_unique_name_taken_lets_the_last_collision_raise(tmp_path: Path, m
     assert len(draws) == exclusive_create.UNIQUE_ATTEMPTS
 
 
+def test_a_whole_text_replace_writes_the_folder_and_the_text_and_leaves_no_temporary_file(tmp_path: Path) -> None:
+    target = tmp_path / "new" / "out.json"
+    exclusive_create.replace_with_text(target, "one\ntwo\n")
+    exclusive_create.replace_with_text(target, "three\n")
+    assert target.read_bytes() == b"three\n"
+    assert [path.name for path in target.parent.iterdir()] == ["out.json"]
+
+
+def test_a_failed_replace_keeps_the_previous_file_and_removes_the_temporary_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "out.json"
+    target.write_bytes(b"before\n")
+    calls: list[object] = []
+
+    def refuse(*args: object) -> None:
+        calls.append(args)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(exclusive_create.os, "replace", refuse)
+    with pytest.raises(OSError, match="No space left"):
+        exclusive_create.replace_with_text(target, "after\n")
+    assert len(calls) == 1
+    assert target.read_bytes() == b"before\n"
+    assert [path.name for path in tmp_path.iterdir()] == ["out.json"]
+
+
 def test_no_product_module_calls_create_new_outside_the_helper() -> None:
     """The one cleanup policy holds only while every product write goes through ``open_new`` or the siblings."""
     root = Path(__file__).resolve().parents[3]

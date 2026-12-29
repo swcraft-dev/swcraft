@@ -1847,11 +1847,12 @@ class TestTestXsdPlan:
         assert all(path in steps.argv for path in _DEV.XSD_CONFORMANCE_SUITE)
         assert "--require-autosar-xsd" in steps.argv
 
-    def test_the_suite_is_the_conformance_module_and_the_oracle_map(self):
-        """Two files by path: the conformance suite and the derivation of the oracle's XSD map."""
+    def test_the_suite_is_the_conformance_module_the_oracle_map_and_the_import_names(self):
+        """Three files by path: the conformance suite, the oracle's XSD map and the import's AUTOSAR names."""
         assert _DEV.XSD_CONFORMANCE_SUITE == (
             "tests/test_arxml_xsd_conformance.py",
             "tests/test_io_oracle_xsd_map.py",
+            "tests/test_import_names_in_xsd.py",
         )
 
     def test_the_suite_it_names_exists(self):
@@ -1931,7 +1932,12 @@ class TestSchemasPlan:
                     for relative in _DEV.KIRO_STEERING_FILES
                     for word in ("--kiro-steering", str(tmp_path / Path(relative)))
                 ),
-                *(str(tmp_path / Path(relative)) for relative in _DEV.AGENTS_MD_FILES),
+                *(
+                    word
+                    for relative in _DEV.COMPANION_PROFILE_FILES
+                    for word in ("--companion-profile", str(tmp_path / Path(relative)))
+                ),
+                *(str(tmp_path / Path(relative)) for relative in (*_DEV.AGENTS_MD_FILES, *_DEV.CLAUDE_MD_FILES)),
             ),
         ]
         assert steps[0].cwd == tmp_path
@@ -2075,7 +2081,12 @@ class TestDocsReferencePlan:
                     for relative in _DEV.KIRO_STEERING_FILES
                     for word in ("--kiro-steering", str(tmp_path / Path(relative)))
                 ),
-                *(str(tmp_path / Path(relative)) for relative in _DEV.AGENTS_MD_FILES),
+                *(
+                    word
+                    for relative in _DEV.COMPANION_PROFILE_FILES
+                    for word in ("--companion-profile", str(tmp_path / Path(relative)))
+                ),
+                *(str(tmp_path / Path(relative)) for relative in (*_DEV.AGENTS_MD_FILES, *_DEV.CLAUDE_MD_FILES)),
             ),
         ]
         assert _DEV.GUIDE_INDEX_FILES == (

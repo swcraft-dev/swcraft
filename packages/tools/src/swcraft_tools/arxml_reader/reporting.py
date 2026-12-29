@@ -531,8 +531,9 @@ _DEFAULT_CALIBRATION_ACCESS = "NOT-ACCESSIBLE"
 def _holds_text(el: ET.Element) -> bool:
     """Whether *el* holds text: a multi-language paragraph's text node, or any other non-blank character data.
 
-    A paragraph (``L-1`` .. ``L-10``) is read **exactly** (:func:`_first_paragraph_text`), so its text node is a
-    value whatever it holds, white space alone included. Everywhere else in *el* white space is the file's layout.
+    A paragraph (``L-1``, ``L-2``, ``L-4``, ``L-5``, ``L-10``) is read **exactly** (:func:`_first_paragraph_text`),
+    so its text node is a value whatever it holds, white space alone included. Everywhere else in *el* white space
+    is the file's layout.
     """
     for node in el.iter():
         if local_tag(node.tag) in _PARAGRAPH_TAGS and node.text:
@@ -558,7 +559,7 @@ def _carries_nothing(el: ET.Element) -> bool:
     return True
 
 
-_PARAGRAPH_TAGS = frozenset({"L-1", "L-2", "L-3", "L-4", "L-5", "L-6", "L-7", "L-8", "L-9", "L-10"})
+_PARAGRAPH_TAGS = frozenset({"L-1", "L-2", "L-4", "L-5", "L-10"})
 
 
 def _report_unread_attribute(path: str, attribute: str, owner_tag: str, skip_log: SkipLog) -> None:

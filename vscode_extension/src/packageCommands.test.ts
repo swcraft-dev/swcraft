@@ -28,8 +28,6 @@ import {
 } from "./reviewCore";
 import { reviewNodeCommand } from "./reviewTabs";
 import { impactFixture, readManifest, shippedReferences, tableCommandIds } from "./testSupport";
-import { TRACE_VIEW_COMMANDS } from "./traceCore";
-import { TRACE_VIEW_ID } from "./traceLinks";
 import { PANEL_MENU_COMMANDS, TREE_COMMAND_DEFINITIONS } from "./treeView";
 import { UUID_EDITOR_COMMANDS } from "./uuidHelp";
 
@@ -144,7 +142,7 @@ test("every TreeView command item invokes a command declared in package.json", (
 // The other direction: a declared command no panel item reaches is a failure, not a silent
 // omission. With the deepEqual above the three id lists are one set: declared, registered and
 // reachable from the SWCraft panel. A view's own commands are reached from its menus, each list
-// held to the manifest below: `TRACE_VIEW_COMMANDS`, `PANEL_MENU_COMMANDS`, `REVIEW_VIEW_COMMANDS`,
+// held to the manifest below: `PANEL_MENU_COMMANDS`, `REVIEW_VIEW_COMMANDS`,
 // `RESOURCE_VIEW_COMMANDS` and `IMPACT_VIEW_COMMANDS` (`swcraft.impact` among them, reached from
 // the panel by a dependent row's inline action). The commands reached from the editor alone are
 // `DIAGRAM_EDITOR_COMMANDS` (Show in Diagram), the *diagram* lens on every element the diagrams'
@@ -154,7 +152,6 @@ test("every TreeView command item invokes a command declared in package.json", (
 test("every command declared in package.json is reachable from the SWCraft panel or one of its views", () => {
   const reachable = new Set([
     ...PANEL_COMMAND_IDS,
-    ...TRACE_VIEW_COMMANDS,
     ...REVIEW_VIEW_COMMANDS,
     ...RESOURCE_VIEW_COMMANDS,
     ...IMPACT_VIEW_COMMANDS,
@@ -165,7 +162,7 @@ test("every command declared in package.json is reachable from the SWCraft panel
     assert.ok(
       reachable.has(cmd.command),
       `package.json declares '${cmd.command}', which neither the panel's tree nor its \`…\` menu ` +
-        "nor the Trace Links, Pending Change Sets, Resources or Impact view reaches — it would " +
+        "nor the Pending Change Sets, Resources or Impact view reaches — it would " +
         "exist only in the Command Palette (or an editor menu)",
     );
   }
@@ -181,7 +178,6 @@ test("package.json, the command table and the TreeView name exactly the same com
     .sort();
   const tree = [
     ...PANEL_COMMAND_IDS,
-    ...TRACE_VIEW_COMMANDS,
     ...REVIEW_VIEW_COMMANDS,
     ...RESOURCE_VIEW_COMMANDS,
     ...IMPACT_VIEW_COMMANDS,
@@ -193,8 +189,8 @@ test("package.json, the command table and the TreeView name exactly the same com
   assert.deepEqual(
     manifest,
     tree,
-    "package.json and the panel's tree or its `…` menu (or the Trace Links, Pending Change " +
-      "Sets, Resources or Impact view) must name the same commands",
+    "package.json and the panel's tree or its `…` menu (or the Pending Change Sets, " +
+      "Resources or Impact view) must name the same commands",
   );
   assert.deepEqual(manifest, registered);
   assert.equal(new Set(manifest).size, manifest.length, "command ids must be unique");
@@ -327,6 +323,13 @@ test("package.json declares the component import command with its title", () => 
   assert.equal(ids.indexOf("swcraft.importComponent"), ids.indexOf("swcraft.exportComponent") + 1);
 });
 
+test("package.json declares Show Traceability with its title, after Architecture Metrics", () => {
+  const byId = new Map(manifestCommands().map((cmd) => [cmd.command, cmd.title]));
+  assert.equal(byId.get("swcraft.showTraceability"), "SWCraft: Show Traceability");
+  const ids = manifestCommands().map((cmd) => cmd.command);
+  assert.equal(ids.indexOf("swcraft.showTraceability"), ids.indexOf("swcraft.metrics") + 1);
+});
+
 test("package.json declares the four read-only commands with their titles", () => {
   const byId = new Map(manifestCommands().map((cmd) => [cmd.command, cmd.title]));
   const expected: Array<[string, RegExp]> = [
@@ -349,67 +352,29 @@ interface MenuEntry {
   group?: string;
 }
 
-function traceMenuProblems(manifest: {
-  contributes: { menus?: Record<string, MenuEntry[]> };
-}): string[] {
-  const menus = manifest.contributes.menus ?? {};
-  const problems: string[] = [];
-  for (const id of TRACE_VIEW_COMMANDS) {
-    const inView = ["view/title", "view/item/context"].some((menu) =>
-      (menus[menu] ?? []).some(
-        (entry) =>
-          entry.command === id &&
-          ((entry.when ?? "").includes("view == swcraftTrace") ||
-            ((entry.when ?? "").includes("view == swcraftView") &&
-              (entry.when ?? "").includes("viewItem == trace")) ||
-            ((entry.when ?? "").includes("view == swcraftView") &&
-              (entry.when ?? "").includes("viewItem =~ /^trace"))),
-      ),
-    );
-    if (!inView) {
-      problems.push(`${id} is in no menu of the Trace Links view or of a trace node of the panel`);
-    }
-    const hidden = (menus.commandPalette ?? []).some(
-      (entry) => entry.command === id && entry.when === "false",
-    );
-    if (!hidden) {
-      problems.push(`${id} is not hidden from the Command Palette`);
-    }
-  }
-  return problems;
-}
-
-test("each trace command is in the Trace Links view's menus or a panel trace node's, and hidden from the palette", () => {
-  const manifest = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
-  assert.deepEqual(traceMenuProblems(manifest), []);
-  // The guard fires: a manifest missing one entry fails.
-  const broken = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
-  broken.contributes.menus["view/item/context"] = broken.contributes.menus[
-    "view/item/context"
-  ].filter((entry: MenuEntry) => entry.command !== "swcraft.traceRemoveChoice");
-  broken.contributes.menus.commandPalette = broken.contributes.menus.commandPalette.filter(
-    (entry: MenuEntry) => entry.command !== "swcraft.traceAccept",
-  );
-  assert.deepEqual(traceMenuProblems(broken), [
-    "swcraft.traceAccept is not hidden from the Command Palette",
-    "swcraft.traceRemoveChoice is in no menu of the Trace Links view or of a trace node of the panel",
-  ]);
-});
-
-test("the Trace Links view is contributed below the panel when a project is detected (the work's own section)", () => {
-  const manifest = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
+test("no trace link search command, view, setting or state key is contributed", () => {
+  // No `swcraftTrace` view, no `swcraft.trace*` or `experimentTrace` command, no
+  // `swcraft.experiments.trace.*` setting and no `swcraft.trace.*` key is contributed. What this
+  // does not reach: a key set by code and read by no contributed `when`.
+  const text = fs.readFileSync(PACKAGE_JSON_PATH, "utf8");
+  const manifest = JSON.parse(text);
   const views = manifest.contributes.views.swcraft as Array<Record<string, string>>;
+  assert.ok(!views.some((view) => view.id === "swcraftTrace"));
+  const ids = [...manifestCommands().map((cmd) => cmd.command), ...tableCommandIds()];
   assert.deepEqual(
-    views.map((view) => view.id),
-    ["swcraftView", "swcraftTrace", "swcraftResources", "swcraftImpact", "swcraftReview"],
+    ids.filter((id) => /^swcraft\.(trace[A-Z]|experimentTrace$)/.test(id)),
+    [],
   );
-  assert.deepEqual(views[1], {
-    id: "swcraftTrace",
-    name: "Trace Links",
-    when: "swcraft.trace.available",
-  });
-  // The view the code registers and focuses is the one contributed.
-  assert.equal(views[1].id, TRACE_VIEW_ID);
+  for (const removed of [
+    /swcraftTrace/,
+    /swcraft\.trace[A-Z]/,
+    /swcraft\.experimentTrace/,
+    /swcraft\.experiments\.trace\./,
+    /swcraft\.trace\./,
+    /viewItem [=~]+ \/?\^?trace\./,
+  ]) {
+    assert.doesNotMatch(text, removed);
+  }
 });
 
 /** What is wrong with the panel's `…` menu against `PANEL_MENU_COMMANDS`, as messages. */
@@ -537,15 +502,11 @@ test("the review view's two commands: Refresh in its title bar, both hidden from
 test("no contributed or registered command id names a decision, and the review view's commands are exactly its two", () => {
   // Approve and Reject exist only as the review tab's buttons, so an assistant
   // that can run VS Code commands (Copilot can) has nothing to call. No command id
-  // but the trace view's own (a trace link candidate's Accept and Reject, which
-  // edit the proposals file) says approve, reject, decide or answer. That only a
-  // tab's message writes a decision is reviewTabs.test.ts's, and that one module
-  // calls `writeDecision(` is adapterBoundary.test.ts's.
+  // says approve, reject, decide or answer. That only a tab's message writes a
+  // decision is reviewTabs.test.ts's, and that one module calls `writeDecision(` is
+  // adapterBoundary.test.ts's.
   const ids = new Set([...manifestCommands().map((cmd) => cmd.command), ...tableCommandIds()]);
   for (const id of ids) {
-    if (TRACE_VIEW_COMMANDS.includes(id)) {
-      continue;
-    }
     assert.doesNotMatch(id, /approve|reject|decide|decision|answer/i, `${id} names a decision`);
   }
   assert.deepEqual(
@@ -579,7 +540,7 @@ function resourceMenuProblems(manifest: {
       problems.push(`${id} is not in the Resources view's ${menu} at ${group}`);
     }
   }
-  // The view's commands act on the view (the Trace Links rule), so the palette shows none.
+  // The view's commands act on the view, so the palette shows none.
   for (const id of RESOURCE_VIEW_COMMANDS) {
     const hidden = (menus.commandPalette ?? []).some(
       (entry) => entry.command === id && entry.when === "false",
@@ -591,11 +552,11 @@ function resourceMenuProblems(manifest: {
   return problems;
 }
 
-test("the Resources view is contributed below Trace Links, collapsed, with its welcome", () => {
+test("the Resources view is contributed below the panel, collapsed, with its welcome", () => {
   const manifest = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
   const views = manifest.contributes.views.swcraft as Array<Record<string, string>>;
   // The id the code registers the view under.
-  assert.deepEqual(views[2], {
+  assert.deepEqual(views[1], {
     id: RESOURCES_VIEW_ID,
     name: "Resources",
     when: "swcraft.resources.available",
@@ -752,13 +713,13 @@ function impactMenuProblems(manifest: {
 test("the Impact view is contributed below Resources, collapsed, with its welcome and no button", () => {
   const manifest = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
   const views = manifest.contributes.views.swcraft as Array<Record<string, string>>;
-  assert.deepEqual(views[3], {
+  assert.deepEqual(views[2], {
     id: "swcraftImpact",
     name: "Impact",
     when: "swcraft.impact.available",
     visibility: "collapsed",
   });
-  assert.equal(views[3].id, IMPACT_VIEW_ID);
+  assert.equal(views[2].id, IMPACT_VIEW_ID);
   // One welcome, no button: a question needs an element file in the editor.
   const welcome = (manifest.contributes.viewsWelcome as Array<Record<string, string>>).filter(
     (entry) => entry.view === IMPACT_VIEW_ID,

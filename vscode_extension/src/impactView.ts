@@ -5,6 +5,7 @@
 // half asks, runs the walk through its host and keeps the last answer.
 // vscode-free: reportViewsAdapter.ts draws the tree, commands.ts builds the host.
 
+import { BUSY_REFUSAL } from "./busyRefusal";
 import { buildImpactTreeArgv, COMMAND_IDS } from "./commandCore";
 import {
   type ImpactAnswer,
@@ -22,7 +23,6 @@ import {
   readImpactDocument,
 } from "./impactCore";
 import { dependentLocations, type References } from "./navigationCore";
-import { BUSY_REFUSAL } from "./traceCore";
 import { type ArtifactState, decideResourceReportState, isOutOfDate } from "./treeView";
 import type {
   EditorFacts,

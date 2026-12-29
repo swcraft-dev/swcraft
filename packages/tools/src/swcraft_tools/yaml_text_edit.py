@@ -10,7 +10,7 @@ matched by value: a wrong pairing costs diff size, never a value. **The result i
 the caller reads it back, and a comment or an undeclared key is what that read-back cannot see.
 
 **Refused anywhere in the file:** the explicit key form (``? key``), a block collection holding an alias among its
-own children where :func:`last_end` reads it, the characters of :func:`_refuse_characters`, everything
+own children where :func:`last_end` reads it, the characters of :func:`refuse_characters`, everything
 :func:`composed_root` refuses (a byte-order mark at the start, a document marker past the first line, a text that
 cannot be composed, an empty one), line ends not uniformly LF or CRLF, and a root that is no block mapping.
 
@@ -194,7 +194,20 @@ def composed_root(text: str) -> yaml.Node:
     return root
 
 
-def _refuse_characters(text: str) -> None:
+def lf_text(text: str) -> tuple[str, bool]:
+    """Return *text* with its line ends made LF, and whether they were CRLF.
+
+    Raises:
+        FormRefused: when the line ends are not all LF or all CRLF.
+    """
+    if "\r" not in text:
+        return text, False
+    if not text.count("\r") == text.count("\r\n") == text.count("\n"):
+        raise FormRefused("the file has mixed line ends")
+    return text.replace("\r\n", "\n"), True
+
+
+def refuse_characters(text: str) -> None:
     """Refuse what this edit's line tests cannot read.
 
     U+0085, U+2028 and U+2029 are line breaks to libyaml and not to
@@ -223,7 +236,7 @@ def _nodes(root: yaml.Node) -> Iterator[yaml.Node]:
             waiting.extend(node.value)
 
 
-def _refuse_explicit_keys(text: str, root: yaml.Node) -> None:
+def refuse_explicit_keys(text: str, root: yaml.Node) -> None:
     """Refuse a ``? key`` anywhere in a block mapping: such a key can hold a value marked past a comment."""
     for node in _nodes(root):
         if isinstance(node, yaml.MappingNode) and not node.flow_style:
@@ -233,7 +246,7 @@ def _refuse_explicit_keys(text: str, root: yaml.Node) -> None:
                     raise FormRefused("the file writes a key in the explicit form")
 
 
-def _refuse_mapping(mapping: yaml.MappingNode) -> None:
+def refuse_mapping(mapping: yaml.MappingNode) -> None:
     """Refuse a mapping a change walks through: a key given twice, merged in from elsewhere, or an alias.
 
     A key written through an alias is marked at its anchor, and a line edit is placed by a key's marks.
@@ -383,7 +396,7 @@ def _changes(
 
     A mapping's last stated key on a ``- `` line can go only once its successor stands beside it.
     """
-    _refuse_mapping(mapping)
+    refuse_mapping(mapping)
     pairs = {key.value: (key, value) for key, value in mapping.value if isinstance(key, yaml.ScalarNode)}
     removed: list[_AnyChange] = []
     added = 0
@@ -815,17 +828,13 @@ def edit_element_text(text: str, old: Mapping[str, Any], new: Mapping[str, Any],
         FormRefused: every refusal the module docstring's *The refusals' reach* lists. A change
             that moves no byte is one too: the caller's whole write decides what it means.
     """
-    _refuse_characters(text)
-    crlf = "\r" in text
-    if crlf:
-        if not text.count("\r") == text.count("\r\n") == text.count("\n"):
-            raise FormRefused("the file has mixed line ends")
-        text = text.replace("\r\n", "\n")
+    refuse_characters(text)
+    text, crlf = lf_text(text)
     root = composed_root(text)
     if not _is_block_mapping(root):
         raise FormRefused("the file's root is no block mapping")
     _refuse_indirect(text, 0, root)
-    _refuse_explicit_keys(text, root)
+    refuse_explicit_keys(text, root)
     changes = _changes(text, root, old, new, (), (), _Walk())
     if not changes:
         raise FormRefused(_NO_LINE)
@@ -845,7 +854,7 @@ def _one_at_a_time(text: str, written: str, changes: Sequence[_AnyChange]) -> st
     if len(changes) * max(len(text), len(written)) > _RECOMPOSE_BUDGET:
         raise FormRefused("the change touches too many places for a file of this size")
     written_root = composed_root(written)
-    _refuse_explicit_keys(written, written_root)
+    refuse_explicit_keys(written, written_root)
     edited = text
     for change in reversed(changes):
         edited = _applied(edited, written, written_root, change)
@@ -859,7 +868,7 @@ def _insertions_at_once(text: str, root: yaml.Node, written: str, changes: Seque
     At one place the earlier change goes first: an inner mapping's key before its owner's next one.
     """
     written_root = composed_root(written)
-    _refuse_explicit_keys(written, written_root)
+    refuse_explicit_keys(written, written_root)
     placed: list[tuple[int, int, TextEdit]] = []
     for order, change in enumerate(changes):
         assert isinstance(change, _Change)

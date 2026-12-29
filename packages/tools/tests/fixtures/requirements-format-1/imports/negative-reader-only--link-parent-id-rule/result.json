@@ -1,0 +1,18 @@
+{
+  "case": "negative-reader-only--link-parent-id-rule",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative-reader-only/link-parent-id-rule.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/link-parent-id-rule.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/link-parent-id-rule.json: /versions/SRS-1/needs/SWR-1/derived_from/0: 'SG@1.p1[status==\"open\"]' names the need 'SG@1': id must not contain '@': '@' separates a link's version and ':' an element reference\n",
+  "written": [],
+  "removed": []
+}

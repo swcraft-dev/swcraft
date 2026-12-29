@@ -909,7 +909,7 @@ def test_the_element_local_count_is_the_decorator_count() -> None:
     assert len(rules_of(contract, "element-local")) == len(set(_schema_validator_definitions()) - base_validators)
     # The number of element-local rules (one per `@field_validator` /
     # `@model_validator` in `schema.py`); moves with every validator added or retired.
-    assert len(rules_of(contract, "element-local")) == 144
+    assert len(rules_of(contract, "element-local")) == 146
     multi_field = [rule["id"] for rule in rules_of(contract, "element-local") if len(rule["appliesTo"]) > 1]
     assert sorted(multi_field) == [
         "rule:compositions.composition_member.reference-not-blank",
@@ -967,6 +967,8 @@ def test_the_element_local_count_is_the_decorator_count() -> None:
         # Two retired keys, read off the raw mapping as `wcet.retired-spelling` is.
         "rule:requirements.requirement.retired-links": "kind:requirements.requirement",
         "rule:requirements.requirement.retired-status": "kind:requirements.requirement",
+        # Read off the source and the stub flag beside the field: a statement about the requirement.
+        "rule:requirements.requirement.import_source.imported-only": "kind:requirements.requirement",
         # A call's companions only with its synchrony, judged over the whole entry.
         "rule:swc.operation_call.asynchronous-fields": "kind:swc.operation_call",
     }

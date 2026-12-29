@@ -1,12 +1,26 @@
 // The report views in VS Code's tree: each view's controller holds its state and flows; this
-// module draws its nodes as `TreeItem`s and wires the tree view, the folder change and the
-// redraw. It never imports commands.ts, which builds the controllers and hands them over.
+// module draws its nodes as `TreeItem`s, wires the tree view, the folder change and the redraw,
+// and opens a row's file in the preview tab. It never imports commands.ts, which builds the
+// controllers and hands them over.
 
 import * as vscode from "vscode";
 import type { ImpactNode } from "./impactCore";
 import { impactNodeCommand } from "./impactView";
 import type { ResourceNode } from "./resourceCore";
 import { resourceNodeCommand } from "./resourceView";
+
+/**
+ * Every file the Resources view and the Impact view open: one preview tab in the active editor
+ * group, the focus kept in the view, so the next click replaces it. Never a split.
+ */
+export async function showPreviewTab(file: string, line: number): Promise<void> {
+  await vscode.window.showTextDocument(vscode.Uri.file(file), {
+    preview: true,
+    preserveFocus: true,
+    selection: new vscode.Range(line, 0, line, 0),
+    viewColumn: vscode.ViewColumn.Active,
+  });
+}
 
 /** A tree node as the cores draw it: a row and its rows. */
 interface ReportNode<N> {

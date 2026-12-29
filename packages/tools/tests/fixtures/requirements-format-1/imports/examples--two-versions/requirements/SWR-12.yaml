@@ -1,0 +1,10 @@
+id: SWR-12
+title: Title of SWR-12
+description: The software shall do what SWR-12 says.
+req_type: req
+version: 1
+source: external
+derived_from:
+- SG-1@1
+asil: QM
+baseline: SRS-2.3

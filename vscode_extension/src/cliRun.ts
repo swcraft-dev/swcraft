@@ -9,7 +9,7 @@ import { type ChildCapture, captureChild, decodeChunks } from "./commandCore";
 import type { VersionProbe } from "./healthCheck";
 import { SWCRAFT_COMMAND_NAME } from "./toolchain";
 import { quoteArgvForEcho } from "./toolchainInstall";
-import type { SpawnCliResult } from "./viewRunHost";
+import type { SpawnCliOptions, SpawnCliResult } from "./viewRunHost";
 
 /** The part of an output channel a spawn writes to. */
 export interface RunChannel {
@@ -36,13 +36,18 @@ export function cliEnv(): NodeJS.ProcessEnv {
  * `$ swcraft validate --project swcraft.yaml` is what a reader can retype in a terminal.
  * The spawn uses the absolute path so it depends on no `PATH` (a GUI-launched VS Code does
  * not inherit the shell's); the launch-failure line and *Check Editor Tooling* name it.
+ *
+ * **`options.input`** is written to the child's stdin as UTF-8, which is then closed; without it
+ * the stdin is left as the spawn opens it. A child may exit without reading it: the pipe's error
+ * then (`EPIPE`, `EOF` on Windows, `ERR_STREAM_DESTROYED`) is taken and dropped, and the run's
+ * exit and streams decide the outcome, read on `'close'`.
  */
 export function spawnCli(
   executable: string,
   argv: string[],
   cwd: string,
   outputChannel: RunChannel,
-  options: { echoStdout?: boolean } = {},
+  options: SpawnCliOptions = {},
 ): Promise<SpawnCliResult> {
   // `echoStdout: false`: the stdout is a JSON document the caller reads, never written to
   // the channel.
@@ -79,6 +84,12 @@ export function spawnCli(
       outputChannel.append(stdoutDecoder.end() + stderrDecoder.end());
       resolve({ exitCode: code, spawnFailed: false, stdout: stdout(), stderr: stderr() });
     });
+    if (options.input !== undefined && child.stdin !== null) {
+      // A child that exits before reading closes the pipe under the write; that is no failure
+      // of the run, whose own exit says what happened.
+      child.stdin.on("error", () => {});
+      child.stdin.end(options.input, "utf8");
+    }
   });
 }
 

@@ -344,7 +344,7 @@ def test_a_pin_mismatch_refuses(tmp_path, monkeypatch, capsys) -> None:
     assert not _bundle(manifest).exists()
 
 
-@pytest.mark.parametrize("fmt", ["arxml", "diagrams", "needs"])
+@pytest.mark.parametrize("fmt", ["arxml", "diagrams", "needs", "trace"])
 def test_annotations_with_another_format_are_refused_by_name(tmp_path, monkeypatch, capsys, fmt) -> None:
     manifest = _project(tmp_path)
     (tmp_path / "ann").mkdir()

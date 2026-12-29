@@ -30,7 +30,7 @@ that ask a question, a name in angle brackets in a call — `<COMPONENT>` — st
 | Everything that refers to an element, counted and then listed | [What a change affects](what-a-change-affects.md) |
 | Whether a memory has room for a new component, and who takes the most | [Check a memory](check-memory.md) |
 | Who reads or writes a data element, unconnected ports, what a partition or a core runs | [Ask about components and ports](ask-about-components.md) |
-| Who realises a requirement, what nothing realises, stale links, topics and candidates | [Ask about requirements](ask-about-requirements.md) |
+| Who realises a requirement, what nothing realises, stale links and topics | [Ask about requirements](ask-about-requirements.md) |
 | What a refusal code means and what to do | [What a refusal means](refusals.md) |
 
 Your first project from an empty directory is [Getting started](../getting-started.md).

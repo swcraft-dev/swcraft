@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://swcraft.dev/schemas/manifest.schema.json",
   "title": "SWCraft project manifest",
-  "description": "The `swcraft.yaml` at a project's root: its name, where the YAML model lives, where the generators write, the AUTOSAR release the ARXML targets and the SWCraft release the project is pinned to. Every path is relative to the directory holding this file.",
+  "description": "The `swcraft.yaml` at a project's root: its name, where the YAML model lives, where the generators write, the AUTOSAR release the ARXML targets, the SWCraft release the project is pinned to and the answers the requirements import keeps. Every path is relative to the directory holding this file.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -53,6 +53,13 @@
         "string",
         "null"
       ]
+    },
+    "requirements_import": {
+      "description": "The answers `swcraft import requirements` asked for once and keeps, per source file. Only that command writes them; `swcraft links view` and the `propose_links` MCP tool read them for the team fields each requirement hands to the AI.",
+      "$ref": "#/definitions/RequirementsImportAnswers",
+      "default": {
+        "sources": {}
+      }
     }
   },
   "required": [
@@ -73,6 +80,101 @@
           "description": "Path of the Sphinx-Needs `needs.json` file `swcraft generate needs` writes, relative to the project directory.",
           "type": "string",
           "default": "dist/needs.json"
+        }
+      }
+    },
+    "RequirementsImportAnswers": {
+      "description": "The answers `swcraft import requirements` keeps, per source file.\n\nOnly that command judges what they mean, so an answer it would refuse stops no other command.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sources": {
+          "description": "The answers per source, under the key each of its requirements' `import_source` holds. Written by `swcraft import requirements`; a comment inside this block is not kept.",
+          "additionalProperties": {
+            "$ref": "#/definitions/SourceAnswers"
+          },
+          "type": "object"
+        }
+      }
+    },
+    "SourceAnswers": {
+      "description": "The answers for one source file of `swcraft import requirements`: an answer left out is a question still open.\n\n`[]` or `{}` answers that the file has no such field.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "description": "The Sphinx-Needs `project` of the file, which recognises it; null when the file names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "The file last imported from this source; shown to the user, never used to recognise it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "types": {
+          "description": "Every need type of the file, answered `requirement` or `not imported`.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "asil": {
+          "description": "Each field that holds the ASIL, with the level each of its values means, or `not set`; `{}` for a field whose values are already spelled as levels. `{}` for no field.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "parent": {
+          "description": "The fields naming each requirement's parents; `[]` for none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "document": {
+          "description": "The fields naming each requirement's document; `[]` for none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "description": "Each field that holds the status, with each value answered `kept` or `removes` (the requirement is left out). `{}` for no field.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "context": {
+          "description": "Optional: the other fields kept with each requirement, under `delivered`, shown with it in the Link Requirements tab and handed to the AI with its text when links are proposed. `[]` or absent for none.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       }
     }

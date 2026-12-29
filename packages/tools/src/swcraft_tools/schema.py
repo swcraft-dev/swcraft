@@ -1310,6 +1310,32 @@ Interface = Annotated[SRInterface | CSInterface | ExternalInterface, Field(discr
 # Requirement
 # ---------------------------------------------------------------------------
 
+#: One value a requirements tool delivered under one of its own field names: a
+#: string, an integer, a number or a boolean, or a list of those -- what a
+#: Sphinx-Needs project field may hold. A map, a nested list and a YAML-only
+#: scalar (a date) are refused. Named, so the editing registry publishes it as
+#: ``field_value`` rather than as the recursive ``value`` of an ``init``.
+#: ``bool`` before ``int`` keeps ``true`` a `bool` (the smart union's exact match).
+FieldValue = TypeAliasType("FieldValue", bool | int | float | str | list[bool | int | float | str])
+
+
+def _first_lone_surrogate(text: str) -> str | None:
+    """Return the first lone surrogate of *text*, which no UTF-8 file can carry, or ``None``."""
+    return next((character for character in text if "\ud800" <= character <= "\udfff"), None)
+
+
+def _refuse_lone_surrogates(delivered: dict[str, FieldValue]) -> dict[str, FieldValue]:
+    """Refuse a key or a string value of *delivered* that holds a lone surrogate, naming the key."""
+    for key, value in delivered.items():
+        texts = [key, *(item for item in (value if isinstance(value, list) else [value]) if isinstance(item, str))]
+        for text in texts:
+            character = _first_lone_surrogate(text)
+            if character is not None:
+                shown = key.encode("utf-8", "backslashreplace").decode("ascii", "backslashreplace")
+                code = f"U+{ord(character):04X}"
+                raise ValueError(f"delivered '{shown}' holds a lone surrogate ({code}), which no UTF-8 text can carry")
+    return delivered
+
 
 class Requirement(ModelElement):
     """One requirement or specification item.
@@ -1353,6 +1379,13 @@ class Requirement(ModelElement):
     # `trace.requirement-unallocated`. Strict, like `version` (a gate keys on it):
     # `'true'`/`1` are refused, but YAML 1.1 reads an unquoted `yes`/`on`/`no`/`off` as a bool.
     stub: bool = Field(default=False, strict=True)
+    # What the requirements tool delivered, under the tool's own names: the
+    # team's type, the status fields and the fields the import's `context`
+    # answer names; any other field is not kept. SWCraft decides nothing by them.
+    delivered: dict[str, FieldValue] = {}
+    # The key of the source, in `swcraft.yaml`'s `requirements_import` block,
+    # that the import last wrote this requirement from.
+    import_source: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -1389,6 +1422,28 @@ class Requirement(ModelElement):
         if v < 1:
             raise ValueError("version must be >= 1")
         return v
+
+    @field_validator("delivered")
+    @classmethod
+    def delivered_must_be_encodable(cls, v: dict[str, FieldValue]) -> dict[str, FieldValue]:
+        return _refuse_lone_surrogates(v)
+
+    @model_validator(mode="after")
+    def import_source_only_on_an_imported_requirement(self) -> Requirement:
+        """Refuse ``import_source`` on an architecture requirement and on a stub: no import writes them."""
+        if self.import_source is None:
+            return self
+        if self.source == "architecture":
+            raise ValueError(
+                f"requirement '{self.id}': import_source names an import's source, "
+                "and an architecture requirement is written by no import"
+            )
+        if self.stub:
+            raise ValueError(
+                f"requirement '{self.id}': import_source names an import's source, "
+                "and a stub is a placeholder no source delivered"
+            )
+        return self
 
 
 #: The two characters a requirement ``id`` may not hold: ``@`` separates a

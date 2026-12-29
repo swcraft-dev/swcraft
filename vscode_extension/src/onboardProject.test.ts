@@ -35,8 +35,12 @@ import {
 } from "./commandCore";
 import { FakeOnboardProjectHost, temporaryDirectories } from "./hostFakes";
 import {
+  AGENT_ASSET_NAME,
+  AGENTS_MD_RELATIVE_PATH,
   codexHookOutsideGitMessage,
+  fullProfileMessage,
   INSTRUCTIONS_ASSET_NAME,
+  keptCompanionMessage,
   onboardedMessages,
   onboardingRefusal,
   planOnboarding,
@@ -398,6 +402,58 @@ test("Onboard Project writes the companion settings only for the table's rule, a
     ...failure(onboardingApplyFailedMessage(error)),
     `indicator end ${COMMAND_ID}`,
   ]);
+});
+
+test("Onboard Project writes the companion profile beside Codex or Claude Code and the whole profile otherwise", async () => {
+  const profilePath = (target: string) => path.join(target, ...COMPANION.profile.file.split("/"));
+  const asset = (name: string) => fs.readFileSync(path.join(FIXTURES_AGENTS_DIR, name));
+  const ruled = setup({ chosen: ["copilot", "claude"] });
+  await ruled.onboard.run();
+  assert.ok(fs.readFileSync(profilePath(ruled.target)).equals(asset(COMPANION.profile.asset)));
+  const alone = setup({ chosen: ["copilot", "kiro"] });
+  await alone.onboard.run();
+  assert.ok(fs.readFileSync(profilePath(alone.target)).equals(asset(AGENT_ASSET_NAME)));
+});
+
+test("Onboard Project keeps the whole profile beside the project's own AGENTS.md, and says why", async () => {
+  const profilePath = (target: string) => path.join(target, ...COMPANION.profile.file.split("/"));
+  const { target, host, onboard } = setup({ chosen: ["copilot", "claude"] });
+  fs.writeFileSync(path.join(target, AGENTS_MD_RELATIVE_PATH), "# Our own agents\n", "utf8");
+  await onboard.run();
+  assert.ok(
+    fs
+      .readFileSync(profilePath(target))
+      .equals(fs.readFileSync(path.join(FIXTURES_AGENTS_DIR, AGENT_ASSET_NAME))),
+  );
+  assert.equal(
+    fs.readFileSync(path.join(target, AGENTS_MD_RELATIVE_PATH), "utf8"),
+    "# Our own agents\n",
+  );
+  assert.ok(
+    host.events.includes(`channel ${fullProfileMessage(TABLE, "agents-md-not-swcraft")}`),
+    host.events.join("\n"),
+  );
+});
+
+test("Onboard Project keeps the whole profile where the settings turn AGENTS.md off, and names the key", async () => {
+  const profilePath = (target: string) => path.join(target, ...COMPANION.profile.file.split("/"));
+  const { target, host, onboard } = setup({ chosen: ["copilot", "codex"] });
+  const settings = path.join(target, ...COMPANION.file.split("/"));
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  fs.writeFileSync(settings, '{ "chat.useAgentsMdFile": false }\n', "utf8");
+  await onboard.run();
+  assert.ok(
+    fs
+      .readFileSync(profilePath(target))
+      .equals(fs.readFileSync(path.join(FIXTURES_AGENTS_DIR, AGENT_ASSET_NAME))),
+  );
+  for (const line of [
+    keptCompanionMessage(target, COMPANION, settings, "agents-md-off"),
+    fullProfileMessage(TABLE, "agents-md-off"),
+  ]) {
+    assert.ok(host.events.includes(`channel ${line}`), line);
+  }
+  assert.equal(fs.readFileSync(settings, "utf8"), '{ "chat.useAgentsMdFile": false }\n');
 });
 
 // --- The failures: nothing re-armed ---------------------------------------------

@@ -214,11 +214,12 @@ by its file name alone — never by where the project is stored.
   a structural pass never reads as a schema check. Why a check failed is not copied in: the run's
   own output gives the reasons.
 - **What was built** — the ARXML (written by this run, with its AUTOSAR version), the diagrams'
-  `index.html` under `views_root` and the `needs.json`, each *on disk* or *absent*. *On disk*
+  `index.html` under `views_root`, the `needs.json` and the traceability page `trace.html`, each
+  *on disk* or *absent*. *On disk*
   says the file is there, not which run wrote it. After a build that starts with `clean-outputs` —
   VS Code's **Build**, `moon run :build` — every file listed is that build's own, because its first
   step removed them all. After `swcraft validate --report` on its own, only the ARXML is this run's;
-  the diagrams and the `needs.json` are whatever an earlier command left.
+  the diagrams, the `needs.json` and the page are whatever an earlier command left.
 - **Findings** — the model check's warnings, each with its check's name. Never an error: an error
   stops the run before the report.
 - **Resources** — every core and memory with its use, limit, headroom, physical headroom and status,
@@ -731,19 +732,21 @@ command that writes, and this is the one write of an otherwise reading command.
 
 ## Generating { #generating }
 
-<!-- purpose: Generating the ARXML, the diagrams, the Sphinx-Needs file and the test tables from the model -->
+<!-- purpose: Generating the ARXML, diagrams, Sphinx-Needs file, traceability page and test tables -->
 
 ```sh
 swcraft generate arxml --project swcraft.yaml
 swcraft generate diagrams --project swcraft.yaml
 swcraft generate needs --project swcraft.yaml
+swcraft generate trace --project swcraft.yaml
 swcraft generate test-tables --project swcraft.yaml
 ```
 
-Four outputs from one model, one `swcraft generate` each: the AUTOSAR file for the toolchain, the diagrams
+Five outputs from one model, one `swcraft generate` each: the AUTOSAR file for the toolchain, the diagrams
 ([Diagrams](diagrams.md) is about reading them), the architecture requirements and their trace
 as a Sphinx-Needs file for the requirements team
-([below](#publishing-the-architecture-to-the-requirements-team)), and the tables of components and
+([below](#publishing-the-architecture-to-the-requirements-team)), the traceability page for you to
+look at (below), and the tables of components and
 task scheduling for the test team, which `generate test-tables` writes into
 `dist/test-tables/` and joins with the test team's own columns when `--annotations` names their folder
 ([Test tables](test-tables.md) is about the files, the round trip and the refusals; it refuses a model
@@ -755,6 +758,22 @@ there; the diagrams go into `views_root`, and a run removes only the diagram
 files an earlier run wrote for a view that no longer exists. None of them empties the directory
 first, so a file you left in an output directory by hand survives until something cleans it.
 
+**The traceability page.** `swcraft generate trace` writes one page, `trace.html` in `dist_root`
+(`dist/trace.html` in a scaffolded project), under that name always: there is no manifest key for it.
+It shows how many of your requirements are linked, which elements each document's requirements
+are linked to, and per requirement the chain from the requirement it derives from to the component
+and its port or runnable, with a gap where the chain breaks — [Traceability](vscode.md#traceability)
+is the page and its tab in VS Code. It prints `Generated trace.html:` with the path. The page is
+drawn from the model alone and checks nothing, so a model `check-model` refuses is drawn as it is;
+a model it cannot read is one `Error:` line, exit 1, and the previous page removed, so no old page
+stands in for the model. A command refused before it reads the model — a manifest it cannot read or
+refuses, a `toolchain_version` pin of another release, an option `generate trace` does not take —
+leaves the previous page as it was, as `generate needs` leaves its file, and so does a run whose
+final replace of the file fails; the tab's own run then shows its `Error:` line, but opening the tab
+later shows that previous page. The page loads nothing from the network, any browser opens it from the
+file, and the same model gives the same bytes. It is the page for your own look; the `needs.json`
+stays the file for the requirements team's documentation.
+
 The AUTOSAR release is a property of the project — `arxml_version` in the manifest, defaulting
 to 4.2.2 — and `--arxml-version` overrides it for **one run** without writing anything back.
 That is the flag for producing a 4.3.0 file from a 4.2.2 project for somebody who asked,
@@ -762,12 +781,21 @@ without turning the project into a 4.3.0 project.
 
 **Through the assistant.** By default the assistant's `build` tool runs the same checks and
 generators in its own process — the model check, the ARXML and its check, the diagrams into
-`views_root`, the `needs.json` — so a project that is only a `swcraft.yaml` and a `model/` needs no
-build tooling. Its answer carries `warnings` as `validate`'s does (above, under *The two commands
+`views_root`, the `needs.json`, the traceability page — so a project that is only a `swcraft.yaml`
+and a `model/` needs no build tooling. Its answer carries `warnings` as `validate`'s does (above, under *The two commands
 that grade*), and the ARXML version is the manifest's, with no override per call. Setting
 `SWCRAFT_MCP_BUILD_COMMAND` in the server's environment runs the project's own build command instead
 (`moon run :build` in a project made with `swcraft init --integration moon`); its text is then the
-`output`, and `warnings` is `[]`.
+`output`, and `warnings` is `[]`. When the assistant names what to write — `outputs`, from `arxml`,
+`diagrams`, `needs` and `trace` — the tool writes only those, in its own process; a list naming all
+four is the same as leaving `outputs` out, so it runs your own build command when one is set. An empty list is
+refused: *outputs names no output: name one or more of arxml, diagrams, needs, trace*.
+`outputs: ["trace"]` writes the traceability page alone and skips the model check, because the page
+shows a model with faults too ([The assistant](assistant.md#asking-for-the-traceability)); it
+removes the previous page first, so a failure leaves none. Any other choice runs the model check
+first: when the check refuses the model, nothing is written and the previous `needs.json` and
+traceability page stay as they were; once it passes, those two are removed before the first write,
+so a later failure leaves neither.
 
 ## Publishing the architecture to the requirements team { #publishing-the-architecture-to-the-requirements-team }
 
@@ -826,7 +854,10 @@ before the delivery was recorded, carries no `baseline`, and nothing tells wheth
 
 **The delivery.** The file names the requirements delivery its links were set for: its
 `current_version` is the `baseline` your imported requirements carry, the version name of the last
-delivery you imported. A model with no imported requirements names none (`""`).
+delivery you imported. A model with no imported requirements names none (`""`), and so does one whose
+requirements come from several files ([Importing requirements](#importing-requirements)): each
+requirement keeps its own delivery in its `baseline`, and one name in the file could not say which
+team's delivery a link was set for.
 
 Two needs of such a file, an architecture requirement and a port, from a file of seven:
 
@@ -878,8 +909,8 @@ and removes an earlier one (below), when:
   replace it in their build;
 - a title or a description holds `[[` once its backslashes, spaces and non-printing characters are
   removed, because Sphinx-Needs reads `[[…]]` there as a dynamic function;
-- your imported requirements come from more than one delivery — only a hand edit makes such a
-  model: import the current delivery, then generate;
+- the imported requirements of one file come from more than one delivery — only a hand edit makes
+  such a model, and the line names the file's source: import its current delivery, then generate;
 - a link names an id holding `.`. Sphinx-Needs 9.2.0 reads every link value up to its first `.` as
   the need's id and the rest as a part of that need, and no setting turns that off, so the link would
   name another need or none — the team cannot link such an id even in its own documentation. **SWCraft
@@ -894,8 +925,8 @@ and removes an earlier one (below), when:
 
 `outputs.needs` names a file of its own: one equal to the ARXML file `outputs.arxml` names, to the
 previous ARXML kept beside it (`model_old.arxml`), to `dist/audit.jsonl`, to the build report
-`dist/build-report.md` or to `swcraft.yaml`, one directly in `views/` named `report.txt` or
-ending `.svg` or `.html` (the names `swcraft generate diagrams` writes there), one in or equal to
+`dist/build-report.md`, to the traceability page `dist/trace.html` or to `swcraft.yaml`, one
+directly in `views/` named `report.txt` or ending `.svg` or `.html` (the names `swcraft generate diagrams` writes there), one in or equal to
 `dist/metrics/`, `dist/resource-report/`, `dist/change-report/` or `dist/test-tables/` (where
 `metrics --report`, `resource-report --report` and `change-report` write their reports and
 `generate test-tables` its tables), or one equal to
@@ -903,7 +934,9 @@ ending `.svg` or `.html` (the names `swcraft generate diagrams` writes there), o
 because writing it would overwrite that file. The check does not reach any other file of the
 project outside `dist/` and `views/` (such as `moon.yml` or `.vscode/settings.json`), a file you keep
 in `dist/` yourself, a component export below `dist/components/` or an experiment's report below
-`dist/experiments/`: choose a name of its own.
+`dist/experiments/`: choose a name of its own. In the same way an `outputs.arxml` naming the
+traceability page `dist/trace.html` is refused by every command that reads the project, because
+`swcraft generate trace` would write the page over the ARXML.
 
 A refused run removes an earlier `dist/needs.json`, so a file that no longer describes your model
 cannot be handed over. When that removal itself fails — a folder at that name, or, on Windows, another
@@ -1032,32 +1065,24 @@ container of its linked ports and runnables, and every element has one type, so 
 them alike.
 
 **The team's next delivery to you.** The declarations above put the four link types, their `_back`
-lists, `asil`, `swcraft_path` and `uuid` on every need of the team's own, so its next `needs.json` carries them, and
-`swcraft import requirements` refuses a key it neither reads nor is told to ignore. The mapping the
-import reads with `--mapping` lists the keys it does not read. With SWCraft's own names (the team's
-parents in `derived_from`, its level in `asil`):
+lists, `asil`, `swcraft_path` and `uuid` on every need of the team's own, so its next `needs.json`
+carries them. `swcraft import requirements` refuses none of them: a key no answer names is not kept,
+and the report names it among the fields not kept, the `_back` lists as mirrors. Two of them are
+SWCraft's own names for two questions, though: `asil` answers the ASIL question and `derived_from`
+the parent question by their names, but only where at least one need fills them. Left empty on every
+need, they answer nothing, and the first import asks where the level and the parents are. A team
+whose level is a `safety` field and whose parents are a `parent` link answers with those fields:
 
 ```yaml
-ignore: [satisfies, satisfies_unconfirmed, derived_from_unconfirmed, swcraft_path, uuid]
-```
-
-A team whose type is `sysreq`, whose parents are a `parent` link and whose level is a `safety` field
-ignores all seven, and its test cases, of type `test`, as a type:
-
-```yaml
-types:
-  sysreq: req
-  test: ignore
-fields:
-  derived_from: parent
-  asil: safety
-ignore: [satisfies, satisfies_unconfirmed, derived_from, derived_from_unconfirmed, asil, swcraft_path, uuid]
+      asil:
+        safety: {}
+      parent: [parent]
 ```
 
 **`needimport` is the other way in, and not the recommended one.** It creates SWCraft's needs in the
-team's own documents, so the team's `needs.json` carries them back to you; its mapping then also
-ignores SWCraft's three types — `arch_req: ignore`, `arch_spec: ignore` and `arch_element: ignore`
-under `types` — beside the same `ignore` line.
+team's own documents, so the team's `needs.json` carries them back to you; its types `arch_req`,
+`arch_spec` and `arch_element` are then types of the file, which the import asks about like the
+team's own: answer them `not imported`.
 
 ### Where each need id comes from { #where-each-need-id-comes-from }
 
@@ -1183,7 +1208,13 @@ Both ARXML imports take `--dry-run`, which computes the whole thing and prints t
 without writing a file. Use it first, every time. Both take `--report PATH` too, which also writes
 the report to a file: `import component` writes it as Markdown when PATH ends in `.md`, like
 SWCraft's other reports, and as the printed text otherwise; `import model` always writes the
-text. The whole-model report lists what it skipped as
+text. A `--report` that names the manifest, a file in the model or the file you import is refused
+before anything is written, dry run too, and the report replaces a file already at that path rather
+than writing into it, so a second name (a hard link) of another file leaves that file as it was. A
+symbolic link at that path becomes a plain file, and a report written again keeps the permissions of
+the one it replaces. A `--report` into a folder that does not exist is refused before anything is
+written. The
+whole-model report lists what it skipped as
 one line per reason, with the number of elements that reason covers; add `--verbose` to list every
 skipped element under its reason. The list is in three sections, each printed only when it counts
 something, and the `SKIPPED` line gives all three counts:
@@ -1677,21 +1708,66 @@ Two names that differ only in case — `float32` and `Float32` — are two eleme
 modes write both. AUTOSAR does not let two such names share one package of the generated file, so
 when the export keeps them in two packages of its own, the import places one of them in a sub-package
 named after its own source package — `package: PlatformTypes` in its file — and lists it under
-*Placed in a sub-package to keep a case-insensitive name unique*; the name and every reference stay,
+*Placed in a sub-package to keep a name unique in its package*; the name and every reference stay,
 and only that element's path in the generated ARXML moves. On a first import of another tool's
 export, the one placed is the one whose file takes the suffix below; in a file SWCraft generated,
-the one written directly in the root package stays there, so the placement imports back unchanged. A
+the one written directly in the root package stays there, so the placement imports back unchanged.
+
+A component and a composition of one name — a component `BrakeSystem` in one package of the export and
+a composition `BrakeSystem` in another — are two elements too, and so are a component `Pedal` and a
+composition `Pedal_Implementation`, the name SWCraft generates for that component's implementation
+(or `Pedal_Timing`, the name of its timing, when one of its runnables declares a `wcet`).
+Components and compositions are written into one package, `/ComponentTypes`, so both modes keep the
+two and place one of them the same way, listed under the same heading; no name changes. The one that
+stays is the one the export declares directly in `/ComponentTypes`, else one already kept for its own
+name when a component is grouped both by its name and by a generated one, else the first by its path
+in the export; the root composition may be the one placed, and it stays the root. Imported again with
+`--force`, an unchanged export places the same one, and a file SWCraft generated imports back
+unchanged; another tool's export whose packages were renamed or moved can place the other one, and
+the two files then differ in their `package` line alone. A composition named like a component's
+generated `_Implementation` (or `_Timing`) in the **same** package of the export as that component cannot be
+placed apart from it, so it is renamed, as before, and the rename is listed. Two components, or two
+compositions, of one name are another matter: your model names a component, and a composition, by
+its name alone, so such a pair could not be told apart, and it is decided as a name declared twice,
+above — one element when the two are the same, none when they differ.
+
+A
 `package` you set yourself on an element with no such twin is read back by both modes from a file
 SWCraft wrote: an element whose path in the file is its home package, one sub-package and its name —
-`/DataTypes/Implementation/Legacy/float32`, say — keeps `package: Legacy`. A file written by an
+`/DataTypes/Implementation/Legacy/float32`, say — keeps `package: Legacy`. An element named like such a
+sub-package, ignoring case, from another package of the export — a composition `BrakeSystem` beside a
+component at `/ComponentTypes/BrakeSystem/BrakeSystem` — is placed in a sub-package named after its own
+source package, as above, so the sub-package and the element are both kept. A name SWCraft makes up
+for an element is not placed that way: an enumeration `Gear` from another package that lists its
+values generates `Gear_CompuMethod`, and beside a data type at
+`/DataTypes/Application/Gear_CompuMethod/Speed` the whole-model import refuses the file with nothing
+written, naming both; give `Gear` a package of its own below its home in the export —
+`/DataTypes/Application/Other/Gear` keeps `package: Other` — or rename one of the two. A file written by an
 earlier release, whose data types sit directly below `/DataTypes`, has no layer package in its
 paths, so a data type's `package` is not recovered from it, and no line says so. Two such names in
-**one** package of the export are the export's own defect: the whole-model import keeps the first
-and lists the other under *Defects of the export*, and the component mode refuses the file. The
+**one** package of the export are the export's own defect: the whole-model import keeps the first and
+lists the other under *Defects of the export* (under *Not supported by SWCraft* in a file that carries
+variation points), and the component mode refuses the file. A component and a composition of one name
+in **one** package of the export are refused by both modes, with nothing written: the file declares one
+path twice, and the second declaration is dropped before it is read, so neither the root composition
+nor which of the two a part naming that path means can be known. The whole-model import names the
+path, the declaration it dropped and the rule the file breaks (`[constr_2508]`), and the way out: give
+the two their own packages, or rename one. In a file that carries variation points the whole-model
+import keeps the first and lists the other under *Not supported by SWCraft* instead, and may still
+refuse the file as having no root composition. A port, a member and a connector of one composition share
+its name space, compared ignoring case: of two holding one name the whole-model import keeps the one
+declared first (the ports or the members, whichever block comes first, and either before the connectors)
+and lists the other under *Defects of the export*; when the first cannot be imported, the other is, and
+the report says which under *One path declared twice in a composition*, which loses nothing. The
 component mode keeps a sub-package a SWCraft-written component file places an element in, and never
 moves an element your project already has: when an incoming element differs only in case from one of
 yours and the file puts it in the root package, it refuses and names your element, which you can
-place first. An element the project already declares keeps the file that declares it,
+place first. An incoming component named like one of your compositions, or generating its name, is
+refused only where both would land in one package: the file puts the component directly in
+`/ComponentTypes` or in `/ComponentTypes/<package>/`, or `--update` keeps the package of your
+component, and that package is the composition's. The refusal of a component named like your
+composition names the way out — set `package` on one of them, or rename one. A component from any other package of the file is placed in a
+sub-package beside your composition. An element the project already declares keeps the file that declares it,
 found by the name inside, whether the import rewrites it or leaves it alone; only an element no
 file declares is given a file name, and where another element's file already holds that name,
 compared without regard to case, the new file takes the nearest free `~1`, `~2`, … instead.
@@ -1875,22 +1951,21 @@ mapping sets do not pair is reported by `check-model` after the update in the sa
 
 ## Importing requirements { #importing-requirements }
 
-<!-- purpose: Bringing requirements in from a requirements tool's needs.json, with a mapping and a dry run -->
+<!-- purpose: Bringing requirements in from a needs.json: the answers in swcraft.yaml and a dry run -->
 
 ```sh
-swcraft import requirements --source needs.json --mapping team.needs-mapping.yaml --project swcraft.yaml --dry-run
-swcraft import requirements --source needs.json --mapping team.needs-mapping.yaml --project swcraft.yaml
+swcraft import requirements --source needs.json --project swcraft.yaml --dry-run
+swcraft import requirements --source needs.json --project swcraft.yaml
 ```
 
 `swcraft import requirements` brings the requirements your requirements team delivers into the
-model: `--source` names the file, `--mapping` the mapping, and `--dry-run` makes the run a check.
-SWCraft reads one JSON file:
+model: `--source` names the file, and `--dry-run` makes the run a check. SWCraft reads one JSON file:
 the `needs.json` the team's Sphinx-Needs build writes, as it is, or the same format written by a
 converter from another tool (SWCraft ships no converter). The dry run is the complete check: it reads
 the file, compares it with your model and prints what the import would change, writing nothing. Use
-it first, every time. In VS Code, **SWCraft: Import Requirements** runs that dry run for you, always
-shows its report, and imports only when you click **Write**
-([In VS Code](vscode.md#importing-requirements)).
+it first, every time. In VS Code, **SWCraft: Import Requirements** asks the questions below in a
+form, runs that dry run for you and shows it as a summary, and imports only when you click
+**Import** ([In VS Code](vscode.md#importing-requirements)).
 
 **The team's `needs.json`.** The requirements team builds it from its Sphinx project with the
 `needs` builder:
@@ -1899,89 +1974,212 @@ shows its report, and imports only when you click **Write**
 sphinx-build -b needs docs/ build/needs
 ```
 
-which writes `build/needs/needs.json`. Files from Sphinx-Needs 7.0 to 9.2 are read as they are:
-Sphinx-Needs' own keys on every need (`docname`, `lineno`, `type_name`, `parent_needs`, the `_back`
-lists …) are ignored, and any other key your model does not hold is refused, naming it — so a
-misspelt field is never dropped in silence. A key a later Sphinx-Needs release adds is refused until
-SWCraft knows it, or until your mapping lists it under `ignore`. A team with several Sphinx projects
-delivers **one** file: it pulls the other projects' `needs.json` into one project with `needimport`,
-whose needs the builder writes. (Needs loaded with `needs_external_needs` are left out of the build's
-file unless the team changes the builder's filter.)
+which writes `build/needs/needs.json`. Files from Sphinx-Needs 7.0 to 9.2 are read as they are. Every
+need's `id`, `title`, `content` (the text of the requirement, which becomes its `description`) and
+`type` are read with no setting, and each of the four is required on every need. The keys
+Sphinx-Needs writes by itself (`docname`, `lineno`, `type_name`, `parent_needs` …) and the `_back`
+list of every link are not kept. Every other key is a field of the team's own. No key is refused for
+its name: what the import does with each field is what your answers say, below. A project can import
+several files, each one by one ([Two files in one project](#two-files-in-one-project), below); a team
+that prefers to deliver one file pulls its other projects' `needs.json` into one project with
+`needimport`, whose needs the builder writes. (Needs loaded with `needs_external_needs` are left out of
+the build's file unless the team changes the builder's filter.)
 
-**The mapping.** The team names its need types and fields its own way. `--mapping FILE` is a YAML file
-of your own that says how they map to the names SWCraft uses:
+**SWCraft asks, once.** The team names its need types and its fields its own way, so SWCraft asks
+about what it uses itself: which of the file's types are requirements, which fields hold the ASIL,
+the parents, the document and the status, and which status values leave a requirement out. It keeps
+your answers in `swcraft.yaml`, under `requirements_import`, so they are part of the project and go
+into version control with it; a later import asks again only about what is new. Until each question
+has an answer, the import is refused, writes nothing and exits 3, and its report prints the lines to
+add to `swcraft.yaml`, each choice as a comment. (In VS Code the form asks them instead, and the
+import stores your answers when you click **Import**.) The first dry run of the file shown further
+down prints:
 
-```yaml
-# team.needs-mapping.yaml - how the requirements team's needs map to SWCraft's.
-types:                 # the team's need type (the directive name) -> req | spec | ignore
-  sysreq: req
-  swreq: req
-  spec: spec
-  test: ignore
-fields:                # SWCraft's field <- the team's need key
-  description: content # the default, written out only to show the shape
-  asil: safety
-  derived_from: parent
-  document: docname
-  revision: rev
-  status: state
-removed_status: [rejected, obsolete]   # these statuses remove the requirement; default [rejected]
-ignore: [verifies, component, reviewer] # the team's own keys SWCraft does not hold
+```text
+Requirements import: questions open
+Refused: questions open, so nothing was imported: the types 'req' (1) have no answer: answer each 'requirement' or 'not imported' under requirements_import.sources.brake-requirements.types
+Nothing was written.
+Answer in swcraft.yaml: add the lines below; when it has a requirements_import block, add only the source they hold, under its sources, beside the sources already there and in place of that source's own lines if it has them. Write each answer in place of its comment (an answer under a value shown as {} replaces that value); then run the import again. The lines decide nothing as they stand.
+
+requirements_import:
+  sources:
+    brake-requirements:
+      project: brake-requirements
+      # types:
+      #   req: requirement | not imported   (1 need, for example "Wheel speed plausibility")
+      asil:
+        asil: {}
+      parent: [derived_from]
+      document: [document]
+      status:
+        status: {}
+          # approved: kept | removes   (1 need)
+# The fields of the file (5), each with the needs that fill it and an example:
+#   status: 1 need, for example "approved"
+#   asil: 1 need, for example "B(D)"
+#   document: 1 need, for example "SRS Brake Control"
+#   revision: 1 need, for example "7"
+#   derived_from: 1 need, for example ["SG-1"]
+Error: needs.json: questions open, so nothing was imported: the types 'req' (1) have no answer: answer each 'requirement' or 'not imported' under requirements_import.sources.brake-requirements.types
 ```
 
-Every key is optional:
+Copy the block into `swcraft.yaml`, write each answer in place of its comment, and run the dry run
+again. The lines as printed decide nothing: a comment is no answer, so a block copied unchanged asks
+the same questions again. Answered, the block reads:
 
-- `types` maps each of the team's need types — the directive name, `type` in the file — to `req`,
-  `spec` or `ignore`. A need of an `ignore` type is not imported. When `types` is there, it is the
-  whole list: a type it does not name is refused. Without it, only `req` and `spec` are accepted.
-- `fields` names, for each of SWCraft's fields, the team's key it is read from: `title`,
-  `description` (from `content` by default), `asil`, `document`, `revision`, `derived_from` and
-  `status`. A field you leave out is read from its own name. Two fields may read one key
-  (`description: title`, for a team that writes the requirement in its title), and `id` and `type`
-  cannot be mapped: the id is the requirement's identity, taken character for character.
-- `removed_status` lists the statuses that remove a requirement; without it, `rejected` alone.
-- `ignore` lists the team's own keys SWCraft does not hold. Listing a link type (`verifies`) ignores
-  its `verifies_back` mirror with it.
+```yaml
+requirements_import:
+  sources:
+    brake-requirements:
+      project: brake-requirements
+      types:
+        req: requirement
+      asil:
+        asil: {}
+      parent: [derived_from]
+      document: [document]
+      status:
+        status:
+          approved: kept
+          rejected: removes
+```
 
-A mapping with an unknown key, a name listed twice, a key both read and ignored, a key written twice
-or a YAML alias (`*name`; write the value out instead) is refused, naming the place (`Error: team.needs-mapping.yaml: fields/asil: …`). Without `--mapping`,
-SWCraft's own names apply.
+The block holds one entry per source under `sources`, named by the file's Sphinx-Needs `project`
+(the file name without `.json` for a file that names none), and that entry's answers:
 
-**Where to keep it.** Name the file so that it ends in `needs-mapping.yaml` —
-`team.needs-mapping.yaml`, or just `needs-mapping.yaml` — and VS Code completes and checks it as you
-type, with each key explained on hover; the command reads it under any name. Keep it **outside your
-model directory**, best next to `swcraft.yaml`: a mapping inside the model directory is refused,
-because the model's loader would read it as an element. It is never part of `swcraft.yaml`, which
-describes the project, not an import's rules. Keep it out of any folder named `requirements`, too:
-VS Code applies the requirement file's schema to every YAML file in such a folder, so it would flag
-the mapping's keys as wrong, although the command reads the file all the same.
+- `types` — every type of the file, answered `requirement` or `not imported`. The needs of a type not
+  imported are left out, such as a team's test cases.
+- `asil` — each field that holds the ASIL, with what each of its values means: a level (`QM`, `A` …
+  `D`, or a decomposition such as `B(D)`) or `not set`. A value already spelled as one of those
+  levels needs no answer, so `{}` under a field says that all its values are levels already.
+- `parent` — the fields that name the requirements this one derives from, as a list.
+- `document` — the fields that name the requirement's document, as a list.
+- `status` — each field that holds the status, with each of its values answered `kept` or `removes`:
+  a requirement with a value that removes is left out of the model.
+- `context` — optional: the other fields to keep with each requirement (*Which other fields should be
+  kept?*). Leaving it out, or `[]`, blocks nothing; it is never asked about.
+
+**Settled by name.** A field spelled exactly `asil`, `document` or `status`, or `derived_from` for the
+parents, answers its question by its name, case included, when at least one requirement fills it —
+`ASIL`, `Status` or `asil_level` are asked about, and so is a field left empty on every requirement.
+Such an answer is printed as a plain line among the comments, as `parent: [derived_from]` is
+above, and stored like the others; you can change it, or add another field beside it. The values of a
+status field are always asked about, and so is an ASIL value that is not spelled as a level.
+
+**"There is none" is an answer.** `[]` for the parents or the document, or `{}` for the ASIL or the
+status, says the file has no such field. Nothing is invented for it — no requirement gets a level it
+was not given, `QM` included — and every report says, under *Answered with no field*, what will be
+missing, in one of these sentences:
+
+- *No ASIL: the requirements take no part in the safety checks.*
+- *No parent: there is no chain to the requirements they derive from.*
+- *No document: every requirement is in one group, without a document.*
+- *No status: no requirement is left out because of its status.*
+
+**Several fields for one answer.** Different types of one file may keep a value in different fields
+(`sys_level` on the system requirements, `safety` on the software ones), so an answer may name
+several. The parents are read from all of them, each id once. The ASIL, the document and the status
+must agree where more than one of their fields is filled on the same need, once each value is
+translated: two that mean the same are fine, and two that differ stop the import, naming the
+requirement, both fields and both values, with nothing written. An empty value, or an ASIL value
+answered `not set`, contradicts nothing. There is no order of precedence between the fields.
+Sphinx-Needs fills `docname` (the name of the source document of the need) on every need, so it does
+not combine with a team's own document field: named together, the two disagree on every need whose
+own field is filled.
+
+**Which fields are kept.** A requirement keeps what SWCraft uses in its own fields — the title, the
+description, the ASIL, the parents, the document, the revision — and, under `delivered`, the team's
+`type`, the values of the status fields as the file spells them, and the fields `context` names, each
+under the team's own name and with its value as written (a list stays a list). Every other field of
+the team's is **not kept**: it is not stored, and every report names it on one line of *Keys of the
+needs file*, with their count. So a field you add to `context` later is filled only when you import
+its file again — the model never held it. Changing `context` changes the requirements at the next
+import of the file, without raising a version: an added field is written, a removed one taken out.
+A kept field is part of the requirement like any other: the Link Requirements tab shows it under the
+team's name, the assistant's server returns it when it reads the requirement, and a link the AI
+proposed before its type or a `context` field changed is proposed again, unless you approved it or the model links the requirement.
+
+**The revision** is read from a key spelled exactly `revision`, with no question. A team that keeps
+its revision under another name (`rev`) names that field in `context`: it is then kept as delivered
+and shown under that name.
+
+**Editing the block by hand.** The block is yours to edit; the import reads it as it stands. Only an
+applied import writes it, and only when what it would write differs from what it holds: the
+answers, or the name of the file last imported, which it records under `file` for display. It then
+rewrites the block whole: the other lines of
+`swcraft.yaml` keep their bytes, a comment you wrote inside the block is lost, and the block's first
+line says so. A dry run says, above its summary line, when the applied run will store the answers. When
+the answers must be stored and `swcraft.yaml` is written in a way the import cannot edit in place — a
+byte-order mark, a YAML anchor or alias in or into the block, a key written twice, mixed line endings —
+the import is refused, the dry run included, and nothing is written. What an answer means is checked
+by the import alone: a type answered with another word, a level that is no level, a status answer
+other than `kept` or `removes`, a field named twice, or one field named for two of the ASIL, the
+parents, the document and the status, refuses the import, naming the place:
+
+```text
+Error: swcraft.yaml: the stored answers cannot be used: requirements_import.sources.brake-requirements.types.req: 'yes please' is no answer for a type; the answers are 'requirement', 'not imported'
+```
+
+and stops no other command: `swcraft check-model`, `swcraft validate` and the build read the
+project as before. A misspelt key of the block, though, is a key of `swcraft.yaml` like any other, and
+`swcraft check-model` reports it, naming the nearest declared key (`parent` for a `parents`).
+
+**A question that comes back.** A later delivery is read through the same answers, and the import is
+refused again, exit 3, only for what is new: a type with no answer, an ASIL or status value with no
+answer, or a field an answer names that no need of the file holds — which is how a renamed field
+shows. A field that appears in a later file raises no question: it is not kept, and the report names
+it among the fields not kept. A file SWCraft cannot tell apart — another Sphinx-Needs `project`, or
+none of the requirements its source holds — is asked about too: on the command line as
+[Two files in one project](#two-files-in-one-project) shows, below, and in VS Code on the form's
+source page.
+
+`--questions` prints what the import asks about the file, as one JSON object on standard output, and
+writes nothing:
+
+```sh
+swcraft import requirements --source needs.json --project swcraft.yaml --questions
+```
+
+It holds the file's `project`, the source it is recognised as and every known source with the
+requirements it holds, the name a new source of the file is offered, its version and its number of
+needs; its types with their counts;
+each field with how many needs fill it, an example value, how many distinct values it holds and up to
+50 of them with their counts; the levels an ASIL value can mean; the answers in effect, each marked
+*stored* or *settled by name*; the open questions, each with **every** value it is about and its
+count; how many needs have fields of one answer that disagree, with the first of their ids; and the
+four sentences above. It exits 0 with questions open,
+and it cannot be combined with `--dry-run`, `--report` or `--baseline`.
 
 **The delivery's version.** Every requirement the import brings records which delivery it came from,
 in its `baseline`. By default that is the file's own version, `current_version` — the Sphinx project's
 `version` from `conf.py`. `--baseline TEXT` gives another, the team's commit for example:
 
 ```sh
-swcraft import requirements --source ../reqs/build/needs/needs.json --mapping team.needs-mapping.yaml \
+swcraft import requirements --source ../reqs/build/needs/needs.json \
   --baseline "$(git -C ../reqs rev-parse --short HEAD)" --project swcraft.yaml --dry-run
 ```
 
 A file that names no version (an empty `current_version`) and no `--baseline` is refused: every
-delivery records its version.
+delivery records its version. In VS Code the form asks for a version only when the file names
+none; to record another version over the file's own, import here with `--baseline`.
 
 **A delivery is the complete set.** A requirement you imported before that the new delivery no longer
-holds — or holds as a type the mapping ignores — is **removed**, and the report names it and every
+holds — or holds under a type answered `not imported` — is **removed**, and the report names it and every
 link in your model that now names no requirement, which the next `swcraft check-model` reports as an
 error. One case is different: a requirement another requirement still derives from is not removed
 but kept as a placeholder (a *stub*), at a raised version, so the links to it ask to be confirmed
 again. A placeholder nothing names any longer is removed. A requirement that comes back after a
-removal starts above every version its old links name, so those links stay unconfirmed. So one model
-takes one requirements source: a second team's file would remove the first team's requirements.
+removal starts above every version its old links name, so those links stay unconfirmed. The complete
+set is the file's own: a delivery removes only requirements that came from its file, never another
+file's ([Two files in one project](#two-files-in-one-project)).
 **Read the dry run's report before you write.**
 
-A requirement in a file written in SWCraft's own names looks like this:
+A requirement in a file written in SWCraft's own names — the file of the first dry run above — looks
+like this:
 
 ```json
 {
+  "project": "brake-requirements",
   "current_version": "SRS-2.3",
   "versions": {
     "SRS-2.3": {
@@ -2003,14 +2201,13 @@ A requirement in a file written in SWCraft's own names looks like this:
 }
 ```
 
-`id`, `title`, `content` and `type` (`req` or `spec`) are required; `status`, `asil`, `document`,
-`revision` and `derived_from` (the ids of the requirements this one is derived from) are optional,
-and an empty `asil`, `document` or `revision` reads as absent. `version` and `source` are refused:
-SWCraft keeps each requirement's version itself, and every imported requirement is written
-`source: external`. The version named by `current_version` is the one imported; earlier versions the
-file keeps are not checked beyond their shape. `content` is taken as written, markup included.
+An empty value (`""`, `null` or `[]`) reads as absent. `version` and `source` are no special keys: a
+team field of either name is not kept unless `context` names it, because SWCraft keeps each
+requirement's version itself and writes every imported requirement `source: external`. The version
+named by `current_version` is the one imported; earlier versions the file keeps are not checked
+beyond their shape. `content` is taken as written, markup included.
 [The requirements interchange file](reference/requirements-interchange.md) carries the schema of
-this form — the file without a mapping — so a converter's output can be checked before it is
+this form — the file in SWCraft's own names — so a converter's output can be checked before it is
 imported.
 
 In a parent link the team's build writes, a part (`SG-1.p1`) names its requirement and a condition
@@ -2020,9 +2217,11 @@ when the file holds the requirement `SR.3.1` itself, the import refuses the link
 Sphinx-Needs 9.2.0 cannot link such an id; when the file does not hold it, the link names `SR`.
 A parent that holds no `.` and is itself the id of a need in the file (`SYS_REQ[12]`) is read whole:
 the team's link type then sets `"parse_conditions": False`, which the file does not record, and a
-file holding both `SG-1` and `SG-1[c]` gives `SG-1[c]`.
+file holding both `SG-1` and `SG-1[c]` gives `SG-1[c]`. A parent field that is no link field is taken
+whole. The parent field's own value, with its conditions and parts, is kept under `delivered` only when
+`context` names the field.
 
-Imported into a model that holds no `SWR-12` and no `SG-1`, that file writes
+Imported with the answers above into a model that holds no `SWR-12` and no `SG-1`, that file writes
 `requirements/SWR-12.yaml`:
 
 ```yaml
@@ -2038,84 +2237,216 @@ asil: B(D)
 document: SRS Brake Control
 baseline: SRS-2.3
 revision: '7'
+delivered:
+  type: req
+  status: approved
+import_source: brake-requirements
 ```
 
-`status: approved` is read and not stored. `SG-1` was found neither in the file nor in the model, so
-the import also writes it as a **stub** — a placeholder whose title is its id, marked `stub: true`,
-at version 1 — and links `SWR-12` to it at `@1`. `swcraft check-model` warns about every stub, and a
-later import that brings the real `SG-1` replaces it.
+`delivered` holds the team's type and its status, as the file spells them; `import_source` names the
+entry of `requirements_import` the requirement came from. `req_type` is the default `req` on every
+imported requirement: the team's own type is `delivered.type`. `SG-1` was found neither in the file nor
+in the model, so the import also writes it as a **stub** — a placeholder whose title is its id, marked
+`stub: true`, at version 1 — and links `SWR-12` to it at `@1`. `swcraft check-model` warns about every
+stub, and a later import that brings the real `SG-1` replaces it.
+
+A team with names of its own answers with them. Its requirements are of the types `sysreq` and
+`swreq`, its test cases of the type `test`; its level is a `safety` field already spelled as levels,
+its parents a `parent` link, its document the Sphinx `docname`, and its status the field `status`,
+whose value `obsolete` removes a requirement; it keeps its revision `rev` and its `reviewer`:
+
+```yaml
+requirements_import:
+  sources:
+    Brake system requirements:
+      project: Brake system requirements
+      types:
+        sysreq: requirement
+        swreq: requirement
+        test: not imported
+      asil:
+        safety: {}
+      parent: [parent]
+      document: [docname]
+      status:
+        status:
+          approved: kept
+          open: kept
+          passed: kept
+          obsolete: removes
+      context: [rev, reviewer]
+```
 
 **What the import changes, and what it leaves.** Each requirement in the file is compared by `id`
 with the model's requirement of that id:
 
 - a new id is added at version 1;
-- a requirement whose title, description, type, ASIL or set of parents differs is overwritten and its
-  version raised by one, so every link confirmed against the old version asks to be confirmed again;
-  leaving `asil` out clears the level, which is a change too;
-- `document`, `baseline` and `revision` describe where the requirement came from: they are
-  overwritten, or cleared when the file leaves them out, without raising the version;
+- a requirement whose title, description, ASIL, set of parents or team type differs is overwritten
+  and its version raised by one, so every link confirmed against the old version asks to be
+  confirmed again; an ASIL that is no longer given clears the level, which is a change too;
+- `document`, `baseline`, `revision` and the other kept fields — the status as the file spells it and
+  the fields `context` names — describe where the requirement came from: they are overwritten, or
+  cleared when the file leaves them out, without raising the version;
+- a change in a field that is not kept changes no file at all;
 - each parent is written at its version after the import, and a parent's version moving on its own
   does not raise the child's;
-- `"status": "rejected"` removes the requirement — or, with a mapping, any status its
-  `removed_status` lists; any other status is read and not stored;
-- a requirement the file does not mention is removed, or kept as a placeholder while another
-  requirement derives from it (above);
+- a status value answered `removes` removes the requirement — `"status": "rejected"` under the
+  answers above; any other value is kept as delivered;
+- a requirement of the same file that the file no longer mentions is removed, or kept as a
+  placeholder while another requirement derives from it (above);
 - every requirement the delivery holds records the delivery's version in `baseline`;
 - only `source: external` requirements are changed. A file naming the id of one of your architecture
   requirements is refused, naming it, and that requirement is left as it is.
 
-There are no modes and no `--force`. The source tool is the truth: an external requirement you
-edited by hand is overwritten by the next import that differs from it.
+A changed answer is the same delivery read differently, and the dry run shows its effect: a level
+answered differently changes the requirements it reaches, a type now answered `not imported` makes
+its requirements absent from the delivery, and a status value now answered `removes` removes. There
+are no modes and no `--force`. The source tool is the truth: an external requirement you edited by
+hand is overwritten by the next import that differs from it.
 
-**Fill `document`, and spell it the same way every time.** The trace link search
-([Experiments](experiments.md#trace-links-which-elements-could-a-requirement-be-linked-to)) groups
-requirements by their `document`, and a requirement's neighbours — the requirements of the same
-document that are already linked — are the strongest evidence it has. A requirement without the key
-falls into the group with no document: it has no neighbours, its first proposal comes from its text
-alone, and the search's report marks it *low accuracy*. When the search was checked against real
-tool exports the maintainer holds privately, linking a share of each document's requirements first
-made the first proposal right far more often than the text alone did. That is no promise for
-yours, and the search's labelling pass puts only a small share first by default (5 % of a
-document's unlinked requirements). So a converter that writes this
-file should put each requirement's source document into `document`, written identically every time:
-two spellings are two documents.
+**Fill `document`, and spell it the same way every time.** Requirements are linked document by
+document: the [Link Requirements](vscode.md#linking-requirements) tab lists them by their
+`document`, your AI agent proposes the links of one document at a time, and your approvals are kept
+per document. A requirement without the key falls into the group with no document. So a converter
+that writes this file should put each requirement's source document into `document`, written
+identically every time: two spellings are two documents. A Sphinx-Needs build always fills `docname`, the source file of each
+need, which the import offers for the document question.
 
 **The report** is the same for a dry run and for the import itself. Its header names the
-delivery's version — followed by `(from the file)` when it is the file's own — and the mapping, says
-how many needs of types the mapping ignores were not imported, says when it is a dry run, and ends in
-one summary line of five counts, always in this order. A dry run after the description of `SWR-12`
-changed in your tool — a limit raised from 600 to 650 — with a component `ExampleSWC` that satisfies
-`SWR-12@1`:
+delivery's version — followed by `(from the file)` when it is the file's own — says how many needs of
+a type answered `not imported` were left out, says in one line when no status value removes a
+requirement, says when the run stores its answers in `swcraft.yaml`, says when it is a dry run, and
+ends in one summary line of five counts, always in this order; a dry run then prints its plan's
+digest. A dry run after the description of `SWR-12` changed in your tool — a limit raised from 400 to
+650 — with a component `ExampleSWC` that satisfies `SWR-12@1`:
 
 ```text
 Requirements import: baseline SRS-2.3 (from the file)
-Mapping: none (SWCraft's own names)
 Dry run: nothing was written.
 Summary: 0 added, 1 changed, 0 removed, 0 stubs created, 0 source updates
+Plan: sha256:b114281ae667013aac9097b2aa41f340fe5e110127cbf1db5d38aae5a9c0c043
 
 Changed:
   SWR-12 v1 → v2 (description)
-    text: numbers 600 → 650
+    text: numbers 400 → 650
 
 Links now needing confirmation:
   SWC 'ExampleSWC' satisfies 'SWR-12@1'
+
+Keys of the needs file:
+  id: identity (1 of 1 need)
+  type: identity (1 of 1 need)
+  title: title (1 of 1 need)
+  content: description (1 of 1 need)
+  status: read into status (1 of 1 need)
+  asil: read into asil (1 of 1 need)
+  document: read into document (1 of 1 need)
+  revision: read into revision (1 of 1 need)
+  derived_from: read into parent (1 of 1 need)
 ```
 
+With requirements from several files the header also says, each only when it applies, when a source
+is recognised by a new project name, how many requirements that came from no file the import takes over
+or leaves as they are, and how many needs it left out share an id with another file's requirements
+([Two files in one project](#two-files-in-one-project)).
+
 A run that changes nothing ends with `No change.` after the summary. The sections, each printed only
-when it lists something: *Added*; *Stubs created*, with the requirements naming each; *Changed*, with
+when it lists something: *Added*; *Stubs created*, with the requirements naming each; *Stub
+descriptions updated*, placeholders whose list of requirements naming them changed; *Changed*, with
 the old and new version and the fields that moved, and under each entry what changed in it, or
 *replaced by a stub* with its reason; *Removed*, with the version it had and why — `absent from this
 delivery`, `status 'rejected'`, `type 'test' not imported` or `stub no longer named`; *Removed by
-status, not in the model*; *Source information
-updated*; *Parent versions updated*; *Links now needing confirmation*, the links written against the
-version a requirement had before; *Links confirmed by this import*, links written ahead of the new
-version; and *Links now naming no requirement*, the links to a requirement this run removed, for
-whatever reason. The
-links are read from every `satisfies` of components, their ports and runnables, the other elements
-that carry one, and from the `derived_from` of the requirements the run leaves alone. `--report PATH`
-writes the same report to a file — as Markdown when PATH ends in `.md`, as the printed text
-otherwise; its folder must exist, and the import refuses before writing anything when it does
-not.
+status, not in the model*; *Kept as a stub*, requirements the file removes by their status that stay
+as placeholders because another requirement names them; *Source information updated*, with the fields
+that moved; *Parent versions updated*; *Links updated in other sources*, the links of another file's
+requirements that follow their parent's new version; *Links now needing confirmation*, the links
+written against the version a requirement had before, or naming a requirement your model did not hold
+before the run; *Links confirmed by this import*, links written ahead of the new version; *Links now naming no
+requirement*, the links to a requirement this run removed, for whatever reason; and *Answered with no
+field*, the sentences above. The links are read from every `satisfies` of components, their ports and
+runnables, the other elements that carry one, and from the `derived_from` of the requirements the run
+leaves alone. `--report PATH` writes the same report to a file — as Markdown when PATH ends in `.md`,
+as the printed text otherwise; its folder must exist, and the import refuses before writing anything
+when it does not. It also refuses, before writing anything, a `--report` that names the manifest, a
+file in the model or the needs file, and the report replaces a file already at that path, as with
+the ARXML imports.
+
+**Importing exactly what the dry run showed.** `--expect-plan` takes the digest a dry run printed on
+its `Plan:` line, and imports only while the plan is the same:
+
+```sh
+swcraft import requirements --source needs.json --project swcraft.yaml \
+  --expect-plan sha256:b114281ae667013aac9097b2aa41f340fe5e110127cbf1db5d38aae5a9c0c043
+```
+
+When the file, the answers or the model changed since the dry run, it writes nothing, says
+`Error: the file, the answers or the model changed since the dry run; run it again.` and exits 4.
+
+**Keys of the needs file** closes every report: one line for each key the imported needs carry —
+the needs of a type answered `not imported` are not read, so their keys are not counted — and what
+becomes of it, with how many of the needs hold it (`1 of 2 needs`):
+
+- `identity` — `id` and `type`, which the import reads itself;
+- `title` and `description` — `title`, and `content`, read into the description;
+- `read into <answer>` — a field an answer names (`read into asil`, `read into parent`), or
+  `revision`;
+- `kept` — a field `context` names;
+- `Named by no answer, not kept (<n> fields): …` — one line for the team's fields no answer names
+  that at least one of the needs fills;
+- `Written by Sphinx-Needs, not kept (<n> keys): …` — one line for Sphinx-Needs' own keys;
+- `Empty in every need, not kept (<n> fields): …` — one line for the team's fields no answer names
+  that every one of the needs leaves empty (`""`, `null`, `[]`, or not there at all);
+- `not kept, the mirror of '<link>'` — the `_back` list of a link.
+
+A field `context` names that no imported need holds is named on one more line, `Kept by the context
+answer, held by no need`. The team's file of the example above, read through those answers, lists:
+
+```text
+Keys of the needs file:
+  id: identity (5 of 5 needs)
+  type: identity (5 of 5 needs)
+  title: title (5 of 5 needs)
+  content: description (5 of 5 needs)
+  docname: read into document (5 of 5 needs)
+  parent: read into parent (5 of 5 needs)
+  safety: read into asil (5 of 5 needs)
+  status: read into status (5 of 5 needs)
+  rev: kept (5 of 5 needs)
+  reviewer: kept (5 of 5 needs)
+  Named by no answer, not kept (1 field): tags
+  Written by Sphinx-Needs, not kept (24 keys): arch, constraints_error, constraints_passed, constraints_results, doctype, external_css, external_url, has_dead_links, has_forbidden_dead_links, is_external, is_import, is_modified, jinja_content, lineno, modifications, parent_need, parent_needs, parts, post_content, pre_content, section_name, sections, signature, type_name
+  Empty in every need, not kept (10 fields): completion, constraints, duration, layout, links, post_template, pre_template, style, template, verifies
+  links_back: not kept, the mirror of 'links' (5 of 5 needs)
+  parent_back: not kept, the mirror of 'parent' (5 of 5 needs)
+  parent_needs_back: not kept, the mirror of 'parent_needs' (5 of 5 needs)
+  verifies_back: not kept, the mirror of 'verifies' (5 of 5 needs)
+```
+
+**A refusal does not hide the keys.** When the file breaks a rule while its needs are read — a need
+without `content`, say — the dry run still lists every key of every need. The report then opens with
+the refusal and says `Nothing was written.`; it is printed, its `Error:` line follows it, it is
+written to `--report`, and the command exits 1:
+
+```text
+Requirements import: refused
+Refused: /versions/SRS-2.3/needs/SWR-12/content: is required
+Nothing was written.
+
+Keys of the needs file:
+  id: identity (1 of 1 need)
+  type: identity (1 of 1 need)
+  title: title (1 of 1 need)
+  status: read into status (1 of 1 need)
+  asil: read into asil (1 of 1 need)
+  document: read into document (1 of 1 need)
+  revision: read into revision (1 of 1 need)
+  derived_from: read into parent (1 of 1 need)
+  Named by no answer, not kept (2 fields): owner, version
+Error: needs.json: /versions/SRS-2.3/needs/SWR-12/content: is required
+```
+
+A refusal that comes before the needs are read — a file that is no JSON, a broken envelope — prints
+its `Error:` line alone.
 
 **What changed in a requirement** is printed under its *Changed* entry, one line per kind of change,
 each only when it applies:
@@ -2132,25 +2463,199 @@ each only when it applies:
   glued to letters (`SR2`) is none and its digits are compared as a word (`SR600` → `SR650` prints
   `terms added: 650; terms removed: 600`, even beside a `600` that moved as a number), and `SR2.5`
   reads as the number `5`;
-- `type: req → spec`;
+- `type: swreq → sysreq`, the team's type;
 - `ASIL: B → D`, `ASIL set: D` or `ASIL cleared (was B)`;
 - `parents added: …; removed: …`.
 
 These lines are what you check a link against before you confirm it at the requirement's new version
-([Experiments](experiments.md#deciding-and-applying)).
+([Needs your decision](vscode.md#needs-your-decision)).
 
 **What it does not do.** The import is not a check: it does not run `swcraft check-model`, so a link
 it leaves dangling is in its report and then an error of the next `check-model`, and a link needing
 confirmation is a warning there. A misspelt parent id becomes a stub rather than a refusal — look at
 *Stubs created*. It records nothing beyond the files it writes, so an import shows in your version
-control like any edit. It exits 0 when it imported or completed a dry run and 1 when it refused,
-with nothing written. Among what it refuses: a file it cannot read, one that breaks the format
-(naming the key, as a path into the file), a mapping it cannot read or that breaks its rules, a
-delivery with no version, an id your model cannot hold, and an id one of your architecture
-requirements holds. Like every command that
-writes, it refuses a project pinned to another SWCraft release, the dry run included. If writing the
-files fails part way, the files it already replaced are put back; only a run killed, or a machine
-losing power, in the middle can leave a partial import, which version control shows.
+control like any edit. It exits 0 when it imported, completed a dry run or printed `--questions`; 3
+when a question is open or two fields of one answer disagree; 4 when `--expect-plan` names another
+plan; and 1 when it refused for any other reason, with nothing written. Among what it refuses: a file
+it cannot read, one that breaks the format (naming the key, as a path into the file), answers in
+`swcraft.yaml` it cannot use, a delivery with no version, an id your model cannot hold, an id one
+of your architecture requirements holds, an id another file's requirements hold, and an
+`--as-source` or `--new-source` it cannot follow. A flag it does not know is a usage error, exit 2. Like every
+command that writes, it refuses a project pinned to another SWCraft release, the dry run and
+`--questions` included. If writing the files fails part way, the files it already replaced are put
+back, `swcraft.yaml` among them; only a run killed, or a machine losing power, in the middle can leave
+a partial import, which version control shows.
+
+**What the answers do not reach.** The import translates each field by your answers and nothing else:
+
+- **An ASIL inside the requirement's text, or several facts mixed in one field** (`ASIL B, approved`)
+  are not taken apart. Correct it in the team's file, or with a script of your own that writes the
+  file the import reads.
+- **A field that appears after you answered "none"** is not asked about: it is not kept, and the
+  report names it among the fields not kept. Name it in the block to use it.
+- **A parent field's conditions and parts** are dropped from `derived_from`, as above; its raw value
+  is kept only when `context` names the field.
+- **A field that is not kept** is not in the model, so naming it in `context` later fills it only
+  when you import its file again.
+- **`--questions` shows at most 50 values of a field**; an open question always lists every value it
+  is about.
+
+### Two files in one project { #two-files-in-one-project }
+
+<!-- purpose: Importing several needs.json files into one project, and what --as-source and --new-source say -->
+
+A project can take the requirements of several files — a system requirements file and a software
+requirements file from two teams, say. Each file is its own **source**, an entry of its own under
+`requirements_import.sources` with its own answers, and each import reads one file. SWCraft knows a file by its
+Sphinx-Needs `project` and by the requirement ids it shares with what each source already holds,
+never by its file name, so a renamed file is still recognised. A file it cannot place — one naming a
+`project` no source records, one whose source holds none of its ids, one sharing ids with several
+sources — is refused, writes nothing and exits 3, and its report asks what the file is:
+
+```text
+Requirements import: questions open
+Refused: questions open, so nothing was imported: the file names the project 'system-requirements', which no source under requirements_import.sources records: it is either another file with other requirements or a new version of a known source
+Nothing was written.
+Answer on the command line: run the import again with one of the lines below. --as-source says the file is a new version of that source, and what the file no longer holds is removed from it; --new-source says it is another file with other requirements, a new source under that name or any other free one.
+
+The known sources (1), each with its project, its last file and the requirements it holds:
+  brake-requirements: project 'brake-requirements', file sw.json, 1 requirement, 0 of them with an id of this file
+
+--as-source brake-requirements
+--new-source system-requirements
+Error: sys.json: questions open, so nothing was imported: the file names the project 'system-requirements', which no source under requirements_import.sources records: it is either another file with other requirements or a new version of a known source
+```
+
+Run the import again with one of the lines:
+
+- **`--new-source NAME`** — *another file with other requirements*: a new source named `NAME`. The
+  requirements already imported stay. SWCraft then asks its questions for this file once, as for a
+  first import: add the lines it prints under `sources`, beside the sources already there, answer
+  them, and run the import again without the option — the source is in `swcraft.yaml` now. A name
+  already taken is refused.
+- **`--as-source NAME`** — *a new version of* the known source `NAME`: what the file no longer holds
+  is removed from that source, as for any new delivery. When the file names another `project` than the
+  source records — the team renamed its project — the source is recognised by the new name from then
+  on, and the report says so (`Source: brake-requirements is now recognised by project 'brake'.`); its
+  name, its answers and its requirements stay. A name no source has is refused, listing the known
+  ones, so a misspelt name never creates a source.
+
+`--dry-run` and `--questions` take either option too. A file that shares requirements with one source
+is that source's new version, and nothing is asked; an option naming another source for it is
+refused.
+
+**A wrong *new version* removes requirements.** `--as-source` for a file that is in fact another
+team's makes it the source's new version: every requirement of that source the file does not hold is
+removed, or kept as a placeholder while another requirement derives from it. SWCraft never takes a
+file for a new version by itself when the file holds none of the source's requirements; given as an
+answer, it is obeyed. The dry run's report — in VS Code the summary — shows every removal before
+anything is written: read it.
+
+**A file without `project`** is recognised only by the requirements it shares with a source that
+records no project. Into a project with no source yet, it becomes a source named after the file;
+any other such file that shares none of that source's ids is asked about.
+
+**Each file keeps its own requirements.** An import removes only requirements that came from its own
+file: what the system file no longer holds is removed from the system requirements, never from the
+software ones. One requirement id belongs to one source: a file delivering an id another source holds
+is refused, naming the id and both sources, and nothing is written. A need the file leaves out — of a
+type not imported, or with a status that removes — is left alone when another source holds its id,
+and the report counts it.
+
+**Parents in the other file.** A software requirement may derive from a system requirement of the
+other file. When that file is imported already, the link is written at the parent's version; when it
+is not, the parent becomes a placeholder, as any parent found nowhere does, and the import of its own
+file fills it in. A requirement that another team's file named before its own file was imported
+starts at version 2, because SWCraft held a placeholder for it first. When a parent's version moves,
+the other file's links that named its old version follow it without raising their own versions, and
+the report lists them under *Links updated in other sources*. A placeholder stays as long as any
+requirement derives from it, whichever file names it — also when its own file marks it with a status
+that removes, which the report lists under *Kept as a stub* — and its description names every
+requirement naming it, from both files.
+
+**Requirements that came from no file.** A requirement imported by an earlier release, before SWCraft
+recorded each requirement's source, or written by hand, belongs to no source. No import removes it:
+the report says how many there are and to import the file they came from, or to delete them by hand.
+The first file that delivers its id takes it over, and from then on it is that source's. A
+requirement taken over that way that has no team type kept yet is raised by one version, so the links
+to it ask to be confirmed again ([Upgrading](upgrading.md#upgrading-from-0-26-x)). A requirement whose
+source you deleted from `swcraft.yaml` by hand belongs to no source too, and the report names that
+source once.
+
+## Requirement links { #requirement-links }
+
+<!-- purpose: Showing proposed and approved requirement links, and writing the approved ones into the model -->
+
+```sh
+swcraft links view --project swcraft.yaml
+swcraft links apply --project swcraft.yaml --dry-run
+swcraft links apply --project swcraft.yaml --expect-plan sha256:<digest>
+```
+
+A link between a requirement and an element of your architecture is first proposed, then approved
+by you, and only then written into the model, as a `satisfies` entry of the element. The proposals
+and your approvals are kept per document in the folder `requirement-links/`, beside `swcraft.yaml`;
+`swcraft links` shows them and writes the approved ones.
+
+- **`swcraft links view`** writes nothing. It prints one line per document of your requirements —
+  how many requirements it has, how many are linked in the model, and how many are approved,
+  proposed or unclear — and then the problems it found in the folder: a file it cannot read, an
+  approval or proposal whose requirement is gone or has changed since, or one naming an element the
+  model no longer holds or an external stub, which is never linked. An approval already written into
+  the model is not compared with its requirement again, even if the requirement has moved to another
+  document since. With `--format json` it prints the whole view, requirements and elements
+  included, which is what the editor reads.
+- **`swcraft links apply`** writes the approved links into the model, every document at once. Each
+  approval is checked again first: one whose requirement has moved to another document, has
+  changed since you approved it or is a placeholder for a missing parent, or whose element is an external
+  stub, is not written and is marked
+  *stale* (approve it again); one whose requirement or element is gone or named twice is not written
+  and not marked, so the next run checks it again once the model is fixed. An approval of an element
+  for a requirement the model already links to another element — a colleague's link that came with
+  git, say — is not written either, and not marked: *linked in the model to SWC 'Pump'; left as it
+  is*, so a requirement never gets a second link that way. The exception is a requirement your agent
+  proposed for several elements: a link to one of those, or one you approved, does not stop the
+  others, and each approved link is written beside it. A link the model already
+  holds is not written twice; one it holds at an older version of the requirement is shown as *the
+  requirement's version moved, the link stays*, its version moved, and counted as confirmed. `--dry-run` prints what would be written and the plan's digest, and writes
+  nothing; `--expect-plan` with that digest (`sha256:` and its hex digits) writes only if nothing has changed since, so what is
+  written is exactly what you read. If any file cannot be written, nothing is. Each approval it
+  decided is marked in its file, *applied* or *stale*. The report's `Summary:` line counts what was
+  written, and `--report` saves the report as with the imports; a `--report` that names the manifest, or
+  a file in the model or in `requirement-links/`, is refused before anything is written, since the run
+  reads them. The report replaces a file already at that path as with the imports.
+
+Two documents whose names give the same file name in the folder are refused, and the message names
+both; rename one of them in the requirements' `document`. `swcraft links view` also refuses two
+elements whose labels are one — port `C` of component `A.B` and port `B.C` of component `A` are both
+`port:A.B.C` — naming both; such a name is no AUTOSAR identifier, which `swcraft check-model` reports,
+so rename one of them. Both actions refuse a project pinned to
+another SWCraft release, `view` too although it writes nothing, and `--dry-run`, `--expect-plan` and
+`--report` are refused with `view`.
+
+### Where the work is kept { #where-the-link-work-is-kept }
+
+<!-- purpose: What requirement-links/ holds, why git ignores it, and what deleting it loses -->
+
+`requirement-links/` is work in progress on this computer, never part of the shared project:
+SWCraft writes a `.gitignore` holding `*` into the folder when it creates it, and again if it is
+missing, so git never shows the folder and you add no step of your own. Only the links written into
+the model go into git, and a colleague receives them with the model. So:
+
+- **Approvals not yet written stay on this computer.** Write them into the model before someone else
+  needs them.
+- **Deleting the folder loses the proposals and the approvals not yet written, never a link**: what is
+  in the model stays.
+- **An approved *no element*** — your word that a requirement belongs to no element — writes nothing
+  into the model, so on another computer that requirement is simply *Not linked*.
+- **SWCraft never cleans it.** `swcraft clean-outputs` empties the output folders only, and a
+  `swcraft.yaml` whose model folder, output folders or output files would overlap the folder is
+  refused. The folder's files are ignored by git, so `git clean -x` or `git clean -X`, or any command
+  that deletes ignored files, removes it with every approval not yet written to the model.
+
+An assistant does not write in the folder: the model guard refuses it under Codex, Claude Code and
+Kiro, and under every assistant you read the dry run's list before anything is written
+([The links store](model-guard.md#the-links-store)).
 
 ## Experiments { #experiments }
 
@@ -2170,13 +2675,7 @@ command that writes it refuses a project pinned to another SWCraft release. It e
 could answer, including when no move improves anything or no component is free to move.
 `clean-outputs` removes the reports under `dist/` with the rest of it — and a configuration file
 stored under `dist/` with them, so keep yours elsewhere. [Experiments](experiments.md) is about
-writing the question and reading the answer. The second kind, `trace`, proposes requirement links,
-and its `--apply` form — the one form of `swcraft experiment` that writes into your model — writes the
-links you decided ([Deciding and applying](experiments.md#deciding-and-applying)). Two more forms serve
-the editor's Trace Links panel and work on their own: `trace --documents` prints each document's links
-and the pass the configuration gives it and writes nothing, and `trace --labelling` chooses the labelled
-documents for one search, as JSON (`'"all"'` or `'["Brake spec"]'`), without changing the
-configuration file.
+writing the question and reading the answer.
 
 ## This guide { #this-guide }
 
@@ -2251,6 +2750,7 @@ swcraft clean-outputs --project swcraft.yaml
 swcraft check-model   --project swcraft.yaml
 swcraft generate diagrams --project swcraft.yaml
 swcraft generate needs --project swcraft.yaml
+swcraft generate trace --project swcraft.yaml
 swcraft validate      --project swcraft.yaml
 ```
 

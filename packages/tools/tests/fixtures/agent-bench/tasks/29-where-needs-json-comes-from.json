@@ -59,7 +59,8 @@
         "build",
         "validate",
         "export_component",
-        "import_component"
+        "import_component",
+        "propose_links"
       ]
     }
   },

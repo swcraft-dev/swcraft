@@ -1,0 +1,18 @@
+{
+  "case": "negative--unknown-version-key",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/unknown-version-key.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/unknown-version-key.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/unknown-version-key.json: /versions/SRS-1/needs_count: unknown key: a version object holds only needs, created, creator, needs_amount, filters, filters_amount, needs_schema, needs_defaults_removed\n",
+  "written": [],
+  "removed": []
+}

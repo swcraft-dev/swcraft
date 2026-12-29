@@ -53,11 +53,7 @@ __all__ = [
     "ERROR_CLASS_MAP",
     "ERROR_CODES",
     "FAILURE_CLASSES",
-    "FIND_CANDIDATE_BANDS",
-    "FIND_CANDIDATES_DEFAULT",
-    "FIND_CANDIDATES_MAX",
     "FIND_CANDIDATES_TOTAL",
-    "FIND_EXISTING_LINKS_MAX",
     "FIND_FORMS",
     "FIND_MAX",
     "FIND_TEXT_MAX",
@@ -88,8 +84,6 @@ __all__ = [
     "ErrorCode",
     "ErrorResult",
     "FailureClass",
-    "FindCandidatesResponse",
-    "FindForRequirementRequest",
     "FindRequest",
     "FindResponse",
     "FindTextRequest",
@@ -1472,31 +1466,27 @@ def candidates_per_name(names: int) -> int:
 CANDIDATE_TIERS = ("exact", "case", "word", "near")
 
 #: The forms of a ``find`` request, one key each and mutually exclusive: the
-#: names resolved across the model, the words searched in the requirements'
-#: text, or the trace search's candidates for one requirement. A request
-#: carries exactly one (:func:`parse_find_request`).
-FIND_FORMS = ("names", "text", "for_requirement")
+#: names resolved across the model, or the words searched in the requirements'
+#: text. A request carries exactly one (:func:`parse_find_request`).
+FIND_FORMS = ("names", "text")
+
+#: The refusal of a ``find`` that carries a key of no form of :data:`FIND_FORMS`
+#: but one an older client may still send: what to call instead, beside what was
+#: wrong. Only a protocol caller reaches it: the MCP ``find`` tool declares
+#: neither key, so its argument check refuses them first, and its description
+#: names ``propose_links``.
+_FIND_LINK_PROPOSALS = (
+    "a find request carries no {keys}: find answers names and text alone; to propose requirement links, call "
+    "`propose_links` with the requirement document"
+)
+
+#: The keys :data:`_FIND_LINK_PROPOSALS` answers.
+_LINK_PROPOSAL_KEYS = frozenset({"for_requirement", "candidates"})
 
 #: The most requirements a ``find`` by ``text`` answers; ``more`` counts the rest.
 #: The read batch's cap, as :data:`FIND_MAX` is: the candidates are addresses
 #: one ``read_many`` takes back in a single call.
 FIND_TEXT_MAX = READ_BATCH_MAX
-
-#: The places a ``find`` for a requirement answers when the request names none.
-#: ``experiment trace`` defaults to ``search.candidates`` = 5; the two are not one value.
-FIND_CANDIDATES_DEFAULT = 3
-
-#: The most places a ``find`` for a requirement may ask for.
-FIND_CANDIDATES_MAX = 10
-
-#: The most existing links a ``find`` for a requirement lists; ``existing_links_more``
-#: counts the rest and ``existing_links_read`` pages them all. Without it a widely
-#: linked requirement would be refused ``over-budget`` with no narrower ``find``.
-FIND_EXISTING_LINKS_MAX = READ_BATCH_MAX
-
-#: The trace search's band of a row, strongest first: ``trace_search.BANDS``, held equal to it
-#: and to the schema's enum by ``test_editing_protocol_models.py``.
-FIND_CANDIDATE_BANDS = ("strong", "medium", "weak")
 
 
 @dataclass(frozen=True)
@@ -1554,49 +1544,16 @@ class FindTextRequest:
         return cls(text=data["text"])
 
 
-@dataclass(frozen=True)
-class FindForRequirementRequest:
-    """``$defs/findRequest`` with ``for_requirement``: the trace search's candidates for one requirement.
-
-    The ranking ``swcraft experiment trace`` computes under its default
-    configuration, projected one to one and never re-ordered
-    (:mod:`swcraft_tools.editing.trace_candidates`). *candidates* is the number of
-    places, 1 to :data:`FIND_CANDIDATES_MAX`, default :data:`FIND_CANDIDATES_DEFAULT`.
-    """
-
-    for_requirement: str
-    candidates: int = FIND_CANDIDATES_DEFAULT
-
-    def to_json(self) -> dict[str, Any]:
-        return {"operation": "find", "for_requirement": self.for_requirement, "candidates": self.candidates}
-
-    @classmethod
-    def from_json(cls, data: Any) -> FindForRequirementRequest:
-        _object(data, "a find request")
-        _closed_keys(
-            data, {"operation", "for_requirement", "candidates"}, {"operation", "for_requirement"}, "a find request"
-        )
-        _const(data["operation"], "find", "operation")
-        identifier = data["for_requirement"]
-        if not isinstance(identifier, str) or not identifier.strip():
-            raise EnvelopeError("for_requirement must be a non-empty requirement id")
-        candidates = integral(data.get("candidates", FIND_CANDIDATES_DEFAULT), 1)
-        if candidates is None or candidates > FIND_CANDIDATES_MAX:
-            raise EnvelopeError(f"candidates must be an integer from 1 to {FIND_CANDIDATES_MAX}")
-        return cls(for_requirement=identifier, candidates=candidates)
-
-
-def parse_find_request(data: Any) -> FindRequest | FindTextRequest | FindForRequirementRequest:
-    """A ``find`` request in its form, exactly one of :data:`FIND_FORMS`; ``candidates`` with ``for_requirement``."""
+def parse_find_request(data: Any) -> FindRequest | FindTextRequest:
+    """A ``find`` request in its form, exactly one of :data:`FIND_FORMS`."""
     _object(data, "a find request")
-    _closed_keys(data, {"operation", *FIND_FORMS, "candidates"}, {"operation"}, "a find request")
+    proposals = sorted(_LINK_PROPOSAL_KEYS & set(data))
+    if proposals:
+        raise EnvelopeError(_FIND_LINK_PROPOSALS.format(keys=", ".join(proposals)))
+    _closed_keys(data, {"operation", *FIND_FORMS}, {"operation"}, "a find request")
     forms = [form for form in FIND_FORMS if form in data]
     if len(forms) != 1:
         raise EnvelopeError(f"a find request carries exactly one of {list(FIND_FORMS)}, not {forms}")
-    if forms == ["for_requirement"]:
-        return FindForRequirementRequest.from_json(data)
-    if "candidates" in data:
-        raise EnvelopeError("candidates belongs to a find for_requirement alone: the number of places it ranks")
     if forms == ["text"]:
         return FindTextRequest.from_json(data)
     return FindRequest.from_json(data)
@@ -1653,7 +1610,6 @@ Request = (
     | ModelMapRequest
     | FindRequest
     | FindTextRequest
-    | FindForRequirementRequest
     | CountRequest
     | ChangeSetRequest
 )
@@ -2456,221 +2412,9 @@ class FindTextResponse:
         )
 
 
-def _figure(value: Any, where: str) -> dict[str, int]:
-    """A score figure ``{"n", "d"}`` of two integers, as the trace search writes one; normalised."""
-    _object(value, where)
-    _closed_keys(value, {"n", "d"}, {"n", "d"}, where)
-    n, d = integral(value["n"]), integral(value["d"])
-    if n is None or d is None:
-        raise EnvelopeError(f"{where}'s n and d must be integers")
-    return {"n": n, "d": d}
-
-
-def _strings(value: Any) -> bool:
-    return _is_array(value) and all(isinstance(item, str) for item in value)
-
-
-#: The trace search's closed evidence records, by ``kind``: the keys each carries
-#: (``trace_search._records``' own, held equal to it by a test).
-_EVIDENCE_KEYS: Mapping[str, frozenset[str]] = MappingProxyType(
-    {
-        "name": frozenset({"kind", "phrase"}),
-        "neighbours": frozenset({"kind", "share", "seeded", "of", "examples"}),
-        "similar": frozenset({"kind", "score", "count", "examples"}),
-        "text": frozenset({"kind", "terms"}),
-    }
-)
-
-
-def _evidence(records: Any, where: str) -> list[dict[str, Any]]:
-    """An evidence list: the trace search's closed records, each of one ``kind``; its integers normalised."""
-    if not _is_array(records):
-        raise EnvelopeError(f"{where}'s evidence must be an array")
-    parsed = []
-    for record in records:
-        _object(record, f"{where}'s evidence record")
-        kind = record.get("kind")
-        keys = _EVIDENCE_KEYS.get(kind) if isinstance(kind, str) else None
-        if keys is None:
-            raise EnvelopeError(f"{where}'s evidence record kind must be one of {list(_EVIDENCE_KEYS)}")
-        _closed_keys(record, set(keys), set(keys), f"{where}'s evidence record")
-        if kind == "name" and not isinstance(record["phrase"], str):
-            raise EnvelopeError("a name record's phrase must be a string")
-        if kind == "text" and not _strings(record["terms"]):
-            raise EnvelopeError("a text record's terms must be an array of strings")
-        record = dict(record)
-        if kind == "neighbours":
-            share = integral(record["share"])
-            record["share"] = _figure(record["share"], "a neighbours record's share") if share is None else share
-            seeded, of = integral(record["seeded"]), integral(record["of"])
-            if seeded is None or of is None or not _strings(record["examples"]):
-                raise EnvelopeError("a neighbours record's seeded and of must be integers, its examples strings")
-            record |= {"seeded": seeded, "of": of}
-        if kind == "similar":
-            record["score"] = _figure(record["score"], "a similar record's score")
-            count = integral(record["count"])
-            if count is None or not _strings(record["examples"]):
-                raise EnvelopeError("a similar record's count must be an integer, its examples strings")
-            record["count"] = count
-        parsed.append(record)
-    return parsed
-
-
-def _target(value: Any, where: str) -> None:
-    """A trace search target address ``{kind, owner, name}``."""
-    _object(value, where)
-    _closed_keys(value, {"kind", "owner", "name"}, {"kind", "owner", "name"}, where)
-    if not isinstance(value["kind"], str) or not isinstance(value["name"], str):
-        raise EnvelopeError(f"{where}'s kind and name must be strings")
-    if value["owner"] is not None and not isinstance(value["owner"], str):
-        raise EnvelopeError(f"{where}'s owner must be a string or null")
-
-
-def _candidate_place(place: Any) -> dict[str, Any]:
-    """A place of a ``find`` for a requirement: its group, score, evidence and non-empty rows."""
-    keys = {"group", "score", "evidence", "rows"}
-    _object(place, "a place")
-    _closed_keys(place, keys, keys, "a place")
-    _object(place["group"], "a place's group")
-    _closed_keys(place["group"], {"kind", "name"}, {"kind", "name"}, "a place's group")
-    if not all(isinstance(place["group"][key], str) for key in ("kind", "name")):
-        raise EnvelopeError("a place's group kind and name must be strings")
-    score = _figure(place["score"], "a place's score")
-    evidence = _evidence(place["evidence"], "a place")
-    rows = place["rows"]
-    if not _is_array(rows) or not rows:
-        raise EnvelopeError("a place's rows must be a non-empty array")
-    return dict(place) | {"score": score, "evidence": evidence, "rows": [_candidate_row(row) for row in rows]}
-
-
-def _candidate_row(row: Any) -> dict[str, Any]:
-    """A place's row: the protocol address, the search's target, its score, band and evidence."""
-    keys = {"address", "target", "score", "band", "evidence"}
-    _object(row, "a row")
-    _closed_keys(row, keys, keys, "a row")
-    _address(row["address"])
-    _target(row["target"], "a row's target")
-    score = _figure(row["score"], "a row's score")
-    if row["band"] not in FIND_CANDIDATE_BANDS:
-        raise EnvelopeError(f"a row's band must be one of {list(FIND_CANDIDATE_BANDS)}")
-    return dict(row) | {"score": score, "evidence": _evidence(row["evidence"], "a row")}
-
-
-def _existing_link(link: Any) -> dict[str, Any]:
-    """A link the requirement already has: its address, target, member, stated version and whether it is confirmed."""
-    keys = {"address", "target", "member", "version", "confirmed"}
-    _object(link, "an existing link")
-    _closed_keys(link, keys, keys, "an existing link")
-    _address(link["address"])
-    _target(link["target"], "an existing link's target")
-    if not isinstance(link["member"], str) or not isinstance(link["confirmed"], bool):
-        raise EnvelopeError("an existing link's member must be a string and confirmed a boolean")
-    version = None if link["version"] is None else integral(link["version"])
-    if link["version"] is not None and version is None:
-        raise EnvelopeError("an existing link's version must be an integer or null")
-    return dict(link) | {"version": version}
-
-
-_LINKS_LEFT_OUT = (
-    "existing_links_more and existing_links_read are carried together: the count of the links left out "
-    "and the read that pages them"
-)
-_LINKS_LISTED_IN_FULL = (
-    f"existing_links_more is carried beside exactly {FIND_EXISTING_LINKS_MAX} listed links: links are left out "
-    "only once the list is full"
-)
-
-
-@dataclass(frozen=True)
-class FindCandidatesResponse:
-    """``$defs/findCandidatesResponse`` — the trace search's ranking for one requirement.
-
-    The baseline token, the requirement echoed, its document's linked neighbours
-    (the ranking's ``n``), the places best first or ``"none"``, and the links it
-    already has. Each place is a target group with its score, evidence and rows;
-    each row the protocol ``address`` that would carry the link, the search's
-    ``target``, its score, band and evidence. Projected one to one from
-    :class:`~swcraft_tools.trace_search.Ranking`, never re-ordered.
-
-    At most :data:`FIND_EXISTING_LINKS_MAX` existing links are listed; when links
-    were left out, ``existing_links_more`` counts them and ``existing_links_read`` is
-    the ``read`` that pages them all, sent back verbatim. The two keys travel
-    together, and only beside a full list.
-    """
-
-    baseline: str
-    for_requirement: str
-    neighbours: int
-    places: tuple[Mapping[str, Any], ...] | str
-    existing_links: tuple[Mapping[str, Any], ...]
-    existing_links_more: int | None = None
-    existing_links_read: ReadRequest | None = None
-
-    def __post_init__(self) -> None:
-        if (self.existing_links_more is None) is not (self.existing_links_read is None):
-            raise EnvelopeError(_LINKS_LEFT_OUT)
-        if self.existing_links_more is not None and len(self.existing_links) != FIND_EXISTING_LINKS_MAX:
-            raise EnvelopeError(_LINKS_LISTED_IN_FULL)
-
-    def to_json(self) -> dict[str, Any]:
-        response: dict[str, Any] = {
-            "response": "find",
-            "baseline": self.baseline,
-            "for_requirement": self.for_requirement,
-            "neighbours": self.neighbours,
-            "places": self.places if isinstance(self.places, str) else [dict(place) for place in self.places],
-            "existing_links": [dict(link) for link in self.existing_links],
-        }
-        if self.existing_links_read is not None:  # `__post_init__` carries the count beside it
-            response["existing_links_more"] = self.existing_links_more
-            response["existing_links_read"] = self.existing_links_read.to_json()
-        return response
-
-    @classmethod
-    def from_json(cls, data: Any) -> FindCandidatesResponse:
-        required = {"response", "baseline", "for_requirement", "neighbours", "places", "existing_links"}
-        keys = required | {"existing_links_more", "existing_links_read"}
-        _object(data, "a findCandidatesResponse")
-        _closed_keys(data, keys, required, "a findCandidatesResponse")
-        _const(data["response"], "find", "response")
-        if not isinstance(data["for_requirement"], str):
-            raise EnvelopeError("a findCandidatesResponse's for_requirement must be a string")
-        neighbours = integral(data["neighbours"], 0)
-        if neighbours is None:
-            raise EnvelopeError("neighbours must be a non-negative integer")
-        places = data["places"]
-        if places != "none":
-            if not _is_array(places) or not places or len(places) > FIND_CANDIDATES_MAX:
-                raise EnvelopeError(f'places must be "none" or an array of 1 to {FIND_CANDIDATES_MAX} places')
-            places = [_candidate_place(place) for place in places]
-        links = data["existing_links"]
-        if not _is_array(links) or len(links) > FIND_EXISTING_LINKS_MAX:
-            raise EnvelopeError(f"existing_links must be an array of at most {FIND_EXISTING_LINKS_MAX} links")
-        links = [_existing_link(link) for link in links]
-        # Each key parsed when present; `__post_init__` refuses one without the other.
-        more = read = None
-        if "existing_links_more" in data:
-            more = integral(data["existing_links_more"], 1)
-            if more is None:
-                raise EnvelopeError("existing_links_more must be a positive integer")
-        if "existing_links_read" in data:
-            read = ReadRequest.from_json(data["existing_links_read"])
-        return cls(
-            baseline=_revision_token(data["baseline"]),
-            for_requirement=data["for_requirement"],
-            neighbours=neighbours,
-            places=places if places == "none" else tuple(places),
-            existing_links=tuple(links),
-            existing_links_more=more,
-            existing_links_read=read,
-        )
-
-
-def _parse_find_response(data: Any) -> FindResponse | FindTextResponse | FindCandidatesResponse:
-    """A ``find`` answer in the form its request took: ``text`` or ``for_requirement`` echoed, ``results`` otherwise."""
+def _parse_find_response(data: Any) -> FindResponse | FindTextResponse:
+    """A ``find`` answer in the form its request took: ``text`` echoed, ``results`` otherwise."""
     _object(data, "a findResponse")
-    if "for_requirement" in data:
-        return FindCandidatesResponse.from_json(data)
     if "text" in data:
         return FindTextResponse.from_json(data)
     return FindResponse.from_json(data)
@@ -2729,7 +2473,6 @@ Response = (
     | ModelMapResponse
     | FindResponse
     | FindTextResponse
-    | FindCandidatesResponse
     | CountResponse
     | ChangeSetResponse
     | ErrorResult

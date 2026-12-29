@@ -72,6 +72,7 @@ from swcraft_tools.writer.arxml_generation.naming import (
     result_point_name,
 )
 from swcraft_tools.writer.arxml_xml import (
+    SWC_LAYER,
     ArxmlPackage,
     ShortNameScope,
     format_float,
@@ -429,7 +430,7 @@ def _emit_events(
     derived = _unique_event_names([_event_base_name(runnable, event) for runnable, event in pending])
     # The component's placed path, which an event's own port is named under --
     # the operation event's provide port and the data-received event's require port.
-    component_path = placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name)
+    component_path = placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name, layer=SWC_LAYER)
     events = sub_element(behavior, "EVENTS")
     scope = ShortNameScope(events, f"EVENTS of SWC {swc.name!r}")
     for (runnable, event), name in zip(pending, derived, strict=True):
@@ -502,7 +503,7 @@ def _emit_disabled_modes(
         reference_element(
             iref,
             "CONTEXT-PORT-REF",
-            f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name)}/{mode.port}",
+            f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name, layer=SWC_LAYER)}/{mode.port}",
             dest="R-PORT-PROTOTYPE",
         )
         reference_element(
@@ -680,7 +681,7 @@ def _emit_variable_access(
     reference_element(
         iref,
         "PORT-PROTOTYPE-REF",
-        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name)}/{port.name}",
+        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name, layer=SWC_LAYER)}/{port.name}",
         dest="P-PORT-PROTOTYPE" if port.direction == "provide" else "R-PORT-PROTOTYPE",
     )
     reference_element(
@@ -730,7 +731,7 @@ def _emit_server_call_point(
     reference_element(
         iref,
         "CONTEXT-R-PORT-REF",
-        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name)}/{port.name}",
+        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name, layer=SWC_LAYER)}/{port.name}",
         dest="R-PORT-PROTOTYPE",
     )
     reference_element(
@@ -867,7 +868,7 @@ def _emit_local_variable_accesses(
     if not planned:
         return
     container = sub_element(node, tag)
-    behaviour_path = f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name)}/{_behavior_name(swc)}"
+    behaviour_path = f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name, layer=SWC_LAYER)}/{_behavior_name(swc)}"
     for name, variable, uuid in planned:
         scope.claim(name)
         access = named_element(container, "VARIABLE-ACCESS", name, uuid)
@@ -1290,7 +1291,7 @@ def _emit_internal_behavior(
         emit_marker(behavior, ACCESS_POINTS)
     _emit_data_type_mapping_refs(behavior, swc, mapping_set_names)
     _emit_exclusive_areas(behavior, swc)
-    behavior_path = f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name)}/{_behavior_name(swc)}"
+    behavior_path = f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name, layer=SWC_LAYER)}/{_behavior_name(swc)}"
     _emit_events(behavior, swc, behavior_path, port_interfaces)
     variable_scope = ShortNameScope(behavior, f"inter-runnable variables of SWC {swc.name!r}")
     _emit_inter_runnable_variables(behavior, swc, "explicit", variable_scope, type_registry)
@@ -1307,11 +1308,11 @@ def _emit_swc_implementation(package: ArxmlPackage, swc: SWComponent) -> etree._
     Emitted immediately after the component itself, not in a second pass at the
     end of the package. Its ``BEHAVIOR-REF`` follows a stated ``behavior_name``.
     """
-    node = package.create_element("SWC-IMPLEMENTATION", f"{swc.name}{IMPLEMENTATION_SUFFIX}")
+    node = package.create_element("SWC-IMPLEMENTATION", f"{swc.name}{IMPLEMENTATION_SUFFIX}", layer=SWC_LAYER)
     reference_element(
         node,
         "BEHAVIOR-REF",
-        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name)}/{_behavior_name(swc)}",
+        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name, layer=SWC_LAYER)}/{_behavior_name(swc)}",
         dest="SWC-INTERNAL-BEHAVIOR",
     )
     return node
@@ -1334,8 +1335,8 @@ def _emit_swc_timing(package: ArxmlPackage, swc: SWComponent) -> etree._Element 
     if not emits_swc_timing(swc):
         return None
     budgeted = [runnable for runnable in swc.runnables if runnable.wcet is not None]
-    node = package.create_element("SWC-TIMING", f"{swc.name}{TIMING_SUFFIX}")
-    behavior_path = f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name)}/{_behavior_name(swc)}"
+    node = package.create_element("SWC-TIMING", f"{swc.name}{TIMING_SUFFIX}", layer=SWC_LAYER)
+    behavior_path = f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, swc.name, layer=SWC_LAYER)}/{_behavior_name(swc)}"
     requirements = sub_element(node, "TIMING-REQUIREMENTS")
     scope = ShortNameScope(requirements, f"TIMING-REQUIREMENTS of SWC-TIMING '{swc.name}{TIMING_SUFFIX}'")
     for runnable in budgeted:
@@ -1413,7 +1414,7 @@ def _emit_swc(
         _local_access_plan(swc, runnable)
         _exclusive_area_plan(swc, runnable)
 
-    node = package.create_element(APPLICATION_SWC_TAG, swc.name, swc.uuid)
+    node = package.create_element(APPLICATION_SWC_TAG, swc.name, swc.uuid, layer=SWC_LAYER)
     set_description(node, swc.description)
     ports_node = sub_element(node, "PORTS")
     port_scope = ShortNameScope(ports_node, f"PORTS of SWC {swc.name!r}")

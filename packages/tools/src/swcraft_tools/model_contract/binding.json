@@ -1003,6 +1003,14 @@
       "kind": "kind:requirements.requirement",
       "method": "status_is_retired"
     },
+    "rule:requirements.requirement.delivered.encodable": {
+      "kind": "kind:requirements.requirement",
+      "method": "delivered_must_be_encodable"
+    },
+    "rule:requirements.requirement.import_source.imported-only": {
+      "kind": "kind:requirements.requirement",
+      "method": "import_source_only_on_an_imported_requirement"
+    },
     "rule:base_types.base_type.name.not-blank": {
       "kind": "kind:base_types.base_type",
       "method": "name_must_not_be_blank"

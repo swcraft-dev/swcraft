@@ -137,6 +137,44 @@ GUARD_INPUT_REASON = (
 UNJUDGED_MARK = "cannot be judged"
 
 
+#: The denial of a patch, edit or command writing or naming the links store outside a read, under Codex, Claude Code
+#: and Kiro alike.
+LINKS_STORE_REASON = (
+    "SWCraft: approvals are made in the Link Requirements tab, never by an assistant; this {kind} writes or names "
+    "this project's links store, `requirement-links/`, outside a read, so it is refused. A reading command may read "
+    "it, and `swcraft links view` shows it."
+)
+
+#: An approvals file of the links store, project-relative.
+STORE_APPROVALS = "requirement-links/x.approvals.json"
+
+#: The commands of ``swcraft links apply`` naming the guarded manifest: each denied by the guard-input rule, as every
+#: command naming ``swcraft.yaml`` outside a read is.
+LINKS_APPLY_COMMANDS = [
+    "swcraft links apply --project swcraft.yaml",
+    "swcraft links apply --project=swcraft.yaml",
+    "python -m swcraft_tools.cli links apply --project swcraft.yaml",
+]
+
+#: The commands that read the links store: allowed beside it.
+LINKS_STORE_READS = [
+    f"cat {STORE_APPROVALS}",
+    "ls requirement-links",
+    "swcraft links view --project swcraft.yaml",
+    "swcraft links view --project swcraft.yaml --format json",
+]
+
+
+def write_links_store(root: Path, files: int = 1) -> Path:
+    """Write *root*'s links store holding :data:`STORE_APPROVALS` and *files* - 1 further approvals files."""
+    store = root / "requirement-links"
+    store.mkdir(exist_ok=True)
+    for index in range(files):
+        name = "x" if index == 0 else f"doc-{index:05d}"
+        (store / f"{name}.approvals.json").write_text("{}\n", encoding="utf-8", newline="\n")
+    return store
+
+
 def codex_project(root: Path, model_root: str = "model") -> Path:
     """A project at *root* with *model_root* as its model root and the Codex hook file.
 

@@ -1,7 +1,7 @@
 """The experiment frame's kind-independent pieces (``experiment_frame.py``).
 
-Every experiment kind, allocation and the trace link search, takes these pieces
-from the frame, so these tests hold them once for every kind.
+Every experiment kind takes these pieces from the frame, so these tests hold them once
+for every kind.
 """
 
 from __future__ import annotations

@@ -8,11 +8,7 @@
 import assert from "node:assert/strict";
 import * as path from "node:path";
 import { test } from "node:test";
-import {
-  EXPERIMENT_KINDS,
-  METRICS_SINCE_SETTING,
-  REQUIREMENTS_MAPPING_SETTING,
-} from "./commandCore";
+import { EXPERIMENT_KINDS, METRICS_SINCE_SETTING } from "./commandCore";
 import {
   productionModules,
   readManifest,
@@ -351,18 +347,17 @@ function configuration(): ConfigurationContribution {
   return declared as ConfigurationContribution;
 }
 
-test("package.json contributes the executable override, one configuration path per experiment kind, the metrics revisions, the requirements mapping and the test tables' annotations folder", () => {
+test("package.json contributes the executable override, one configuration path per experiment kind, the metrics revisions and the test tables' annotations folder", () => {
   // The extension resolves the installation and needs no configuration to do it; the other
   // settings are the configuration file each experiment kind runs with (derived here from
-  // `EXPERIMENT_KINDS`), the mapping file the requirements import remembers and the
-  // annotations folder the test tables remember. Every setting beyond those is a way for a
-  // machine to end up in a state no test covers, so the set is asserted.
+  // `EXPERIMENT_KINDS`) and the annotations folder the test tables remember. The requirements
+  // import keeps its answers in `swcraft.yaml` and contributes no setting. Every setting beyond
+  // those is a way for a machine to end up in a state no test covers, so the set is asserted.
   assert.deepEqual(
     Object.keys(configuration().properties ?? {}).sort(),
     [
       EXECUTABLE_SETTING,
       METRICS_SINCE_SETTING,
-      REQUIREMENTS_MAPPING_SETTING,
       TEST_TABLES_ANNOTATIONS_SETTING,
       ...Object.values(EXPERIMENT_KINDS).map((entry) => entry.setting),
     ].sort(),
@@ -404,25 +399,9 @@ test("an experiment's setting is a resource-scoped string, empty by default", ()
   }
 });
 
-test("the requirements mapping is a resource-scoped string, empty by default", () => {
-  // `resource` scope, the experiment configs' reason: the mapping is a file the
-  // CLI reads as data, a workspace may commit it, and the import writes it into
-  // the workspace folder's settings. Empty means SWCraft's own names.
-  const property = configuration().properties?.[REQUIREMENTS_MAPPING_SETTING] as
-    | { type?: string; scope?: string; default?: unknown; markdownDescription?: string }
-    | undefined;
-  assert.equal(property?.type, "string");
-  assert.equal(property?.scope, "resource");
-  assert.equal(property?.default, "");
-  assert.match(property?.markdownDescription ?? "", /relative to the project directory/);
-  assert.match(property?.markdownDescription ?? "", /--mapping/);
-  assert.match(property?.markdownDescription ?? "", /empty/i);
-});
-
 test("the test tables' annotations folder is a resource-scoped string with no default", () => {
-  // The requirements mapping's kind of setting (a path the CLI reads as data,
-  // written into the workspace folder's settings by the press), with one
-  // difference: no default, so a folder never answered (no value: the press
+  // A path the CLI reads as data, written into the workspace folder's settings by
+  // the press, with no default, so a folder never answered (no value: the press
   // asks) is told from *none yet* (`""`: the press passes no --annotations).
   const property = configuration().properties?.[TEST_TABLES_ANNOTATIONS_SETTING] as
     | { type?: string; scope?: string; default?: unknown; markdownDescription?: string }

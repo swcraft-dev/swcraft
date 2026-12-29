@@ -65,7 +65,6 @@ HOW_TO_RECIPE_TITLES = (
     "Who realises a requirement",
     "Requirements nothing realises, and stale links",
     "Requirements about a topic",
-    "Elements that could realise a requirement",
     "Whether a memory holds a new component",
     "The largest consumer of a memory",
     "What a change affects",
@@ -270,14 +269,6 @@ def step_requirements_about(answers: list[Any]) -> Any:
     return [candidate["address"]["element"] for candidate in answer["candidates"]]
 
 
-def step_could_realise(answers: list[Any]) -> Any:
-    """The places in the server's order, and the terms the first one shares — the step explains, never re-ranks."""
-    (answer,) = answers
-    places = answer["places"]
-    (first_text,) = [record for record in places[0]["evidence"] if record["kind"] == "text"]
-    return {"places": [place["group"]["name"] for place in places], "first_terms": first_text["terms"]}
-
-
 def step_impact(answers: list[Any]) -> Any:
     count, result = answers
     grouped: dict[str, list[str]] = {}
@@ -316,7 +307,6 @@ STEPS: dict[str, Callable[[list[Any]], Any]] = {
     "Who realises a requirement": step_realised_by,
     "Requirements nothing realises, and stale links": step_unallocated_and_stale,
     "Requirements about a topic": step_requirements_about,
-    "Elements that could realise a requirement": step_could_realise,
     "What a change affects": step_impact,
     "Whether a memory holds a new component": step_fits,
     "The largest consumer of a memory": step_largest_consumer,
@@ -375,7 +365,7 @@ def test_every_recipe_names_a_tool_and_carries_requests(title: str) -> None:
         elif recipe.tool == "resource_report":
             assert set(request) in ({"memory"}, {"core"}, {"fits"}), request
         elif recipe.tool == "find":
-            assert set(request) in ({"text"}, {"for_requirement", "candidates"}), request
+            assert set(request) == {"text"}, request
         else:
             assert request["form"] in ("index", "count"), request
 
@@ -384,7 +374,6 @@ def test_the_profile_keeps_reads_and_the_how_to_pages_hold_every_other_tool() ->
     """The profile's remaining recipes are all ``read``; the finds, the impact and the resources are the guide's."""
     assert [recipe.tool for recipe in PROFILE_RECIPES.values()] == ["read"] * len(PROFILE_RECIPE_TITLES)
     assert [RECIPES[title].tool for title in HOW_TO_RECIPE_TITLES] == ["read"] * 8 + [
-        "find",
         "find",
         "resource_report",
         "resource_report",

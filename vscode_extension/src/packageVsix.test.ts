@@ -182,8 +182,9 @@ const TEMPLATE_CODEX_HOOK = path.join(TEMPLATE_ROOT, ".codex", "hooks.json");
 
 /**
  * The five client files and Kiro's three: each bundled asset and the template file it copies byte
- * for byte, the template's path POSIX-spelled from its root. `AGENTS.md` and Kiro's steering file
- * are not copied by hand: `dev.py schemas` and `dev.py docs-reference` render both copies of each.
+ * for byte, the template's path POSIX-spelled from its root. `AGENTS.md`, `CLAUDE.md` and Kiro's
+ * steering file are not copied by hand: `dev.py schemas` and `dev.py docs-reference` render both
+ * copies of each.
  */
 const CLIENT_FILE_ASSETS: readonly (readonly [string, string])[] = [
   ["swcraft.mcp.json", ".mcp.json"],
@@ -197,7 +198,11 @@ const CLIENT_FILE_ASSETS: readonly (readonly [string, string])[] = [
 ];
 
 /** The assets the two `dev.py` commands render rather than a hand copy. */
-const RENDERED_ASSETS: ReadonlySet<string> = new Set(["AGENTS.md", "swcraft.kiro-steering.md"]);
+const RENDERED_ASSETS: ReadonlySet<string> = new Set([
+  "AGENTS.md",
+  "swcraft.claude.md",
+  "swcraft.kiro-steering.md",
+]);
 
 /**
  * The client table: `swcraft init --client` reads
@@ -265,6 +270,23 @@ for (const [assetName, relative] of CLIENT_FILE_ASSETS) {
   });
 }
 
+test("the companion profile stays byte-identical to the template package's and is the profile's frontmatter", () => {
+  // Beside the client table, so `swcraft init` copies it only in place of the profile.
+  const name = "swcraft-architect.companion.agent.md";
+  const bundled = fs.readFileSync(path.join(FIXTURES_AGENTS_DIR, name));
+  assert.ok(
+    bundled.equals(fs.readFileSync(path.join(path.dirname(TEMPLATE_ROOT), name))),
+    `vscode_extension/fixtures/agents/${name} has drifted from the template package's -- run ` +
+      "`python scripts/dev.py schemas`",
+  );
+  const profile = fs.readFileSync(
+    path.join(TEMPLATE_AGENTS_DIR, "swcraft-architect.agent.md"),
+    "utf8",
+  );
+  const text = bundled.toString("utf8");
+  assert.ok(text.startsWith("---\n") && text.endsWith("\n---\n") && profile.startsWith(text));
+});
+
 test("fixtures/agents/clients.json stays byte-identical to the template package's clients.json", () => {
   const bundled = fs.readFileSync(path.join(FIXTURES_AGENTS_DIR, CLIENT_TABLE_ASSET));
   assert.ok(
@@ -274,13 +296,14 @@ test("fixtures/agents/clients.json stays byte-identical to the template package'
   );
 });
 
-test("fixtures/agents/ holds exactly the thirteen onboarding assets", () => {
+test("fixtures/agents/ holds exactly the fourteen onboarding assets", () => {
   // esbuild.mjs copies every file in the directory, so a stray file would ship.
   assert.deepEqual(fs.readdirSync(FIXTURES_AGENTS_DIR).sort(), [
     "AGENTS.md",
     "clients.json",
     "copilot-instructions.md",
     "swcraft-architect.agent.md",
+    "swcraft-architect.companion.agent.md",
     "swcraft.claude-settings.json",
     "swcraft.claude.md",
     "swcraft.codex-config.toml",
@@ -295,7 +318,7 @@ test("fixtures/agents/ holds exactly the thirteen onboarding assets", () => {
 
 test("no bundled asset is named CLAUDE.md, which a Claude Code session in this repository would load", () => {
   // A subfolder's CLAUDE.md is loaded when a session reads files there, and the
-  // project's imports the architect profile (`@AGENTS.md`); the repository's
+  // project's holds the architect profile's body; the repository's
   // `claudeMdExcludes` names the template's copy alone.
   for (const name of fs.readdirSync(FIXTURES_AGENTS_DIR)) {
     assert.notEqual(name.toLowerCase(), "claude.md", `fixtures/agents/${name}`);

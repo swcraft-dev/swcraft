@@ -24,7 +24,7 @@ import {
   sweptModules,
   tableReach,
 } from "./testSupport";
-import { TRACE_NON_SPAWNING_COMMANDS } from "./traceCore";
+import { TRACE_TAB_COMMANDS } from "./tracePageTab";
 
 /**
  * The VS Code APIs an extension must use to be honestly `"limited"`.
@@ -108,8 +108,7 @@ test("restrictedConfigurations is absent, because supported is false and not 'li
   // `false`: the whole extension is disabled in an untrusted window, so declaring the key would
   // be dead weight that reads like a gate. Of the settings SWCraft contributes,
   // `swcraft.executable` is `scope: machine`, which a workspace cannot set at all; each
-  // experiment kind's configuration file (`swcraft.experiments.allocation.config`), the
-  // requirements import's mapping file (`swcraft.requirementsImport.mapping`) and the test
+  // experiment kind's configuration file (`swcraft.experiments.allocation.config`) and the test
   // tables' annotations folder (`swcraft.testTables.annotations`) are `scope: resource` paths
   // the CLI reads as data, never a program, and only in a trusted window —
   // `toolchain.test.ts` pins every scope.
@@ -172,10 +171,6 @@ test('"limited" is refused while the sources carry no trust guard', () => {
  * Registered commands that reach no spawn, each with the reason it is allowed while
  * `untrustedWorkspaces: supported: false` stays:
  *
- * - the Trace Links view's commands that only edit the proposals file or open a file
- *   (`TRACE_NON_SPAWNING_COMMANDS`): the view's search and Apply spawn the toolchain, so in a
- *   restricted window it has nothing to show, and keeping the extension enabled for nine
- *   editors of one JSON file would leave the surface the test below warns about;
  * - the Pending Change Sets view's two commands (`REVIEW_VIEW_COMMANDS`), which re-read the
  *   reviews directory and open a review tab: in a restricted window no review tab opens, and
  *   the assistant's review waits, with no deadline, until its call is cancelled or its server
@@ -184,22 +179,24 @@ test('"limited" is refused while the sources carry no trust guard', () => {
  *   `IMPACT_NON_SPAWNING_COMMANDS`), which open what a run drew, and no run happens there;
  * - Show in Diagram (`DIAGRAM_EDITOR_COMMANDS`), which shows a page a `generate diagrams` run
  *   wrote; its **Generate Diagrams** button runs the press through `swcraft.diagrams`, which
- *   spawns.
+ *   spawns;
+ * - Show Traceability (`TRACE_TAB_COMMANDS`), which shows the page a `generate trace` run wrote;
+ *   its tab's **Draw the traceability** and **Reload** buttons spawn `generate trace`, and in a
+ *   restricted window no tab opens.
  */
 const NON_SPAWNING_COMMANDS: readonly string[] = [
-  ...TRACE_NON_SPAWNING_COMMANDS,
   ...REVIEW_VIEW_COMMANDS,
   ...RESOURCE_NON_SPAWNING_COMMANDS,
   ...IMPACT_NON_SPAWNING_COMMANDS,
   ...DIAGRAM_EDITOR_COMMANDS,
+  ...TRACE_TAB_COMMANDS,
 ];
 
 test("every command that spawns nothing is named, and none of them keeps limited support alive", async () => {
-  // The argument weighed and rejected: commands that spawn nothing (the Trace Links view's,
-  // which write decisions into the proposals file or open files) could in principle be kept
-  // alive by `"limited"`. It buys nothing: they edit what a search wrote, no search runs in a
-  // restricted window, and an enabled extension would leave a surface where the next command
-  // added inherits trust-free spawn rights by default.
+  // The argument weighed and rejected: commands that spawn nothing (the views' row clicks, which
+  // open files) could in principle be kept alive by `"limited"`. It buys nothing: they open what
+  // a run wrote, no run happens in a restricted window, and an enabled extension would leave a
+  // surface where the next command added inherits trust-free spawn rights by default.
   //
   // What this asserts is the fact that rests on, for every registered command: its one
   // controller call reaches a spawn when that controller's reach table says so (`tableReach()`,

@@ -283,8 +283,8 @@ class TestTheRulesAreDeclaredBoundAndAnswered:
         families = [entry["family"] for entry in load_contract()["rules"]]
         # The contract's rules in all and per family (the other two rules are schema-config); a rule added,
         # removed or moved between families moves them.
-        assert len(families) == 355
-        assert (families.count("cross-element"), families.count("element-local")) == (209, 144)
+        assert len(families) == 357
+        assert (families.count("cross-element"), families.count("element-local")) == (209, 146)
 
     def test_the_conversion_rule_names_the_reference_field(self) -> None:
         (declared,) = [

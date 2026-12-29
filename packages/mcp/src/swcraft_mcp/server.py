@@ -1,12 +1,12 @@
 """SWCraft MCP server.
 
-Fourteen tools: `discover`, `read`, `find` and `change_set`, the editing protocol's
-four request shapes, each a pass-through to
-`swcraft_tools.editing.engine.handle_request`; `change_plan`, which puts a plan for a
-large change to the user (`swcraft_tools.editing.plan_requests`); the cross-layer analyses
-(`model_diff`, `impact_of`, `resource_report`, `architecture_metrics`); the
-user guide (`guide`); the build tools (`build`, `validate`); and the component
-exchange (`export_component`, `import_component`). `change_set` is the one
+Fifteen tools: `discover`, `read`, `find` and `change_set`, the editing protocol's
+four request shapes, each a pass-through to `swcraft_tools.editing.engine.handle_request`;
+`change_plan`, which puts a plan for a large change to the user
+(`swcraft_tools.editing.plan_requests`); the cross-layer analyses (`model_diff`, `impact_of`,
+`resource_report`, `architecture_metrics`); the user guide (`guide`); the AI's link proposals
+(`propose_links`, writing no model file); the build tools (`build`, `validate`); and the
+component exchange (`export_component`, `import_component`). `change_set` is the one
 mutation surface: every write is staged, validated, reviewed and audited.
 
 Environment variables
@@ -40,7 +40,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path, PureWindowsPath
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import anyio
 
@@ -68,6 +68,7 @@ from swcraft_tools import (
     impact,
     metrics_render,
     rendering,
+    requirement_link_parts,
     snapshot,
     validator,
     writer,
@@ -101,6 +102,9 @@ from swcraft_tools.project import (
     require_project,
 )
 from swcraft_tools.query import integral
+from swcraft_tools.requirements_answers import stored_answers
+from swcraft_tools.trace_address import TraceError
+from swcraft_tools.writer import trace_page
 
 from swcraft_mcp import panel_review
 from swcraft_mcp.panel_review import PanelQuestion, Question, ReviewAnswer, ReviewSubject
@@ -125,11 +129,11 @@ def _as_protocol_integer(value: Any) -> Any:
     return value
 
 
-#: A protocol tool's integer argument (``read``'s ``limit``, ``find``'s
-#: ``candidates``), read as the protocol schema's ``"type": "integer"`` reads it.
-#: FastMCP validates in pydantic's lax mode, which would turn ``true`` and ``"2"``
-#: into integers the schema refuses; with this validator the MCP surface accepts
-#: exactly what the schema does, and the published ``inputSchema`` is unchanged.
+#: A protocol tool's integer argument (``read``'s ``limit``), read as the protocol
+#: schema's ``"type": "integer"`` reads it. FastMCP validates in pydantic's lax
+#: mode, which would turn ``true`` and ``"2"`` into integers the schema refuses;
+#: with this validator the MCP surface accepts exactly what the schema does, and
+#: the published ``inputSchema`` is unchanged.
 #: ``impact_of``'s ``depth``/``limit`` are not protocol fields and keep the lax reading.
 ProtocolInt = Annotated[int, BeforeValidator(_as_protocol_integer)]
 
@@ -138,6 +142,8 @@ ProtocolInt = Annotated[int, BeforeValidator(_as_protocol_integer)]
 # ---------------------------------------------------------------------------
 
 _PROJECT: SwcraftProject | None = None
+#: The manifest :data:`_PROJECT` was loaded from, resolved at that load.
+_PROJECT_MANIFEST = Path()
 
 
 def _get_project() -> SwcraftProject:
@@ -155,7 +161,7 @@ def _get_project() -> SwcraftProject:
     `.env`) keeps its own exception and reply. A failed load leaves _PROJECT
     None, so the next call retries cleanly.
     """
-    global _PROJECT
+    global _PROJECT, _PROJECT_MANIFEST
     if _PROJECT is None:
         manifest = os.environ.get("SWCRAFT_MANIFEST", "")
         if not manifest:
@@ -166,6 +172,7 @@ def _get_project() -> SwcraftProject:
             )
         try:
             _PROJECT = require_project(manifest)
+            _PROJECT_MANIFEST = Path(manifest).resolve()
         except ManifestNotFoundError:
             raise ToolError(missing_manifest_sentence(manifest)) from None
         except Exception as exc:  # noqa: BLE001 -- protocol: any refusal of the loader is one ToolError reply
@@ -1011,16 +1018,14 @@ async def read(
 async def find(
     names: list[str] | None = None,
     text: str | None = None,
-    for_requirement: str | None = None,
-    candidates: ProtocolInt | None = None,
 ) -> ToolResult:
-    """Find addresses by name, requirements by topic, or a requirement's candidates — use when unsure of a name.
+    """Find addresses by name, or requirements by topic — use when unsure of a name.
 
     How it is used: `guide(section="how-to/connect-components#resolve-the-names")`.
 
     It never answers what refers to an element: that is one `read` at the layer with `members` and a `where`
-    on the reference field. Give exactly one of `names`, `text` and `for_requirement`. The answer carries the
-    `baseline` token; an answer over the response budget is refused.
+    on the reference field, and it never proposes requirement links: that is `propose_links`. Give exactly one
+    of `names` and `text`. The answer carries the `baseline` token; an answer over the response budget is refused.
 
     Reads only: no scope is consulted and no audit record is written.
 
@@ -1033,15 +1038,8 @@ async def find(
         text: a phrase: the requirements whose id, title and description hold every word (whole words or
             prefixes), up to sixteen in id order with their `address`, `identity` and matched `words`; `more`
             counts the rest. Use it for the requirements about a topic.
-        for_requirement: a requirement id: the trace link search's ranked places for its `satisfies` link,
-            each with its `score`, `evidence` and `rows` (the `address` to link at, its `band` `strong`,
-            `medium` or `weak`, a text
-            record's shared `terms`), and its `existing_links` (sixteen at most; `existing_links_more` counts
-            the rest and `existing_links_read` is the `read` for all). Explain the places in their order,
-            never re-rank them, and link only what the person confirms.
-        candidates: 1 to 10 places for `for_requirement` (default 3).
     """
-    arguments = (("names", names), ("text", text), ("for_requirement", for_requirement), ("candidates", candidates))
+    arguments = (("names", names), ("text", text))
     return await _handle({"operation": "find"} | {key: value for key, value in arguments if value is not None})
 
 
@@ -1604,6 +1602,78 @@ def guide(
 
 
 # ---------------------------------------------------------------------------
+# Requirement links: the AI's proposals, part by part
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool()
+def propose_links(document: str, hand_in: dict | None = None, elements_after: str | None = None) -> dict:
+    """Propose requirement links for one document, part by part — use when asked to propose requirement links.
+
+    SWCraft hands out the document's requirements in parts, in its own order. With `document` alone the answer is the
+    open part, else the next one: `progress`, `part` (its `token` and each requirement's `id`, `title`, `description`,
+    `asil` and `team_fields`), `groups_so_far` (how the earlier parts were grouped, as an AI proposed them, with texts
+    and topics), `elements_digest` and `next`, what to do; `done` when nothing is left. `team_fields` are the team's own
+    fields of the requirement, under the team's names: its type, and each field the import was told to keep. With
+    `elements_after`, a page of the elements a hand-in may name, each by its label (`swc:BrakeController`,
+    `port:BrakeController.pBrakeTorque`): read them once, and again when `elements_digest` moves.
+
+    Hand in the part with `hand_in`: `{"token": "<the part's token>", "model": "<the model you run on, or unknown>",
+    "groups": [{"element": "<label, or none>", "requirements": ["<id>"], "reason": "<why>", "topic": "<what they are
+    about>"}], "unclear": [{"requirement": "<id>", "candidates": [{"element": "<label>", "reason": "<why>"}]}]}`. Every
+    requirement of the part stands in the group of the element obliged to fulfil it (the one that must do what it asks,
+    not the one that receives the result): a software component, or a port or a runnable of one, which links its
+    component too, so a port or a runnable when the requirement is about that one; one that obliges several components
+    in a group of each; in a group of `none` when no element of the list is obliged; or once under unclear, naming two
+    or three elements, when unsure: a wrong group is worse than an honest unclear. A reason is 1 to 300 characters. Give
+    every group a `topic`, one line of up to 60 characters saying what its requirements are about, one group per element
+    and topic; a requirement that belongs with a group of `groups_so_far` names its label, and reuses its topic when one
+    fits. A hand-in with faults is refused, naming the first fifty and a count of the rest, and the part stays open:
+    correct it and hand it in again. One that passes is saved, and the answer is the next part. It writes no model file
+    and approves nothing: what it saves is a proposal, and a person approves every link.
+
+    Args:
+        document: the document as the requirements' `document` names it.
+        hand_in: the answer to the open part; omitted to ask for a part.
+        elements_after: `""` for the first page of the elements, then the last page's `elements_next`; never
+            beside `hand_in`.
+    """
+    ask = requirement_link_parts.LinkAsk(
+        document=document, hand_in=hand_in, elements_after=elements_after, client=_client_name(get_context())
+    )
+    bound = requirement_link_parts.PartBound(budget=read_mod.RESPONSE_BUDGET_WIRE_BYTES)
+    # The answers decide the team fields, so they are read at each call as the model is: a re-import that keeps
+    # another field is seen by a running server. Every other setting stays as loaded.
+    loaded = _get_project()
+    try:
+        answers = stored_answers(_PROJECT_MANIFEST)
+    except (OSError, ValueError, yaml.YAMLError) as unread:
+        raise ToolError(_refusal_text([ANSWERS_UNREAD.format(kind=type(unread).__name__)])) from None
+    project = loaded.model_copy(update={"requirements_import": answers})
+    try:
+        # One `single_read` block, one tool call: the model is read once for the whole call.
+        with single_read():
+            return requirement_link_parts.propose_links(project, ask, bound)
+    except TraceError as refused:
+        # A refusal the agent must correct is a tool error: the host shows a failed call, never an answer to read on.
+        if isinstance(refused, requirement_link_parts.ProposeLinksRefusal):
+            raise ToolError(_refusal_text(refused.faults)) from None
+        raise ToolError(_refusal_text([str(refused)])) from None
+
+
+#: The one fault of a call made while the manifest's answers cannot be read; *kind* is the exception's class alone.
+ANSWERS_UNREAD = (
+    "the import's answers cannot be read from the project's manifest ({kind}); make it readable and valid, then call "
+    "the tool again"
+)
+
+
+def _refusal_text(faults: Sequence[str]) -> str:
+    """The one error text of a refused ``propose_links`` call: every fault, one line each."""
+    return "propose_links refused this call; nothing was saved:\n" + "\n".join(f"- {fault}" for fault in faults)
+
+
+# ---------------------------------------------------------------------------
 # Build tools
 # ---------------------------------------------------------------------------
 
@@ -1794,9 +1864,48 @@ def _with_warnings(result: dict) -> dict:
     }
 
 
+#: What ``build`` can write, in the order it writes them.
+BuildOutput = Literal["arxml", "diagrams", "needs", "trace"]
+
+#: Every output ``build`` writes when ``outputs`` is omitted, in its order.
+BUILD_OUTPUTS: tuple[BuildOutput, ...] = ("arxml", "diagrams", "needs", "trace")
+
+#: The error of a ``build`` whose ``outputs`` is an empty list, its names read off ``BUILD_OUTPUTS``.
+_NO_OUTPUT_NAMED = f"outputs names no output: name one or more of {', '.join(BUILD_OUTPUTS)}"
+
+
+def _remove_previous(path: str) -> None:
+    """Remove a previous output at *path* before the build's first write.
+
+    Any later failure then leaves none rather than a stale one beside newer outputs. A directory at
+    the name is left for the write to refuse. A parent that is not a directory holds none: the error
+    it raises is ENOTDIR on POSIX (caught) and ENOENT or ENOTDIR on Windows (absorbed by
+    `missing_ok` or caught). Any other failed removal raises and is answered path-free.
+    """
+    if not os.path.isdir(path):
+        try:
+            Path(path).unlink(missing_ok=True)
+        except NotADirectoryError:
+            pass
+
+
+def _trace_lines(trace_out: str) -> str:
+    """The reply's lines for a written trace page: its project-relative name and the editor's link."""
+    return f"trace.html generated: {_shown(trace_out)}\nOpen it in VS Code: {trace_page.TRACE_LINK}"
+
+
+def _build_trace_only(project: SwcraftProject) -> dict:
+    """Write the trace page alone: no consistency gate, since the page shows a model with faults too."""
+    trace_path = project.resolved_trace_path
+    _remove_previous(trace_path)
+    text = trace_page.render_trace_page(project.resolved_model_root, project.name)
+    trace_out = trace_page.write_trace_page(text, trace_path)
+    return {"success": True, "errors": [], "warnings": [], "output": _trace_lines(trace_out)}
+
+
 @mcp.tool()
-def build() -> dict:
-    """Build the ARXML, diagrams and needs.json outputs — use when the user asks to generate or build the outputs.
+def build(outputs: list[BuildOutput] | None = None) -> dict:
+    """Build the ARXML, diagrams, needs.json and trace page — use when the user asks to generate or build the outputs.
 
     How it is used: `guide(section="cli#generating")`.
 
@@ -1804,68 +1913,96 @@ def build() -> dict:
     version the manifest declares (no per-call override). Returns `{"success", "errors", "warnings", "output"}`,
     each finding `{"message", "path"}`: `success` means no error finding and an ARXML that passed its check, so
     a model with warnings alone builds. Past 20 missing-UUID warnings, the rest are one entry with their count.
+
+    When the user asks for the traceability, call it with `outputs: ["trace"]`: it writes the trace page alone,
+    with no model check (the page shows a model with faults too), and `success` means the page was written.
+    `output` names the page and carries a link that opens it in VS Code.
+
+    Args:
+        outputs: what to write, from `arxml`, `diagrams`, `needs` and `trace`; omitted or naming all four, all
+            four; an empty list is refused.
     """
+    chosen = BUILD_OUTPUTS if outputs is None else tuple(name for name in BUILD_OUTPUTS if name in outputs)
+    if not chosen:
+        return _with_warnings(_error_reply(_NO_OUTPUT_NAMED))
     override_command = os.environ.get("SWCRAFT_MCP_BUILD_COMMAND")
-    if override_command:
+    if override_command and chosen == BUILD_OUTPUTS:
         return _with_warnings(_run_with_error_shape(lambda: _run_override_command(override_command)))
 
     def _build_direct() -> dict:
         project = _get_project()
-        model_root = project.resolved_model_root
         # One `single_read` block, one tool call. Everything it writes goes under `dist_root`,
         # which is kept out of the model.
         with single_read():
-            # Judged at the manifest's version, as `check-model` judges it.
-            consistency = validator.check_cross_layer_consistency(model_root, project.resolved_arxml_version)
-            warnings = _warning_entries(consistency.warnings)
-            if not consistency.consistent:
-                return {
-                    "success": False,
-                    "errors": _finding_entries(consistency.records),
-                    "warnings": warnings,
-                    "output": "",
-                }
-            # The previous needs.json goes before the first write, so any later failure
-            # leaves none rather than a stale one beside newer outputs. A directory at the
-            # name is left for the write to refuse. A parent that is not a directory holds
-            # none: the error it raises is ENOTDIR on POSIX (caught) and ENOENT or ENOTDIR
-            # on Windows (absorbed by `missing_ok` or caught). Any other failed removal
-            # raises here and is answered path-free.
-            needs_path = project.resolved_needs_path
-            if not os.path.isdir(needs_path):
-                try:
-                    Path(needs_path).unlink(missing_ok=True)
-                except NotADirectoryError:
-                    pass
-            # Built before the first write, so a refusal comes before the ARXML, as on the CLI.
-            try:
-                needs_text = writer.build_needs_json(model_root, project.name)
-            except writer.NeedsExportRefused as refused:
-                # Answered, not raised, so the warnings that name its site stay beside it.
-                return {
-                    "success": False,
-                    "errors": [{"message": str(refused), "path": ""}],
-                    "warnings": warnings,
-                    "output": "",
-                }
-            version = project.resolved_arxml_version
-            arxml_out = writer.generate_arxml(model_root, project.resolved_arxml_path, version=version)
-            arxml_errors, mode_line = _check_generated_arxml(arxml_out)
-            if arxml_errors:
-                return {"success": False, "errors": arxml_errors, "warnings": warnings, "output": ""}
-            views_root = project.resolved_views_root
-            diagrams = writer.generate_diagrams(model_root, views_root, project.name)
-            needs_out = writer.write_needs_json(needs_text, needs_path)
-            views = len(diagrams.views)
-            report = _shown(os.path.join(views_root, diagrams.report_file))
-            output = (
-                f"ARXML generated: {_shown(arxml_out)} (AUTOSAR {version})\n{mode_line}\n"
-                f"Diagrams generated: {_shown(views_root)} ({views} view{'' if views == 1 else 's'}, report {report})\n"
-                f"needs.json generated: {_shown(needs_out)}"
-            )
-            return {"success": True, "errors": [], "warnings": warnings, "output": output}
+            return _build_trace_only(project) if chosen == ("trace",) else _build_gated(project, chosen)
 
     return _with_warnings(_run_with_error_shape(_build_direct))
+
+
+def _build_gated(project: SwcraftProject, chosen: tuple[BuildOutput, ...]) -> dict:
+    """Write *chosen*, which names more than the trace page, after the consistency gate, inside `build`'s block.
+
+    A model the gate refuses writes nothing and leaves every previous output as it was.
+    """
+    model_root = project.resolved_model_root
+    # Judged at the manifest's version, as `check-model` judges it.
+    consistency = validator.check_cross_layer_consistency(model_root, project.resolved_arxml_version)
+    warnings = _warning_entries(consistency.warnings)
+    if not consistency.consistent:
+        return {
+            "success": False,
+            "errors": _finding_entries(consistency.records),
+            "warnings": warnings,
+            "output": "",
+        }
+    if "needs" in chosen:
+        _remove_previous(project.resolved_needs_path)
+    if "trace" in chosen:
+        _remove_previous(project.resolved_trace_path)
+    # Built before the first write, so a refusal comes before the ARXML, as on the CLI.
+    try:
+        needs_text = writer.build_needs_json(model_root, project.name) if "needs" in chosen else None
+    except writer.NeedsExportRefused as refused:
+        # Answered, not raised, so the warnings that name its site stay beside it.
+        return {
+            "success": False,
+            "errors": [{"message": str(refused), "path": ""}],
+            "warnings": warnings,
+            "output": "",
+        }
+    trace_text = trace_page.render_trace_page(model_root, project.name) if "trace" in chosen else None
+    lines: list[str] = []
+    if "arxml" in chosen:
+        arxml_errors, arxml_lines = _write_checked_arxml(project)
+        if arxml_errors:
+            return {"success": False, "errors": arxml_errors, "warnings": warnings, "output": ""}
+        lines += arxml_lines
+    if "diagrams" in chosen:
+        lines.append(_write_diagrams(project))
+    if needs_text is not None:
+        lines.append(
+            f"needs.json generated: {_shown(writer.write_needs_json(needs_text, project.resolved_needs_path))}"
+        )
+    if trace_text is not None:
+        lines.append(_trace_lines(trace_page.write_trace_page(trace_text, project.resolved_trace_path)))
+    return {"success": True, "errors": [], "warnings": warnings, "output": "\n".join(lines)}
+
+
+def _write_checked_arxml(project: SwcraftProject) -> tuple[list[dict], list[str]]:
+    """Generate and check the ARXML: the check's errors, and the reply's two lines when it passed."""
+    version = project.resolved_arxml_version
+    arxml_out = writer.generate_arxml(project.resolved_model_root, project.resolved_arxml_path, version=version)
+    arxml_errors, mode_line = _check_generated_arxml(arxml_out)
+    return arxml_errors, [f"ARXML generated: {_shown(arxml_out)} (AUTOSAR {version})", mode_line]
+
+
+def _write_diagrams(project: SwcraftProject) -> str:
+    """Generate the diagrams; return the reply's line naming them."""
+    views_root = project.resolved_views_root
+    diagrams = writer.generate_diagrams(project.resolved_model_root, views_root, project.name)
+    views = len(diagrams.views)
+    report = _shown(os.path.join(views_root, diagrams.report_file))
+    return f"Diagrams generated: {_shown(views_root)} ({views} view{'' if views == 1 else 's'}, report {report})"
 
 
 @mcp.tool()

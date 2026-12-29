@@ -1,0 +1,18 @@
+{
+  "case": "negative-reader-only--current-version-naming-no-version",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative-reader-only/current-version-naming-no-version.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/current-version-naming-no-version.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/current-version-naming-no-version.json: /current_version: 'SRS-2' names no key of 'versions'\n",
+  "written": [],
+  "removed": []
+}

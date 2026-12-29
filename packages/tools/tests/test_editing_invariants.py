@@ -2407,7 +2407,7 @@ EXPERIMENT_PROBE_DIRNAME = "no-experiment-report-may-name-this-directory"
 class TestNoExperimentReportCarriesAStoragePath:
     """No ``swcraft experiment`` report file names where the project is stored.
 
-    Allocation writes ``report.md`` and ``result.json``, trace adds ``proposals.json``. ``result.json``'s
+    Allocation writes ``report.md`` and ``result.json``. ``result.json``'s
     only paths are relative to the project directory (the configuration file, the report directory);
     ``report.md``'s links are relative to the report directory. Neither the project's absolute path nor
     a recorded ``tempfile.mkdtemp`` scratch copy may appear, natively or POSIX-spelled. The mixed-task
@@ -2470,37 +2470,74 @@ class TestNoExperimentReportCarriesAStoragePath:
             resolved = (directory / urllib.parse.unquote(target)).resolve()
             assert resolved.is_file() and resolved.is_relative_to(model_root), target
 
-    def test_the_trace_kinds_three_files_name_no_location(self, tmp_path: Path) -> None:
-        """``swcraft experiment trace``'s three files name no location, failing model's validator messages included."""
-        import test_trace_search_run as trace_run
-        import trace_models
-        from swcraft_tools.project import require_project
-        from swcraft_tools.trace_search import run_trace
 
-        project_dir = tmp_path / EXPERIMENT_PROBE_DIRNAME
-        manifest, file = trace_models.write_project(trace_run._model(), project_dir, candidates=3)
-        run = run_trace(require_project(str(manifest)), file)
-        directory = run.report_path.parent
-        texts = {
-            name: (directory / name).read_text(encoding="utf-8")
-            for name in ("report.md", "result.json", "proposals.json")
-        }
-        document = json.loads(texts["result.json"])
-        assert document["findings"]["trace"], "no validator message reached the report, so that half proves nothing"
-        assert document["fingerprint"]["configuration"]["file"] == "experiments/trace.yaml"
-        assert document["fingerprint"]["parameters"]["output"] == "dist/experiments/trace"
-        locations = {str(tmp_path), tmp_path.as_posix(), EXPERIMENT_PROBE_DIRNAME, tempfile.gettempdir()}
-        for name, text in texts.items():
-            leaked = sorted(location for location in locations if location in text)
-            assert leaked == [], f"{name} names a storage location: {leaked}"
-        link = re.compile(r"\[([^\]\[]+)\]\(([^)\s]+)\)")
-        for name in ("result.json", "proposals.json"):
-            assert link.search(texts[name]) is None and "model/" not in texts[name], name
-            assert texts[name].count(".yaml") == 1, f"{name}: a .yaml beside the configuration file's own name"
-        targets = [target for _name, target in link.findall(texts["report.md"])]
-        assert targets, "report.md links no name, so the link half of the gate proves nothing"
-        model_root = (project_dir / "model").resolve()
-        for target in targets:
-            assert not is_absolute_anywhere(target) and "\\" not in target, target
-            resolved = (directory / urllib.parse.unquote(target)).resolve()
-            assert resolved.is_file() and resolved.is_relative_to(model_root), target
+#: The link view gate's project directory: a name no answer holds by accident.
+LINK_VIEW_PROBE_DIRNAME = "no-link-view-may-name-this-directory"
+
+
+class TestNoLinkViewCarriesAStoragePath:
+    """``swcraft links view`` names a store file by its project-relative name and never where the project is stored.
+
+    Both forms, over a store holding an entry that no longer holds, an unreadable file and a file of no document, so
+    every kind of problem sentence is printed. Does not reach a location spelled otherwise (a relative
+    path climbing out, a ``~`` home) or an ``Error:`` line, whose exception may name the user's own file in full.
+    """
+
+    @pytest.mark.parametrize("form", ["text", "json"])
+    def test_neither_form_names_the_project(self, tmp_path: Path, monkeypatch, capsys, form: str) -> None:
+        from cli_runner import run_swcraft
+        from link_store_support import GONE, PLANT, PLATFORM, approval, imported_project, write_store
+        from swcraft_tools.requirement_links import document_stem, store_directory
+
+        project = imported_project(tmp_path / LINK_VIEW_PROBE_DIRNAME, monkeypatch, capsys)
+        write_store(project, PLANT, [approval(project, "PL-1", GONE)], [])
+        directory = store_directory(project)
+        (directory / f"{document_stem(PLATFORM)}.approvals.json").write_bytes(b"[")
+        (directory / "orphan-00000000.proposals.json").write_bytes(b"{}")
+        manifest = Path(project.resolved_project_root) / "swcraft.yaml"
+
+        code, out, err = run_swcraft(
+            ["links", "view", "--format", form, "--project", str(manifest)], monkeypatch, capsys
+        )
+
+        assert (code, err) == (0, "")
+        problems = json.loads(out)["problems"] if form == "json" else out.splitlines()[-3:]
+        assert len(problems) == 3 and all("requirement-links/" in problem for problem in problems), problems
+        locations = {str(tmp_path), tmp_path.as_posix(), LINK_VIEW_PROBE_DIRNAME, tempfile.gettempdir()}
+        leaked = sorted(location for location in locations if location in out)
+        assert leaked == [], f"the link view names a storage location: {leaked}"
+
+
+class TestNoLinksApplyReportCarriesAStoragePath:
+    """``swcraft links apply``'s report names model and store files project-relative, never where they are stored.
+
+    Its text and JSON forms and its Markdown report, over a store holding a planned approval, a stale one and one
+    already done. Does not reach an ``Error:`` line, whose exception may name the user's own file in full.
+    """
+
+    @pytest.mark.parametrize("form", ["text", "json", "markdown"])
+    def test_no_form_names_the_project(self, tmp_path: Path, monkeypatch, capsys, form: str) -> None:
+        from cli_runner import run_swcraft
+        from link_store_support import GONE, PLANT, PUMP, approval, imported_project, write_store
+
+        project = imported_project(tmp_path / LINK_VIEW_PROBE_DIRNAME, monkeypatch, capsys)
+        valve = {"kind": "swc", "owner": None, "name": "Valve"}
+        write_store(
+            project,
+            PLANT,
+            [approval(project, "PL-1", PUMP), approval(project, "PL-2", GONE), approval(project, "PL-3", valve)],
+            [],
+        )
+        manifest = Path(project.resolved_project_root) / "swcraft.yaml"
+        report = tmp_path / "report.md"
+        argv = ["links", "apply", "--dry-run", "--project", str(manifest)]
+        argv += ["--format", form] if form != "markdown" else ["--report", str(report)]
+
+        code, out, err = run_swcraft(argv, monkeypatch, capsys)
+
+        assert (code, err) == (0, "")
+        printed = report.read_text(encoding="utf-8") if form == "markdown" else out
+        assert all(words in printed for words in ("Pump", "Gone", "Valve")), printed
+        locations = {str(tmp_path), tmp_path.as_posix(), LINK_VIEW_PROBE_DIRNAME, tempfile.gettempdir()}
+        leaked = sorted(location for location in locations if location in printed)
+        assert leaked == [], f"the links apply report names a storage location: {leaked}"

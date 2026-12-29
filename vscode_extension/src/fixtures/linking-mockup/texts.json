@@ -1,0 +1,302 @@
+[
+  {
+    "owner": "draw",
+    "text": "Undo"
+  },
+  {
+    "owner": "$",
+    "text": "requirement"
+  },
+  {
+    "owner": "NONE",
+    "text": "No element"
+  },
+  {
+    "owner": "bar",
+    "text": "approved,"
+  },
+  {
+    "owner": "bar",
+    "text": "ready to approve,"
+  },
+  {
+    "owner": "bar",
+    "text": "to decide, of"
+  },
+  {
+    "owner": "draw",
+    "text": "Write"
+  },
+  {
+    "owner": "draw",
+    "text": "approved to the model…"
+  },
+  {
+    "owner": "all",
+    "text": "Link Requirements"
+  },
+  {
+    "owner": "all",
+    "text": "requirements in"
+  },
+  {
+    "owner": "all",
+    "text": "documents"
+  },
+  {
+    "owner": "all",
+    "text": "approved"
+  },
+  {
+    "owner": "all",
+    "text": "ready to approve"
+  },
+  {
+    "owner": "all",
+    "text": "need your decision"
+  },
+  {
+    "owner": "all",
+    "text": "not started"
+  },
+  {
+    "owner": "all",
+    "text": "Document"
+  },
+  {
+    "owner": "all",
+    "text": "Requirements"
+  },
+  {
+    "owner": "all",
+    "text": "Next step"
+  },
+  {
+    "owner": "all",
+    "text": "Review"
+  },
+  {
+    "owner": "all",
+    "text": "decide"
+  },
+  {
+    "owner": "all",
+    "text": "Approved"
+  },
+  {
+    "owner": "all",
+    "text": "Approved"
+  },
+  {
+    "owner": "all",
+    "text": "Propose links"
+  },
+  {
+    "owner": "pick",
+    "text": "Where does it belong?"
+  },
+  {
+    "owner": "pick",
+    "text": "Another element…"
+  },
+  {
+    "owner": "pick",
+    "text": "Cancel"
+  },
+  {
+    "owner": "pick",
+    "text": "Another element"
+  },
+  {
+    "owner": "doc",
+    "text": "All documents"
+  },
+  {
+    "owner": "doc",
+    "text": "of"
+  },
+  {
+    "owner": "doc",
+    "text": "approved"
+  },
+  {
+    "owner": "doc",
+    "text": "Proposals"
+  },
+  {
+    "owner": "doc",
+    "text": "Ready to approve"
+  },
+  {
+    "owner": "doc",
+    "text": "Needs your decision"
+  },
+  {
+    "owner": "doc",
+    "text": "Unclear requirements"
+  },
+  {
+    "owner": "doc",
+    "text": "Approved"
+  },
+  {
+    "owner": "full",
+    "text": "Safety level"
+  },
+  {
+    "owner": "full",
+    "text": "Derived from"
+  },
+  {
+    "owner": "full",
+    "text": "Version"
+  },
+  {
+    "owner": "list",
+    "text": "Approved by you."
+  },
+  {
+    "owner": "list",
+    "text": "No element of the model fits these. They are not software, or something is missing in the model."
+  },
+  {
+    "owner": "list",
+    "text": "Why the AI proposes it:"
+  },
+  {
+    "owner": "list",
+    "text": "Proposed by the AI. Read the texts, take out what does not belong, approve the rest."
+  },
+  {
+    "owner": "list",
+    "text": "approved for"
+  },
+  {
+    "owner": "list",
+    "text": "Link"
+  },
+  {
+    "owner": "list",
+    "text": "to"
+  },
+  {
+    "owner": "list",
+    "text": "this requirement"
+  },
+  {
+    "owner": "list",
+    "text": "these"
+  },
+  {
+    "owner": "list",
+    "text": "requirements"
+  },
+  {
+    "owner": "list",
+    "text": "Confirm: no element for"
+  },
+  {
+    "owner": "list",
+    "text": "Approve"
+  },
+  {
+    "owner": "list",
+    "text": "link"
+  },
+  {
+    "owner": "list",
+    "text": "About this component"
+  },
+  {
+    "owner": "list",
+    "text": "It has the ports"
+  },
+  {
+    "owner": "list",
+    "text": "It has the runnables"
+  },
+  {
+    "owner": "list",
+    "text": "Collapse all"
+  },
+  {
+    "owner": "list",
+    "text": "Expand all"
+  },
+  {
+    "owner": "list",
+    "text": "Moved to"
+  },
+  {
+    "owner": "list",
+    "text": ". Put back"
+  },
+  {
+    "owner": "list",
+    "text": "Change"
+  },
+  {
+    "owner": "list",
+    "text": "Choose element"
+  },
+  {
+    "owner": "list",
+    "text": "Not here"
+  },
+  {
+    "owner": "one",
+    "text": "Unclear requirement"
+  },
+  {
+    "owner": "one",
+    "text": "of"
+  },
+  {
+    "owner": "one",
+    "text": "Another element…"
+  },
+  {
+    "owner": "one",
+    "text": "Decide later"
+  },
+  {
+    "owner": "one",
+    "text": "Another element"
+  },
+  {
+    "owner": "end",
+    "text": "All"
+  },
+  {
+    "owner": "end",
+    "text": "requirements are approved"
+  },
+  {
+    "owner": "end",
+    "text": "Nothing is in the model yet. Write the links now, or go on with another document and write everything together. Choose an element on the left to look at it again."
+  },
+  {
+    "owner": "end",
+    "text": "Write to the model…"
+  },
+  {
+    "owner": "end",
+    "text": "All documents"
+  },
+  {
+    "owner": "click",
+    "text": "confirmed without an element."
+  },
+  {
+    "owner": "click",
+    "text": "approved for"
+  },
+  {
+    "owner": "click",
+    "text": "Expand all"
+  },
+  {
+    "owner": "click",
+    "text": "Undone."
+  }
+]

@@ -26,13 +26,15 @@ The first line is the project itself, so you always know what the commands below
 Under it are **three sections**. Model and Experiments are always expanded; Setup is expanded
 until the project is set up, and then folds away (see below):
 
-- **Model** — Build, Check Model, Diagrams, Test Tables, Change Report, Resource Report (its
-  answer opens in the **Resources** view below the panel), Architecture Metrics, Export Component,
-  Import Component, Import Requirements.
+- **Model** — Build, Check Model, Diagrams, Link Requirements (which opens a tab where you approve
+  which element each requirement belongs to and then write the approved links into the model), Test
+  Tables, Change Report, Resource Report (its answer opens in the **Resources** view below the
+  panel), Architecture Metrics, Traceability (the page of your requirements and the elements linked
+  to them, in a tab), Export Component, Import Component, Import Requirements, Assign
+  UUIDs (which gives a UUID to every element of the model that lacks one, after asking once with the
+  count).
 - **Experiments** — Allocation (CARMA), which runs the allocation experiment on the model and
-  opens its report in the Markdown preview, and Trace Links, whose **Labelling** and **Review**
-  each take the documents you choose; the **Trace Links** view below the panel then shows the links
-  proposed between their requirements and the model's elements, where you tick, reject and apply them.
+  opens its report in the Markdown preview.
 - **Setup** — Install Toolchain, Update Toolchain, Onboard Project.
 
 What depends on an element is asked from the element's own file: right-click in it and choose
@@ -100,11 +102,11 @@ model. The two
 toolchain items spawn something else again — the archive's own installer, whose
 output is streamed into the channel as it goes, because the run is minutes long. Either way the
 extension never reads or writes the architecture model itself — `swcraft` is the only thing that
-touches it. **Import Requirements** opens its dry run's report first, in a tab shaped like the
-change-set review tab, with *Write* and *Cancel* under it, and imports only after you click
-*Write*; the import's report replaces the dry run's in the same tab. **Import Component** shows
-two reports in its tab the same way, the dry run's with *Write* and *Cancel*, then the import's
-with *Check Model*; when the project already has the component and the file changes it, the tab
+touches it. **Import Requirements** asks its questions about the file in a form in its tab, then
+shows a summary of what the import would do, and imports only after you click *Import* there.
+**Import Component** shows
+two reports in a tab shaped like the change-set review tab, the dry run's with *Write* and
+*Cancel*, then the import's with *Check Model*; when the project already has the component and the file changes it, the tab
 offers *Show Update* instead, whose report shows what an update would replace and keep, and
 *Update* applies it.
 

@@ -23,6 +23,7 @@ import {
   describeRunning,
   mapExitCodeToOutcome,
   mapPreflightResult,
+  ONBOARD_PROJECT_COMMAND,
   onboardingApplyFailedMessage,
   outcomeMessage,
   planOnboardingSteps,
@@ -31,8 +32,10 @@ import {
 import {
   applyCompanionSettings,
   applyOnboardingPlan,
+  type CompanionChoice,
   type CompanionOutcome,
   codexHookOutsideGitMessage,
+  companionProfileFor,
   entryExists,
   keptCompanionMessage,
   type OnboardingPlan,
@@ -55,9 +58,6 @@ export function onboardingAssetsDir(extensionPath: string): string {
 
 /** The client whose hook a session started in a subfolder needs a git repository for (`codexHookOutsideGitMessage()`). */
 const CODEX_CLIENT = "codex";
-
-/** The command this flow runs as: its indicator and its panel item's status. */
-const ONBOARD_COMMAND = "swcraft.onboardProject";
 
 /** The channel line that starts the onboarding of *targetDir*. */
 export function onboardingLine(targetDir: string): string {
@@ -173,8 +173,10 @@ export class OnboardProject {
       }
       return;
     }
-    await this.host.withRunIndicator(ONBOARD_COMMAND, describeRunning(ONBOARD_COMMAND), () =>
-      this.runOnboarding(targetDir, table, chosen),
+    await this.host.withRunIndicator(
+      ONBOARD_PROJECT_COMMAND,
+      describeRunning(ONBOARD_PROJECT_COMMAND),
+      () => this.runOnboarding(targetDir, table, chosen),
     );
   };
 
@@ -186,7 +188,7 @@ export class OnboardProject {
     if (channelLine) {
       this.host.sharedChannelLine(message);
     }
-    this.host.recordCommandStatus(ONBOARD_COMMAND, { kind: "failure", message });
+    this.host.recordCommandStatus(ONBOARD_PROJECT_COMMAND, { kind: "failure", message });
     this.host.showError(message);
   }
 
@@ -239,10 +241,17 @@ export class OnboardProject {
     let plan: OnboardingPlan;
     let kept: string[];
     let companion: CompanionOutcome | undefined;
+    let profile: CompanionChoice | undefined;
     try {
       // Asset copies only: the chosen clients' files (a file that is not SWCraft's, or behind
       // a symbolic link, is kept and named), then the companion settings file when absent.
-      plan = planOnboarding(targetDir, files);
+      // Read after `swcraft init`, which may write `AGENTS.md` and the settings file.
+      profile = companionProfileFor(targetDir, table, chosen, files);
+      plan = planOnboarding(
+        targetDir,
+        files,
+        profile?.kind === "companion" ? profile.profile : undefined,
+      );
       kept = applyOnboardingPlan(plan, onboardingAssetsDir(this.host.extensionPath));
       companion = companionApplies(table, chosen)
         ? applyCompanionSettings(
@@ -256,7 +265,7 @@ export class OnboardProject {
       return;
     }
 
-    this.host.recordCommandStatus(ONBOARD_COMMAND, { kind: "success" });
+    this.host.recordCommandStatus(ONBOARD_PROJECT_COMMAND, { kind: "success" });
     // The folder just gained a `swcraft.yaml`, which may turn "no server" into "one server";
     // nothing else would make VS Code ask again.
     this.host.refreshMcp();
@@ -278,8 +287,14 @@ export class OnboardProject {
         kept,
         companionKept:
           companion?.kind === "kept"
-            ? keptCompanionMessage(targetDir, table.copilotCompanionSettings, companion.destPath)
+            ? keptCompanionMessage(
+                targetDir,
+                table.copilotCompanionSettings,
+                companion.destPath,
+                profile?.kind === "full" ? profile.reason : undefined,
+              )
             : undefined,
+        fullProfile: profile?.kind === "full" ? profile.reason : undefined,
         warnings: conflictWarnings(table, chosen),
         outsideGit:
           codexHook !== null && files.includes(codexHook)

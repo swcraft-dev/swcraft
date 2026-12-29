@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import { BUSY_REFUSAL } from "./busyRefusal";
 import { buildImpactTreeArgv, COMMAND_IDS, SPAWNING_COMMAND_LABELS } from "./commandCore";
 import {
   IMPACT_DEPENDENT_CONTEXT,
@@ -45,7 +46,6 @@ import {
   settle,
   shippedReferences,
 } from "./testSupport";
-import { BUSY_REFUSAL } from "./traceCore";
 import type { EditorFacts } from "./viewRunHost";
 
 const BUSY = "swcraft.impact.busy";
@@ -176,7 +176,7 @@ test("the Impact view's run: the whole walk as JSON, its stdout captured, the ch
   assert.deepEqual(fresh.events, []);
 });
 
-test("the Impact view's questions are refused while one runs, the busy refusal of Trace Links", async () => {
+test("the Impact view's questions are refused while one runs, the shared busy refusal", async () => {
   const host = basicHost();
   host.runs.push(ran(IEXAMPLE), ran(IEXAMPLE));
   const view = new ImpactView(host);
@@ -285,8 +285,8 @@ test("the lens's name and its document reach impactQuestion through ask; a depen
 });
 
 test("an Impact row's click opens one preview tab at dependentLocations' first place, never a split", async () => {
-  // Opening the tab is the host's showPreviewTab: the never-a-split is held by the Trace Links
-  // view's test of it.
+  // Opening the tab is the host's showPreviewTab, reportViewsAdapter.ts's: the active group's
+  // preview tab, never a split.
   const host = basicHost();
   const view = new ImpactView(host);
   const placeOf = (node: ImpactNode): string => {

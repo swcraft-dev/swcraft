@@ -2,9 +2,9 @@
 
 # Link requirements
 
-<!-- purpose: Adding a requirement, linking an element to it, and confirming links after a new version -->
+<!-- purpose: Adding a requirement, linking it, having the AI propose a document's links, confirming links -->
 
-<!-- keywords: requirement, trace, traceability, link, satisfies, realise, realize, allocate, new requirement, new version, moved to version 2, confirm links, stale link, needs confirmation, trace link -->
+<!-- keywords: requirement, trace, traceability, link, satisfies, realise, realize, allocate, new requirement, new version, moved to version 2, confirm links, stale link, needs confirmation, trace link, propose links, AI proposals, link a whole document -->
 
 An element realises a requirement when its `satisfies` list names it as `<id>@<version>`: the
 requirement's `id` and the version the link was confirmed against. A component, a port, a
@@ -15,8 +15,9 @@ runnable, an interface, a composition, a task and a hardware element can each ca
 <!-- purpose: What these changes do, and when you need each -->
 
 Use it to add a requirement and say which element realises it, to link an element to a
-requirement that exists, or — after a requirement moves to a new version — to confirm every link
-to it at that version.
+requirement that exists, to have your AI agent propose the links of a whole requirements document
+for you to approve, or — after a requirement moves to a new version — to confirm every link to it at
+that version.
 
 ## Before you start { #before-you-start }
 
@@ -40,7 +41,7 @@ to it at that version.
 
 ## Steps { #steps }
 
-<!-- purpose: The three changes, by hand in the editor and through the assistant -->
+<!-- purpose: The four steps, by hand in the editor and through the assistant -->
 
 ### 1. Add a requirement and link a port { #add-a-requirement-and-link-a-port }
 
@@ -102,13 +103,42 @@ for every link at another version, its removal and the link at the new one, each
 
 Each change opens VS Code's review tab; **Approve** applies its rows, the server's included.
 
+### 4. Have the AI propose a document's links { #have-the-ai-propose-a-documents-links }
+
+<!-- purpose: Your AI agent proposes the elements a document's requirements could be linked to; you approve -->
+
+*In VS Code:* **Model → Link Requirements**, then **Propose links** on the document's row. The
+prompt is put into your agent's chat, unsent: press Enter there. Approve the proposed groups in the
+tab, then **Write N approved to the model…** and **Write**
+([Proposals from your AI agent](../vscode.md#proposals-from-your-ai-agent)).
+
+*Through the assistant:* `propose_links` with the document, part by part, until it answers `done`.
+The first call answers the first part; each later call hands the part in with `hand_in` and answers
+the next. The document is an *example*.
+
+```json
+{"tool": "propose_links", "arguments": {"document": "requirements/thermal-protection"}}
+```
+
+The AI names a software component, or a port or a runnable of one, never a composition. A requirement
+that obliges several components stands in one group for each of them, and each approved group is a link of
+its own. A link beside the ones the AI proposed, to an element it did not name for that
+requirement, can be added only in the element's own file (step 2): the tab can move a link to another
+element, but adds none. Each group of a hand-in carries a short `topic`, one line of up to 60 characters, reusing a topic of
+the answer's `groups_so_far` when one fits; the tab shows a large group topic by topic ([A large
+group, topic by topic](../vscode.md#a-large-group-topic-by-topic)). A part handed in with a fault is
+refused, naming its faults (past fifty, it counts the rest), and stays open. Nothing of this step
+writes a model file: the proposals wait in `requirement-links/` for your approval.
+
 ## What you get { #what-you-get }
 
 <!-- purpose: What the model holds after each change, and what the answer says -->
 
 `REQ_EXAMPLE_002` exists and `rIn` realises it; `pOut` realises `REQ_EXAMPLE_001`; after the third
 change `ExampleSWC` and `ExampleConsumerSWC` both name `REQ_EXAMPLE_001@2`. An approved change
-answers `"status": "committed"` with a new `baseline`.
+answers `"status": "committed"` with a new `baseline`. After the fourth, the tab lists the AI's proposals for the
+document under *Ready to approve* and *Needs your decision*; the model changes only when you press
+**Write**.
 
 ## How to check it { #how-to-check-it }
 

@@ -234,8 +234,9 @@ class ComponentImportReport:
     #: name the writer generates itself). Report-only, never an abort.
     not_carried_lines: list[str] = field(default_factory=list)
     #: One line per created element placed in a sub-package of its root, because the resulting
-    #: model would otherwise hold a name differing from it only in case. Not a loss: the name
-    #: and every reference are unchanged.
+    #: model would otherwise hold a name differing from it only in case, or a composition of its
+    #: name or of a name it generates, in one package. Not a loss: the name and every reference are
+    #: unchanged.
     package_placement_lines: list[str] = field(default_factory=list)
     #: One line per behaviour reference neither the file nor the target answers, by layer and
     #: element, never by a path. Non-empty exactly when the import withheld ``runnables`` and

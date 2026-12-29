@@ -25,10 +25,11 @@ OPENERS = frozenset(
         ("swcraft_tools.cli.dispatch", "_single_read_for"),
         ("swcraft_tools.metrics", "compute_metrics"),
         ("swcraft_tools.editing.passes", "pass_d_findings"),
-        ("swcraft_tools.editing.trace_candidates", "candidates_for"),
         ("swcraft_mcp.server", "build.<locals>._build_direct"),
         ("swcraft_mcp.server", "validate.<locals>._validate_direct"),
         ("swcraft_mcp.server", "resource_report"),
+        # Its writes go to the links store beside the manifest, never into the model.
+        ("swcraft_mcp.server", "propose_links"),
     }
 )
 

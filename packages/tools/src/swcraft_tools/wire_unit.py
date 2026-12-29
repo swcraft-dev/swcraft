@@ -14,7 +14,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-__all__ = ["compact_json", "escaped_bytes", "measure"]
+__all__ = ["STRING_QUOTES", "compact_json", "escaped_bytes", "measure"]
+
+#: The bytes :func:`escaped_bytes` adds to a text's escaped characters: the two quotes of the JSON string. A list's
+#: member therefore takes ``measure(member) - STRING_QUOTES`` bytes of the list's own measure, and a comma beside.
+STRING_QUOTES = 2
 
 
 def compact_json(payload: Any) -> str:

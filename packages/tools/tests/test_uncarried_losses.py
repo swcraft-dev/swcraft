@@ -1484,6 +1484,17 @@ class TestTheDocumentationFamilies:
             ("/PortInterfaces/IVehicleSpeed", "INTRODUCTION", DESCRIPTIVE, NOT_SUPPORTED),
         ]
 
+    @pytest.mark.parametrize("not_a_paragraph", ["L-3", "L-6", "L-7", "L-8", "L-9"])
+    def test_f13_an_empty_element_named_like_a_paragraph_is_one_line(
+        self, not_a_paragraph: str, exchange_source, tmp_path
+    ) -> None:
+        """Neither schema has ``L-3`` or ``L-6`` to ``L-9``: such an element is no empty paragraph, so it is a line."""
+
+        def mutate(root):
+            _insert_after_short_name(_element(root, ACTUATOR), f'<LONG-NAME><{not_a_paragraph} L="EN"/></LONG-NAME>')
+
+        assert _added(exchange_source, tmp_path, mutate) == [(ACTUATOR, "LONG-NAME", DESCRIPTIVE, NOT_SUPPORTED)]
+
     def test_f13_an_empty_uuid_is_one_line_and_the_element_imports(self, exchange_source, tmp_path) -> None:
         def mutate(root):
             _element(root, "/PortInterfaces/IVehicleSpeed").set("UUID", "")

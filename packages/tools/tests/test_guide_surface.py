@@ -125,6 +125,14 @@ NON_COMMAND_IDENTIFIERS: dict[str, str] = {
         "elsewhere — `swcraft` is the server's name in Codex's configuration, and the pattern's word "
         "boundary starts a match after the dot; it is a configuration key, not a contributed command"
     ),
+    "swcraft.requirementsImport.mapping": (
+        "the setting 0.27.0 retired with the requirements import's mapping file, which *Upgrading* tells a "
+        "project to delete from its settings — a key a removed release contributed, read by nothing now"
+    ),
+    "swcraft.experiments.trace.config": (
+        "the setting 0.27.0 retired with the trace link search's Trace Links view, which *Upgrading* tells a "
+        "project to delete from its settings — a key a removed release contributed, read by nothing now"
+    ),
 }
 
 #: Dotted segments: a contributed setting can carry more than one dot (``swcraft.experiments.allocation.config``).

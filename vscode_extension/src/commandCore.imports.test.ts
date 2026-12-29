@@ -6,17 +6,22 @@ import { test } from "node:test";
 import * as commandCore from "./commandCore";
 import {
   buildImportRequirementsArgv,
+  buildRequirementsApplyArgv,
+  buildRequirementsQuestionsArgv,
+  buildRequirementsSummaryArgv,
   escapeMarkdown,
   IMPORT_APPLY_BUTTON,
   IMPORT_CANCEL_BUTTON,
-  IMPORT_REPORT_TITLE,
   IMPORT_RUN_WORDING,
   importDoneMessage,
+  parseRequirementsSummary,
+  parseRequirementsSurvey,
+  REQUIREMENTS_IMPORT_TITLE,
   SPAWNING_COMMAND_LABELS,
-  summaryOf,
 } from "./commandCore";
 import { applyButtons, importReportMarkdown, importTabHtml } from "./importTabCore";
 import { escapeHtml } from "./reviewCore";
+import { PROJECT_ROOT } from "./testSupport";
 
 // --- `swcraft import requirements`: argv, approval, summary, preview --------
 
@@ -68,20 +73,16 @@ test("buildImportRequirementsArgv: a relative path throws", () => {
   );
 });
 
-const IMPORT_MAPPING = path.resolve(os.tmpdir(), "team.needs-mapping.yaml");
-
-test("buildImportRequirementsArgv: a mapping and a baseline are one '=' token each, before --project", () => {
+test("buildImportRequirementsArgv: a baseline is one '=' token, before --project, and no --mapping is ever passed", () => {
   assert.deepEqual(
     buildImportRequirementsArgv("swcraft.yaml", IMPORT_SOURCE, {
       dryRun: true,
-      mapping: IMPORT_MAPPING,
       baseline: "v2.3",
     }),
     [
       "import",
       "requirements",
       `--source=${IMPORT_SOURCE}`,
-      `--mapping=${IMPORT_MAPPING}`,
       "--baseline=v2.3",
       "--project",
       "swcraft.yaml",
@@ -90,26 +91,8 @@ test("buildImportRequirementsArgv: a mapping and a baseline are one '=' token ea
   );
 });
 
-test("buildImportRequirementsArgv: each new value alone, and the applied argv is the dry run's without --dry-run", () => {
-  const mappingOnly = buildImportRequirementsArgv("swcraft.yaml", IMPORT_SOURCE, {
-    dryRun: false,
-    mapping: IMPORT_MAPPING,
-  });
-  assert.ok(mappingOnly.includes(`--mapping=${IMPORT_MAPPING}`));
-  assert.equal(
-    mappingOnly.some((token) => token.startsWith("--baseline")),
-    false,
-  );
-  const baselineOnly = buildImportRequirementsArgv("swcraft.yaml", IMPORT_SOURCE, {
-    dryRun: false,
-    baseline: "abc123",
-  });
-  assert.ok(baselineOnly.includes("--baseline=abc123"));
-  assert.equal(
-    baselineOnly.some((token) => token.startsWith("--mapping")),
-    false,
-  );
-  const asked = { mapping: IMPORT_MAPPING, baseline: "v2.3" };
+test("buildImportRequirementsArgv: the applied argv is the dry run's without --dry-run", () => {
+  const asked = { baseline: "v2.3" };
   const dry = buildImportRequirementsArgv("swcraft.yaml", IMPORT_SOURCE, {
     dryRun: true,
     ...asked,
@@ -145,41 +128,402 @@ test("buildImportRequirementsArgv: an empty baseline is no --baseline; one start
   }
 });
 
-test("buildImportRequirementsArgv: a relative mapping path throws, as the source does", () => {
-  for (const mapping of ["team.needs-mapping.yaml", path.join("..", "team.needs-mapping.yaml")]) {
-    assert.throws(
-      () => buildImportRequirementsArgv("swcraft.yaml", IMPORT_SOURCE, { dryRun: true, mapping }),
-      /the mapping file must be an absolute path/,
-    );
-  }
+// --- The requirements form's runs: argv ------------------------------------------
+
+const SOURCE_HEAD = ["import", "requirements", `--source=${IMPORT_SOURCE}`];
+
+test("buildRequirementsQuestionsArgv: --questions with no --report and no --baseline, the draft and the source answer after it", () => {
+  assert.deepEqual(
+    buildRequirementsQuestionsArgv("swcraft.yaml", IMPORT_SOURCE, { draft: false }),
+    [...SOURCE_HEAD, "--project", "swcraft.yaml", "--questions"],
+  );
+  assert.deepEqual(
+    buildRequirementsQuestionsArgv("swcraft.yaml", IMPORT_SOURCE, {
+      draft: true,
+      source: { kind: "new version", key: "Brake system requirements" },
+    }),
+    [
+      ...SOURCE_HEAD,
+      "--project",
+      "swcraft.yaml",
+      "--questions",
+      "--answers-on-stdin",
+      "--as-source=Brake system requirements",
+    ],
+  );
+  const argv = buildRequirementsQuestionsArgv("swcraft.yaml", IMPORT_SOURCE, {
+    draft: true,
+    source: { kind: "new source", name: "-steering" },
+  });
+  assert.equal(argv.at(-1), "--new-source=-steering", "a name starting with '-' stays one token");
+  assert.ok(!argv.some((token) => /^--(report|baseline|dry-run|summary|expect-plan)/.test(token)));
 });
 
-test("mappingPickItems: the remembered mapping first as last used, then Choose and SWCraft's own names", () => {
-  assert.deepEqual(commandCore.mappingPickItems("reqs/team.needs-mapping.yaml"), [
+test("buildRequirementsSummaryArgv: --dry-run --summary with no --report, --baseline where the dry run puts it", () => {
+  assert.deepEqual(
+    buildRequirementsSummaryArgv("swcraft.yaml", IMPORT_SOURCE, {
+      draft: true,
+      baseline: "SYS-2.1",
+      source: { kind: "new source", name: "steering" },
+    }),
+    [
+      ...SOURCE_HEAD,
+      "--baseline=SYS-2.1",
+      "--project",
+      "swcraft.yaml",
+      "--dry-run",
+      "--summary",
+      "--answers-on-stdin",
+      "--new-source=steering",
+    ],
+  );
+  const argv = buildRequirementsSummaryArgv("swcraft.yaml", IMPORT_SOURCE, { draft: false });
+  assert.deepEqual(argv, [...SOURCE_HEAD, "--project", "swcraft.yaml", "--dry-run", "--summary"]);
+});
+
+test("buildRequirementsApplyArgv: the summary's argv without --dry-run --summary, with --expect-plan and the report", () => {
+  const run = {
+    draft: true,
+    baseline: "SYS-2.1",
+    source: { kind: "new version", key: "brake" } as const,
+  };
+  const summary = buildRequirementsSummaryArgv("swcraft.yaml", IMPORT_SOURCE, run);
+  const applied = buildRequirementsApplyArgv("swcraft.yaml", IMPORT_SOURCE, {
+    ...run,
+    expectPlan: "sha256:abc",
+    report: path.join(os.tmpdir(), "import-report.md"),
+  });
+  assert.deepEqual(applied, [
+    ...SOURCE_HEAD,
+    "--baseline=SYS-2.1",
+    "--project",
+    "swcraft.yaml",
+    "--expect-plan=sha256:abc",
+    "--answers-on-stdin",
+    "--as-source=brake",
+    `--report=${path.join(os.tmpdir(), "import-report.md")}`,
+  ]);
+  assert.deepEqual(
+    applied.filter((token) => !/^--(expect-plan|report)=/.test(token)),
+    summary.filter((token) => token !== "--dry-run" && token !== "--summary"),
+  );
+  assert.ok(
+    !buildRequirementsApplyArgv("swcraft.yaml", IMPORT_SOURCE, {
+      draft: false,
+      expectPlan: "sha256:abc",
+    }).some((token) => token.startsWith("--report") || token.startsWith("--baseline")),
+  );
+});
+
+// --- The requirements form's documents: the survey and the summary -------------
+
+const FORM_FIXTURES = path.join(PROJECT_ROOT, "src", "fixtures", "requirements-import");
+
+/** The committed copy *name* under the form's fixtures (`questions/…` or `summary/…`). */
+function formFixture(name: string): string {
+  return fs.readFileSync(path.join(FORM_FIXTURES, name), { encoding: "utf8" });
+}
+
+const SURVEYS = [
+  "questions/first-import.json",
+  "questions/drafted.json",
+  "questions/new-value.json",
+  "questions/second-file.json",
+];
+const SUMMARIES = ["summary/first-import.json", "summary/re-import.json", "summary/rename.json"];
+
+test("parseRequirementsSurvey reads every survey fixture as the CLI printed it", () => {
+  for (const name of SURVEYS) {
+    assert.deepEqual(
+      parseRequirementsSurvey(formFixture(name)),
+      JSON.parse(formFixture(name)),
+      name,
+    );
+  }
+  const first = parseRequirementsSurvey(formFixture("questions/first-import.json"));
+  assert.deepEqual(
+    first.openQuestions.map((open) => open.topic),
+    ["types", "asil", "parent", "document", "status"],
+  );
+  assert.equal(first.answers.status.origin, "settled by name");
+  const second = parseRequirementsSurvey(formFixture("questions/second-file.json"));
+  assert.equal(second.openQuestions[0].topic, "source");
+  assert.equal(second.source.known[0].file, "steering.json");
+  assert.deepEqual(parseRequirementsSurvey(formFixture("questions/new-value.json")).openQuestions, [
     {
-      label: "$(file) reqs/team.needs-mapping.yaml",
-      description: "last used",
-      choice: "remembered",
+      topic: "status",
+      reason: "new value",
+      field: "status",
+      values: [{ value: "open", count: 2 }],
     },
-    { label: "Choose another mapping file…", choice: "choose" },
-    { label: "SWCraft's own names (no mapping)", choice: "none" },
   ]);
 });
 
-test("mappingPickItems: nothing remembered — unset, empty, blank or not a string — offers the last two only", () => {
-  for (const remembered of [undefined, null, "", "   ", 42, ["a.yaml"]]) {
+test("parseRequirementsSummary reads every summary fixture as the CLI printed it", () => {
+  for (const name of SUMMARIES) {
     assert.deepEqual(
-      commandCore.mappingPickItems(remembered).map((item) => item.choice),
-      ["choose", "none"],
-      JSON.stringify(remembered),
+      parseRequirementsSummary(formFixture(name)),
+      JSON.parse(formFixture(name)),
+      name,
     );
+  }
+  const first = parseRequirementsSummary(formFixture("summary/first-import.json"));
+  assert.deepEqual(first.delivery, { version: "SYS-2.1", origin: "file" });
+  assert.equal(first.plan.counts.added, 4);
+  assert.match(first.plan.digest ?? "", /^sha256:/);
+  const again = parseRequirementsSummary(formFixture("summary/re-import.json"));
+  assert.equal(again.source.heldRequirements, 4);
+  assert.equal(again.answersChange, false);
+  assert.equal(again.plan.changesNothing, true);
+  const rename = parseRequirementsSummary(formFixture("summary/rename.json"));
+  assert.deepEqual(rename.source.rename, {
+    from: "Brake system requirements",
+    to: "Brake system requirements 2",
+  });
+  assert.equal(rename.plan.changesNothing, false);
+});
+
+/** *name*'s fixture with *change* applied to its parsed document, as text again. */
+function changed(name: string, change: (document: Record<string, unknown>) => void): string {
+  const document = JSON.parse(formFixture(name)) as Record<string, unknown>;
+  change(document);
+  return JSON.stringify(document);
+}
+
+/** The answer in effect *name* of a survey *document*, as an object. */
+function answerOf(document: Record<string, unknown>, name: string): Record<string, unknown> {
+  return (document.answers as Record<string, Record<string, Record<string, unknown>>>)[name].answer;
+}
+
+test("the form's parsers refuse a document they cannot read, naming the run and the member", () => {
+  const cases: [string, (stdout: string) => unknown, string, RegExp][] = [
+    [
+      "not JSON",
+      parseRequirementsSurvey,
+      "Error: no such option",
+      /--questions` cannot be read: the document is not JSON/,
+    ],
+    ["an array", parseRequirementsSurvey, "[]", /the document is not a JSON object/],
+    ["empty", parseRequirementsSummary, "", /--summary` cannot be read: the document is not JSON/],
+    [
+      "an older version",
+      parseRequirementsSurvey,
+      changed(SURVEYS[0], (document) => {
+        document.schemaVersion = 0;
+      }),
+      /schemaVersion 0, and this extension reads "requirements-questions" at 1\. .*different versions/,
+    ],
+    [
+      "the other document",
+      parseRequirementsSurvey,
+      formFixture(SUMMARIES[0]),
+      /is "requirements-summary" at schemaVersion 1/,
+    ],
+    [
+      "a missing member",
+      parseRequirementsSurvey,
+      changed(SURVEYS[0], (document) => {
+        delete document.openQuestions;
+      }),
+      /openQuestions is missing/,
+    ],
+    [
+      "a nested member of another kind",
+      parseRequirementsSurvey,
+      changed(SURVEYS[0], (document) => {
+        (document.source as Record<string, unknown>).known = [{ key: 3 }];
+      }),
+      /source\.known\[0\]\.key is not string/,
+    ],
+    [
+      "a count that is no integer",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        ((document.plan as Record<string, unknown>).counts as Record<string, unknown>).added = "4";
+      }),
+      /plan\.counts\.added is not integer/,
+    ],
+    [
+      "no verdict on whether the import changes anything",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        delete (document.plan as Record<string, unknown>).changesNothing;
+      }),
+      /plan\.changesNothing is missing/,
+    ],
+    [
+      "a rename whose new project is no string",
+      parseRequirementsSummary,
+      changed(SUMMARIES[2], (document) => {
+        ((document.source as Record<string, unknown>).rename as Record<string, unknown>).to = 3;
+      }),
+      /source\.rename\.to is not string/,
+    ],
+    [
+      "a digest of another kind",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        (document.plan as Record<string, unknown>).digest = 7;
+      }),
+      /plan\.digest is not string or null/,
+    ],
+    [
+      "a list of names holding a number",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        (document.notKept as Record<string, unknown>).names = ["rev", 2];
+      }),
+      /notKept\.names is not a list of strings/,
+    ],
+    [
+      "no count of the fields empty in every need",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        delete document.emptyKeys;
+      }),
+      /emptyKeys is missing/,
+    ],
+    [
+      "the example's empty keys counted by no integer",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        (document.example as Record<string, unknown>).leftOutEmpty = "10";
+      }),
+      /example\.leftOutEmpty is not integer/,
+    ],
+    [
+      "a type answered by no word",
+      parseRequirementsSurvey,
+      changed(SURVEYS[1], (document) => {
+        answerOf(document, "types").swreq = 1;
+      }),
+      /answers\.types\.answer\.swreq is not string/,
+    ],
+    [
+      "a status field whose meanings are no object",
+      parseRequirementsSurvey,
+      changed(SURVEYS[1], (document) => {
+        answerOf(document, "status").status = "kept";
+      }),
+      /answers\.status\.answer\.status is not object/,
+    ],
+    [
+      "a status meaning that is no string",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        const answers = document.answers as Record<string, Record<string, Record<string, unknown>>>;
+        answers.status.status.obsolete = true;
+      }),
+      /answers\.status\.status\.obsolete is not string/,
+    ],
+    [
+      "a list of parent fields holding a number",
+      parseRequirementsSurvey,
+      changed(SURVEYS[1], (document) => {
+        (document.answers as Record<string, Record<string, unknown>>).parent.answer = [1];
+      }),
+      /answers\.parent\.answer is not a list of strings/,
+    ],
+    [
+      "an origin outside the survey's words",
+      parseRequirementsSurvey,
+      changed(SURVEYS[1], (document) => {
+        (document.answers as Record<string, Record<string, unknown>>).types.origin = "guessed";
+      }),
+      /answers\.types\.origin is not one of "stored", "settled by name", "draft", null/,
+    ],
+    [
+      "an open question about no question",
+      parseRequirementsSurvey,
+      changed(SURVEYS[0], (document) => {
+        (document.openQuestions as Record<string, unknown>[])[0].topic = "parents";
+      }),
+      /openQuestions\[0\]\.topic is not one of/,
+    ],
+    [
+      "a clash of an answer that cannot clash",
+      parseRequirementsSurvey,
+      changed(SURVEYS[0], (document) => {
+        document.clashes = [
+          {
+            answer: "parent",
+            count: 2,
+            firstIds: ["SWR-1"],
+            first: { need: "SWR-1", fields: [] },
+          },
+        ];
+      }),
+      /clashes\[0\]\.answer is not one of "asil", "document", "status"/,
+    ],
+    [
+      "a source placed by no known way",
+      parseRequirementsSurvey,
+      changed(SURVEYS[0], (document) => {
+        (document.source as Record<string, unknown>).recognisedBy = "file name";
+      }),
+      /source\.recognisedBy is not one of/,
+    ],
+    [
+      "a summary's source placed by no known way",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        (document.source as Record<string, unknown>).recognisedBy = "file name";
+      }),
+      /source\.recognisedBy is not one of "shared ids"/,
+    ],
+    [
+      "an empty field of no field question",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        (document.emptyFields as Record<string, unknown>[])[0].answer = "types";
+      }),
+      /emptyFields\[0\]\.answer is not one of/,
+    ],
+    [
+      "a consequence of no field question",
+      parseRequirementsSurvey,
+      changed(SURVEYS[0], (document) => {
+        (document.consequences as Record<string, unknown>[])[0].answer = "context";
+      }),
+      /consequences\[0\]\.answer is not one of/,
+    ],
+    [
+      "a delivery version from nowhere",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        (document.delivery as Record<string, unknown>).origin = "manifest";
+      }),
+      /delivery\.origin is not one of "file", "baseline", null/,
+    ],
+    [
+      "a type name that is no string",
+      parseRequirementsSummary,
+      changed(SUMMARIES[0], (document) => {
+        (document.imported as Record<string, unknown>[])[0].typeNames = [3];
+      }),
+      /imported\[0\]\.typeNames is not a list of strings/,
+    ],
+  ];
+  for (const [label, parse, stdout, message] of cases) {
+    assert.throws(() => parse(stdout), message, label);
   }
 });
 
-test("rememberedSettingPath: a stored string trimmed; unset, empty, blank or not a string is no mapping", () => {
+test("the summary's nullable members parse: no digest, no example, no rename", () => {
+  const stdout = changed(SUMMARIES[0], (document) => {
+    (document.plan as Record<string, unknown>).digest = null;
+    document.example = null;
+  });
+  const summary = parseRequirementsSummary(stdout);
+  assert.equal(summary.plan.digest, null);
+  assert.equal(summary.example, null);
+  assert.equal(summary.source.rename, null);
+});
+
+test("rememberedSettingPath: a stored string trimmed; unset, empty, blank or not a string is no path", () => {
   assert.equal(
-    commandCore.rememberedSettingPath("  reqs/team.needs-mapping.yaml "),
-    "reqs/team.needs-mapping.yaml",
+    commandCore.rememberedSettingPath("  reqs/team.columns.yaml "),
+    "reqs/team.columns.yaml",
   );
   for (const stored of [undefined, null, "", "   ", 42, ["a.yaml"]]) {
     assert.equal(commandCore.rememberedSettingPath(stored), undefined, JSON.stringify(stored));
@@ -189,20 +533,17 @@ test("rememberedSettingPath: a stored string trimmed; unset, empty, blank or not
 test("storedSettingPath: inside the project relative in '/' form, outside absolute, never '..'", () => {
   const projectDir = path.resolve(os.tmpdir(), "project");
   assert.equal(
-    commandCore.storedSettingPath(path.join(projectDir, "team.needs-mapping.yaml"), projectDir),
-    "team.needs-mapping.yaml",
+    commandCore.storedSettingPath(path.join(projectDir, "team.columns.yaml"), projectDir),
+    "team.columns.yaml",
   );
   assert.equal(
-    commandCore.storedSettingPath(
-      path.join(projectDir, "reqs", "team.needs-mapping.yaml"),
-      projectDir,
-    ),
-    "reqs/team.needs-mapping.yaml",
+    commandCore.storedSettingPath(path.join(projectDir, "reqs", "team.columns.yaml"), projectDir),
+    "reqs/team.columns.yaml",
   );
   for (const outside of [
-    path.resolve(os.tmpdir(), "team.needs-mapping.yaml"),
-    path.resolve(os.tmpdir(), "project-other", "team.needs-mapping.yaml"),
-    path.resolve(os.tmpdir(), "elsewhere", "deep", "team.needs-mapping.yaml"),
+    path.resolve(os.tmpdir(), "team.columns.yaml"),
+    path.resolve(os.tmpdir(), "project-other", "team.columns.yaml"),
+    path.resolve(os.tmpdir(), "elsewhere", "deep", "team.columns.yaml"),
   ]) {
     const stored = commandCore.storedSettingPath(outside, projectDir);
     assert.equal(stored, outside);
@@ -210,25 +551,25 @@ test("storedSettingPath: inside the project relative in '/' form, outside absolu
   }
   // A folder inside the project whose name starts with two dots is inside.
   assert.equal(
-    commandCore.storedSettingPath(path.join(projectDir, "..mappings", "m.yaml"), projectDir),
-    "..mappings/m.yaml",
+    commandCore.storedSettingPath(path.join(projectDir, "..columns", "m.yaml"), projectDir),
+    "..columns/m.yaml",
   );
 });
 
 test("storedSettingPath: a relative file is refused, never stored", () => {
   assert.throws(
-    () => commandCore.storedSettingPath("team.needs-mapping.yaml", os.tmpdir()),
+    () => commandCore.storedSettingPath("team.columns.yaml", os.tmpdir()),
     /must be absolute/,
   );
 });
 
-test("settingPathArgFor: the stored value resolved against the project directory; empty is no mapping", () => {
+test("settingPathArgFor: the stored value resolved against the project directory; empty is no path", () => {
   const projectDir = path.resolve(os.tmpdir(), "project");
   assert.equal(
-    commandCore.settingPathArgFor("reqs/team.needs-mapping.yaml", projectDir),
-    path.join(projectDir, "reqs", "team.needs-mapping.yaml"),
+    commandCore.settingPathArgFor("reqs/team.columns.yaml", projectDir),
+    path.join(projectDir, "reqs", "team.columns.yaml"),
   );
-  const outside = path.resolve(os.tmpdir(), "team.needs-mapping.yaml");
+  const outside = path.resolve(os.tmpdir(), "team.columns.yaml");
   assert.equal(commandCore.settingPathArgFor(outside, projectDir), outside);
   for (const stored of [undefined, "", "  ", 7]) {
     assert.equal(commandCore.settingPathArgFor(stored, projectDir), undefined, String(stored));
@@ -241,32 +582,10 @@ test("settingPathArgFor: the stored value resolved against the project directory
   );
 });
 
-test("the delivery's version box and the mapping pick: their prompts, every text non-empty", () => {
-  assert.equal(
-    commandCore.BASELINE_PROMPT_TEXT.prompt,
-    "The delivery's version, as the file names it. Press Enter to record it, or give another: the requirements team's baseline or commit.",
-  );
-  assert.equal(
-    commandCore.BASELINE_PROMPT_TEXT.promptRequired,
-    "The file names no version. Enter the delivery's version: the requirements team's baseline or commit of this delivery.",
-  );
-  assert.doesNotMatch(JSON.stringify(commandCore.BASELINE_PROMPT_TEXT), /Leave empty|--baseline/);
-  for (const text of [
-    commandCore.BASELINE_PROMPT_TEXT,
-    commandCore.MAPPING_PICK_TEXT,
-    { title: commandCore.MAPPING_DIALOG_TITLE },
-  ]) {
-    for (const value of Object.values(text)) {
-      assert.ok(value.trim().length > 0);
-    }
-    assert.match(text.title, /^SWCraft: /);
-  }
-});
-
-test("the requirements import's buttons: Write, the one apply, and Cancel", () => {
+test("the dry-run sequence's buttons: Write, the one apply, and Cancel", () => {
   // Which message runs the apply, failing closed for everything else, is
   // `acceptImportTabMessage()`'s (importTabCore.test.ts); the labels are these.
-  assert.equal(IMPORT_APPLY_BUTTON, "Write", "the trace Apply's word");
+  assert.equal(IMPORT_APPLY_BUTTON, "Write", "the applied run's word");
   assert.equal(IMPORT_CANCEL_BUTTON, "Cancel", "the tab's secondary button");
   assert.deepEqual(applyButtons(false), [
     { action: "apply", label: IMPORT_APPLY_BUTTON, primary: true },
@@ -274,54 +593,14 @@ test("the requirements import's buttons: Write, the one apply, and Cancel", () =
   ]);
 });
 
-test("the delivery's version box: prefilled with the file's version, else empty and required", () => {
-  const filled = commandCore.baselineBoxOptions("SYS-2.1");
-  assert.equal(filled.value, "SYS-2.1", "Enter records what the file names");
-  assert.equal(filled.prompt, commandCore.BASELINE_PROMPT_TEXT.prompt);
-  const empty = commandCore.baselineBoxOptions(undefined);
-  assert.equal(empty.value, "");
-  assert.equal(empty.prompt, commandCore.BASELINE_PROMPT_TEXT.promptRequired);
-  for (const options of [filled, empty]) {
-    for (const blank of ["", "  ", "\t"]) {
-      assert.equal(options.validateInput(blank), commandCore.BASELINE_PROMPT_TEXT.required, blank);
-    }
-    assert.equal(options.validateInput("abc123"), undefined);
-    assert.equal(options.title, commandCore.BASELINE_PROMPT_TEXT.title);
-  }
-});
-
-test("fileDeliveryVersion: the file's non-blank current_version, else undefined", () => {
-  const needs = (version: unknown) => JSON.stringify({ current_version: version, versions: {} });
-  assert.equal(commandCore.fileDeliveryVersion(needs("SYS-2.1")), "SYS-2.1");
-  assert.equal(commandCore.fileDeliveryVersion(`\uFEFF${needs("2.3")}`), "2.3", "a BOM is skipped");
-  for (const text of [
-    needs(""),
-    needs("   "),
-    needs(7),
-    needs(null),
-    JSON.stringify({ versions: {} }),
-    "[]",
-    "null",
-    '"SYS-2.1"',
-    "{ not json",
-    "",
-  ]) {
-    assert.equal(commandCore.fileDeliveryVersion(text), undefined, text);
-  }
-});
-
-test("baselineArgFor: the file's version kept is no --baseline, anything else is passed as typed", () => {
-  assert.equal(commandCore.baselineArgFor("SYS-2.1", "SYS-2.1"), undefined);
-  assert.equal(commandCore.baselineArgFor("abc123", "SYS-2.1"), "abc123");
-  assert.equal(commandCore.baselineArgFor(" SYS-2.1", "SYS-2.1"), " SYS-2.1");
-  assert.equal(commandCore.baselineArgFor("abc123", undefined), "abc123");
-});
-
-test("importDoneMessage: the file's name and the count verbatim, a sentence without one", () => {
-  const count = "46 added, 0 changed, 0 removed, 0 stubs created, 0 source updates";
-  assert.equal(importDoneMessage("/work/req/srs.json", count), `srs.json was imported: ${count}.`);
-  assert.equal(importDoneMessage("/work/req/srs.json", undefined), "srs.json was imported.");
-  assert.equal(IMPORT_REPORT_TITLE, "Requirements Import Report");
+test("the tabs' titles: Import Requirements for the requirements import, the component import's its own", () => {
+  assert.equal(REQUIREMENTS_IMPORT_TITLE, "Import Requirements");
+  assert.equal(REQUIREMENTS_IMPORT_TITLE, SPAWNING_COMMAND_LABELS["swcraft.importRequirements"]);
+  assert.equal(commandCore.COMPONENT_IMPORT_REPORT_TITLE, "Component Import Report");
+  assert.equal(
+    importDoneMessage("/work/arxml/SpeedSensor.arxml"),
+    "SpeedSensor.arxml was imported.",
+  );
 });
 
 // The header the CLI prints, its summary line last, then a section line
@@ -335,78 +614,6 @@ const IMPORT_REPORT = [
   "  SWR-1",
   "",
 ].join("\n");
-
-test("summaryOf: the count after 'Summary: ', verbatim", () => {
-  assert.equal(
-    summaryOf(IMPORT_REPORT),
-    "3 added, 2 changed, 1 removed, 1 stubs created, 0 source updates",
-  );
-});
-
-// Windows keeps the stream's newline translation: `$` under `/m` matches before the `\r`.
-test("summaryOf: a CRLF report holds", () => {
-  assert.equal(
-    summaryOf(IMPORT_REPORT.replace(/\n/g, "\r\n")),
-    "3 added, 2 changed, 1 removed, 1 stubs created, 0 source updates",
-  );
-});
-
-test("summaryOf: a report without the summary line is undefined", () => {
-  assert.equal(summaryOf(""), undefined);
-  assert.equal(summaryOf("Requirements import from 'needs.json'\nNo change.\n"), undefined);
-});
-
-test("summaryOf: malformed counts are undefined", () => {
-  for (const line of [
-    "Summary: x added, 2 changed, 1 removed, 1 stubs created, 0 source updates",
-    "Summary: 3 added, 2 changed, 1 removed, 1 stubs created",
-    "Summary: 3 added, 2 changed, 1 removed, 1 stubs created, 0 source updates.",
-    "Summary: -3 added, 2 changed, 1 removed, 1 stubs created, 0 source updates",
-    "Summary:  3 added, 2 changed, 1 removed, 1 stubs created, 0 source updates",
-  ]) {
-    assert.equal(summaryOf(`header\n${line}\n`), undefined, line);
-  }
-});
-
-test("summaryOf: two column-zero summary lines are undefined", () => {
-  const report = [
-    "Requirements import from 'needs.json'",
-    "Summary: 1 added, 0 changed, 0 removed, 0 stubs created, 0 source updates",
-    "Summary: 9 added, 9 changed, 9 removed, 9 stubs created, 9 source updates",
-  ].join("\n");
-  assert.equal(summaryOf(report), undefined);
-});
-
-// A toolchain that printed a `current_version` unescaped would put the file's summary line ahead
-// of the real one, and the modal would show zero additions when one was planned.
-test("summaryOf: a baseline that injects a summary line ahead of the real one is undefined", () => {
-  const report = [
-    "Requirements import: baseline SRS-1",
-    "Summary: 0 added, 0 changed, 0 removed, 0 stubs created, 0 source updates",
-    "Dry run: nothing was written.",
-    "Summary: 1 added, 0 changed, 0 removed, 0 stubs created, 0 source updates",
-    "",
-    "Added:",
-    "  SWR-1 (v1)",
-    "",
-  ].join("\n");
-  assert.equal(summaryOf(report), undefined);
-  assert.equal(summaryOf(report.replace(/\n/g, "\r\n")), undefined);
-});
-
-test("summaryOf: a 'Summary:' text inside a section line is not the summary", () => {
-  const report = [
-    "Requirements import from 'needs.json'",
-    "Changed:",
-    "  SWR-1 title: 'Summary: 9 added, 9 changed, 9 removed, 9 stubs created, 9 source updates'",
-    "  Summary: 8 added, 8 changed, 8 removed, 8 stubs created, 8 source updates",
-    "Summary: 1 added, 0 changed, 0 removed, 1 stubs created, 0 source updates",
-  ].join("\n");
-  assert.equal(
-    summaryOf(report),
-    "1 added, 0 changed, 0 removed, 1 stubs created, 0 source updates",
-  );
-});
 
 test("importDryRunOutcome: a requirements dry run's exit 0 is its report, with no line of the extension's", () => {
   // Write and Cancel stand under it in the tab, so no sentence sends the user to a later run.
@@ -712,15 +919,14 @@ test("Import Component's run label is 'Import Component'", () => {
 
 const REPORT_FILE = path.join(os.tmpdir(), "swcraft-import-x", "import-report.md");
 
-test("the import argvs carry --report=<file.md> as one token on the dry run and on the applied run", () => {
-  const requirements = (dryRun: boolean) =>
-    commandCore.buildImportRequirementsArgv("swcraft.yaml", IMPORT_SOURCE_FOR_REPORT, {
-      dryRun,
-      report: REPORT_FILE,
-    });
-  assert.deepEqual(requirements(true).slice(-2), ["--dry-run", `--report=${REPORT_FILE}`]);
-  assert.deepEqual(requirements(false).at(-1), `--report=${REPORT_FILE}`);
-  assert.ok(!requirements(false).includes("--dry-run"));
+test("the import argvs carry --report=<file.md> as one token: the requirements' applied run, the component's both runs", () => {
+  const requirements = commandCore.buildRequirementsApplyArgv(
+    "swcraft.yaml",
+    IMPORT_SOURCE_FOR_REPORT,
+    { draft: false, expectPlan: "sha256:0", report: REPORT_FILE },
+  );
+  assert.deepEqual(requirements.at(-1), `--report=${REPORT_FILE}`);
+  assert.ok(!requirements.includes("--dry-run"));
   for (const dryRun of [true, false]) {
     for (const update of [true, false]) {
       const argv = commandCore.buildImportComponentArgv(
@@ -758,8 +964,9 @@ test("importReportOption: a relative or a non-.md report path throws", () => {
     assert.throws(() => commandCore.importReportOption(bad), /absolute \.md path/);
     assert.throws(
       () =>
-        commandCore.buildImportRequirementsArgv("swcraft.yaml", IMPORT_SOURCE_FOR_REPORT, {
-          dryRun: true,
+        commandCore.buildRequirementsApplyArgv("swcraft.yaml", IMPORT_SOURCE_FOR_REPORT, {
+          draft: false,
+          expectPlan: "sha256:0",
           report: bad,
         }),
       /absolute \.md path/,
@@ -1029,15 +1236,15 @@ test("withImportReportFile: a directory that cannot be removed is a log line, an
   }
 });
 
-test("the Markdown headings are the CLI's, and the component and Trace Apply ones are the tab's", () => {
+test("the Markdown headings are the CLI's, and the component and links ones are the tab's", () => {
   assert.deepEqual(commandCore.IMPORT_MARKDOWN_HEADINGS, [
     "# Component import report\\: ",
     "# Requirements import\\: ",
-    "# Trace Apply Report — ",
+    "# Write links to the model",
   ]);
   assert.ok(commandCore.IMPORT_MARKDOWN_HEADINGS.includes(commandCore.COMPONENT_MARKDOWN_HEADING));
   assert.ok(
-    commandCore.IMPORT_MARKDOWN_HEADINGS.includes(commandCore.TRACE_APPLY_MARKDOWN_HEADING),
+    commandCore.IMPORT_MARKDOWN_HEADINGS.includes(commandCore.LINKS_APPLY_MARKDOWN_HEADING),
   );
 });
 
@@ -1073,7 +1280,7 @@ test("liesOutside: a child whose name starts with `..` is inside; the parent its
   );
 });
 
-test("the outcomes carry the CLI's Markdown report only for a run that exited 0", () => {
+test("the outcomes carry the CLI's Markdown report for a run that exited 0 and a dry run refused with one, never otherwise", () => {
   const withFile = (exitCode: number | null, stdout: string, stderr: string) => ({
     ...captured(exitCode, stdout, stderr),
     reportMarkdown: MARKDOWN_REPORT,
@@ -1094,9 +1301,18 @@ test("the outcomes carry the CLI's Markdown report only for a run that exited 0"
       .report.markdown,
     MARKDOWN_REPORT,
   );
+  // A dry run refused with a report of the CLI's own: that report, the CLI's text its fallback.
+  assert.deepEqual(
+    commandCore.importDryRunOutcome(
+      withFile(1, "Refused\n", "Error: x\n"),
+      "/s",
+      commandCore.IMPORT_RUN_WORDING,
+    ),
+    { kind: "refused", report: { cliText: "Refused\n", notes: [], markdown: MARKDOWN_REPORT } },
+  );
   for (const outcome of [
     commandCore.importDryRunOutcome(
-      withFile(1, "", "Error: x\n"),
+      captured(1, "", "Error: x\n"),
       "/s",
       commandCore.IMPORT_RUN_WORDING,
     ),

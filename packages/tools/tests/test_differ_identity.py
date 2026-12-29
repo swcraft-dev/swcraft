@@ -216,6 +216,15 @@ def test_memory_is_a_mapping_keyed_by_its_pool_name():
     assert [rule.key(element) for element in dumped] == ["PoolA", "PoolB"]
 
 
+def test_delivered_is_a_mapping_keyed_by_the_tools_field_name():
+    rule = collection_rule(Requirement, "delivered")
+    assert rule.kind == "mapping"
+    requirement = Requirement(
+        id="REQ-1", title="T", description="D", version=1, source="external", delivered={"type": "Func", "rev": 4}
+    )
+    assert [rule.key(element) for element in dump_element_yaml(requirement)["delivered"]] == ["type", "rev"]
+
+
 def test_satisfies_is_a_list_whose_string_is_its_own_key():
     rule = collection_rule(SWComponent, "satisfies")
     assert rule.kind == "list"
@@ -223,14 +232,14 @@ def test_satisfies_is_a_list_whose_string_is_its_own_key():
     assert [rule.key(element) for element in dumped] == ["REQ-1@1", "REQ-2@3"]
 
 
-def test_the_two_mapping_backed_collections_are_the_only_ones():
+def test_the_three_mapping_backed_collections_are_the_only_ones():
     """The reorder split rests on the mapping-backed collections, so they are pinned.
 
     A mapping's items are its keys: an entry is added or removed by name, and a
     changed value is one changed item.
     """
     mappings = {entry for entry, rule in COLLECTION_IDENTITY.items() if rule.kind == "mapping"}
-    assert mappings == {(SWComponent, "memory"), (Port, "measures")}
+    assert mappings == {(SWComponent, "memory"), (Port, "measures"), (Requirement, "delivered")}
 
 
 # `events`: the canonical value key.
@@ -291,6 +300,7 @@ REORDER_SIGNAL = {
     (SWComponent, "runnables"): True,
     (SWComponent, "memory"): False,
     (Port, "measures"): False,
+    (Requirement, "delivered"): False,
     (SRInterface, "data_elements"): True,
     (CSInterface, "operations"): True,
     (CSOperation, "arguments"): True,
@@ -355,7 +365,7 @@ def test_each_collection_carries_the_reorder_signal_the_classification_pins(owne
 def test_the_mappings_are_the_only_collections_exempt_from_the_reorder_signal():
     """Only the mappings are exempt from the reorder signal: a mapping carries no order."""
     exempt = {entry for entry, rule in COLLECTION_IDENTITY.items() if not rule.reports_reorder}
-    assert exempt == {(SWComponent, "memory"), (Port, "measures")}
+    assert exempt == {(SWComponent, "memory"), (Port, "measures"), (Requirement, "delivered")}
 
 
 def test_satisfies_carries_the_signal_although_its_order_means_nothing():
@@ -616,6 +626,7 @@ MEMBER_IDENTITY_ROWS = [
     ),
     pytest.param(SWComponent, "memory", "PoolA", "PoolA", id="memory"),
     pytest.param(Port, "measures", "speed", "speed", id="measures"),
+    pytest.param(Requirement, "delivered", "type", "type", id="delivered"),
     pytest.param(
         SRInterface,
         "data_elements",

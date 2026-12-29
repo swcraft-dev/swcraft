@@ -73,9 +73,9 @@ class TestTheContractDeclaresTheFields:
         kinds = [kind for layer in contract["layers"] for kind in layer["kinds"]]
         fields = [field for kind in kinds for field in kind["fields"]]
         # The shipped contract's version: every contract change moves it.
-        assert contract["contractVersion"] == "12.11.1"
+        assert contract["contractVersion"] == "12.13.0"
         # (layers, kinds, fields) of the shipped contract: a layer, kind or field added or removed moves it.
-        assert (len(contract["layers"]), len(kinds), len(fields)) == (15, 67, 403)
+        assert (len(contract["layers"]), len(kinds), len(fields)) == (15, 67, 405)
 
     @pytest.mark.parametrize("field_id", sorted(ADDED_FIELDS))
     def test_each_is_optional_and_last_in_its_kind(self, field_id: str) -> None:

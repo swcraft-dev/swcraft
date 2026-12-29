@@ -45,7 +45,14 @@ from swcraft_tools.writer.arxml_generation.document import (
     _package_placement,
 )
 from swcraft_tools.writer.arxml_generation.naming import HOME_PACKAGE, placed_path
-from swcraft_tools.writer.arxml_xml import ArxmlDocument, PackagePlacement, ar_qname
+from swcraft_tools.writer.arxml_xml import (
+    COMPOSITIONS_LAYER,
+    INTERFACES_LAYER,
+    SWC_LAYER,
+    ArxmlDocument,
+    PackagePlacement,
+    ar_qname,
+)
 
 VERSIONS = [str(version) for version in ArxmlVersion]
 
@@ -126,6 +133,17 @@ GENERATED: dict[tuple[str, str], str] = {
     ("PortInterfaces", "ISpeed_raw_Init"): "Sr",
     ("ComponentTypes", "Provider_Implementation"): "Swcs",
 }
+
+#: The compositions of the placed model: every other ``ComponentTypes`` key is a component's.
+COMPOSITION_NAMES = frozenset({"Inner", "Root"})
+
+
+def _layer(root: str, name: str) -> str | None:
+    """The layer a key of :data:`PLACED`, :data:`GENERATED` or :data:`UNPLACED` is placed under."""
+    if root == "ComponentTypes":
+        return COMPOSITIONS_LAYER if name in COMPOSITION_NAMES else SWC_LAYER
+    return PackagePlacement.layer_at(root)
+
 
 #: The root-level elements the placed model leaves in their home.
 UNPLACED: tuple[tuple[str, str], ...] = (
@@ -423,7 +441,8 @@ class TestThePlacedModel:
         claims = {
             (package.key, name): placed
             for package in document.placed_packages()
-            for placed, name in package.element_claims
+            for placed, layer, name in package.element_claims
+            if layer == _layer(package.key, name)
         }
         assert {key: claims[key] for key in {**PLACED, **GENERATED}} == {**PLACED, **GENERATED}
         assert {package.key: package.sub_package_claims for package in document.placed_packages()} == {
@@ -630,13 +649,13 @@ class TestADocumentWithoutATable:
         assert document.placement.entries == {}
         document.data_types.create_element("SW-BASE-TYPE", "float32")
         assert document.find("/DataTypes/float32") is not None
-        assert document.data_types.element_claims == ((None, "float32"),)
+        assert document.data_types.element_claims == ((None, None, "float32"),)
         assert "<AR-PACKAGES>" not in document.serialize().split("<SHORT-NAME>DataTypes</SHORT-NAME>", 1)[1]
 
     def test_an_emitter_called_alone_names_the_home(self) -> None:
         """Outside ``_build_document`` the placement in force is the empty table."""
         assert placed_path(HOME_PACKAGE.IMPLEMENTATION_TYPES, "uint8") == "/DataTypes/Implementation/uint8"
-        assert placed_path(HOME_PACKAGE.COMPONENT_TYPES, "Swc") == "/ComponentTypes/Swc"
+        assert placed_path(HOME_PACKAGE.COMPONENT_TYPES, "Swc", layer=SWC_LAYER) == "/ComponentTypes/Swc"
 
     def test_placed_path_takes_a_home_not_a_string(self) -> None:
         with pytest.raises(TypeError, match="Home"):
@@ -680,43 +699,47 @@ def _space(**given: Any) -> NameSpaceMembers:
 
 
 def _table(
-    entries: dict[tuple[str, str], str | None], declared: set[tuple[str, str]] | None = None
+    entries: dict[tuple[str, str | None, str], str | None], declared: set[tuple[str, str | None, str]] | None = None
 ) -> PackagePlacement:
     return PackagePlacement(entries=entries, declared=frozenset(declared or ()))
 
 
 class TestTheContainmentChecks:
     def test_an_element_the_table_does_not_know_raises(self) -> None:
-        document = ArxmlDocument(placement=_table({("DataTypes", "Known"): None}))
+        document = ArxmlDocument(placement=_table({("DataTypes", None, "Known"): None}))
         document.data_types.create_element("SW-BASE-TYPE", "Known")
         document.data_types.create_element("SW-BASE-TYPE", "Stray")
         with pytest.raises(ValueError, match="DataTypes element 'Stray' is not in the placement table"):
             _check_package_containment(document)
 
     def test_a_sub_package_outside_the_tables_set_raises(self) -> None:
-        document = ArxmlDocument(placement=_table({("DataTypes", "X"): "Lib"}))
+        document = ArxmlDocument(placement=_table({("DataTypes", None, "X"): "Lib"}))
         document.data_types.create_element("SW-BASE-TYPE", "X")
         with pytest.raises(ValueError, match="sub-package DataTypes/Lib is not in the placement table"):
-            _check_package_containment(document, _table({("DataTypes", "X"): None}))
+            _check_package_containment(document, _table({("DataTypes", None, "X"): None}))
 
     def test_an_element_created_elsewhere_than_the_table_says_raises(self) -> None:
-        document = ArxmlDocument(placement=_table({("DataTypes", "X"): "Lib"}))
+        document = ArxmlDocument(placement=_table({("DataTypes", None, "X"): "Lib"}))
         document.data_types.create_element("SW-BASE-TYPE", "X")
         with pytest.raises(ValueError, match="'X' was created in 'Lib', the table places it in 'Other'"):
-            _check_package_containment(document, _table({("DataTypes", "X"): "Other"}))
+            _check_package_containment(document, _table({("DataTypes", None, "X"): "Other"}))
 
     def test_a_declared_element_never_created_raises(self) -> None:
-        document = ArxmlDocument(placement=_table({("PortInterfaces", "I"): "Sr"}, {("PortInterfaces", "I")}))
+        document = ArxmlDocument(
+            placement=_table(
+                {("PortInterfaces", INTERFACES_LAYER, "I"): "Sr"}, {("PortInterfaces", INTERFACES_LAYER, "I")}
+            )
+        )
         with pytest.raises(ValueError, match="declared PortInterfaces element 'I' was never created"):
             _check_package_containment(document)
 
     def test_a_table_placing_outside_the_roots_is_refused(self) -> None:
         with pytest.raises(ValueError, match="names no root package"):
-            _table({("Calibration", "X"): None})
+            _table({("Calibration", None, "X"): None})
 
     def test_a_table_declaring_what_it_does_not_place_is_refused(self) -> None:
         with pytest.raises(ValueError, match="declares elements it does not place"):
-            _table({}, {("DataTypes", "X")})
+            _table({}, {("DataTypes", None, "X")})
 
     def test_a_declared_element_wins_over_a_generated_form_that_is_never_emitted(self) -> None:
         """``A_Unit`` beside an application type ``A`` that declares no unit is legal, placed or not."""
@@ -836,7 +859,10 @@ class TestTheContainmentChecks:
                 mapping_sets=read_mapping_sets(model_root),
             )
         )
-        assert {key: table.package_of(*key) for key in {**PLACED, **GENERATED}} == {**PLACED, **GENERATED}
+        assert {key: table.package_of(*key, layer=_layer(*key)) for key in {**PLACED, **GENERATED}} == {
+            **PLACED,
+            **GENERATED,
+        }
         assert table.sub_packages["DataTypes"] == frozenset()
         assert {home: table.sub_packages[home] for home in (BASE, IMPLEMENTATION, APPLICATION, MAPPING_SETS)} == {
             BASE: {"PlatformTypes"},
@@ -844,13 +870,13 @@ class TestTheContainmentChecks:
             APPLICATION: {"App"},
             MAPPING_SETS: {"Mappings"},
         }
-        assert ("ComponentTypes", "Consumer_Implementation") not in table.declared
-        assert ("ComponentTypes", "Consumer") in table.declared
+        assert ("ComponentTypes", SWC_LAYER, "Consumer_Implementation") not in table.declared
+        assert ("ComponentTypes", SWC_LAYER, "Consumer") in table.declared
 
 
 class TestTheRootPackageLayout:
     def test_a_placed_first_element_keeps_elements_before_ar_packages(self) -> None:
-        document = ArxmlDocument(placement=_table({("DataTypes", "a"): "Lib", ("DataTypes", "b"): None}))
+        document = ArxmlDocument(placement=_table({("DataTypes", None, "a"): "Lib", ("DataTypes", None, "b"): None}))
         document.data_types.create_element("SW-BASE-TYPE", "a")
         document.data_types.create_element("SW-BASE-TYPE", "b")
         tags = [etree.QName(child).localname for child in document.data_types.node]
@@ -859,7 +885,7 @@ class TestTheRootPackageLayout:
         assert document.find("/DataTypes/b") is not None
 
     def test_a_sub_package_is_named_in_its_roots_name_space(self) -> None:
-        document = ArxmlDocument(placement=_table({("DataTypes", "Lib"): None, ("DataTypes", "x"): "Lib"}))
+        document = ArxmlDocument(placement=_table({("DataTypes", None, "Lib"): None, ("DataTypes", None, "x"): "Lib"}))
         document.data_types.create_element("SW-BASE-TYPE", "Lib")
         # A sub-package's name against an element is the case-folding claim's
         # refusal under `rule:name.name-space-collision`, exact or not -- no
@@ -870,7 +896,7 @@ class TestTheRootPackageLayout:
             document.data_types.create_element("SW-BASE-TYPE", "x")
 
     def test_add_element_is_placed_too(self) -> None:
-        document = ArxmlDocument(placement=_table({("DataTypes", "a"): "Lib"}))
+        document = ArxmlDocument(placement=_table({("DataTypes", None, "a"): "Lib"}))
         element = etree.Element(ar_qname("SW-BASE-TYPE"))
         etree.SubElement(element, ar_qname("SHORT-NAME")).text = "a"
         document.data_types.add_element(element)

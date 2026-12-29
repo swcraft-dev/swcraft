@@ -74,7 +74,6 @@ export interface ActivationHost<P> {
   inertMcpProvider(): P;
   registerCommands(provider: P): void;
   registerTreeView(): void;
-  registerTraceView(): void;
   registerResourceView(): void;
   registerImpactView(): void;
   registerReviewView(): void;
@@ -100,7 +99,6 @@ export function activateWith<P>(host: ActivationHost<P>): void {
   }
   host.registerCommands(mcpProvider);
   host.registerTreeView();
-  host.registerTraceView();
   host.registerResourceView();
   host.registerImpactView();
   host.registerReviewView();
@@ -119,13 +117,4 @@ export function activateWith<P>(host: ActivationHost<P>): void {
     host.logError(navigationFailedLine(error));
     host.warn(NAVIGATION_WARNING);
   }
-}
-
-/**
- * Deactivate through *host*: VS Code awaits `deactivate()` and not an asynchronous disposal, so
- * the Trace Links view's queued decision is written here: the flush cancels the queue's timer and
- * writes the edit it held.
- */
-export function deactivateWith(host: { flushTraceWrites(): Promise<void> }): Promise<void> {
-  return host.flushTraceWrites();
 }

@@ -14,7 +14,8 @@ Three parts, none sufficient alone:
   byte-identical to the compact dump of its body.
 
 A tool answering a plain ``str`` (``impact_of``) is sent as one text block holding the string, and
-``server._text_wire_bytes`` is asserted against a real call.
+``server._text_wire_bytes`` is asserted against a real call. A ``propose_links`` part over a document whose earlier
+parts gave thousands of distinct topics, each as long as a topic may be, is measured the same way.
 
 What it does not reach: JSON-RPC framing (a fixed ~70 bytes no model content moves, so both the engine
 and this gate under-count by that much); the ratio of escaped copy to raw document, which must not be
@@ -27,12 +28,16 @@ import asyncio
 import json
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 import scale_model
+import swcraft_mcp.server as server
+import trace_models
 from fastmcp import Client
+from link_store_support import write_store
 from protocol_client import body_of
 from repo_paths import REPO_ROOT
 from repo_scripts import measure_mcp_scale_module
@@ -45,6 +50,15 @@ from swcraft_tools.editing.read import (
     measure,
 )
 from swcraft_tools.model_registry import current_registry
+from swcraft_tools.model_state import load_model_state
+from swcraft_tools.project import require_project
+from swcraft_tools.requirement_link_parts import (
+    GROUPS_SO_FAR_LIMIT,
+    GROUPS_SO_FAR_SHARE,
+    PART_SIZE,
+    TOPICS_SO_FAR_LIMIT,
+)
+from swcraft_tools.requirement_links import TOPIC_LENGTH, context_fingerprint, link_fingerprint
 
 #: The acceptance oracle's own ``wire_bytes``: a second definition of "what the host receives" could
 #: disagree with the measurement table.
@@ -278,3 +292,102 @@ def test_a_resource_answer_is_measured_in_the_unit_it_holds_itself_to(tmp_path: 
         assert result.structured_content is None, "the server sends no structured half: one copy on the wire"
         assert body["response"] in {"resources", "resource", "fits"}, body
         assert measure(body) == wire_bytes(result)
+
+
+#: One document of this many requirements, none linked, over this many components; the earlier parts proposed
+#: :data:`TOPICAL` of them, each under a topic of its own, as long as a topic may be.
+TOPICAL_DOCUMENT = 4_000
+TOPICAL_COMPONENTS = 150
+TOPICAL = 3_000
+
+
+#: Text in a script of three UTF-8 bytes a character, CJK: "the brake unit shall keep the flow within its limit".
+CJK_WORDS = "制動装置は流量を限界内に保持すること。"
+
+
+def _ascii(index: int) -> tuple[str, str, str]:
+    return f"Unit {index}", f"The unit {index} shall hold its flow.", f"Topic {index:04d} ".ljust(TOPIC_LENGTH, "t")
+
+
+def _cjk(index: int) -> tuple[str, str, str]:
+    """A title, a description of 400 characters and a topic as long as one may be, all CJK but the number."""
+    description = (f"{index:04d}" + CJK_WORDS * 25)[:400]
+    return f"制動装置 {index}", description, (f"{index:04d}" + CJK_WORDS * 4)[:TOPIC_LENGTH]
+
+
+def _topical(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, texts: Callable[[int], tuple[str, str, str]]) -> Path:
+    """The large document served, :data:`TOPICAL` of its requirements proposed with as many distinct topics."""
+    model = trace_models.scale_model(requirements=0, components=TOPICAL_COMPONENTS)
+    for index in range(TOPICAL_DOCUMENT):
+        identifier = f"REQ-{index:05d}"
+        title, description, _ = texts(index)
+        model.requirement(identifier, title, description, document=trace_models.LARGE_DOCUMENT)
+    manifest = trace_models.write_project(model, tmp_path / "topical")
+    project = require_project(str(manifest))
+    requirements = sorted(load_model_state(project.resolved_model_root)["requirements"], key=lambda entry: entry.id)
+    proposals = [
+        {
+            "requirement": requirement.id,
+            "version": requirement.version,
+            "fingerprint": link_fingerprint(requirement),
+            "context": context_fingerprint(requirement, project.requirements_import),
+            "by": "ai",
+            "group": {
+                "target": {"kind": "swc", "owner": None, "name": f"Unit{index % TOPICAL_COMPONENTS}"},
+                "reason": "r",
+                "topic": texts(int(requirement.id.split("-")[1]))[2],
+            },
+        }
+        for index, requirement in enumerate(requirements[:TOPICAL])
+    ]
+    write_store(project, trace_models.LARGE_DOCUMENT, [], proposals)
+    monkeypatch.setenv("SWCRAFT_MANIFEST", str(manifest))
+    server._PROJECT = None
+    return manifest
+
+
+@pytest.fixture
+def topical_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """:func:`_topical` in English, a short text a requirement."""
+    return _topical(tmp_path, monkeypatch, _ascii)
+
+
+@pytest.fixture
+def cjk_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """:func:`_topical` in CJK, three bytes a character, a long text a requirement."""
+    return _topical(tmp_path, monkeypatch, _cjk)
+
+
+def test_a_part_after_thousands_of_distinct_topics_fits_the_budget_with_the_rest_counted(
+    topical_project: Path,
+) -> None:
+    """The groups so far bound the topics they list, so the part keeps its size and the answer its budget."""
+    result = _raw_call("propose_links", document=trace_models.LARGE_DOCUMENT)
+    body = body_of(result)
+    shown = body["groups_so_far"]
+
+    assert wire_bytes(result) <= RESPONSE_BUDGET_WIRE_BYTES, wire_bytes(result)
+    assert len(body["part"]["requirements"]) == PART_SIZE
+    assert len(shown) == GROUPS_SO_FAR_LIMIT and body["groups_more"] == TOPICAL_COMPONENTS - GROUPS_SO_FAR_LIMIT
+    per_element = TOPICAL // TOPICAL_COMPONENTS
+    assert all(len(group["topics"]) + group["topics_more"] == per_element for group in shown)
+    assert sum(len(group["topics"]) for group in shown) == TOPICS_SO_FAR_LIMIT
+
+
+def test_the_groups_so_far_of_non_ascii_text_take_their_share_and_leave_the_part_its_room(cjk_project: Path) -> None:
+    """In CJK the groups so far would take more than the budget alone; bounded by bytes, the part keeps its room.
+
+    Measured on this model: unbounded, the groups so far of 60 elements with their texts and 240 topics are 125 111
+    wire bytes, over the budget before a requirement, so every part shrank to one and was still over; bounded, they
+    keep the 60 elements and 168 topics without texts in 39 071, and the part holds 30 requirements of 400
+    characters, each whole, in 78 871. The English case is unchanged: 31 139 bytes of groups, 100 requirements.
+    """
+    result = _raw_call("propose_links", document=trace_models.LARGE_DOCUMENT)
+    body = body_of(result)
+    shown = body["groups_so_far"]
+
+    assert wire_bytes(result) <= RESPONSE_BUDGET_WIRE_BYTES, wire_bytes(result)
+    assert measure(shown) <= RESPONSE_BUDGET_WIRE_BYTES // GROUPS_SO_FAR_SHARE, measure(shown)
+    assert len(body["part"]["requirements"]) > 10, len(body["part"]["requirements"])
+    assert all(len(entry["description"]) == 400 for entry in body["part"]["requirements"]), "a text was cut"
+    assert len(shown) + body["groups_more"] == TOPICAL_COMPONENTS

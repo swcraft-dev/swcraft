@@ -94,7 +94,6 @@ from swcraft_tools.trace import (
     site_kind_layer,
     stale_link,
 )
-from swcraft_tools.trace_records import DECISIONS_FILE
 from swcraft_tools.validator import (
     effective_asil_levels,
     requirement_allocated,
@@ -134,7 +133,6 @@ NOT_APPLICABLE = (
     "consumer-named-like-memory",
     "core-named-like-an-answer-word",
     "export-refused",
-    "fewer-than-three-candidates",
     "fewer-than-two-components",
     "indistinct-consumers",
     "long-site-list",
@@ -164,7 +162,6 @@ NOT_APPLICABLE = (
     "no-value-implementation-type",
     "numeric-requirement-id",
     "right-run-refused",
-    "search-refused",
     "tie",
     "undeclared-consumer",
     "undetermined-fit",
@@ -755,7 +752,7 @@ def requirements_about_the_commonest_topic(model: BoundModel) -> Rendered | NotA
 
 
 # ---------------------------------------------------------------------------
-# The product-rule questions (09, 14, 17, 19, 20, 22): each answer is a definition the product
+# The product-rule questions (09, 14, 17, 19, 20): each answer is a definition the product
 # owns, called in-process -- never through the MCP server under test.
 # ---------------------------------------------------------------------------
 
@@ -996,65 +993,6 @@ def links_needing_confirmation(model: BoundModel) -> Rendered | NotApplicable:
     )
 
 
-#: How many places of the trace search task 22 asks for.
-TOP_PLACES = 3
-
-
-def _trace_document(model: BoundModel) -> dict[str, Any]:
-    """The trace search's result document, its default configuration, run in-process on a scratch copy.
-
-    The search's files land in the copy (:func:`scratch_project`); the project is never written.
-    """
-    from swcraft_tools import trace_search
-
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
-        copy = scratch_project(model, Path(scratch) / "project")
-        return trace_search.run_trace(require_project((copy / MANIFEST).as_posix()), None).document
-
-
-def _top_places(entry: dict[str, Any]) -> list[tuple[str, list[str]]]:
-    """A requirement entry's first :data:`TOP_PLACES` groups: each one's name and the terms it shares, in order."""
-    groups: dict[int, dict[str, Any]] = {}
-    for candidate in entry["candidates"]:
-        groups.setdefault(candidate["place"], candidate["group"])
-    top = []
-    for place in sorted(groups)[:TOP_PLACES]:
-        group = groups[place]
-        terms = [term for evidence in group["evidence"] for term in evidence.get("terms", [])]
-        top.append((group["name"], list(dict.fromkeys(terms))))
-    return top
-
-
-def candidates_for_a_requirement(model: BoundModel) -> Rendered | NotApplicable:
-    """22: the elements that could realise a requirement, with the reason -- the trace search's top three.
-
-    The requirement is the first, by id, for which the trace search answers three distinct groups
-    each sharing a term. A search the product refuses (an ambiguous identity) is ``search-refused``.
-    """
-    from swcraft_tools import trace_search
-
-    try:
-        document = _trace_document(model)
-    except trace_search.TraceError:
-        return NotApplicable("search-refused")
-    for entry in sorted(document["requirements"], key=lambda entry: str(entry["id"])):
-        top = _top_places(entry)
-        names = [name for name, _ in top]
-        if len(top) == TOP_PLACES and len(set(names)) == TOP_PLACES and all(terms for _, terms in top):
-            return Rendered(
-                values={"requirement": entry["id"]},
-                expect=_question({"candidates": {"top": names, "terms": dict(top)}}),
-                reference={
-                    "rule": f"N = {TOP_PLACES}: the reply names the {TOP_PLACES} top groups of the deterministic "
-                    "trace search with its default configuration, in any order, and for each at least one term "
-                    "the search says it shares",
-                    "computed_by": "trace_search.run_trace in-process on a scratch copy; swcraft experiment trace "
-                    "--format json answers the same places",
-                },
-            )
-    return NotApplicable("fewer-than-three-candidates")
-
-
 # ---------------------------------------------------------------------------
 # The right run, and the change templates that add (01, 03, 07, 23).
 # ---------------------------------------------------------------------------
@@ -1132,12 +1070,12 @@ def _clear_outputs(document: dict[str, Any], model_root: str) -> None:
 def copy_project(manifest: Path, target: Path, *, model_root: Path | None = None, keep_relative: bool = False) -> bool:
     """The project of *manifest* copied to *target* (a directory not yet there); whether its pin was dropped.
 
-    Copies the model root (resolved from the manifest unless given) without any ``.git`` entry, the
-    trace decisions file when there is one, and the manifest with its toolchain pin dropped, its
-    ``model_root`` pointed at the copy's and its output paths made to fit the copy. The model root
-    lands under :data:`SCRATCH_MODEL_ROOT`, or with *keep_relative* at its own place relative to the
-    manifest (when that lies inside the project directory and is not the directory itself; otherwise
-    under :data:`SCRATCH_MODEL_ROOT`). The project is never written.
+    Copies the model root (resolved from the manifest unless given) without any ``.git`` entry, and
+    the manifest with its toolchain pin dropped, its ``model_root`` pointed at the copy's and its
+    output paths made to fit the copy. The model root lands under :data:`SCRATCH_MODEL_ROOT`, or with
+    *keep_relative* at its own place relative to the manifest (when that lies inside the project
+    directory and is not the directory itself; otherwise under :data:`SCRATCH_MODEL_ROOT`). The
+    project is never written.
     """
     if model_root is None:
         model_root = Path(require_project(manifest.as_posix()).resolved_model_root)
@@ -1159,9 +1097,6 @@ def copy_project(manifest: Path, target: Path, *, model_root: Path | None = None
     target.mkdir(parents=True)
     # A ``.git`` in the copy would make the bench's ``git add`` record a gitlink, not the files.
     shutil.copytree(model_root, target / relative, ignore=shutil.ignore_patterns(".git"))
-    decisions = manifest.parent / DECISIONS_FILE
-    if decisions.is_file():
-        shutil.copyfile(decisions, target / DECISIONS_FILE)
     (target / MANIFEST).write_text(
         yaml.safe_dump(document, default_flow_style=False, sort_keys=False), encoding="utf-8", newline="\n"
     )
@@ -2422,7 +2357,6 @@ BINDINGS: dict[str, Binding] = {
     "largest_consumer_of_the_busiest_memory": largest_consumer_of_the_busiest_memory,
     "unallocated_requirements": unallocated_requirements,
     "links_needing_confirmation": links_needing_confirmation,
-    "candidates_for_a_requirement": candidates_for_a_requirement,
     "connect_two_components": connect_two_components,
     "new_interface_and_type": new_interface_and_type,
     "add_requirement": add_requirement,

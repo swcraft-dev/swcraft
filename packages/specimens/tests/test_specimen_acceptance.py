@@ -350,29 +350,9 @@ def memory_blocks(report: str) -> dict[str, MemoryBlock]:
     return blocks
 
 
-def _terms(place: dict[str, Any]) -> set[str]:
-    return {
-        term
-        for evidence in place.get("evidence", [])
-        if evidence.get("kind") == "text"
-        for term in evidence.get("terms", [])
-    }
-
-
-#: The kinds of `existing_links` target that sit on a component.
-COMPONENT_SITES = {"swc", "port", "runnable"}
-#: The places `find {"for_requirement": ...}` answers by default.
-DEFAULT_PLACES = 3
-
-
 @pytest.mark.integration
-def test_the_find_calls_on_large_bench(script_tree: Callable[[str], Path]) -> None:
-    """`find` answers the spread case's requirement by text and ranks components for it.
-
-    `find {"text": "supply voltage"}` answers first the supply-voltage requirement of the first
-    spread case, and `find {"for_requirement": ...}` ranks, within its default places, at least
-    three components that hold its terms and none of its links.
-    """
+def test_find_by_text_on_large_bench(script_tree: Callable[[str], Path]) -> None:
+    """`find {"text": "supply voltage"}` answers first the supply-voltage requirement of the first spread case."""
     from tests.oracle.mcp_client import McpClient
 
     oracle = swcraft()
@@ -381,35 +361,15 @@ def test_the_find_calls_on_large_bench(script_tree: Callable[[str], Path]) -> No
     try:
         client.initialize()
         answer = client.call_tool("find", {"text": "supply voltage"})
-        assert answer["candidates"] != "none", answer
-        first = answer["candidates"][0]
-        requirement = first["address"]["element"]
-        ranking = client.call_tool("find", {"for_requirement": requirement})
     finally:
         client.close()
+    assert answer["candidates"] != "none", answer
+    first = answer["candidates"][0]
+    requirement = first["address"]["element"]
     # Case 0, the first spread requirement, takes topic 0: "Supply voltage monitoring".
     assert first["identity"] == f"{requirement} \u2014 {REQUIREMENT_TOPICS[0][0]}", first
     assert {"supply", "voltage"} <= set(first["words"]), first
-    linked = {
-        link["target"]["owner"] or link["target"]["name"]
-        for link in ranking["existing_links"]
-        if link["target"]["kind"] in COMPONENT_SITES
-    }
-    assert linked, ranking["existing_links"]
-    places = ranking["places"]
-    assert len(places) <= DEFAULT_PLACES, places
-    sharing = [
-        (position, place["group"]["name"])
-        for position, place in enumerate(places, start=1)
-        if place["group"]["kind"] == "swc" and {"supply", "voltage"} <= _terms(place)
-    ]
-    print(
-        f"large-bench find: {len(answer['candidates'])} requirement(s); the components sharing "
-        f"both terms at places {[position for position, _ in sharing]} of {len(places)}; "
-        f"{len(linked)} component(s) linked"
-    )
-    assert len(sharing) >= 3, ranking
-    assert not {name for _, name in sharing} & linked, (sharing, linked)
+    print(f"large-bench find: {len(answer['candidates'])} requirement(s)")
 
 
 @pytest.mark.integration

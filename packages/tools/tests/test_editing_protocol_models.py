@@ -28,7 +28,6 @@ import editing_vector_fixtures as fixtures
 import pytest
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
-from repo_scripts import AGENT_TASK_BENCH_MANIFEST
 from swcraft_tools import query
 from swcraft_tools.editing import read
 from swcraft_tools.editing.address import Address
@@ -1615,47 +1614,3 @@ class TestTheIdentityRowShapes:
         kernel = {key: value for key, value in body.items() if key != "operation"}
         with pytest.raises(query.QueryError, match="a key every row carries"):
             query.parse_request(kernel)
-
-
-class TestTheCandidatesVocabularyIsTheSearchs:
-    """``findCandidatesResponse``'s closed sets are the trace search's own, never a third copy left to drift."""
-
-    def test_the_bands_are_the_searchs_and_the_schemas(self) -> None:
-        from swcraft_tools.editing.protocol import FIND_CANDIDATE_BANDS
-        from swcraft_tools.trace_search import BANDS
-
-        schema = json.loads(
-            (
-                fixtures.REPO_ROOT
-                / "packages"
-                / "tools"
-                / "tests"
-                / "fixtures"
-                / "contracts"
-                / "editing-protocol"
-                / "protocol.schema.json"
-            ).read_text(encoding="utf-8")
-        )
-        rows = schema["$defs"]["tracePlace"]["properties"]["rows"]
-        assert FIND_CANDIDATE_BANDS == BANDS
-        assert tuple(rows["items"]["properties"]["band"]["enum"]) == BANDS
-
-    def test_the_evidence_keys_are_the_records_the_search_writes(self) -> None:
-        """Every evidence record the search writes for the small bench's requirements, by kind: the parser's keys."""
-        from swcraft_tools.editing.protocol import _EVIDENCE_KEYS
-        from swcraft_tools.model_state import load_model_state
-        from swcraft_tools.project import require_project
-        from swcraft_tools.trace_records import read_decisions, rejected_pairs
-        from swcraft_tools.trace_search import TraceConfig, build_index, project_name_words, rank
-
-        project = require_project(str(AGENT_TASK_BENCH_MANIFEST))
-        state = load_model_state(project.resolved_model_root)
-        index = build_index(state, TraceConfig(), rejected_pairs(read_decisions(project)), project_name_words(project))
-        written: dict[str, set[frozenset[str]]] = {}
-        for requirement in index.requirements.values():
-            if requirement.stub:
-                continue
-            for place in rank(index, requirement, 10).places:
-                for record in (*place.evidence, *(record for row in place.rows for record in row.evidence)):
-                    written.setdefault(record["kind"], set()).add(frozenset(record))
-        assert written == {kind: {keys} for kind, keys in _EVIDENCE_KEYS.items()}

@@ -565,12 +565,6 @@ _SHAPES = {
         "text": NAME_SENTINEL,
         "candidates": [{"identity": NAME_SENTINEL}] * rows,
     },
-    "trace-candidates": lambda rows: {
-        "response": "trace",
-        "for_requirement": NAME_SENTINEL,
-        "neighbours": 0,
-        "existing_links": [{"member": NAME_SENTINEL}] * rows,
-    },
     "impact-count": lambda rows: {
         "response": "impact",
         "name": NAME_SENTINEL,

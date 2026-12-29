@@ -67,8 +67,10 @@ from swcraft_tools.arxml_reader import (
     DelegationConnectorInfo,
     ImplDataTypeInfo,
     ImportModel,
+    SkipCategory,
     SRDataElementInfo,
     SRInterfaceInfo,
+    StandardRule,
     SwBaseTypeInfo,
     read_arxml,
 )
@@ -1199,7 +1201,7 @@ class TestTheVerdictsCrossKindAndRootConsequences:
     """What the verdict costs the mapping layer **outside** the group's own layer."""
 
     @staticmethod
-    def _component_group_beside_a_composition_of_that_name() -> ImportModel:
+    def _component_group_beside_a_composition_of_that_name(composition_path: str = "/Acme/Comps/Sensor") -> ImportModel:
         """Two differing components named ``Sensor``, and a composition of that name placed by a root."""
         model = ImportModel(source_path="inline")
         model.sw_base_types.append(make_base_type_info("/Acme/Common/Types/Word", "Word"))
@@ -1230,7 +1232,7 @@ class TestTheVerdictsCrossKindAndRootConsequences:
         model.swcs.append(make_swc_info("/Acme/Right/Components/Sensor", "Sensor", []))
         model.compositions.append(
             CompositionInfo(
-                path="/Acme/Comps/Sensor",
+                path=composition_path,
                 name="Sensor",
                 description="",
                 ports=[],
@@ -1239,27 +1241,51 @@ class TestTheVerdictsCrossKindAndRootConsequences:
                 delegation_connectors=[],
             )
         )
-        root_composition_over(model, "/Acme/Comps/Sensor")
+        root_composition_over(model, composition_path)
         return model
 
-    def test_a_conflicting_component_group_holds_its_name_against_a_composition(self) -> None:
-        """A conflicting component group's name still refuses a composition of that name.
+    @staticmethod
+    def _same_package_skip(outcome: dict, path: str) -> tuple[SkipCategory, StandardRule | None]:
+        (entry,) = [entry for entry in outcome["composition_skips"] if entry.path == path]
+        assert entry.reason.startswith("duplicate component-type name 'Sensor'")
+        return entry.category, entry.rule
 
-        Otherwise repairing the export would make the composition vanish from the next import.
+    def test_a_conflicting_component_group_claims_its_name_only_in_its_own_packages(self) -> None:
+        """A conflicting component group refuses no composition of that name declared in another package.
+
+        The composition shares no name space with any of the group's declarations, so the import is the one a
+        repaired export would give.
         """
         outcome = map_whole_chain(self._component_group_beside_a_composition_of_that_name())
 
         assert group_named(outcome["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Sensor").verdict == CONFLICTING
         assert [imported.swc.name for imported in outcome["swcs"]] == []
-        assert [c.name for c in outcome["mapped"].compositions] == ["Root"]
-        assert [
-            entry.reason
-            for entry in outcome["composition_skips"]
-            if entry.path == "/Acme/Comps/Sensor" and "duplicate component-type name" in entry.reason
-        ] != []
+        assert [c.name for c in outcome["mapped"].compositions] == ["Sensor", "Root"]
+        assert [entry.reason for entry in outcome["composition_skips"] if entry.path == "/Acme/Comps/Sensor"] == []
 
-    def test_the_composition_is_refused_in_both_worlds(self) -> None:
-        """With identical components merged, the composition of that name is refused for the same reason."""
+    def test_a_composition_at_the_primary_of_a_merged_component_group_is_the_files_defect(self) -> None:
+        """The mapped declaration's package is the composition's: one name space, ``[constr_2508]``."""
+        path = "/Acme/Left/Components/Sensor"
+        model = self._component_group_beside_a_composition_of_that_name(path)
+        model.swcs[1] = make_swc_info(
+            "/Acme/Right/Components/Sensor",
+            "Sensor",
+            [
+                make_port_info(
+                    "/Acme/Right/Components/Sensor/pLevel", "pLevel", "P-PORT-PROTOTYPE", "/Acme/Common/If/ILevel"
+                )
+            ],
+        )
+
+        outcome = map_whole_chain(model)
+
+        group = group_named(outcome["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Sensor")
+        assert group.verdict == MERGED and [imported.path for imported in outcome["swcs"]] == [path]
+        assert self._same_package_skip(outcome, path) == (SkipCategory.EXPORT_DEFECT, StandardRule.SHORT_NAME_UNIQUE)
+        assert [c.name for c in outcome["mapped"].compositions] == ["Root"]
+
+    def test_the_composition_is_kept_in_both_worlds(self) -> None:
+        """With identical components merged, the composition of that name in another package is kept the same way."""
         model = self._component_group_beside_a_composition_of_that_name()
         model.swcs[1] = make_swc_info(
             "/Acme/Right/Components/Sensor",
@@ -1275,7 +1301,7 @@ class TestTheVerdictsCrossKindAndRootConsequences:
 
         assert group_named(outcome["decisions"], "swc/APPLICATION-SW-COMPONENT-TYPE/Sensor").verdict == MERGED
         assert [imported.swc.name for imported in outcome["swcs"]] == ["Sensor"]
-        assert [c.name for c in outcome["mapped"].compositions] == ["Root"]
+        assert [c.name for c in outcome["mapped"].compositions] == ["Sensor", "Root"]
 
     def test_a_merged_root_pair_is_one_root_and_not_a_refused_import(self) -> None:
         """``derive_root`` reads the verdict, not the raw declarations.

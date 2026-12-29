@@ -1,0 +1,21 @@
+{
+  "case": "examples--duplicate-parent",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/examples/duplicate-parent.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/duplicate-parent.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 0,
+  "stdout": "Requirements import: baseline SRS-1 (from the file)\nMapping: none (SWCraft's own names)\nSummary: 1 added, 0 changed, 0 removed, 1 stubs created, 0 source updates\n\nAdded:\n  SWR-1 (v1)\n\nStubs created:\n  SG-1 (v1), named by SWR-1\n",
+  "stderr": "",
+  "written": [
+    "SG-1.yaml",
+    "SWR-1.yaml"
+  ],
+  "removed": []
+}

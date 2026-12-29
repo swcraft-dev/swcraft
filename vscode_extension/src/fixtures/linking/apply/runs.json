@@ -1,0 +1,50 @@
+{
+  "applied": {
+    "argv": [
+      "links",
+      "apply",
+      "--project",
+      "swcraft.yaml",
+      "--expect-plan=sha256:956223e91593e0f9e6dd0553dc22a8b7bf229dbaf3ecdbb0746149c3dc7ed9c9",
+      "--format",
+      "json",
+      "--report=<report>"
+    ],
+    "exit": 0,
+    "report": "# Write links to the model\n\nApplied 2026-11-09 13:06 (UTC+01:00).\n\n## Result\n\n| Result | Count |\n| --- | --- |\n| Links written | 1 |\n| Links confirmed | 1 |\n| Already done | 2 |\n| Stale (skipped) | 1 |\n| Files changed | 2 |\n\n## Links written\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| Core0 (Core) | PF-4 | 1 |\n\n## Links confirmed\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| Pump (SWC) | PL-1 | 1 → 2\\: the requirement's version moved, the link stays |\n\n## Already done\n\n| Element (kind) | Requirement | Reason |\n| --- | --- | --- |\n| pFlowIn (port of SWC Valve) | PF-1 | applied by an earlier Apply |\n| Task10ms (Task) | PF-2 | applied by an earlier Apply |\n\n## Stale (skipped)\n\n| Element (kind) | Requirement | Reason |\n| --- | --- | --- |\n| Mcu (Processor) | PF-5 | PF-5 changed since you approved it (same version); approve it again |\n\n<small>Plan digest, for --expect-plan: sha256:956223e91593e0f9e6dd0553dc22a8b7bf229dbaf3ecdbb0746149c3dc7ed9c9</small>\n",
+    "stderr": "",
+    "stdout": "{\n  \"alreadyDone\": [\n    {\n      \"reason\": \"applied by an earlier Apply\",\n      \"requirement\": \"PF-1\",\n      \"target\": {\n        \"kind\": \"port\",\n        \"name\": \"pFlowIn\",\n        \"owner\": \"Valve\"\n      },\n      \"version\": 2\n    },\n    {\n      \"reason\": \"applied by an earlier Apply\",\n      \"requirement\": \"PF-2\",\n      \"target\": {\n        \"kind\": \"task\",\n        \"name\": \"Task10ms\",\n        \"owner\": null\n      },\n      \"version\": 2\n    }\n  ],\n  \"confirm\": [\n    {\n      \"from\": \"PL-1@1\",\n      \"member\": \"PL-1@2\",\n      \"reason\": \"the requirement's version moved, the link stays\",\n      \"requirement\": \"PL-1\",\n      \"target\": {\n        \"kind\": \"swc\",\n        \"name\": \"Pump\",\n        \"owner\": null\n      },\n      \"version\": 2\n    }\n  ],\n  \"dryRun\": false,\n  \"kind\": \"link-apply\",\n  \"notWritten\": [],\n  \"plan\": \"sha256:956223e91593e0f9e6dd0553dc22a8b7bf229dbaf3ecdbb0746149c3dc7ed9c9\",\n  \"raisedLevels\": [],\n  \"reject\": [],\n  \"schemaVersion\": 1,\n  \"stale\": [\n    {\n      \"reason\": \"PF-5 changed since you approved it (same version)\",\n      \"requirement\": \"PF-5\",\n      \"target\": {\n        \"kind\": \"processor\",\n        \"name\": \"Mcu\",\n        \"owner\": null\n      },\n      \"version\": 1\n    }\n  ],\n  \"summary\": {\n    \"alreadyDone\": 2,\n    \"confirmed\": 1,\n    \"files\": 2,\n    \"noChange\": false,\n    \"notWritten\": 0,\n    \"rejected\": 0,\n    \"stale\": 1,\n    \"undecided\": 0,\n    \"written\": 1\n  },\n  \"write\": [\n    {\n      \"member\": \"PF-4@1\",\n      \"requirement\": \"PF-4\",\n      \"target\": {\n        \"kind\": \"core\",\n        \"name\": \"Core0\",\n        \"owner\": null\n      },\n      \"version\": 1\n    }\n  ]\n}\n"
+  },
+  "dryRun": {
+    "argv": [
+      "links",
+      "apply",
+      "--project",
+      "swcraft.yaml",
+      "--dry-run",
+      "--format",
+      "json",
+      "--report=<report>"
+    ],
+    "exit": 0,
+    "report": "# Write links to the model\n\nPreview made 2026-11-09 13:06 (UTC+01:00) — nothing was written.\n\n## Result\n\n| Result | Count |\n| --- | --- |\n| Links to write | 1 |\n| Links to confirm | 1 |\n| Already done | 2 |\n| Stale (skipped) | 1 |\n| Files to change | 2 |\n\n## Links to write\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| Core0 (Core) | PF-4 | 1 |\n\n## Links to confirm\n\n| Element (kind) | Requirement | Version |\n| --- | --- | --- |\n| Pump (SWC) | PL-1 | 1 → 2\\: the requirement's version moved, the link stays |\n\n## Already done\n\n| Element (kind) | Requirement | Reason |\n| --- | --- | --- |\n| pFlowIn (port of SWC Valve) | PF-1 | applied by an earlier Apply |\n| Task10ms (Task) | PF-2 | applied by an earlier Apply |\n\n## Stale (skipped)\n\n| Element (kind) | Requirement | Reason |\n| --- | --- | --- |\n| Mcu (Processor) | PF-5 | PF-5 changed since you approved it (same version); approve it again |\n\n<small>Plan digest, for --expect-plan: sha256:956223e91593e0f9e6dd0553dc22a8b7bf229dbaf3ecdbb0746149c3dc7ed9c9</small>\n",
+    "stderr": "",
+    "stdout": "{\n  \"alreadyDone\": [\n    {\n      \"reason\": \"applied by an earlier Apply\",\n      \"requirement\": \"PF-1\",\n      \"target\": {\n        \"kind\": \"port\",\n        \"name\": \"pFlowIn\",\n        \"owner\": \"Valve\"\n      },\n      \"version\": 2\n    },\n    {\n      \"reason\": \"applied by an earlier Apply\",\n      \"requirement\": \"PF-2\",\n      \"target\": {\n        \"kind\": \"task\",\n        \"name\": \"Task10ms\",\n        \"owner\": null\n      },\n      \"version\": 2\n    }\n  ],\n  \"confirm\": [\n    {\n      \"from\": \"PL-1@1\",\n      \"member\": \"PL-1@2\",\n      \"reason\": \"the requirement's version moved, the link stays\",\n      \"requirement\": \"PL-1\",\n      \"target\": {\n        \"kind\": \"swc\",\n        \"name\": \"Pump\",\n        \"owner\": null\n      },\n      \"version\": 2\n    }\n  ],\n  \"dryRun\": true,\n  \"kind\": \"link-apply\",\n  \"notWritten\": [],\n  \"plan\": \"sha256:956223e91593e0f9e6dd0553dc22a8b7bf229dbaf3ecdbb0746149c3dc7ed9c9\",\n  \"raisedLevels\": [],\n  \"reject\": [],\n  \"schemaVersion\": 1,\n  \"stale\": [\n    {\n      \"reason\": \"PF-5 changed since you approved it (same version)\",\n      \"requirement\": \"PF-5\",\n      \"target\": {\n        \"kind\": \"processor\",\n        \"name\": \"Mcu\",\n        \"owner\": null\n      },\n      \"version\": 1\n    }\n  ],\n  \"summary\": {\n    \"alreadyDone\": 2,\n    \"confirmed\": 1,\n    \"files\": 2,\n    \"noChange\": false,\n    \"notWritten\": 0,\n    \"rejected\": 0,\n    \"stale\": 1,\n    \"undecided\": 0,\n    \"written\": 1\n  },\n  \"write\": [\n    {\n      \"member\": \"PF-4@1\",\n      \"requirement\": \"PF-4\",\n      \"target\": {\n        \"kind\": \"core\",\n        \"name\": \"Core0\",\n        \"owner\": null\n      },\n      \"version\": 1\n    }\n  ]\n}\n"
+  },
+  "noChange": {
+    "argv": [
+      "links",
+      "apply",
+      "--project",
+      "swcraft.yaml",
+      "--dry-run",
+      "--format",
+      "json",
+      "--report=<report>"
+    ],
+    "exit": 0,
+    "report": "# Write links to the model\n\nPreview made 2026-11-09 13:06 (UTC+01:00) — nothing was written.\n\nNo change.\n\n## Result\n\n| Result | Count |\n| --- | --- |\n| Links to write | 0 |\n| Already done | 4 |\n| Files to change | 0 |\n\n## Already done\n\n| Element (kind) | Requirement | Reason |\n| --- | --- | --- |\n| Pump (SWC) | PL-1 | applied by an earlier Apply |\n| pFlowIn (port of SWC Valve) | PF-1 | applied by an earlier Apply |\n| Task10ms (Task) | PF-2 | applied by an earlier Apply |\n| Core0 (Core) | PF-4 | applied by an earlier Apply |\n\n<small>Plan digest, for --expect-plan: sha256:8f3dd03503390b8ce4fb155ec3f973a8f3d31f13cc6b0c13152f5babb73fd69a</small>\n",
+    "stderr": "",
+    "stdout": "{\n  \"alreadyDone\": [\n    {\n      \"reason\": \"applied by an earlier Apply\",\n      \"requirement\": \"PL-1\",\n      \"target\": {\n        \"kind\": \"swc\",\n        \"name\": \"Pump\",\n        \"owner\": null\n      },\n      \"version\": 2\n    },\n    {\n      \"reason\": \"applied by an earlier Apply\",\n      \"requirement\": \"PF-1\",\n      \"target\": {\n        \"kind\": \"port\",\n        \"name\": \"pFlowIn\",\n        \"owner\": \"Valve\"\n      },\n      \"version\": 2\n    },\n    {\n      \"reason\": \"applied by an earlier Apply\",\n      \"requirement\": \"PF-2\",\n      \"target\": {\n        \"kind\": \"task\",\n        \"name\": \"Task10ms\",\n        \"owner\": null\n      },\n      \"version\": 2\n    },\n    {\n      \"reason\": \"applied by an earlier Apply\",\n      \"requirement\": \"PF-4\",\n      \"target\": {\n        \"kind\": \"core\",\n        \"name\": \"Core0\",\n        \"owner\": null\n      },\n      \"version\": 1\n    }\n  ],\n  \"confirm\": [],\n  \"dryRun\": true,\n  \"kind\": \"link-apply\",\n  \"notWritten\": [],\n  \"plan\": \"sha256:8f3dd03503390b8ce4fb155ec3f973a8f3d31f13cc6b0c13152f5babb73fd69a\",\n  \"raisedLevels\": [],\n  \"reject\": [],\n  \"schemaVersion\": 1,\n  \"stale\": [],\n  \"summary\": {\n    \"alreadyDone\": 4,\n    \"confirmed\": 0,\n    \"files\": 0,\n    \"noChange\": true,\n    \"notWritten\": 0,\n    \"rejected\": 0,\n    \"stale\": 0,\n    \"undecided\": 0,\n    \"written\": 0\n  },\n  \"write\": []\n}\n"
+  }
+}

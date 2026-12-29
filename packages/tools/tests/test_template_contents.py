@@ -21,6 +21,8 @@ The rule checks are pure functions over the parsed YAML, so each can be shown to
 
 from __future__ import annotations
 
+import io
+import itertools
 import json
 import re
 import tomllib
@@ -29,6 +31,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from model_builders import need, needs_document, own_names
 from parser_support import parser_subcommand_options
 from repo_paths import REPO_ROOT, TEMPLATE_ROOT
 from repo_scripts import dev_module
@@ -42,18 +45,25 @@ from swcraft_tools.agents_md import (
     TOML_MARKER,
     profile_body,
     render_agents_md,
+    render_companion_profile,
     render_kiro_steering,
+    written_by_swcraft,
 )
 from swcraft_tools.build_report import BUILD_REPORT_FILE
 from swcraft_tools.cli.build_commands import _clean_output_problems, _clean_root_problems
 from swcraft_tools.cli.dispatch import build_parser
 from swcraft_tools.cli.init_command import _default_file_plan
 from swcraft_tools.copilot_guard import CLAUDE_DENIED_TOOLS, CLAUDE_SHELL_TOOLS, CLAUDE_WRITE_TOOLS
-from swcraft_tools.project import require_project
+from swcraft_tools.project import TRACE_PAGE_FILE, require_project
 from swcraft_tools.reader import read_compositions
+from swcraft_tools.requirements_answers import BLOCK_KEY, DRAFT_ANSWERS
 
 #: The template files outside every row of the client table: ``swcraft init --integration moon``
 #: writes them whichever clients are chosen.
+#: The settings files of the case table both readers of ``chat.useAgentsMdFile`` are held to, with their verdicts.
+_SETTINGS_TABLE = Path(__file__).parent / "fixtures" / "vscode_settings" / "agents_md_setting_cases.json"
+SETTINGS_CASES = json.loads(_SETTINGS_TABLE.read_text(encoding="utf-8"))["cases"]
+
 SHARED_FILES = frozenset(
     {
         ".gitattributes",
@@ -505,6 +515,86 @@ class TestTemplateFileSet:
         assert TEMPLATE_ROOT.parent.parent.name == "swcraft_tools"
 
 
+# ---------------------------------------------------------------------------
+# The requirements import in a scaffolded project
+# ---------------------------------------------------------------------------
+
+
+def _run_cli(monkeypatch: pytest.MonkeyPatch, *argv: str) -> None:
+    """Run ``swcraft *argv`` in process; a non-zero exit fails the test."""
+    monkeypatch.setattr("sys.argv", ["swcraft", *argv])
+    try:
+        swcraft_cli.main()
+    except SystemExit as exit_:
+        assert exit_.code in (None, 0), f"swcraft {' '.join(argv)} exited {exit_.code}"
+
+
+class TestTheRequirementsImport:
+    """The scaffolded project imports the team's needs under stored answers, and its ARXML does not move."""
+
+    def test_the_template_stores_no_answers(self) -> None:
+        """The first import of a delivery asks; nothing in the template answers for the team."""
+        assert BLOCK_KEY not in (TEMPLATE_ROOT / "swcraft.yaml").read_text(encoding="utf-8")
+
+    def test_the_arxml_is_byte_identical_before_and_after_a_requirements_import(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """No ARXML byte depends on the requirements layer or the stored answers: storing them moves none."""
+        project = tmp_path / "project"
+        manifest = project / "swcraft.yaml"
+        _run_cli(monkeypatch, "init", str(project), "--integration", "moon")
+        _run_cli(monkeypatch, "generate", "arxml", "--project", str(manifest))
+        before = (project / "dist" / "model.arxml").read_bytes()
+        manifest_before = manifest.read_text(encoding="utf-8")
+        needs = tmp_path / "needs.json"
+        document = needs_document(need("SWR-12", derived_from=["SG-1"]), need("SWS-3", type="spec"))
+        needs.write_text(json.dumps(document), encoding="utf-8", newline="\n")
+        (source,) = own_names(needs).sources.values()
+        draft = json.dumps(source.model_dump(mode="json", include=set(DRAFT_ANSWERS))).encode("utf-8")
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(draft), encoding="utf-8"))
+
+        argv = ("import", "requirements", "--source", str(needs), "--project", str(manifest), "--answers-on-stdin")
+        _run_cli(monkeypatch, *argv)
+        _run_cli(monkeypatch, "generate", "arxml", "--project", str(manifest))
+        capsys.readouterr()
+
+        written = sorted(path.name for path in (project / "model" / "requirements").glob("*.yaml"))
+        assert written == ["SG-1.yaml", "SWR-12.yaml", "SWS-3.yaml"]
+        stored = manifest.read_text(encoding="utf-8")
+        assert stored.startswith(manifest_before) and f"\n{BLOCK_KEY}:\n" in stored
+        assert require_project(str(manifest)).requirements_import.sources["needs"].file == "needs.json"
+        assert (project / "dist" / "model.arxml").read_bytes() == before
+
+    def test_the_arxml_is_byte_identical_before_and_after_two_sources_are_imported(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A second source, whose requirements name the first's, moves no ARXML byte either."""
+        project = tmp_path / "project"
+        manifest = project / "swcraft.yaml"
+        _run_cli(monkeypatch, "init", str(project), "--integration", "moon")
+        _run_cli(monkeypatch, "generate", "arxml", "--project", str(manifest))
+        before = (project / "dist" / "model.arxml").read_bytes()
+        files = {
+            "system": needs_document(need("SYS-1")),
+            "software": needs_document(need("SW-1", derived_from=["SYS-1"]), baseline="SW-1"),
+        }
+        for index, (project_name, document) in enumerate(files.items()):
+            needs = tmp_path / f"{project_name}.json"
+            needs.write_text(json.dumps({"project": project_name, **document}), encoding="utf-8", newline="\n")
+            (source,) = own_names(needs).sources.values()
+            draft = json.dumps(source.model_dump(mode="json", include=set(DRAFT_ANSWERS))).encode("utf-8")
+            monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(draft), encoding="utf-8"))
+            argv = ["import", "requirements", "--source", str(needs), "--project", str(manifest), "--answers-on-stdin"]
+            _run_cli(monkeypatch, *argv, *(["--new-source", project_name] if index else []))
+        _run_cli(monkeypatch, "generate", "arxml", "--project", str(manifest))
+        capsys.readouterr()
+
+        assert sorted(require_project(str(manifest)).requirements_import.sources) == ["software", "system"]
+        written = sorted(path.name for path in (project / "model" / "requirements").glob("*.yaml"))
+        assert written == ["SW-1.yaml", "SYS-1.yaml"]
+        assert (project / "dist" / "model.arxml").read_bytes() == before
+
+
 class TestClientSets:
     """What ``swcraft init --integration moon`` writes per chosen client set.
 
@@ -520,7 +610,12 @@ class TestClientSets:
     CODEX = frozenset({"AGENTS.md", ".codex/config.toml", ".codex/hooks.json"})
     CLAUDE = frozenset({"CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude/settings.json"})
     KIRO = frozenset({".kiro/settings/mcp.json", ".kiro/steering/swcraft.md", ".kiro/hooks/swcraft-guard.json"})
-    COMPANION = {"chat.useAgentsMdFile": False, "chat.useClaudeMdFile": False}
+    COMPANION = {"chat.useClaudeMdFile": False}
+    #: Every key the companion rule ever wrote: ``chat.useAgentsMdFile`` would keep VS Code's local
+    #: agent from the instructions the companion profile leaves to ``AGENTS.md``.
+    COMPANION_KEYS = ("chat.useAgentsMdFile", "chat.useClaudeMdFile")
+    #: The profile written in place of the template's when the companion rule applies.
+    PROFILE = ".github/agents/swcraft-architect.agent.md"
 
     CASES = (
         pytest.param((), COPILOT, False, id="default"),
@@ -561,8 +656,12 @@ class TestClientSets:
         assert written == SHARED_FILES | client_files
         assert written == expected_files(clients or load_client_table().default)
         settings = json.loads((target / ".vscode" / "settings.json").read_text(encoding="utf-8"))
-        held = {key: settings[key] for key in self.COMPANION if key in settings}
+        held = {key: settings[key] for key in self.COMPANION_KEYS if key in settings}
         assert held == (self.COMPANION if companion else {})
+        if self.PROFILE in written:
+            template_profile = (TEMPLATE_ROOT / self.PROFILE).read_text(encoding="utf-8")
+            expected = render_companion_profile(template_profile) if companion else template_profile
+            assert (target / self.PROFILE).read_text(encoding="utf-8") == expected
 
     def test_every_client_file_is_a_template_file_and_no_shared_file_is_a_client_s(self) -> None:
         table = load_client_table()
@@ -583,6 +682,96 @@ class TestClientSets:
         assert load_client_table().companion.file == ".vscode/settings.json"
         assert load_client_table().companion.settings == self.COMPANION
 
+    def test_the_companion_profile_is_the_template_profile_s_frontmatter(self) -> None:
+        companion = load_client_table().companion
+        assert companion.profile_file == self.PROFILE
+        shipped = files("swcraft_tools").joinpath("templates", companion.profile_asset).read_text(encoding="utf-8")
+        template_profile = (TEMPLATE_ROOT / self.PROFILE).read_text(encoding="utf-8")
+        assert shipped == render_companion_profile(template_profile)
+        assert template_profile.startswith(shipped) and shipped.endswith("\n---\n"), "the frontmatter, closed"
+        assert profile_body(template_profile) and not profile_body(shipped), "the companion profile kept a body"
+
+    def _init_with(self, target: Path, monkeypatch: pytest.MonkeyPatch, *clients: str) -> None:
+        words = [word for name in clients for word in ("--client", name)]
+        monkeypatch.setattr("sys.argv", ["swcraft", "init", str(target), "--integration", "moon", *words])
+        swcraft_cli.main()
+
+    @pytest.mark.parametrize("first_line", [MARKDOWN_MARKER, MARKDOWN_MARKER + "\r"], ids=("lf", "crlf"))
+    def test_a_kept_agents_md_of_swcraft_s_takes_the_companion_profile(
+        self, first_line: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        target = tmp_path / "project"
+        target.mkdir()
+        (target / "AGENTS.md").write_text(f"{first_line}\n\nEdited.\n", encoding="utf-8", newline="")
+        self._init_with(target, monkeypatch, "copilot", "codex")
+        template_profile = (TEMPLATE_ROOT / self.PROFILE).read_text(encoding="utf-8")
+        assert (target / self.PROFILE).read_text(encoding="utf-8") == render_companion_profile(template_profile)
+        assert "keeps SWCraft's instructions" not in capsys.readouterr().err
+
+    def test_a_kept_agents_md_of_the_user_s_keeps_the_full_profile_and_says_so(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        target = tmp_path / "project"
+        target.mkdir()
+        (target / "AGENTS.md").write_text("# Our own agents\n", encoding="utf-8", newline="\n")
+        self._init_with(target, monkeypatch, "copilot", "claude")
+        template_profile = (TEMPLATE_ROOT / self.PROFILE).read_text(encoding="utf-8")
+        assert (target / self.PROFILE).read_text(encoding="utf-8") == template_profile
+        assert (target / "AGENTS.md").read_text(encoding="utf-8") == "# Our own agents\n"
+        err = capsys.readouterr().err
+        assert f"Note: AGENTS.md is not SWCraft's, so {self.PROFILE} keeps" in err, err
+        settings = json.loads((target / ".vscode" / "settings.json").read_text(encoding="utf-8"))
+        assert {key: settings[key] for key in self.COMPANION_KEYS if key in settings} == self.COMPANION
+
+    def test_a_kept_settings_file_turning_agents_md_off_keeps_the_full_profile(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        target = tmp_path / "project"
+        (target / ".vscode").mkdir(parents=True)
+        (target / ".vscode" / "settings.json").write_text(
+            '{"chat.useAgentsMdFile": false}\n', encoding="utf-8", newline="\n"
+        )
+        self._init_with(target, monkeypatch, "copilot", "codex")
+        assert (target / self.PROFILE).read_text(encoding="utf-8") == (TEMPLATE_ROOT / self.PROFILE).read_text(
+            encoding="utf-8"
+        )
+        assert '.vscode/settings.json holds "chat.useAgentsMdFile": false' in capsys.readouterr().err
+
+    @pytest.mark.parametrize("case", SETTINGS_CASES, ids=[case["name"] for case in SETTINGS_CASES])
+    def test_a_kept_settings_file_is_read_as_vs_code_reads_it_and_an_unreadable_one_keeps_the_full_profile(
+        self,
+        case: dict[str, str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Each case of the table the extension's reader is held to as well: comments, trailing commas, a BOM."""
+        target = tmp_path / "project"
+        (target / ".vscode").mkdir(parents=True)
+        data = bytes.fromhex(case["hex"]) if "hex" in case else case["text"].encode("utf-8")
+        (target / ".vscode" / "settings.json").write_bytes(data)
+        self._init_with(target, monkeypatch, "copilot", "codex")
+        template_profile = (TEMPLATE_ROOT / self.PROFILE).read_text(encoding="utf-8")
+        written = (target / self.PROFILE).read_text(encoding="utf-8")
+        assert (target / ".vscode" / "settings.json").read_bytes() == data, "a kept settings file is never rewritten"
+        err = capsys.readouterr().err
+        kept = f"so {self.PROFILE} keeps SWCraft's instructions for Copilot in full."
+        if case["verdict"] == "not-off":
+            assert written == render_companion_profile(template_profile)
+            assert kept not in err, err
+            return
+        assert written == template_profile
+        reason = {
+            "off": '.vscode/settings.json holds "chat.useAgentsMdFile": false, which keeps Copilot off AGENTS.md',
+            "unreadable": ".vscode/settings.json cannot be read as JSON with comments and may hold "
+            '"chat.useAgentsMdFile": false, which keeps Copilot off AGENTS.md',
+        }[case["verdict"]]
+        assert f"Note: {reason}, {kept}" in err, err
+
+    def test_the_marker_line_alone_makes_a_file_swcraft_s(self) -> None:
+        assert written_by_swcraft(f"{MARKDOWN_MARKER}\nbody") and written_by_swcraft(MARKDOWN_MARKER)
+        assert not written_by_swcraft(f"\n{MARKDOWN_MARKER}\n") and not written_by_swcraft(f" {MARKDOWN_MARKER}\n")
+
     def test_the_readme_names_each_client_and_its_files(self) -> None:
         """The template README's per-client table: every client's flag value and each of its files."""
         prose = (TEMPLATE_ROOT / "README.md").read_text(encoding="utf-8")
@@ -591,6 +780,120 @@ class TestClientSets:
             assert row is not None, f"the README's client table has no row for {client.name}"
             for relative in client.files:
                 assert f"`{relative}`" in row, f"the README's {client.name} row does not name {relative}"
+
+
+#: Every client set ``swcraft init --client`` accepts: each non-empty combination of the four.
+CLIENT_SETS = tuple(
+    chosen for size in range(1, 5) for chosen in itertools.combinations(("copilot", "codex", "claude", "kiro"), size)
+)
+
+
+def instruction_sections(body: str) -> tuple[str, ...]:
+    """Return *body*, an agent profile's body, cut before each Markdown heading outside a code fence."""
+    sections: list[str] = []
+    current: list[str] = []
+    fenced = False
+    for line in body.splitlines(keepends=True):
+        if line.startswith("```"):
+            fenced = not fenced
+        if not fenced and re.match(r"#{1,6} ", line) and current:
+            sections.append("".join(current))
+            current = []
+        current.append(line)
+    sections.append("".join(current))
+    return tuple(sections)
+
+
+def _read_with_imports(project: Path, relative: str) -> str:
+    """Return *relative* as Claude Code and Copilot read it: each ``@path`` line replaced by that file."""
+    lines = (project / relative).read_text(encoding="utf-8").splitlines(keepends=True)
+    return "".join(
+        _read_with_imports(project, line.strip()[1:])
+        if line.startswith("@") and (project / line.strip()[1:]).is_file()
+        else line
+        for line in lines
+    )
+
+
+def client_reads(project: Path, client: str, *, settings_honoured: bool) -> tuple[str, ...]:
+    """Return the project files *client* reads, as its documentation states, one text per file.
+
+    Copilot's runtime drops a file identical to one it read, so an identical text counts once; VS
+    Code's ``chat.useAgentsMdFile`` and ``chat.useClaudeMdFile`` count only when *settings_honoured*.
+    """
+    if client == "codex":
+        return ((project / "AGENTS.md").read_text(encoding="utf-8"),)
+    if client == "claude":
+        return (_read_with_imports(project, "CLAUDE.md"),)
+    if client == "kiro":
+        return ((project / ".kiro" / "steering" / "swcraft.md").read_text(encoding="utf-8"),)
+    settings_file = project / ".vscode" / "settings.json"
+    settings = json.loads(settings_file.read_text(encoding="utf-8")) if settings_honoured else {}
+    texts = [
+        (project / ".github" / "copilot-instructions.md").read_text(encoding="utf-8"),
+        (project / ".github" / "agents" / "swcraft-architect.agent.md").read_text(encoding="utf-8"),
+    ]
+    for relative, key in (("AGENTS.md", "chat.useAgentsMdFile"), ("CLAUDE.md", "chat.useClaudeMdFile")):
+        if (project / relative).is_file() and settings.get(key, True):
+            texts.append(_read_with_imports(project, relative))
+    return tuple(dict.fromkeys(texts))
+
+
+class TestOneCopyPerClient:
+    """Each instruction section reaches each chosen client exactly once, in every client set.
+
+    The sections are the template profile's body cut at its headings, and the preamble of the
+    client's own file. Does not reach whether a client reads its files as its documentation says (a
+    real request does), nor Kiro's reading of ``AGENTS.md`` beside Codex or Claude Code, of which the
+    client table warns.
+    """
+
+    @pytest.mark.parametrize("settings_honoured", (True, False), ids=("settings-honoured", "settings-ignored"))
+    @pytest.mark.parametrize("clients", CLIENT_SETS, ids="+".join)
+    def test_every_section_reaches_each_client_once(
+        self,
+        clients: tuple[str, ...],
+        settings_honoured: bool,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        target = tmp_path / "project"
+        words = [word for name in clients for word in ("--client", name)]
+        monkeypatch.setattr("sys.argv", ["swcraft", "init", str(target), "--integration", "moon", *words])
+        swcraft_cli.main()
+        profile = (TEMPLATE_ROOT / ".github" / "agents" / "swcraft-architect.agent.md").read_text(encoding="utf-8")
+        sections = instruction_sections(profile_body(profile))
+        assert len(sections) > 1, "the profile's body was not cut at its headings"
+        for client in clients:
+            read = "\n".join(client_reads(target, client, settings_honoured=settings_honoured))
+            counts = {section.splitlines()[0]: read.count(section) for section in sections}
+            assert counts == dict.fromkeys(counts, 1), f"{client} reads a section other than once"
+            preamble = {"kiro": KIRO_PREAMBLE, "copilot": HOST_PREAMBLE}.get(client, HOST_PREAMBLE)
+            # Copilot reads the host preamble in AGENTS.md (or CLAUDE.md, the same bytes) once when Codex or Claude
+            # Code is set up beside it, and never otherwise.
+            expected = 1 if client != "copilot" or {"codex", "claude"} & set(clients) else 0
+            assert read.count(preamble) == expected, f"{client} reads its preamble {read.count(preamble)} times"
+
+    def test_the_section_cut_keeps_the_whole_body(self) -> None:
+        body = profile_body(
+            (TEMPLATE_ROOT / ".github" / "agents" / "swcraft-architect.agent.md").read_text(encoding="utf-8")
+        )
+        sections = instruction_sections(body)
+        assert "".join(sections) == body
+        assert all(body.count(section) == 1 for section in sections), "a section repeats inside the body"
+
+    def test_the_old_claude_md_import_is_counted_twice_by_copilot(self, tmp_path: Path) -> None:
+        """The reading tells a second copy through an ``@AGENTS.md`` line from an identical file."""
+        (tmp_path / "AGENTS.md").write_text("# A\n\ntext\n", encoding="utf-8", newline="\n")
+        (tmp_path / "CLAUDE.md").write_text("<!-- m -->\n\n@AGENTS.md\n", encoding="utf-8", newline="\n")
+        for relative in (".github/copilot-instructions.md", ".github/agents/swcraft-architect.agent.md"):
+            (tmp_path / relative).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / relative).write_text("x\n", encoding="utf-8", newline="\n")
+        read = "\n".join(client_reads(tmp_path, "copilot", settings_honoured=False))
+        assert read.count("# A\n\ntext\n") == 2
+        (tmp_path / "CLAUDE.md").write_bytes((tmp_path / "AGENTS.md").read_bytes())
+        read = "\n".join(client_reads(tmp_path, "copilot", settings_honoured=False))
+        assert read.count("# A\n\ntext\n") == 1
 
 
 # ---------------------------------------------------------------------------
@@ -674,6 +977,7 @@ class TestMoonBuildGraph:
             "generate-arxml",
             "generate-diagrams",
             "generate-needs",
+            "generate-trace",
             "validate-arxml",
             "build",
         }
@@ -692,6 +996,8 @@ class TestMoonBuildGraph:
             ("check-model", "generate-arxml"),
             ("check-model", "generate-diagrams"),
             ("check-model", "generate-needs"),
+            ("check-model", "generate-trace"),
+            ("generate-trace", "validate-arxml"),
             ("generate-arxml", "validate-arxml"),
             ("clean-outputs", "validate-arxml"),
         ],
@@ -702,7 +1008,7 @@ class TestMoonBuildGraph:
             "outputs, not an optimization"
         )
 
-    @pytest.mark.parametrize("generator", ["generate-arxml", "generate-diagrams", "generate-needs"])
+    @pytest.mark.parametrize("generator", ["generate-arxml", "generate-diagrams", "generate-needs", "generate-trace"])
     def test_every_generator_depends_on_check_model(self, generator: str) -> None:
         """Directly, not transitively, so re-pointing an intermediate task cannot drop the gate."""
         assert tasks()[generator].get("deps") == ["check-model"]
@@ -715,7 +1021,7 @@ class TestMoonBuildGraph:
         which no input declares."""
         task = tasks()["validate-arxml"]
         assert task["args"] == ["validate", "--project", "swcraft.yaml", "--report"]
-        assert sorted(task["deps"]) == ["generate-arxml", "generate-diagrams", "generate-needs"]
+        assert sorted(task["deps"]) == ["generate-arxml", "generate-diagrams", "generate-needs", "generate-trace"]
         assert task["outputs"] == ["dist/model.arxml", f"dist/{BUILD_REPORT_FILE}"]
         assert task["options"].get("cache") is False
         assert "validate-arxml" not in READ_ONLY_TASKS
@@ -770,10 +1076,18 @@ class TestMoonBuildGraph:
             f"clean-outputs names an output root in its args ({clean_args}); it reads them from the manifest"
         )
 
-        # The diagrams have no `outputs` key: `views_root` is their one address. The build report is
-        # no manifest output: its name is fixed, in `dist_root`, which `clean-outputs` empties.
+        # The diagrams have no `outputs` key: `views_root` is their one address. The build report and
+        # the trace page are no manifest outputs: their names are fixed, in `dist_root`, which
+        # `clean-outputs` empties.
         report = f"{manifest['dist_root']}/{BUILD_REPORT_FILE}"
-        declared = {manifest["outputs"]["arxml"], manifest["outputs"]["needs"], f"{manifest['views_root']}/", report}
+        trace = f"{manifest['dist_root']}/{TRACE_PAGE_FILE}"
+        declared = {
+            manifest["outputs"]["arxml"],
+            manifest["outputs"]["needs"],
+            f"{manifest['views_root']}/",
+            report,
+            trace,
+        }
         produced = {output for task in all_tasks.values() for output in (task.get("outputs") or [])}
         assert produced == declared, "every moon `outputs:` entry must be an artifact the manifest declares"
         assert all_tasks["generate-diagrams"]["outputs"] == [f"{manifest['views_root']}/"]
@@ -813,14 +1127,14 @@ class TestMoonBuildGraph:
             assert "inputs" in task, f"task '{name}' must declare inputs (use [] when it truly has none)"
 
     def test_every_command_bearing_task_runs_the_installed_swcraft(self) -> None:
-        """Each of the six command-bearing tasks runs exactly the bare `swcraft` from `PATH`.
+        """Each of the seven command-bearing tasks runs exactly the bare `swcraft` from `PATH`.
 
         Exact equality: never a path, an interpreter plus `-m` or a `.venv` spelling.
 
         Does not reach whether moon resolves a bare `swcraft` from `PATH` with
         `options.shell: false` on Windows; nothing in this repository measures that."""
         commanded = {name: task["command"] for name, task in tasks().items() if "command" in task}
-        assert len(commanded) == 6, f"expected six command-bearing tasks, found {sorted(commanded)}"
+        assert len(commanded) == 7, f"expected seven command-bearing tasks, found {sorted(commanded)}"
         assert "build" not in commanded, "`build` is the aggregate — it must run no command of its own"
         for name, command in sorted(commanded.items()):
             assert command == PATH_COMMAND, (
@@ -1032,8 +1346,9 @@ class TestClientFiles:
         with pytest.raises(KeyError):
             _claude_expand("${UNSET_VARIABLE}", {})
 
-    def test_claude_md_is_the_marker_and_the_agents_md_import(self) -> None:
-        assert (TEMPLATE_ROOT / "CLAUDE.md").read_text(encoding="utf-8") == f"{MARKDOWN_MARKER}\n\n@AGENTS.md\n"
+    def test_claude_md_is_agents_md_byte_for_byte(self) -> None:
+        """Copilot drops an instruction file identical to one it read; an ``@AGENTS.md`` line it reads twice."""
+        assert (TEMPLATE_ROOT / "CLAUDE.md").read_bytes() == (TEMPLATE_ROOT / "AGENTS.md").read_bytes()
 
     def test_agents_md_is_the_marker_the_preamble_and_the_profile_body(self) -> None:
         text = (TEMPLATE_ROOT / "AGENTS.md").read_text(encoding="utf-8")
@@ -1062,9 +1377,9 @@ class TestClientFiles:
             "vscode_extension/fixtures/agents/swcraft.codex-config.toml (byte-equal), or shorten the profile"
         )
 
-    @pytest.mark.parametrize("relative", dev_module().AGENTS_MD_FILES)
+    @pytest.mark.parametrize("relative", (*dev_module().AGENTS_MD_FILES, *dev_module().CLAUDE_MD_FILES))
     def test_every_agents_md_copy_is_a_fresh_rendering(self, relative: str) -> None:
-        """Both copies -- the template's and the onboarding assets' -- equal a fresh rendering."""
+        """Every copy -- AGENTS.md and CLAUDE.md, the template's and the assets' -- equals a fresh rendering."""
         profile = (REPO_ROOT / dev_module().AGENTS_MD_PROFILE).read_text(encoding="utf-8")
         committed = (REPO_ROOT / relative).read_text(encoding="utf-8")
         assert committed == render_agents_md(profile), (
@@ -1125,6 +1440,28 @@ class TestClientFiles:
 
     def test_a_profile_without_frontmatter_is_taken_whole(self) -> None:
         assert profile_body("# Body\n") == "# Body\n"
+
+    @pytest.mark.parametrize("relative", dev_module().COMPANION_PROFILE_FILES)
+    def test_every_companion_profile_copy_is_a_fresh_rendering(self, relative: str) -> None:
+        profile = (REPO_ROOT / dev_module().AGENTS_MD_PROFILE).read_text(encoding="utf-8")
+        assert (REPO_ROOT / relative).read_text(encoding="utf-8") == render_companion_profile(profile), (
+            f"{relative} is stale against the template profile -- run `python scripts/dev.py schemas`"
+        )
+
+    def test_a_companion_profile_needs_frontmatter(self) -> None:
+        with pytest.raises(ValueError, match="no frontmatter"):
+            render_companion_profile("# Body\n")
+        assert render_companion_profile("---\nname: X\n---\n\n# Body\n") == "---\nname: X\n---\n"
+
+    def test_the_module_form_writes_the_companion_profile(self, tmp_path: Path) -> None:
+        from swcraft_tools import agents_md
+
+        profile = tmp_path / "profile.agent.md"
+        profile.write_text("---\nname: X\n---\n\n# Body\n", encoding="utf-8", newline="\n")
+        companion, agents = tmp_path / "companion.agent.md", tmp_path / "AGENTS.md"
+        argv = ["--profile", str(profile), "--companion-profile", str(companion), str(agents)]
+        assert agents_md.main(argv) == 0
+        assert companion.read_bytes() == b"---\nname: X\n---\n"
 
     def test_the_three_comment_capable_files_open_with_the_one_marker_sentence(self) -> None:
         first_lines = {

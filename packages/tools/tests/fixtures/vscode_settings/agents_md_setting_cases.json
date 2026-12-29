@@ -1,0 +1,175 @@
+{
+  "description": "VS Code's .vscode/settings.json as `swcraft init` (cli/init_command.py) and Onboard Project (vscode_extension/src/onboarding.ts) read it to decide whether it keeps Copilot off AGENTS.md: JSON with line and block comments and trailing commas, a leading BOM dropped, strict UTF-8. 'off': it holds \"chat.useAgentsMdFile\": false; 'not-off': it does not; 'unreadable': it is no such JSON object, so the full profile is kept. A case gives its file as 'text', or as 'hex' when it is no UTF-8. Read by packages/tools/tests/test_template_contents.py and vscode_extension/src/onboarding.test.ts; hand-written.",
+  "cases": [
+    {
+      "name": "plain JSON",
+      "text": "{\"chat.useAgentsMdFile\": false}\n",
+      "verdict": "off"
+    },
+    {
+      "name": "line comments",
+      "text": "// Copilot reads no AGENTS.md here\n{\n  \"chat.useAgentsMdFile\": false // ours\n}\n",
+      "verdict": "off"
+    },
+    {
+      "name": "line comments, CRLF",
+      "text": "// ours\r\n{\r\n  \"chat.useAgentsMdFile\": false // ours\r\n}\r\n",
+      "verdict": "off"
+    },
+    {
+      "name": "line comments, CR alone",
+      "text": "// Copilot reads no AGENTS.md here\r{\r  \"chat.useAgentsMdFile\": false // ours\r}\r",
+      "verdict": "off"
+    },
+    {
+      "name": "line comments, CR, CRLF and LF mixed",
+      "text": "// one\r// two\r\n// three\n{\"chat.useAgentsMdFile\": false}",
+      "verdict": "off"
+    },
+    {
+      "name": "comments only, CR alone",
+      "text": "// one\r/* two */\r// three\r",
+      "verdict": "not-off"
+    },
+    {
+      "name": "block comments",
+      "text": "/* ours\n   two lines */\n{\n  /* the key: */ \"chat.useAgentsMdFile\": /* off */ false\n}\n",
+      "verdict": "off"
+    },
+    {
+      "name": "a trailing comma in the object",
+      "text": "{\n  \"chat.useAgentsMdFile\": false,\n}\n",
+      "verdict": "off"
+    },
+    {
+      "name": "trailing commas in a nested array and object, a comment after them",
+      "text": "{\n  \"files.exclude\": {\"out\": true,},\n  \"cSpell.words\": [\"swcraft\",],\n  \"chat.useAgentsMdFile\": false, // ours\n}\n",
+      "verdict": "off"
+    },
+    {
+      "name": "// and /* inside strings kept as text",
+      "text": "{\n  \"http.proxy\": \"http://proxy.example:8080\",\n  \"search.exclude\": {\"**/*.min.js /* minified */\": true},\n  \"chat.useAgentsMdFile\": false\n}\n",
+      "verdict": "off"
+    },
+    {
+      "name": "the key written inside a string only",
+      "text": "{\n  \"editor.rulers\": [100],\n  \"todo\": \"// \\\"chat.useAgentsMdFile\\\": false\"\n}\n",
+      "verdict": "not-off"
+    },
+    {
+      "name": "an escaped quote before // inside a string",
+      "text": "{\n  \"a\": \"say \\\"hi\\\" // not a comment\",\n  \"chat.useAgentsMdFile\": false\n}\n",
+      "verdict": "off"
+    },
+    {
+      "name": "a BOM",
+      "text": "\ufeff{\"chat.useAgentsMdFile\": false}\n",
+      "verdict": "off"
+    },
+    {
+      "name": "a BOM and comments",
+      "text": "\ufeff// ours\n{\"chat.useAgentsMdFile\": false,}\n",
+      "verdict": "off"
+    },
+    {
+      "name": "true",
+      "text": "{\"chat.useAgentsMdFile\": true}\n",
+      "verdict": "not-off"
+    },
+    {
+      "name": "the string \"false\"",
+      "text": "{\"chat.useAgentsMdFile\": \"false\"}\n",
+      "verdict": "not-off"
+    },
+    {
+      "name": "the key absent",
+      "text": "{\"editor.tabSize\": 2}\n",
+      "verdict": "not-off"
+    },
+    {
+      "name": "the key twice, the last true",
+      "text": "{\"chat.useAgentsMdFile\": false, \"chat.useAgentsMdFile\": true}\n",
+      "verdict": "not-off"
+    },
+    {
+      "name": "the key off under another key only",
+      "text": "{\"[markdown]\": {\"chat.useAgentsMdFile\": false}}\n",
+      "verdict": "not-off"
+    },
+    {
+      "name": "an empty file",
+      "text": "",
+      "verdict": "not-off"
+    },
+    {
+      "name": "comments only",
+      "text": "// nothing set yet\n/* none */\n",
+      "verdict": "not-off"
+    },
+    {
+      "name": "an unclosed object",
+      "text": "{\"chat.useAgentsMdFile\": false\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "an unterminated block comment",
+      "text": "{\"chat.useAgentsMdFile\": false} /* ours\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "an unterminated string",
+      "text": "{\"chat.useAgentsMdFile\": false, \"a\": \"b}\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "a CR inside a string, which JSON has not",
+      "text": "{\"a\": \"one\rtwo\", \"chat.useAgentsMdFile\": false}\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "a comma with no value before it",
+      "text": "{,\"chat.useAgentsMdFile\": false}\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "two commas",
+      "text": "{\"a\": 1,, \"chat.useAgentsMdFile\": false}\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "a lone comma in an object",
+      "text": "{,}\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "NaN, which JSON has not",
+      "text": "{\"a\": NaN, \"chat.useAgentsMdFile\": false}\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "single quotes",
+      "text": "{'chat.useAgentsMdFile': false}\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "an array, not an object",
+      "text": "[\"chat.useAgentsMdFile\", false]\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "a string, not an object",
+      "text": "\"chat.useAgentsMdFile\"\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "null",
+      "text": "null\n",
+      "verdict": "unreadable"
+    },
+    {
+      "name": "invalid UTF-8 inside a string",
+      "hex": "7b22636861742e7573654167656e74734d6446696c65223a2066616c73652c202261223a2022ff227d0a",
+      "verdict": "unreadable"
+    }
+  ]
+}

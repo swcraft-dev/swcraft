@@ -13,6 +13,14 @@ export interface SpawnCliResult extends RunOutput {
   stdout: string;
 }
 
+/** How a `swcraft` run is spawned: whether its stdout is echoed, and what its stdin is given. */
+export interface SpawnCliOptions {
+  /** `false`: the stdout is a document the caller reads, kept out of the channel. Default `true`. */
+  echoStdout?: boolean;
+  /** Written to the child's stdin as UTF-8, which is then closed; absent, the stdin is untouched. */
+  input?: string;
+}
+
 /** A row's click as VS Code's `Command` takes it. */
 export interface NodeCommand {
   command: string;

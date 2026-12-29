@@ -13,11 +13,9 @@
 // deleted by hand is seen at the next refresh.
 
 import * as path from "node:path";
-import { EXPERIMENT_KINDS } from "./commandCore";
+import { LINK_REQUIREMENTS_COMMAND } from "./commandCore";
 import { AGENT_PROFILE_RELATIVE_PATH } from "./healthCheck";
 import { isFile } from "./project";
-import { type ProposalsFile, pendingLine } from "./traceCore";
-import type { TraceElement } from "./traceLinks";
 import {
   type ArtifactIcon,
   type ArtifactStates,
@@ -35,8 +33,7 @@ import {
 export type SwcraftTreeNode =
   | { kind: "project" }
   | { kind: "section"; descriptor: SectionDescriptor }
-  | { kind: "command"; descriptor: CommandItemDescriptor }
-  | { kind: "trace"; element: TraceElement };
+  | { kind: "command"; descriptor: CommandItemDescriptor };
 
 /**
  * The SWCraft Activity Bar view's id, `package.json`'s `contributes.views.swcraft[0].id`: the
@@ -44,29 +41,21 @@ export type SwcraftTreeNode =
  */
 export const TREE_VIEW_ID = "swcraftView";
 
-/** The *Trace Links* command item, which holds the two mode nodes rather than running a command. */
-export const TRACE_ROOT_COMMAND = EXPERIMENT_KINDS.trace.commandId;
-
 /** A tree item's expansion: `vscode.TreeItemCollapsibleState`'s three values by name. */
 export type TreeItemCollapsible = "expanded" | "collapsed" | "none";
 
-/**
- * How one node is drawn: the fields of its `vscode.TreeItem`, or the trace element whose item
- * treeAdapter.ts draws through `traceTreeItem`.
- */
-export type TreeItemRecord =
-  | {
-      label: string;
-      collapsible: TreeItemCollapsible;
-      id?: string;
-      description?: string;
-      tooltip?: string;
-      /** An out-of-date artifact's mark, drawn as a `ThemeIcon` in a `ThemeColor`. */
-      icon?: ArtifactIcon;
-      command?: { command: string; title: string };
-      contextValue: string;
-    }
-  | { trace: TraceElement };
+/** How one node is drawn: the fields of its `vscode.TreeItem`. */
+export interface TreeItemRecord {
+  label: string;
+  collapsible: TreeItemCollapsible;
+  id?: string;
+  description?: string;
+  tooltip?: string;
+  /** An out-of-date artifact's mark, drawn as a `ThemeIcon` in a `ThemeColor`. */
+  icon?: ArtifactIcon;
+  command?: { command: string; title: string };
+  contextValue: string;
+}
 
 /** The tree's view of the window: each member one expression of commands.ts. */
 export interface ActivityTreeHost {
@@ -82,10 +71,8 @@ export interface ActivityTreeHost {
   artifacts(root: string | undefined): ArtifactStates;
   /** The `swcraft` executable this window spawns. */
   toolchainExecutable(): string;
-  /** The Trace Links proposals file, if one is loaded. */
-  traceProposals(): ProposalsFile | undefined;
-  /** The *Trace Links* item's children: the mode nodes. */
-  traceRootChildren(): TraceElement[];
+  /** The *Link Requirements* item's line while approved links wait to be written; `undefined`: none. */
+  linkingPending(): string | undefined;
   /** Drop every pending status-clearing timer. */
   clearStatusTimers(): void;
   /** The clock the status lines are rendered against. */
@@ -128,28 +115,21 @@ export class ActivityTree {
         contextValue: "swcraftSectionNode",
       };
     }
-    if (element.kind === "trace") {
-      return { trace: element.element };
-    }
     const descriptor = element.descriptor;
-    if (descriptor.commandId === TRACE_ROOT_COMMAND) {
-      // *Trace Links* holds Labelling and Review; the work is the Trace Links view's.
-      return {
-        label: descriptor.label,
-        collapsible: "expanded",
-        id: descriptor.id,
-        description: pendingLine(this.host.traceProposals()) ?? descriptor.description,
-        tooltip: descriptor.tooltip,
-        contextValue: "trace.root",
-      };
-    }
     // An outcome's status line is not coloured (`TreeItem.description` takes no colour); an
     // artifact's out-of-date state is marked with the descriptor's icon (`OUT_OF_DATE_ICON`).
+    // A run under way reads as such; otherwise *Link Requirements*' count of approved links not
+    // in the model, while there is one, wins over its last run.
+    const note =
+      descriptor.commandId !== LINK_REQUIREMENTS_COMMAND ||
+      this.host.running().has(descriptor.commandId)
+        ? undefined
+        : this.host.linkingPending();
     return {
       label: descriptor.label,
       collapsible: "none",
       id: descriptor.id,
-      description: descriptor.description,
+      description: note ?? descriptor.description,
       tooltip: descriptor.tooltip,
       icon: descriptor.icon,
       command: { command: descriptor.commandId, title: descriptor.label },
@@ -178,12 +158,6 @@ export class ActivityTree {
         (descriptor) => ({ kind: "command", descriptor }) as const,
       );
     }
-    if (element.kind === "command" && element.descriptor.commandId === TRACE_ROOT_COMMAND) {
-      return this.host
-        .traceRootChildren()
-        .map((child) => ({ kind: "trace", element: child }) as const);
-    }
-    // A mode node unfolds nothing here: the work is the Trace Links view's.
     return [];
   };
 

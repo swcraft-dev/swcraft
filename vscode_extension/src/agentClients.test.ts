@@ -10,6 +10,7 @@ import { test } from "node:test";
 
 import {
   CLIENT_TABLE_ASSET_NAME,
+  chatName,
   chosenClients,
   clientFilesFor,
   clientInUse,
@@ -17,7 +18,9 @@ import {
   clientNamed,
   clientPickItems,
   clientServerFiles,
+  clientsSetUp,
   companionApplies,
+  companionProfile,
   conflictWarnings,
   hookNoticesFor,
   loadClientTable,
@@ -160,6 +163,19 @@ test("companionApplies: Copilot with Codex or Claude Code, never without Copilot
   }
 });
 
+test("companionProfile: the companion profile in place of Copilot's exactly where the rule applies", () => {
+  const { profile } = TABLE.copilotCompanionSettings;
+  assert.equal(profile.file, ".github/agents/swcraft-architect.agent.md");
+  assert.ok(clientNamed(TABLE, "copilot").files.includes(profile.file));
+  assert.ok(fs.existsSync(path.join(FIXTURES_AGENTS_DIR, profile.asset)), profile.asset);
+  for (const chosen of [["copilot", "codex"], ["copilot", "claude"], NAMES]) {
+    assert.deepEqual(companionProfile(TABLE, chosen), profile);
+  }
+  for (const chosen of [["copilot"], ["copilot", "kiro"], ["codex", "claude"]]) {
+    assert.equal(companionProfile(TABLE, chosen), undefined, chosen.join("+"));
+  }
+});
+
 test("every file a row names has an onboarding asset, and every asset is some row's file", () => {
   const tableFiles = new Set(TABLE.clients.flatMap((client) => client.files));
   assert.deepEqual([...CLIENT_FILE_ASSETS.keys()].sort(), [...tableFiles].sort());
@@ -271,6 +287,17 @@ test("parseClientTable refuses what swcraft_tools.agent_clients refuses (test_ag
   refused((d) => {
     d.conflicts[0].clients = ["copilot"];
   }, /at least two/);
+  refused((d) => delete d.copilotCompanionSettings.profile, /must hold exactly the keys/);
+  refused(
+    (d) => delete d.copilotCompanionSettings.profile.asset,
+    /companion profile must hold exactly/,
+  );
+  refused((d) => {
+    d.copilotCompanionSettings.profile.asset = "a/b.md";
+  }, /bare file name/);
+  refused((d) => {
+    d.copilotCompanionSettings.profile.file = "AGENTS.md";
+  }, /one of its client's files/);
   refused((d) => {
     d.conflicts[0].warning = "a\nb";
   }, /one line/);
@@ -313,6 +340,24 @@ test("parseClientTable refuses what swcraft_tools.agent_clients refuses (test_ag
   refused((d) => {
     d.clients[1].hook = null;
   }, /row 1 hookNotice needs a hook/);
+  // The optional handshakeNames column, as test_agent_clients.py's handshake cases.
+  refused((d) => {
+    d.clients[1].handshakeNames = "codex";
+  }, /row 1 handshakeNames must be a non-empty list/);
+  refused((d) => {
+    d.clients[1].handshakeNames = [""];
+  }, /row 1 handshakeNames\[0\] must be a non-empty string/);
+  refused((d) => {
+    d.clients[1].handshakeNames = ["vscode-agent-host"];
+  }, /handshakeNames names vscode-agent-host in two rows/);
+});
+
+test("parseClientTable: handshakeNames is optional; Copilot's row names its chat's handshake name", () => {
+  const table = parseClientTable(TABLE_TEXT);
+  assert.deepEqual(
+    Object.fromEntries(table.clients.map((client) => [client.name, client.handshakeNames])),
+    { copilot: ["vscode-agent-host"], codex: [], claude: [], kiro: [] },
+  );
 });
 
 test("hookNoticesFor: a row's notice when its hook was written, and only Codex's row has one", () => {
@@ -366,6 +411,39 @@ test("clientInUse: a file of the row, or no other row's file; a shared file coun
   assert.ok(clientInUse(TABLE, "kiro", present(".kiro/steering/swcraft.md")));
   assert.ok(!clientInUse(TABLE, "kiro", present("AGENTS.md")));
   assert.throws(() => clientInUse(TABLE, "cursor", present()), /no chat client named cursor/);
+});
+
+test("clientsSetUp: a row's own file sets it up; no client file, or a shared AGENTS.md alone, sets up none", () => {
+  const present =
+    (...files: string[]) =>
+    (relative: string) =>
+      files.includes(relative);
+  assert.deepEqual(clientsSetUp(TABLE, present()), [], "no agent, not four");
+  assert.deepEqual(clientsSetUp(TABLE, present("AGENTS.md")), []);
+  assert.deepEqual(clientsSetUp(TABLE, present("AGENTS.md", ".codex/config.toml")), ["codex"]);
+  assert.deepEqual(clientsSetUp(TABLE, present(".codex/hooks.json")), ["codex"]);
+  assert.deepEqual(clientsSetUp(TABLE, present("CLAUDE.md")), ["claude"]);
+  assert.deepEqual(clientsSetUp(TABLE, present(".mcp.json")), ["claude"]);
+  assert.deepEqual(clientsSetUp(TABLE, present(".claude/settings.json")), ["claude"]);
+  assert.deepEqual(clientsSetUp(TABLE, present(".github/hooks/swcraft.json")), ["copilot"]);
+  assert.deepEqual(clientsSetUp(TABLE, present(".kiro/steering/swcraft.md")), ["kiro"]);
+  assert.deepEqual(
+    clientsSetUp(
+      TABLE,
+      present(".kiro/settings/mcp.json", "CLAUDE.md", ".github/copilot-instructions.md"),
+    ),
+    ["copilot", "claude", "kiro"],
+    "several, in the table's order",
+  );
+  // Where clientInUse's fallback reads every client in use, clientsSetUp reads none.
+  assert.ok(NAMES.every((name) => clientInUse(TABLE, name, present())));
+});
+
+test("chatName: a client's label without its closing parenthesis", () => {
+  assert.deepEqual(
+    TABLE.clients.map((client) => chatName(client)),
+    ["GitHub Copilot", "Codex", "Claude Code", "Kiro"],
+  );
 });
 
 test("no extension module copies the table: its labels, warning and companion keys appear in no source", () => {

@@ -112,6 +112,9 @@ from test_arxml_fixtures import FIXTURE_SCHEMA_FILENAMES, FIXTURES_DIR
 from test_arxml_symbol_and_port_init_writer import symbol_and_port_init_model_root
 from test_behavioural_emission import _mixed_composition_ports, behavioural_model
 from test_description_emission import _describe_model
+from test_one_name_in_two_packages_round_trip import EXACT_PAIR as ONE_NAME_EXACT_PAIR
+from test_one_name_in_two_packages_round_trip import GENERATED_FORM as ONE_NAME_GENERATED_FORM
+from test_one_name_in_two_packages_round_trip import imported as one_name_import
 from test_package_placement_writer import placed_model_root
 from test_value_type_range import _exchange_model
 from test_writer_defaults import EXCHANGE_MODEL_ROOT as COMPONENT_EXCHANGE_MODEL_ROOT
@@ -562,7 +565,9 @@ _VERSION_BY_SCHEMA_FILENAME = {version.schema_filename: version for version in A
 
 #: The reader fixtures that conform to the schema their ``xsi:schemaLocation`` declares
 #: (``test_arxml_fixtures.py`` checks only the declared filename).
-READER_FIXTURES_CONFORMING = frozenset({"composition_nested.arxml", "init_values.arxml"})
+READER_FIXTURES_CONFORMING = frozenset(
+    {"composition_nested.arxml", "init_values.arxml", "one_name_generated_form.arxml", "one_name_in_two_packages.arxml"}
+)
 
 #: The reader fixtures that do not conform, each with its measured diagnostic count (a record, not
 #: asserted). Debt: each was hand-crafted for a reader behaviour, and a fix moves the reader
@@ -600,6 +605,22 @@ class TestCommittedReaderFixturesConform:
         assert outcome.mode == MODE_XSD
         assert outcome.schema_error is False, outcome.messages
         assert not outcome.valid, f"{name} now conforms: move it to READER_FIXTURES_CONFORMING"
+
+
+class TestTheOneNamePairsExportConforms:
+    """The export of each one-name fixture's import, a component and a composition of one name in two packages.
+
+    Schema evidence only: ``test_one_name_in_two_packages_round_trip.py`` reads which path each element is written at.
+    """
+
+    @pytest.mark.parametrize("version", _CONFORMANCE_VERSIONS, ids=str)
+    @pytest.mark.parametrize("fixture", [ONE_NAME_EXACT_PAIR, ONE_NAME_GENERATED_FORM], ids=lambda path: path.stem)
+    def test_the_export_conforms(self, fixture: Path, version: ArxmlVersion, tmp_path: Path) -> None:
+        require_licensed_schema(version)
+        model_root, _report = one_name_import(fixture, tmp_path / "project")
+        output = tmp_path / f"{fixture.stem}-{version}.arxml"
+        generate_arxml(str(model_root), str(output), version=version)
+        _assert_conforms(str(output), version)
 
 
 @pytest.fixture(scope="module")

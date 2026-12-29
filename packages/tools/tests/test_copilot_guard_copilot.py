@@ -27,11 +27,13 @@ from copilot_guard_support import (
     DEEPLY_NESTED,
     MODEL_READ_REASON,
     NATIVE_DRIVES,
+    STORE_APPROVALS,
     decide_payload,
     guard_payload,
     run_guard,
     saved_answer_name,
     write_codex_hook,
+    write_links_store,
     write_unreadable_manifest,
 )
 from model_files import write_project_manifest
@@ -746,6 +748,53 @@ class TestCustomAgentAliases:
             assert "this call is denied" in err
 
 
+class TestCopilotCliCustomAgentTools:
+    """The read and search tools a Copilot CLI custom agent's profile may list, in the argument shapes it sends."""
+
+    def test_read_file_into_the_model_is_denied(self, project_dir: Path) -> None:
+        engine = project_dir / "model" / "swc" / "Engine.yaml"
+        for path in ("model/swc/Engine.yaml", str(engine)):
+            payload = guard_payload("read_file", project_dir, filePath=path, startLine=1, endLine=40)
+            assert decide_payload(payload, project_dir) == copilot_guard.Decision(allow=False, reason=MODEL_READ_REASON)
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("READ_FILE", {"filePath": "model/swc/Engine.yaml"}),
+            ("Grep_Search", {"query": "Engine"}),
+            ("File_Search", {"query": "**/*.yaml"}),
+            ("SEMANTIC_SEARCH", {"query": "engine"}),
+        ],
+    )
+    def test_the_camel_case_shape_and_any_case_of_the_names_are_judged(
+        self, project_dir: Path, tool: str, arguments: dict[str, Any]
+    ) -> None:
+        payload = {"toolName": tool, "toolArgs": json.dumps(arguments), "cwd": str(project_dir)}
+        assert not decide_payload(payload, project_dir).allow
+        readme = {"toolName": tool.lower(), "toolArgs": json.dumps({"filePath": "README.md"}), "cwd": str(project_dir)}
+        assert decide_payload(readme, project_dir).allow == (tool.lower() == "read_file")
+
+    def test_read_file_outside_the_model_is_allowed(self, project_dir: Path) -> None:
+        for path in ("README.md", str(project_dir / "README.md")):
+            payload = guard_payload("read_file", project_dir, filePath=path, startLine=1, endLine=5)
+            assert decide_payload(payload, project_dir).allow
+
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("grep_search", {"query": "Engine", "isRegexp": False, "includePattern": "notes/**"}),
+            ("file_search", {"query": "**/*.md"}),
+            ("semantic_search", {"query": "the engine component"}),
+        ],
+    )
+    def test_a_search_without_a_root_is_denied_anywhere_in_the_project(
+        self, project_dir: Path, tool: str, arguments: dict[str, Any]
+    ) -> None:
+        """They name no root, so each is rooted at the payload's directory; ``includePattern`` is not read."""
+        decision = decide_payload(guard_payload(tool, project_dir, **arguments), project_dir)
+        assert decision == copilot_guard.Decision(allow=False, reason=_SEARCH_REASON)
+
+
 class TestOtherTools:
     @pytest.mark.parametrize(
         "tool",
@@ -774,6 +823,22 @@ class TestOtherTools:
     def test_a_tool_name_that_is_not_a_string_is_allowed(self, project_dir: Path, tool: Any) -> None:
         payload = {"tool_name": tool, "tool_input": {"path": "model"}, "cwd": str(project_dir)}
         assert decide_payload(payload, project_dir).allow
+
+
+class TestTheLinksStoreUnderCopilot:
+    """Under Copilot the links store is not guarded: Copilot's rules judge only reads and searches of the model.
+
+    The limit the guide states for the approvals files; a later change of Copilot's rules shows up here."""
+
+    @pytest.mark.parametrize("tool", ["Edit", "Write"])
+    def test_an_edit_of_the_store_is_allowed(self, project_dir: Path, tool: str) -> None:
+        write_links_store(project_dir)
+        payload = guard_payload(tool, project_dir, path=STORE_APPROVALS, file_path=STORE_APPROVALS)
+        assert decide_payload(payload, project_dir).allow
+
+    def test_a_terminal_command_removing_the_store_is_allowed(self, project_dir: Path) -> None:
+        write_links_store(project_dir)
+        assert decide_payload(guard_payload("Bash", project_dir, command="rm -rf requirement-links"), project_dir).allow
 
 
 # The saved answer.

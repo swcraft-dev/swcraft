@@ -35,6 +35,8 @@ from swcraft_tools.cli.experiment_command import cmd_experiment
 from swcraft_tools.cli.guard_command import cmd_guard
 from swcraft_tools.cli.handover import cmd_agent, cmd_mcp_serve
 from swcraft_tools.cli.import_commands import (
+    PLAN_MOVED_EXIT,
+    QUESTIONS_OPEN_EXIT,
     UPDATE_RESOLVES_EXIT,
     cmd_import,
     cmd_import_component,
@@ -62,6 +64,8 @@ __all__ = [
     "DOCS_CONTENT_TYPES",
     "GuideRequestHandler",
     "MANIFEST_UNKNOWN_KEY_RULE",
+    "PLAN_MOVED_EXIT",
+    "QUESTIONS_OPEN_EXIT",
     "UPDATE_RESOLVES_EXIT",
     "cmd_agent",
     "cmd_change_report",

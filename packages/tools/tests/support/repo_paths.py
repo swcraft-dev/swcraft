@@ -9,6 +9,11 @@ import swcraft_tools
 #: The repository's root directory.
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
+#: The requirements interchange fixtures: the needs files, the survey and summary vectors and the Sphinx-Needs build.
+REQUIREMENTS_INTERCHANGE_FIXTURES = (
+    REPO_ROOT / "packages" / "tools" / "tests" / "fixtures" / "contracts" / "requirements-interchange"
+)
+
 #: The ``vehicle-architecture`` template inside the package, the path ``importlib.resources`` resolves.
 TEMPLATE_ROOT = Path(swcraft_tools.__file__).resolve().parent / "templates" / "vehicle-architecture"
 

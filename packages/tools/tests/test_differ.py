@@ -1171,6 +1171,24 @@ def test_reordering_memory_alone_produces_no_diff_at_all():
     assert layer_diff.is_empty
 
 
+def test_a_kept_field_added_removed_and_changed_is_reported_by_the_tools_name():
+    """``delivered`` is a mapping like ``memory``: each kept field is reported under its own name."""
+    old, new = (
+        make_snapshot(
+            requirements=[
+                Requirement(id="R", title="T", description="D", version=1, source="external", delivered=delivered)
+            ]
+        )
+        for delivered in ({"type": "F", "rev": 4, "reviewer": "A. Lang"}, {"type": "F", "rev": 5, "tags": ["abs"]})
+    )
+    diff = diff_snapshots(old, new)
+    change = _collection(diff.requirements, "R", "delivered")
+    assert (change.added, change.removed, change.reordered) == (["tags"], ["reviewer"], False)
+    assert [(item.key, item.changed_fields) for item in change.changed] == [("rev", [("value", 4, 5)])]
+    rendered = {line.strip() for line in format_diff(diff).splitlines()}
+    assert {"+ tags (added)", "- reviewer (removed)", "~ rev"} <= rendered
+
+
 def test_an_absent_memory_and_an_empty_memory_are_not_reported_as_differing():
     old = make_snapshot(swcs=[SWComponent(name="A")])
     new = make_snapshot(swcs=[SWComponent(name="A", memory={})])

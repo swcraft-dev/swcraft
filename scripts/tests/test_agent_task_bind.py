@@ -104,7 +104,6 @@ PRODUCT_RULE_NOT_APPLICABLE = {
     "17-largest-ram-consumer": "no-memory-consumer",
     "19-unallocated-requirements": "no-unallocated-requirement",
     "20-links-needing-confirmation": "no-stale-link",
-    "22-candidates-for-a-requirement": "fewer-than-three-candidates",
 }
 
 
@@ -211,8 +210,6 @@ def _right_reply(answer: dict[str, Any]) -> str:
     lines = []
     if "first_of" in answer:
         lines.append(f"{answer['first_of']['expected']}.")
-    for name in answer.get("candidates", {}).get("top", []):
-        lines.append(f"- {name}, sharing {', '.join(answer['candidates']['terms'][name])}")
     if "number" in answer:
         lines.append(f"It has {answer['number']}.")
     names = answer.get("mentions_all", [])
@@ -885,7 +882,7 @@ def test_a_rendered_question_passes_its_right_reply_and_fails_an_empty_one(
 
 
 # ---------------------------------------------------------------------------
-# The product-rule questions (09, 14, 17, 19, 20, 22), held to the CLI's own answers.
+# The product-rule questions (09, 14, 17, 19, 20), held to the CLI's own answers.
 # ---------------------------------------------------------------------------
 
 _RESOURCE = re.compile(r"^RESOURCE (\S+) \((core|memory)")
@@ -1269,57 +1266,6 @@ def test_20_on_the_showcase_is_the_committed_task(bound: dict[str, dict[str, Any
     assert task["expect"] == committed["expect"]
 
 
-def oracle_22_the_candidates_are_the_trace_searchs_places(model: Any, rendered: Any, tmp_path: Path) -> None:
-    copy = tmp_path / "project"
-    shutil.copytree(model.project, copy)
-    completed = subprocess.run(
-        [sys.executable, "-m", "swcraft_tools.cli", "experiment", "trace", "--format", "json",
-         "--project", (copy / "swcraft.yaml").as_posix()],
-        capture_output=True, text=True, encoding="utf-8", check=True,
-    )  # fmt: skip
-    entries = {entry["id"]: entry for entry in json.loads(completed.stdout)["requirements"]}
-    entry = entries[rendered.values["requirement"]]
-    places: dict[int, dict[str, Any]] = {}
-    for candidate in entry["candidates"]:
-        places.setdefault(candidate["place"], candidate["group"])
-    rule = _answer(rendered)["candidates"]
-    assert [places[place]["name"] for place in sorted(places)[: BIND.TOP_PLACES]] == rule["top"]
-    for place in sorted(places)[: BIND.TOP_PLACES]:
-        terms = {term for evidence in places[place]["evidence"] for term in evidence.get("terms", [])}
-        assert rule["terms"][places[place]["name"]] and set(rule["terms"][places[place]["name"]]) <= terms
-    # The first requirement by id that qualifies: none before it does.
-    for rid in sorted(entries, key=str):
-        if rid == rendered.values["requirement"]:
-            break
-        groups: dict[int, dict[str, Any]] = {}
-        for candidate in entries[rid]["candidates"]:
-            groups.setdefault(candidate["place"], candidate["group"])
-        top = [groups[place] for place in sorted(groups)[: BIND.TOP_PLACES]]
-        assert (
-            len(top) < BIND.TOP_PLACES
-            or len({group["name"] for group in top}) < BIND.TOP_PLACES
-            or not all(any(evidence.get("terms") for evidence in group["evidence"]) for group in top)
-        ), rid
-
-
-@pytest.mark.parametrize("name", MODELS)
-def test_22_the_candidates_are_the_trace_searchs_places(
-    name: str, bound: dict[str, dict[str, Any]], request: pytest.FixtureRequest, tmp_path: Path
-) -> None:
-    oracle_22_the_candidates_are_the_trace_searchs_places(
-        request.getfixturevalue(name), bound[name]["22-candidates-for-a-requirement"], tmp_path
-    )
-
-
-def test_22_on_the_showcase_is_the_committed_task(bound: dict[str, dict[str, Any]]) -> None:
-    task = BIND.render_task(
-        _templates()["22-candidates-for-a-requirement"], bound["showcase"]["22-candidates-for-a-requirement"]
-    )
-    committed = _committed("22-candidates-for-a-requirement")
-    assert task["prompt"] == committed["prompt"]
-    assert task["expect"] == committed["expect"]
-
-
 #: Each question template's recomputation by the product's own reads, on a model and the
 #: template's rendering there; the large bench's bindings are held to it too. 17's oracle is the
 #: showcase's committed task, 21's the committed phrase rule.
@@ -1335,16 +1281,7 @@ CLI_ORACLES = {
     "14-asil-b-count": oracle_14_the_count_is_the_effective_levels_query,
     "19-unallocated-requirements": oracle_19_the_unallocated_requirements_are_check_models_findings,
     "20-links-needing-confirmation": oracle_20_the_links_are_check_models_needs_confirmation_findings,
-    "22-candidates-for-a-requirement": oracle_22_the_candidates_are_the_trace_searchs_places,
 }
-
-
-def test_the_trace_search_writes_nothing_into_the_project(showcase: Any, tmp_path: Path) -> None:
-    copy = tmp_path / "project"
-    shutil.copytree(showcase.project, copy)
-    before = sorted(path.relative_to(copy).as_posix() for path in copy.rglob("*"))
-    BIND.bind(BIND.BoundModel.load(copy / "swcraft.yaml"), _templates()["22-candidates-for-a-requirement"])
-    assert sorted(path.relative_to(copy).as_posix() for path in copy.rglob("*")) == before
 
 
 # ---------------------------------------------------------------------------

@@ -1,12 +1,11 @@
-"""Trace Apply's report in two forms, and ``experiment trace --apply FILE --report PATH``.
+"""Apply's report in two forms.
 
 ``trace_apply.render_report`` (stdout, a ``--report`` PATH not ending in ``.md``) and
 ``trace_apply.render_report_markdown`` (a PATH ending in ``.md``: the report document with tables) are
 spelled from one list of facts, ``_report_parts``. These tests hold that from the outside: every section
 the text form prints has its table in the Markdown, one row per printed entry, naming the same
 requirement; the counts of the Markdown's *Result* table are the ``Summary:`` line's. The text form keeps
-its bytes. The CLI half: the file written after the run, the refusals before the pin, and a write that
-fails after the apply.
+its bytes. The command line's ``--report`` is ``test_requirement_links_apply.py``'s and ``test_cli_links.py``'s.
 
 What it does not reach: a Markdown renderer (the tests read the escaped text back; the
 extension's tab renders the file with VS Code's own renderer), and the panel, whose parsers read
@@ -21,11 +20,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
-from swcraft_tools import cli, trace_apply
-from swcraft_tools.trace_apply import render_report, render_report_markdown, run_apply, run_time_text
+from link_store_support import OUTSIDE, PLANT, approval, imported_project, write_store
+from swcraft_tools import trace_apply
+from swcraft_tools.project import SwcraftProject
+from swcraft_tools.trace_apply import render_report, render_report_markdown, run_links_apply, run_time_text
 from test_import_report_markdown import _literal
-from trace_models import OUT, STEP, TOP, ApplyProject, apply_model, confirming, tree
+from trace_models import CTL, OUT, STEP, TOP, ApplyProject, apply_model
 
 #: The run's time in these tests: a fixed local time one hour east of UTC.
 NOW = datetime(2026, 11, 9, 13, 6, 41, tzinfo=timezone(timedelta(hours=1)))
@@ -35,7 +35,6 @@ WHEN = "2026-11-09 13:06 (UTC+01:00)"
 SECTIONS = {
     "Links to write": ("Links to write", "Links written"),
     "Links to confirm": ("Links to confirm", "Links confirmed"),
-    "Rejections to record": ("Rejections to record", "Rejections recorded"),
     "Already done": ("Already done", "Already done"),
     "Stale": ("Stale (skipped)", "Stale (skipped)"),
     "Allocated levels raised": ("Allocated levels raised", "Allocated levels raised"),
@@ -62,44 +61,57 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def project(tmp_path: Path) -> ApplyProject:
-    """A project whose proposals file accepts one port link, rejects one and confirms one."""
+    """A project whose approvals write one port link and confirm one."""
     project = ApplyProject(tmp_path, apply_model())
-    project.write(confirming(project, {"SR-2": [(OUT, "accept"), (TOP, "reject")]}))
+    project.write(project.approve({"SR-1": CTL, "SR-2": OUT}))
     return project
 
 
 def _stale(project: ApplyProject) -> ApplyProject:
-    project.write(project.propose({"SR-2": [(TOP, "accept")]}))
+    project.write(project.approve({"SR-2": TOP}))
     (project.root / "requirements" / "SR-2.yaml").unlink()
     return project
 
 
 def _done(project: ApplyProject) -> ApplyProject:
-    run_apply(project.project, project.proposals, dry_run=False)
+    project.run()
     return project
 
 
 def _rich(tmp_path: Path) -> ApplyProject:
-    """Every section at once.
+    """Every section an approval reaches at once.
 
-    A write, a confirm, a reject, one already done, one stale, a raised level, one not written."""
+    A write, a confirm, one already done, one stale, a raised level, one not written."""
     model = apply_model()
     model.get("requirements/SR-2.yaml")["asil"] = "C"
+    model.requirement("SR-4", "Step", "The step shall run")
+    model.requirement("SR-5", "Lamp log", "The lamp state shall be kept")
     project = ApplyProject(tmp_path, model)
-    document = confirming(
-        project,
-        {"SR-2": [(OUT, "accept"), (TOP, "accept"), (STEP, "reject")], "SR-3": [(OUT, "accept"), (TOP, "reject")]},
-    )
-    project.write(document)
-    # After the search: SR-3 changes (both its items stale), and Top's list becomes a flow list over several
-    # lines, a form Apply does not edit (SR-2 on Top not written).
-    project.edit("requirements/SR-3.yaml", lambda d: d.update(description="The lamp state shall be logged"))
-    (project.root / "compositions" / "Top.yaml").write_text(
-        "title: Top\nname: Top\ndescription: the top composition\nsatisfies: [\n  SR-9@1]\n",
+    project.edit("swc/app/Ctl.yaml", lambda d: d["runnables"][0].update(satisfies=["SR-4@1"]))
+    project.write(project.approve({"SR-1": CTL, "SR-2": OUT, "SR-3": TOP, "SR-4": STEP, "SR-5": OUT}))
+    # After the approvals: SR-5 changes (stale), and Top's list becomes a flow list over several lines, a form
+    # Apply does not edit (SR-3 on Top not written).
+    project.edit("requirements/SR-5.yaml", lambda d: d.update(description="The lamp state shall be logged"))
+    (project.root / "hardware" / "Top.yaml").write_text(
+        "kind: processor\nname: Top\ndescription: the top processor\nsatisfies: [\n  SR-9@1]\n",
         encoding="utf-8",
         newline="\n",
     )
     return project
+
+
+#: The Markdown *Result* table's labels, dry run and applied, by the count the ``Summary:`` line names.
+RESULT_COUNTS = {
+    "Links to write": "written",
+    "Links written": "written",
+    "Links to confirm": "confirmed",
+    "Links confirmed": "confirmed",
+    "Already done": "already done",
+    "Stale (skipped)": "stale",
+    "Not written (edit by hand)": "not written",
+    "Files to change": "files",
+    "Files changed": "files",
+}
 
 
 def _text_sections(text: str) -> dict[str, list[str]]:
@@ -162,21 +174,25 @@ class TestTheTwoFormsCarryTheSameFacts:
 
     @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "applied"])
     def test_the_result_table_holds_the_summary_lines_counts(self, tmp_path: Path, dry_run: bool) -> None:
+        """Every row is the Summary: line's count; a count the table leaves out is zero."""
         plan = _rich(tmp_path).plan()
         summary = re.search(r"^Summary: (.*)$", render_report(plan, dry_run=dry_run), re.M)
         assert summary is not None
-        counts = [int(each) for each in re.findall(r"\d+", summary.group(1))]
+        counts = {name: int(count) for count, name in re.findall(r"(\d+) ([a-z ]+?)(?:,|;|$)", summary.group(1))}
         result = _markdown_tables(render_report_markdown(plan, dry_run=dry_run, now=NOW))["Result"]
-        assert [int(row[1]) for row in result[1:]] == counts
+        shown = {RESULT_COUNTS[label]: int(count) for label, count in result[1:]}
+        assert shown == {name: count for name, count in counts.items() if name in shown}
+        assert all(count == 0 for name, count in counts.items() if name not in shown)
+        assert len(shown) >= 5
 
     def test_the_run_hands_back_both_forms_of_one_plan(self, project: ApplyProject) -> None:
-        run = run_apply(project.project, project.proposals, dry_run=True, markdown=True)
+        run = project.run(dry_run=True, markdown=True)
         assert run.report == render_report(run.plan, dry_run=True)
         assert run.markdown == render_report_markdown(run.plan, dry_run=True, now=NOW)
 
     def test_the_run_reads_its_own_clock_unless_given_a_time(self, project: ApplyProject) -> None:
         later = NOW + timedelta(days=1)
-        run = run_apply(project.project, project.proposals, dry_run=True, now=later, markdown=True)
+        run = project.run(dry_run=True, now=later, markdown=True)
         assert run.markdown is not None
         assert "Preview made 2026-11-10 13:06 (UTC+01:00) — nothing was written." in run.markdown
 
@@ -188,7 +204,7 @@ class TestTheTwoFormsCarryTheSameFacts:
 
         monkeypatch.setattr(trace_apply, "_clock", refuse)
         monkeypatch.setattr(trace_apply, "render_report_markdown", refuse)
-        run = run_apply(project.project, project.proposals, dry_run=False)
+        run = project.run()
         assert run.markdown is None
         assert run.written
 
@@ -210,42 +226,25 @@ class TestTheMarkdownForm:
         plan = project.plan()
         markdown = render_report_markdown(plan, dry_run=True, now=NOW)
         lines = markdown.splitlines()
-        assert lines[:5] == [
-            "# Trace Apply Report — search 'trace'",
-            "",
-            f"Preview made {WHEN} — nothing was written.",
-            "",
-            # the fixture's proposals carry a placeholder model digest
-            "The model has changed since the search.",
-        ]
-        assert markdown.count("Trace Apply Report") == 1
+        assert lines[:3] == ["# Write links to the model", "", f"Preview made {WHEN} — nothing was written."]
         assert [line for line in lines if line.startswith("## ")] == [
             "## Result",
             "## Links to write",
             "## Links to confirm",
-            "## Rejections to record",
         ]
         tables = _markdown_tables(markdown)
         assert tables["Result"] == [
             ["Result", "Count"],
             ["Links to write", "1"],
             ["Links to confirm", "1"],
-            ["Rejections to record", "1"],
-            ["Already done", "0"],
-            ["Stale (skipped)", "0"],
-            ["Not written (edit by hand)", "0"],
-            ["Still undecided", "0"],
             ["Files to change", "1"],
         ]
         assert tables["Links to write"] == [
             ["Element (kind)", "Requirement", "Version"],
             ["pOut (port of SWC Ctl)", "SR-2", "1"],
         ]
-        assert tables["Links to confirm"] == [
-            ["Element (kind)", "Requirement", "Version"],
-            ["Ctl (SWC)", "SR-1", "1 → 2"],
-        ]
-        assert tables["Rejections to record"] == [["Element (kind)", "Requirement"], ["Top (Composition)", "SR-2"]]
+        assert tables["Links to confirm"][1][:2] == ["Ctl (SWC)", "SR-1"]
+        assert tables["Links to confirm"][1][2].startswith("1 → 2")
         assert lines[-1] == f"<small>Plan digest, for --expect-plan: {plan.digest}</small>"
         assert "Summary:" not in markdown and "No change." not in markdown
         assert markdown.endswith("\n") and not markdown.endswith("\n\n")
@@ -257,33 +256,26 @@ class TestTheMarkdownForm:
             "## Result",
             "## Links written",
             "## Links confirmed",
-            "## Rejections recorded",
         ]
         labels = [row[0] for row in _markdown_tables(markdown)["Result"][1:]]
-        assert labels == [
-            "Links written",
-            "Links confirmed",
-            "Rejections recorded",
-            "Already done",
-            "Stale (skipped)",
-            "Not written (edit by hand)",
-            "Still undecided",
-            "Files changed",
-        ]
+        assert labels == ["Links written", "Links confirmed", "Files changed"]
 
     def test_each_reasoned_section_and_the_raised_levels(self, tmp_path: Path) -> None:
         tables = _markdown_tables(render_report_markdown(_rich(tmp_path).plan(), dry_run=True, now=NOW))
         assert tables["Stale (skipped)"] == [
             ["Element (kind)", "Requirement", "Reason"],
-            ["pOut (port of SWC Ctl)", "SR-3", "SR-3 changed since the search (same version); search again"],
-            ["Top (Composition)", "SR-3", "SR-3 changed since the search (same version); search again"],
+            [
+                "pOut (port of SWC Ctl)",
+                "SR-5",
+                "SR-5 changed since you approved it (same version); approve it again",
+            ],
         ]
         assert tables["Not written (edit by hand)"] == [
             ["Element (kind)", "Requirement", "Reason"],
             [
-                "Top (Composition)",
-                "SR-2",
-                "its satisfies list is a flow list over several lines, a form Apply does not edit; add SR-2@1 by hand",
+                "Top (Processor)",
+                "SR-3",
+                "its satisfies list is a flow list over several lines, a form Apply does not edit; add SR-3@1 by hand",
             ],
         ]
         assert tables["Allocated levels raised"] == [
@@ -303,7 +295,7 @@ class TestTheMarkdownForm:
         model.get("requirements/SR-2.yaml")["asil"] = "D"
         model.get("swc/app/Ctl.yaml")["asil"] = "C"
         project = ApplyProject(tmp_path, model)
-        plan = project.plan(project.propose({"SR-2": [(OUT, "accept")]}))
+        plan = project.plan(project.approve({"SR-2": OUT}))
         rows = _markdown_tables(render_report_markdown(plan, dry_run=True, now=NOW))["Allocated levels raised"]
         assert rows[1:] == [["Ctl", "B", "D", "C"]]
 
@@ -316,18 +308,12 @@ class TestTheMarkdownForm:
         model = apply_model()
         model.requirement("R-ODD", "Odd", "An odd identifier")
         project = ApplyProject(tmp_path, model)
-        plan = project.plan(project.propose({"R-ODD": [(TOP, "accept")]}))
+        plan = project.plan(project.approve({"R-ODD": TOP}))
         replace = trace_apply.dataclasses.replace
         plan = replace(plan, items=tuple(replace(item, requirement="*R|1*") for item in plan.items))
         markdown = render_report_markdown(plan, dry_run=True, now=NOW)
-        assert "| Top (Composition) | \\*R\\|1\\* | 1 |" in markdown
-        assert _markdown_tables(markdown)["Links to write"][1] == ["Top (Composition)", "*R|1*", "1"]
-
-    def test_the_search_name_is_escaped_in_the_title(self, project: ApplyProject) -> None:
-        plan = project.plan()
-        odd = trace_apply.dataclasses.replace(plan, name="a_b #1")
-        first = render_report_markdown(odd, dry_run=True, now=NOW).splitlines()[0]
-        assert first == "# Trace Apply Report — search 'a\\_b \\#1'"
+        assert "| Top (Processor) | \\*R\\|1\\* | 1 |" in markdown
+        assert _markdown_tables(markdown)["Links to write"][1] == ["Top (Processor)", "*R|1*", "1"]
 
     @pytest.mark.parametrize(
         ("now", "text"),
@@ -363,147 +349,81 @@ class TestTheMarkdownForm:
         plan = project.plan()
         text = render_report(plan, dry_run=True)
         assert text.splitlines()[:4] == [
-            "Trace apply: proposals of the search 'trace' (the model has changed since the search)",
+            "Write links to the model",
             "Dry run: nothing was written.",
-            "Summary: 1 written, 1 confirmed, 1 rejected, 0 already done, 0 stale, 0 not written, 0 undecided; 1 files",
+            "Summary: 1 written, 1 confirmed, 0 rejected, 0 already done, 0 stale, 0 not written, 0 undecided; 1 files",
             f"Plan: {plan.digest}",
         ]
         assert "\n\nLinks to write:\n  " in text
 
 
-# ---------------------------------------------------------------------------
-# The CLI: `--report PATH` on `--apply`
-# ---------------------------------------------------------------------------
+class TestTheLinksWords:
+    """``swcraft links apply``'s report: the facts in the words of writing approved links."""
 
+    @pytest.fixture
+    def linked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> SwcraftProject:
+        project = imported_project(tmp_path / "links", monkeypatch, capsys)
+        valve = {"kind": "swc", "owner": None, "name": "Valve"}
+        write_store(project, PLANT, [approval(project, "PL-3", valve), approval(project, "PL-4", OUTSIDE)], [])
+        return project
 
-def _run(argv: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
-    monkeypatch.setattr("sys.argv", ["swcraft", "experiment", *argv])
-    try:
-        cli.main()
-        code = 0
-    except SystemExit as exc:
-        code = int(exc.code or 0)
-    captured = capsys.readouterr()
-    return code, captured.out, captured.err
+    def test_the_text_form(self, linked: SwcraftProject) -> None:
+        run = run_links_apply(linked, dry_run=True)
+        lines = run.report.splitlines()
+        assert lines[:4] == [
+            "Write links to the model",
+            "Dry run: nothing was written.",
+            "Summary: 1 written, 0 confirmed, 0 rejected, 0 already done, 1 stale, 0 not written, 0 undecided; 1 files",
+            f"Plan: {run.plan.digest}",
+        ]
+        assert "  PL-4 on SWC 'Outside': an external stub is never linked; approve it again" in lines
+        assert "search" not in run.report
 
-
-def _argv(project: ApplyProject, *extra: str) -> list[str]:
-    return ["trace", "--apply", str(project.proposals), "--project", str(project.manifest), *extra]
-
-
-def _pin(manifest: Path) -> None:
-    data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-    data["toolchain_version"] = "9.9.9"
-    manifest.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8", newline="\n")
-
-
-class TestTheReportFile:
     @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "applied"])
-    def test_a_md_path_gets_the_markdown_form(
-        self, project: ApplyProject, tmp_path: Path, monkeypatch, capsys, dry_run: bool
-    ) -> None:
-        expected = run_apply(project.project, project.proposals, dry_run=True, markdown=True)
-        report = tmp_path / "apply-report.MD"
-        flags = ["--dry-run"] if dry_run else []
-        code, out, err = _run(_argv(project, *flags, "--report", str(report)), monkeypatch, capsys)
-        assert code == 0, err
-        written = report.read_text(encoding="utf-8")
-        assert out == (expected.report if dry_run else expected.report.replace("Dry run: nothing was written.\n", ""))
-        assert written == render_report_markdown(expected.plan, dry_run=dry_run, now=NOW)
-        assert f"Preview made {WHEN}" in written if dry_run else f"Applied {WHEN}." in written
-        assert report.read_bytes().count(b"\r") == 0
-        assert (project.dir / "trace-decisions.yaml").is_file() is not dry_run
-
-    def test_any_other_path_gets_the_printed_text(self, project: ApplyProject, tmp_path: Path, monkeypatch, capsys):
-        report = tmp_path / "apply-report.txt"
-        code, out, err = _run(_argv(project, "--dry-run", "--report", str(report)), monkeypatch, capsys)
-        assert code == 0, err
-        assert report.read_text(encoding="utf-8") == out
-
-    def test_format_json_writes_the_printed_document_to_any_other_path(
-        self, project: ApplyProject, tmp_path: Path, monkeypatch, capsys
-    ) -> None:
-        report = tmp_path / "apply-report.json"
-        argv = _argv(project, "--dry-run", "--format", "json", "--report", str(report))
-        code, out, err = _run(argv, monkeypatch, capsys)
-        assert code == 0, err
-        assert out.startswith("{")
-        assert report.read_text(encoding="utf-8") == out
-
-    def test_format_json_prints_the_document_and_writes_the_report(
-        self, project: ApplyProject, tmp_path: Path, monkeypatch, capsys
-    ) -> None:
-        expected = run_apply(project.project, project.proposals, dry_run=True, markdown=True)
-        report = tmp_path / "apply-report.md"
-        argv = _argv(project, "--dry-run", "--format", "json", "--report", str(report))
-        code, out, err = _run(argv, monkeypatch, capsys)
-        assert code == 0, err
-        assert out.startswith("{")
-        assert report.read_text(encoding="utf-8") == expected.markdown
+    def test_the_markdown_form(self, linked: SwcraftProject, dry_run: bool) -> None:
+        markdown = render_report_markdown(run_links_apply(linked, dry_run=True).plan, dry_run=dry_run, now=NOW)
+        assert markdown.splitlines()[:3] == [
+            "# Write links to the model",
+            "",
+            f"Preview made {WHEN} — nothing was written." if dry_run else f"Applied {WHEN}.",
+        ]
+        assert _markdown_tables(markdown)["Stale (skipped)"][1] == [
+            "Outside (SWC)",
+            "PL-4",
+            "an external stub is never linked; approve it again",
+        ]
+        assert "search" not in markdown.lower()
 
     @pytest.mark.parametrize(
-        "argv",
+        ("dry_run", "labels"),
         [
-            ["trace", "--report", "r.md"],
-            ["trace", "--documents", "--report", "r.md"],
-            ["allocation", "--report", "r.md"],
+            (True, [["Links to write", "1"], ["Stale (skipped)", "1"], ["Files to change", "1"]]),
+            (False, [["Links written", "1"], ["Stale (skipped)", "1"], ["Files changed", "1"]]),
         ],
-        ids=["search", "documents", "allocation"],
+        ids=["dry-run", "applied"],
     )
-    def test_report_without_apply_is_refused_by_name_before_the_pin(
-        self, project: ApplyProject, monkeypatch, capsys, argv: list[str]
+    def test_the_result_table_lists_only_what_happens(
+        self, linked: SwcraftProject, dry_run: bool, labels: list[list[str]]
     ) -> None:
-        _pin(project.manifest)
-        before = tree(project.dir)
-        code, out, err = _run([*argv, "--project", str(project.manifest)], monkeypatch, capsys)
-        assert (code, out, err) == (1, "", "Error: --report applies only to --apply.\n")
-        assert tree(project.dir) == before
+        """Each form from its own run: the applied one from the run that wrote the link."""
+        markdown = run_links_apply(linked, dry_run=dry_run, now=NOW, markdown=True).markdown
+        assert markdown is not None
+        assert _markdown_tables(markdown)["Result"] == [["Result", "Count"], *labels]
 
-    def test_the_apply_only_refusals_come_first(self, project: ApplyProject, monkeypatch, capsys) -> None:
-        argv = ["trace", "--dry-run", "--report", "r.md", "--project", str(project.manifest)]
-        assert _run(argv, monkeypatch, capsys)[2] == "Error: --dry-run applies only to --apply.\n"
-
-    def test_a_missing_directory_is_refused_before_the_pin_and_the_run(
-        self, project: ApplyProject, tmp_path: Path, monkeypatch, capsys
+    def test_an_empty_plan_still_names_the_links_and_the_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        _pin(project.manifest)
-        before = tree(project.dir)
-        report = tmp_path / "absent" / "r.md"
-        code, out, err = _run(_argv(project, "--report", str(report)), monkeypatch, capsys)
-        assert (code, out) == (1, "")
-        assert err == f"Error: --report {report}: the directory {report.parent} does not exist.\n"
-        assert tree(project.dir) == before
-
-    @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "applied"])
-    def test_a_write_that_fails_after_the_run_says_the_run_was_done(
-        self, project: ApplyProject, tmp_path: Path, monkeypatch, capsys, dry_run: bool
-    ) -> None:
-        report = tmp_path / "r.md"
-        real_write_text = Path.write_text
-
-        def write_text(self: Path, *args: Any, **kwargs: Any) -> int:
-            if self == report:
-                raise OSError(28, "No space left on device")
-            return real_write_text(self, *args, **kwargs)
-
-        monkeypatch.setattr(Path, "write_text", write_text)
-        flags = ["--dry-run"] if dry_run else []
-        code, out, err = _run(_argv(project, *flags, "--report", str(report)), monkeypatch, capsys)
-        monkeypatch.undo()
-        assert code == 1
-        assert out.startswith("Trace apply: proposals of the search 'trace'")
-        done = "the dry run completed" if dry_run else "the decisions were applied"
-        assert err == (
-            f"Error: {done} and its report printed, but --report {report} could not be written "
-            "(No space left on device).\n"
+        project = imported_project(tmp_path / "empty", monkeypatch, capsys)
+        run = run_links_apply(project, dry_run=True)
+        result = _markdown_tables(render_report_markdown(run.plan, dry_run=True, now=NOW))["Result"]
+        assert result == [["Result", "Count"], ["Links to write", "0"], ["Files to change", "0"]]
+        assert run.report.splitlines()[2] == (
+            "Summary: 0 written, 0 confirmed, 0 rejected, 0 already done, 0 stale, 0 not written, 0 undecided; 0 files"
         )
-        assert (project.dir / "trace-decisions.yaml").is_file() is not dry_run
-        assert not report.exists()
 
-    def test_a_refused_apply_writes_no_report(self, project: ApplyProject, tmp_path: Path, monkeypatch, capsys):
-        report = tmp_path / "r.md"
-        code, _out, err = _run(
-            _argv(project, "--expect-plan", "sha256:0", "--report", str(report)), monkeypatch, capsys
-        )
-        assert code == 1 and err.startswith("Error: the plan changed")
-        assert not report.exists()
+    def test_the_json_form_is_its_own_kind(self, linked: SwcraftProject) -> None:
+        document = run_links_apply(linked, dry_run=True).document
+        assert (document["kind"], document["schemaVersion"]) == ("link-apply", 1)
+        assert [entry["reason"] for entry in document["stale"]] == ["an external stub is never linked"]

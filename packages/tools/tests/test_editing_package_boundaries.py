@@ -226,6 +226,9 @@ class TestTheDeclaredImportListIsExact:
             # The registry derives the `uuid` field immutable from the leaf's field name.
             "element_identity",
             "identifier",
+            # `editing/link_confirmation.py` builds a link site's address with the
+            # kept leaf's `site_target`; the leaf imports nothing of `editing`.
+            "link_identity",
             "model_registry",
             "model_state",
             # Pass D builds one view of the staged tree and hands it to the
@@ -248,12 +251,9 @@ class TestTheDeclaredImportListIsExact:
             # The guard reads a component's links through `trace`, the one spelling
             # of the link grammar; `trace` imports nothing that imports `editing`.
             "trace",
-            # `editing/trace_candidates.py` answers `find` by calling the trace
-            # search and reading the rejected decisions as `experiment trace` does:
-            # a second ranker or reader would be a second truth. Neither module
-            # imports `editing`, so the edges are no cycle.
-            "trace_records",
-            "trace_search",
+            # `editing/link_confirmation.py` addresses a link site by the leaf's
+            # `TargetAddress`; the leaf imports the standard library alone.
+            "trace_address",
             "validator",
             # `editing/diagnosis.py` reuses the event short-name counter from its
             # defining module, a member of the `validator` package already listed.

@@ -47,8 +47,9 @@ test("a command reads its controller when it runs, never when the table is built
   const table = commandTable(controllers);
   const later = recordingControllers();
   controllers.reportRuns = later.reportRuns;
-  controllers.traceLinks = later.traceLinks;
-  for (const id of ["swcraft.metrics", "swcraft.traceApply"]) {
+  controllers.linkingTab = later.linkingTab;
+  controllers.tracePageTab = later.tracePageTab;
+  for (const id of ["swcraft.metrics", "swcraft.linkRequirements", "swcraft.showTraceability"]) {
     const entry = table.find((candidate) => candidate.id === id);
     assert.ok(entry !== undefined);
     await runToTheEnd(entry.run);
@@ -56,16 +57,19 @@ test("a command reads its controller when it runs, never when the table is built
   assert.deepEqual(controllers.calls, [], "the recorders the table was built over saw nothing");
   assert.deepEqual(
     later.calls.map(({ member }) => member),
-    ["reportRuns.metrics", "traceLinks.traceApplyCommand"],
+    ["reportRuns.metrics", "linkingTab.open", "tracePageTab.open"],
   );
-  // Before registerCommands() builds it, `traceLinks` is undefined and its commands do nothing.
-  controllers.traceLinks = undefined;
-  assert.equal(table.find((entry) => entry.id === "swcraft.traceApply")?.run(), undefined);
+  // Before registerCommands() builds them, `linkingTab` and `tracePageTab` are undefined and
+  // their commands do nothing.
+  controllers.linkingTab = undefined;
+  controllers.tracePageTab = undefined;
+  assert.equal(table.find((entry) => entry.id === "swcraft.showTraceability")?.run(), undefined);
+  assert.equal(table.find((entry) => entry.id === "swcraft.linkRequirements")?.run(), undefined);
 });
 
 test("every entry of the table calls its one member with what it is handed, by identity", async () => {
   // One row per command, so two entries that share a controller (exportComponent and
-  // importComponent, the trace node commands) cannot swap unseen, and each makes exactly one call:
+  // importComponent, the Impact view's three) cannot swap unseen, and each makes exactly one call:
   // the table has no logic of its own; each runs to its end (`runToTheEnd()`), so a second call
   // after an `await` counts. FIRST and SECOND stand for the
   // two arguments VS Code hands the command, SESSION and CHANNEL for the guide's; any other value
@@ -90,28 +94,14 @@ test("every entry of the table calls its one member with what it is handed, by i
     "swcraft.importComponent": none("exchangeFlows.importComponent"),
     "swcraft.importRequirements": none("exchangeFlows.importRequirements"),
     "swcraft.experimentAllocation": ["reportRuns.experiment", "allocation"],
-    "swcraft.experimentTrace": ["reportRuns.experiment", "trace"],
-    "swcraft.traceMarkStrong": none("traceLinks.traceMarkStrongCommand"),
-    "swcraft.traceClear": none("traceLinks.traceClearCommand"),
-    "swcraft.traceApply": none("traceLinks.traceApplyCommand"),
-    "swcraft.traceOpenReport": none("traceLinks.traceOpenReportCommand"),
-    "swcraft.traceOpenProposals": none("traceLinks.traceOpenProposalsCommand"),
-    "swcraft.traceAccept": node("traceLinks.traceAcceptCommand"),
-    "swcraft.traceReject": node("traceLinks.traceRejectCommand"),
-    "swcraft.traceUndoReject": node("traceLinks.traceUndoRejectCommand"),
-    "swcraft.traceOpenElement": node("traceLinks.traceOpenElementCommand"),
-    "swcraft.traceChooseElement": node("traceLinks.traceChooseElementCommand"),
-    "swcraft.traceNewSearch": none("traceLinks.traceNewSearchCommand"),
-    "swcraft.traceChooseMode": node("traceLinks.traceChooseModeCommand"),
-    "swcraft.traceOtherElement": node("traceLinks.traceOtherElementCommand"),
-    "swcraft.traceOpenRequirement": node("traceLinks.traceOpenRequirementCommand"),
-    "swcraft.traceRemoveChoice": node("traceLinks.traceRemoveChoiceCommand"),
+    "swcraft.linkRequirements": none("linkingTab.open"),
     "swcraft.changeReport": none("reportRuns.changeReport"),
     "swcraft.impact": ["impactView.ask", FIRST, SECOND],
     "swcraft.impactRefresh": none("impactView.refresh"),
     "swcraft.impactOpen": node("impactView.open"),
     "swcraft.resourceReport": ["resourceView.press", { report: true }],
     "swcraft.metrics": none("reportRuns.metrics"),
+    "swcraft.showTraceability": none("tracePageTab.open"),
     "swcraft.resourcesRefresh": ["resourceView.press", { report: false }],
     "swcraft.resourcesOpen": node("resourceView.open"),
     "swcraft.onboardProject": none("onboardProject.run"),

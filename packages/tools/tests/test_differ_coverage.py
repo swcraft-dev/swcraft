@@ -497,8 +497,10 @@ _SAMPLE: dict[type[BaseModel], BaseModel] = {
         title="Speed",
         description="Report the speed.",
         version=1,
-        source="architecture",
+        source="external",
         derived_from=["REQ-000@1"],
+        # Filled, so the mapping has a first entry to perturb; an external one, as only an import fills it.
+        delivered={"type": "Functional", "tags": ["speed", "display"]},
     ),
     Task: Task(
         name="Task10ms",

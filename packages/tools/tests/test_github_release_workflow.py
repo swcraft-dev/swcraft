@@ -377,6 +377,12 @@ class TestHostSteps:
         assert set(sums) == {"x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"}
         assert all(len(values) == 1 for values in sums.values()), sums
 
+    def test_the_pinned_proto_loads_its_plugins_from_the_publishers_present_registry(self) -> None:
+        """The pinned release's own default, ``ghcr.io/moonrepo``, was closed by a rename: every download fails."""
+        env = _workflow()["env"]
+        assert tuple(int(part) for part in env["PROTO_CLI_VERSION"].split(".")) < (0, 65, 3), "drop the variable"
+        assert env["PROTO_BUILTIN_REGISTRY_NAMESPACE"] == "titon"
+
     def test_every_proto_download_retries(self) -> None:
         """A transient network error on one platform's download would fail the whole release."""
         downloads = [

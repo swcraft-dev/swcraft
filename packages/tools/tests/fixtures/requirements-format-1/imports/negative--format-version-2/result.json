@@ -1,0 +1,18 @@
+{
+  "case": "negative--format-version-2",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/format-version-2.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/format-version-2.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/format-version-2.json: /format_version: must be 1: format 1 is the one needs.json format this reader knows\n",
+  "written": [],
+  "removed": []
+}

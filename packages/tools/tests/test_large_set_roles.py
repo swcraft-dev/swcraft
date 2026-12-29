@@ -587,7 +587,7 @@ def about_one_word(m: Model) -> list[str]:
 
 
 def hub_requirement(m: Model) -> str:
-    """Bench task 22: the unallocated requirement whose text names a hub."""
+    """The unallocated requirement whose text names a hub."""
     [rid] = [rid for rid in unallocated(m) if "hub" in _text(m, rid).split()]
     return rid
 
@@ -785,8 +785,6 @@ ROLES: list[Role] = [
         ["Rq02abcdef", *(f"Rq{n:02d}abcdef" for n in range(4, 16)), "Rq17abcdef", "Rq18abcdef", "Rq20abcdef"],
         about_neither_word,
     ),
-    # 22: the requirement the trace search is asked about.
-    Role("22-candidates-for-a-requirement", "Rq17abcdef", hub_requirement),
     # 23: the port and the requirement it is linked to.
     Role("23-link-a-port-to-a-requirement", ("Swc075abcdefghij", "P1"), unlinked_two_way_provide_port),
     Role("23-link-a-port-to-a-requirement", "Rq03abcdef", spread_about_supply_voltage),
@@ -814,7 +812,6 @@ ROLES: list[Role] = [
     Role(BENCH_MODULE, "Ts31abcde", idle_task_on_hub_core),
     Role(BENCH_MODULE, "Rq03abcdef", spread_about_supply_voltage),
     Role(BENCH_MODULE, "Rq01abcdefghijk", stale),
-    Role(BENCH_MODULE, "Rq17abcdef", hub_requirement),
 ]
 
 #: What the change tasks add, by layer: a name the bench already holds would make the new element an old one.

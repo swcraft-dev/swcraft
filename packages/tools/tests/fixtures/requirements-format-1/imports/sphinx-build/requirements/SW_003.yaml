@@ -1,0 +1,11 @@
+id: SW_003
+title: Brake light
+description: The software shall switch the brake light on with every brake request.
+req_type: req
+version: 1
+source: external
+derived_from:
+- SYS_001@1
+asil: QM
+document: index
+baseline: SYS-2.1

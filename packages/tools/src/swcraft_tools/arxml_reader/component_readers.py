@@ -1249,6 +1249,10 @@ def _read_delegation_connector(child: ET.Element, comp_path: str) -> DelegationC
     )
 
 
+#: The blocks of a composition whose children share its name space, by their tag.
+_COMPOSITION_BLOCKS = frozenset({"PORTS", "COMPONENTS", "CONNECTORS"})
+
+
 def read_composition(entry: RawElement, skip_log: SkipLog) -> CompositionInfo:
     node = entry.node
     assembly_connectors: list[AssemblyConnectorInfo] = []
@@ -1283,6 +1287,7 @@ def read_composition(entry: RawElement, skip_log: SkipLog) -> CompositionInfo:
         delegation_connectors=delegation_connectors,
         long_name=extract_long_name(node, entry.path, skip_log),
         uuid=source_uuid(node),
+        block_order=tuple(local_tag(child.tag) for child in node if local_tag(child.tag) in _COMPOSITION_BLOCKS),
     )
 
 

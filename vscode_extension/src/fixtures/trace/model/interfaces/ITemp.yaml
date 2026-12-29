@@ -1,5 +1,0 @@
-name: ITemp
-kind: sender_receiver
-data_elements:
-- name: temperature
-  implementation_type: uint8

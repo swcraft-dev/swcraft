@@ -94,8 +94,8 @@ from test_package_placement_import import _move_to_package as placement_move_to_
 from test_package_placement_import import _read as placement_read
 from test_package_placement_import import _sender_receiver as placement_sender_receiver
 from test_package_placement_import import _source as placement_source
-from test_package_placement_import import _target as placement_target
 from test_package_placement_import import _value as placement_value
+from test_package_placement_import import target_model_root as placement_target
 
 PACKAGE = "Legacy"
 
@@ -274,11 +274,13 @@ class TestTheContractDeclaresTheFifteenFields:
         } <= set(rule["appliesTo"])
 
     def test_no_rule_of_its_own(self) -> None:
-        """No rule judges the field alone: only the Identifier rule and the name-space rule read it.
+        """No rule judges the field alone: it is read by the rules of the names it places.
 
         `rule:name.name-space-collision` names all fifteen (a sub-package shares
         its root's name space); `rule:swc.external-with-ports` names the
-        component's alone, since an external stub emits no component type.
+        component's alone, since an external stub emits no component type; the
+        three composition name rules name the component's and the composition's,
+        since they judge a component and a composition of one name in one package.
         """
         mentioned = {
             rule["id"]
@@ -287,6 +289,9 @@ class TestTheContractDeclaresTheFifteenFields:
         }
         assert mentioned == {
             "rule:identifier.declared",
+            "rule:name.composition-implementation-collision",
+            "rule:name.composition-timing-collision",
+            "rule:name.duplicate-component-type",
             "rule:name.name-space-collision",
             "rule:swc.external-with-ports",
         }

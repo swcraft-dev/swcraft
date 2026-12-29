@@ -1,5 +1,4 @@
-// The extension's one setting writer, shared by the requirements import's mapping and the Test
-// Tables annotations pick.
+// The extension's one setting writer, which the Test Tables annotations pick writes through.
 
 import * as vscode from "vscode";
 

@@ -2,9 +2,9 @@
 #
 # `moon run :build` is the entry point and the whole local contract:
 #
-#     clean-outputs -> check-model -> generate arxml/diagrams/needs -> validate-arxml
+#     clean-outputs -> check-model -> generate arxml/diagrams/needs/trace -> validate-arxml
 #
-# The gate runs last, after all three generators, and writes the build report,
+# The gate runs last, after all four generators, and writes the build report,
 # `dist/build-report.md`, in the manifest's `dist_root` (beside the ARXML in
 # this project); the next build's first task removes it with the other outputs.
 #
@@ -181,6 +181,29 @@ tasks:
     options:
       shell: false
 
+  # The trace page, `dist/trace.html`: the requirements, their links and the
+  # chains from the documents to the elements, drawn from the model alone. It
+  # depends on `check-model` like every generator, so a refused model leaves no
+  # page of its own; `swcraft generate trace` alone draws a model with faults too.
+  # The page inlines its release's script, and the VS Code tab admits only its own
+  # release's: without the `toolchain_version` pin, a page restored from moon's
+  # cache after an upgrade is refused there until Reload draws it again.
+  generate-trace:
+    command: 'swcraft'
+    args:
+      - 'generate'
+      - 'trace'
+      - '--project'
+      - 'swcraft.yaml'
+    deps:
+      - 'check-model'
+    inputs:
+      - '@group(model)'
+    outputs:
+      - 'dist/trace.html'
+    options:
+      shell: false
+
   # The gate. `swcraft validate` re-checks the model, regenerates the ARXML and
   # then validates that file -- a full XSD check on a machine holding the
   # licensed schema for the version this project targets (point
@@ -203,10 +226,10 @@ tasks:
   # `dist/model.arxml` rather than only reading it, which is why it declares that
   # file (and the report) as an `output`; and it is second in line for that file
   # after `generate-arxml`, which is deliberate -- the generator is what the
-  # diagrams/needs.json branch runs beside, and the gate is what the build's exit code is
-  # about. It waits for all three generators, not only `generate-arxml`, so the
-  # report's list of what was built never reads the diagrams or the needs.json while
-  # their tasks are still writing them; a generator that fails therefore stops
+  # diagrams/needs.json/trace page branch runs beside, and the gate is what the build's exit
+  # code is about. It waits for all four generators, not only `generate-arxml`, so the
+  # report's list of what was built never reads the diagrams, the needs.json or the
+  # trace page while their tasks are still writing them; a generator that fails therefore stops
   # the gate, as the VS Code Build does. And `cache: false`: the verdict and the
   # report depend on things no input can declare -- the licensed schema
   # SWCRAFT_AUTOSAR_XSD_PATH points at, and the `_old` ARXML the report compares
@@ -226,6 +249,7 @@ tasks:
       - 'generate-arxml'
       - 'generate-diagrams'
       - 'generate-needs'
+      - 'generate-trace'
     inputs:
       - '@group(model)'
       - 'dist/model.arxml'
@@ -244,4 +268,5 @@ tasks:
       - 'validate-arxml'
       - 'generate-diagrams'
       - 'generate-needs'
+      - 'generate-trace'
     inputs: []

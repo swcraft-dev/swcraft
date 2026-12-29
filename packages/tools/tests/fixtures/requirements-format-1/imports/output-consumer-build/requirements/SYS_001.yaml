@@ -1,0 +1,8 @@
+id: SYS_001
+title: Braking distance
+description: The vehicle shall stop within 40 m from 100 km/h.
+req_type: req
+version: 1
+source: external
+asil: C
+baseline: SYS-2.1

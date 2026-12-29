@@ -832,6 +832,18 @@ leaves silent, because the tree may hold no stub (`test_external_stubs_byte_iden
 planted tree. `authorization_vocabulary.json` is not re-recorded — its two tests take the dated
 deltas `ADDED_FIELDS_11_0` and `REMOVED_FIELDS_11_0`.
 
+**A fifty-second re-recording, one description.** On 2026-12-25, at contract `12.12.0` (a requirement keeps what its
+tool delivered in `delivered`, and names its source in `import_source`), `req_type`'s description was amended. One file
+moved, because its declared input moved and not because the kernel did, and it was compared with its previous state
+before writing:
+
+| File | What moved | Checked before writing |
+|---|---|---|
+| `registry_tables.json` | `FIELD_ANNOTATIONS` `requirement.req_type`: the description adds that the requirements import does not set it, and that an imported requirement's own type is kept in `delivered` under `type` | every other row of every table byte-identical; the file keeps its line count and 1 line differs. The two new fields have no before-state: `test_model_registry.ADDED_FIELDS_12_12` |
+
+`impact_edges.json`, `writer_paths.json`, `writer_refusals.json` and `authorization_vocabulary.json` did not move:
+none records a description, and no recorded input declares the two fields.
+
 **A fifty-first re-recording, prose only.** On 2026-12-13, at contract `12.11.1` (a rename is a create and then a
 remove, and no change set changes a component's `group`), two descriptions were reworded. One file moved, because its
 declared input moved and not because the kernel did, and it was compared with its previous state before writing:

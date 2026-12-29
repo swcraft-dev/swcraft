@@ -1,25 +1,45 @@
-"""The trace link search's target address, its order, its errors and its exact integer spelling.
+"""The trace link's target address, its order, its errors, the decision words and an exact integer spelling.
 
-A stdlib leaf beneath :mod:`swcraft_tools.trace_search` and :mod:`swcraft_tools.trace_records`, so
-neither imports the other for these names.
+A stdlib leaf beneath :mod:`swcraft_tools.trace_apply`, :mod:`swcraft_tools.requirement_links` and
+:mod:`swcraft_tools.link_identity`, so none of them imports another for these names.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+
+#: The decisions on a link Apply writes: an accept adds a member, a confirm moves a member to another version.
+ACCEPT = "accept"
+CONFIRM = "confirm"
 
 
 class TraceError(Exception):
-    """Every refusal and failure of the search: ``swcraft experiment trace`` prints its sentence and exits 1.
+    """A refusal or failure of the trace link commands: the command prints its sentence and exits 1.
 
-    Each sentence names a key, a requirement, a document or a rule -- never a
-    path, which the caller owns.
+    ``swcraft links view``, ``swcraft links apply`` and the ``propose_links`` tool raise it. Each sentence names a
+    key, a requirement, a document, a rule or a project-relative file -- never a resolved path, which the caller
+    owns.
     """
 
 
 class TraceExperimentError(TraceError, ValueError):
-    """A configuration, a name it uses, an ``output`` or an ambiguous identity the search refuses."""
+    """A value a trace link command refuses: a configuration, an ambiguous identity, a store file or a write."""
 
+
+#: The layer that declares each target kind's element (a port's and a runnable's: its component's).
+LAYER_OF_KIND: Mapping[str, str] = {
+    "swc": "swc",
+    "port": "swc",
+    "runnable": "swc",
+    "interface": "interfaces",
+    "composition": "compositions",
+    "task": "tasks",
+    "processor": "hardware",
+    "core": "hardware",
+    "memory": "hardware",
+    "partition": "hardware",
+}
 
 #: The group kinds, in the order ties between groups are broken.
 GROUP_KIND_ORDER: tuple[str, ...] = (
@@ -86,8 +106,8 @@ def id_order_key(identifier: str) -> tuple[str, str]:
 #: An integer of fewer bits than this has fewer decimal digits than the smallest limit
 #: ``sys.set_int_max_str_digits()`` accepts (640), so ``str()`` converts it under any limit.
 SAFE_INTEGER_BITS = 2000
-#: The digits converted per step of :func:`exact_decimal`, below that smallest limit.
-_DIGITS_PER_STEP = 600
+#: The digits converted per step of :func:`exact_decimal` and of a strict read's wide integer, below that limit.
+DIGITS_PER_STEP = 600
 
 
 def exact_decimal(value: int) -> str:
@@ -99,10 +119,10 @@ def exact_decimal(value: int) -> str:
     if value.bit_length() < SAFE_INTEGER_BITS:
         return str(value)
     sign, value = ("-", -value) if value < 0 else ("", value)
-    step = 10**_DIGITS_PER_STEP
+    step = 10**DIGITS_PER_STEP
     chunks: list[int] = []
     while value:
         value, chunk = divmod(value, step)
         chunks.append(chunk)
     head, *rest = reversed(chunks)
-    return sign + exact_decimal(head) + "".join(f"{chunk:0{_DIGITS_PER_STEP}d}" for chunk in rest)
+    return sign + exact_decimal(head) + "".join(f"{chunk:0{DIGITS_PER_STEP}d}" for chunk in rest)

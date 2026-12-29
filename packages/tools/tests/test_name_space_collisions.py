@@ -1193,7 +1193,7 @@ class TestThePackageClaim:
 
 class TestArxmlPackageFoldsCase:
     @staticmethod
-    def _document(entries: dict[tuple[str, str], str | None]) -> ArxmlDocument:
+    def _document(entries: dict[tuple[str, None, str], str | None]) -> ArxmlDocument:
         return ArxmlDocument(placement=PackagePlacement(entries=entries))
 
     def test_a_case_only_pair_in_a_root(self) -> None:
@@ -1208,7 +1208,7 @@ class TestArxmlPackageFoldsCase:
         )
 
     def test_a_case_only_pair_in_a_sub_package(self) -> None:
-        document = self._document({("DataTypes", "a"): "Lib", ("DataTypes", "A"): "Lib"})
+        document = self._document({("DataTypes", None, "a"): "Lib", ("DataTypes", None, "A"): "Lib"})
         document.data_types.create_element("SW-BASE-TYPE", "a")
         with pytest.raises(ValueError, match=r"package '/DataTypes/Lib' holds 'a' and 'A'"):
             document.data_types.create_element("SW-BASE-TYPE", "A")
@@ -1216,14 +1216,14 @@ class TestArxmlPackageFoldsCase:
     @pytest.mark.parametrize("element", ["Lib", "lib", "LIB"])
     @pytest.mark.parametrize("sub_package_first", [True, False])
     def test_a_sub_package_against_a_root_element(self, element: str, sub_package_first: bool) -> None:
-        document = self._document({("DataTypes", element): None, ("DataTypes", "x"): "Lib"})
+        document = self._document({("DataTypes", None, element): None, ("DataTypes", None, "x"): "Lib"})
         first, second = ("x", element) if sub_package_first else (element, "x")
         document.data_types.create_element("SW-BASE-TYPE", first)
         with pytest.raises(ValueError, match=rf"{RULE_ID}: package '/DataTypes' holds .*\(a sub-package\)"):
             document.data_types.create_element("SW-BASE-TYPE", second)
 
     def test_two_sub_packages_differing_only_in_case(self) -> None:
-        document = self._document({("DataTypes", "x"): "Lib", ("DataTypes", "y"): "LIB"})
+        document = self._document({("DataTypes", None, "x"): "Lib", ("DataTypes", None, "y"): "LIB"})
         document.data_types.create_element("SW-BASE-TYPE", "x")
         with pytest.raises(ValueError, match=r"'Lib' \(a sub-package\) and 'LIB' \(a sub-package\)"):
             document.data_types.create_element("SW-BASE-TYPE", "y")

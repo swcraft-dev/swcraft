@@ -89,6 +89,20 @@ class TestTheReader:
             pytest.param(lambda d: d["conflicts"][0].update(clients=["copilot"]), "at least two", id="lone-conflict"),
             pytest.param(lambda d: d["conflicts"][0].update(warning="a\nb"), "one line", id="two-line-warning"),
             pytest.param(lambda d: d["copilotCompanionSettings"].update(settings={}), "non-empty", id="no-settings"),
+            pytest.param(lambda d: d["copilotCompanionSettings"].pop("profile"), "exactly the keys", id="no-profile"),
+            pytest.param(
+                lambda d: d["copilotCompanionSettings"]["profile"].update(asset="a/b.md"),
+                "bare file name",
+                id="profile-asset-path",
+            ),
+            pytest.param(
+                lambda d: d["copilotCompanionSettings"]["profile"].update(file="AGENTS.md"),
+                "one of its client's files",
+                id="profile-not-copilot-s",
+            ),
+            pytest.param(
+                lambda d: d["copilotCompanionSettings"]["profile"].pop("asset"), "exactly the keys", id="profile-key"
+            ),
             pytest.param(
                 lambda d: d["clients"][3].update(preselectInHosts="kiro"), "non-empty list", id="hosts-not-a-list"
             ),
@@ -108,6 +122,17 @@ class TestTheReader:
             pytest.param(lambda d: d["clients"][1].update(hookNotice="a\nb"), "one line", id="two-line-notice"),
             pytest.param(lambda d: d["clients"][1].update(hookNotice=""), "non-empty string", id="empty-notice"),
             pytest.param(lambda d: d["clients"][1].update(hook=None), "needs a hook", id="notice-without-hook"),
+            pytest.param(
+                lambda d: d["clients"][1].update(handshakeNames="codex"), "non-empty list", id="handshake-not-a-list"
+            ),
+            pytest.param(
+                lambda d: d["clients"][1].update(handshakeNames=[""]), "non-empty string", id="handshake-empty-string"
+            ),
+            pytest.param(
+                lambda d: d["clients"][1].update(handshakeNames=["vscode-agent-host"]),
+                "'vscode-agent-host' in two rows",
+                id="handshake-two-rows",
+            ),
         ],
     )
     def test_a_malformed_table_is_refused(self, mutate, fragment: str) -> None:
@@ -129,6 +154,19 @@ class TestTheReader:
         document = _document()
         document["clients"][3].pop("preselectInHosts")
         assert parse_client_table(json.dumps(document)).client("kiro").preselect_in_hosts == ()
+
+    def test_handshake_names_are_optional_and_read_where_given(self) -> None:
+        """Copilot's row names the name its chat gives in the MCP handshake; a row without the column names none."""
+        table = load_client_table()
+        assert {client.name: client.handshake_names for client in table.clients} == {
+            "copilot": ("vscode-agent-host",),
+            "codex": (),
+            "claude": (),
+            "kiro": (),
+        }
+        document = _document()
+        document["clients"][0].pop("handshakeNames")
+        assert parse_client_table(json.dumps(document)).client("copilot").handshake_names == ()
 
     def test_init_keeps_the_default_in_any_host(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """``swcraft init`` has no host: Kiro's ``preselectInHosts`` does not make it write Kiro's files."""

@@ -1,4 +1,4 @@
-"""The trace Apply's text edit: only the ``satisfies`` lines change.
+"""Apply's text edit of a model file: only the ``satisfies`` lines change.
 
 The golden pair under ``fixtures/trace_apply_text/`` is a hand-formatted file
 and its edit; the ``before`` file is written by hand, the ``after`` file was

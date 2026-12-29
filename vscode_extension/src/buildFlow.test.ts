@@ -121,9 +121,11 @@ test("a green Build: the channel and the stamp before the queue, each step annou
   const { host, flow } = flowOf();
   host.runs.set("validate", ran(REPORT_STDOUT));
   await flow.buildCommand();
+  assert.equal(host.traceStartedAt, host.clock, "the trace tab's re-read takes the run's start");
   assert.deepEqual(host.events, [
     ...runEvents(host),
     `record-build ${BASIC_PROJECT} ${host.clock} arxml=true views=true`,
+    "reload trace",
     "reload views",
     `status ${BUILD} success`,
     `preview ${BASIC_PROJECT} :: ${REPORT_STDOUT}`,
@@ -178,6 +180,7 @@ test("a failing step's run is handed to helpTopicForRun, beside buildRunMessage'
     assert.deepEqual(host.events, [
       ...runEvents(host, failedAt),
       `record-build ${BASIC_PROJECT} ${host.clock} arxml=false views=false`,
+      "reload trace",
       ...failureEvents(failureAt("generate arxml", run)),
     ]);
   }
@@ -190,6 +193,7 @@ test("a Build failing at check-model ends in Problems: no preview, no refresh", 
   assert.deepEqual(host.events, [
     ...runEvents(host, STEPS.indexOf(stepNamed("check-model"))),
     `record-build ${BASIC_PROJECT} ${host.clock} arxml=false views=false`,
+    "reload trace",
     ...failureEvents(failureAt("check-model", exited(1))),
     "focus problems",
   ]);
@@ -211,6 +215,7 @@ test("a Build failing at validate reloads the views it generated and previews it
   assert.deepEqual(host.events, [
     ...runEvents(host),
     `record-build ${BASIC_PROJECT} ${host.clock} arxml=false views=true`,
+    "reload trace",
     "reload views",
     ...failureEvents(failureAt("validate", failed)),
     `preview ${BASIC_PROJECT} :: ${REPORT_STDOUT}`,
@@ -224,8 +229,22 @@ test("a Build failing after the diagrams and before validate reloads the views a
   assert.deepEqual(host.events, [
     ...runEvents(host, STEPS.indexOf(stepNamed("generate needs"))),
     `record-build ${BASIC_PROJECT} ${host.clock} arxml=false views=true`,
+    "reload trace",
     "reload views",
     ...failureEvents(failureAt("generate needs", exited(2))),
+  ]);
+});
+
+test("a Build failing at generate trace reloads the views and the trace tab and ends at the warning", async () => {
+  const { host, flow } = flowOf();
+  host.runs.set("generate trace", exited(1));
+  await flow.buildCommand();
+  assert.deepEqual(host.events, [
+    ...runEvents(host, STEPS.indexOf(stepNamed("generate trace"))),
+    `record-build ${BASIC_PROJECT} ${host.clock} arxml=false views=true`,
+    "reload trace",
+    "reload views",
+    ...failureEvents(failureAt("generate trace", exited(1))),
   ]);
 });
 

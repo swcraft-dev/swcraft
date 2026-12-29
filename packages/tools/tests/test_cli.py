@@ -349,6 +349,8 @@ _WRITING_INVOCATIONS = {
     "passport": ["passport"],
     # It writes `uuid` values into the model through the editing engine.
     "uuid": ["uuid", "assign"],
+    # Its apply action writes the model, so a mismatch refuses the view too.
+    "links": ["links", "view"],
 }
 
 

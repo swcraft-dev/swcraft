@@ -26,10 +26,14 @@ from copilot_guard_support import (
     CLAUDE_FIXTURES,
     GUARD_INPUT_REASON,
     HANDOFF_REASON,
+    LINKS_APPLY_COMMANDS,
+    LINKS_STORE_READS,
+    LINKS_STORE_REASON,
     MODEL_READ_REASON,
     NATIVE_DRIVES,
     SHARED_GUARD_INPUTS,
     SHELL_REASON,
+    STORE_APPROVALS,
     UNJUDGED_MARK,
     UNREADABLE_MANIFESTS,
     captured_payload,
@@ -47,6 +51,7 @@ from copilot_guard_support import (
     swcraft_home,
     write_claude_settings,
     write_codex_hook,
+    write_links_store,
     write_unreadable_manifest,
 )
 from model_files import write_project_manifest
@@ -416,6 +421,13 @@ class TestClaudeToolClasses:
         assert decision == copilot_guard.Decision(allow=False, reason=MODEL_READ_REASON)
         assert decide_claude_tool("Read", claude_dir, file_path="notes.md").allow
 
+    def test_a_read_file_call_is_judged_as_a_read(self, claude_dir: Path) -> None:
+        """Copilot CLI's custom-agent read tool, under its own name: Claude Code's matcher does not pass it."""
+        engine = str(claude_dir / "model" / "swc" / "Engine.yaml")
+        decision = decide_claude_tool("read_file", claude_dir, filePath=engine, startLine=1, endLine=5)
+        assert decision == copilot_guard.Decision(allow=False, reason=MODEL_READ_REASON)
+        assert decide_claude_tool("read_file", claude_dir, filePath="notes.md", startLine=1, endLine=5).allow
+
     @pytest.mark.parametrize(
         ("tool", "arguments"),
         [
@@ -577,6 +589,12 @@ class TestClaudeGuardInputs:
             allow=False, reason=GUARD_INPUT_REASON.format(kind="command")
         )
 
+    def test_the_trace_page_build_runs_and_one_naming_another_output_is_denied(self, claude_dir: Path) -> None:
+        assert decide_claude_bash(claude_dir, "swcraft generate trace --project swcraft.yaml").allow
+        assert not decide_claude_bash(
+            claude_dir, "swcraft generate trace --project swcraft.yaml --output notes/trace.html"
+        ).allow
+
     def test_the_target_of_a_link_in_the_claude_folder_is_a_guard_input(self, claude_dir: Path) -> None:
         settings = claude_dir / ".claude" / "settings.json"
         settings.replace(claude_dir / "settings-input.json")
@@ -584,6 +602,53 @@ class TestClaudeGuardInputs:
         assert not decide_claude_tool("Write", claude_dir, file_path="settings-input.json").allow
         assert not decide_claude_bash(claude_dir, "echo x > settings-input.json").allow
         assert decide_claude_tool("Read", claude_dir, file_path="settings-input.json").allow
+
+
+class TestClaudeLinksStore:
+    """The links store is a containment root: an edit of it, or a command naming it outside a read, is denied."""
+
+    @pytest.mark.parametrize("tool", ["Edit", "Write", "MultiEdit"])
+    @pytest.mark.parametrize("name", [STORE_APPROVALS, "requirement-links/new.approvals.json", "requirement-links"])
+    def test_an_edit_of_the_store_is_denied(self, claude_dir: Path, tool: str, name: str) -> None:
+        write_links_store(claude_dir)
+        assert decide_claude_tool(tool, claude_dir, file_path=name) == copilot_guard.Decision(
+            allow=False, reason=LINKS_STORE_REASON.format(kind="edit")
+        )
+
+    def test_an_edit_through_a_subfolder_or_an_absolute_path_is_denied(self, claude_dir: Path) -> None:
+        write_links_store(claude_dir)
+        assert not decide_claude_tool("Write", claude_dir / "notes", file_path=f"../{STORE_APPROVALS}").allow
+        assert not decide_claude_tool("Write", claude_dir, file_path=str(claude_dir / STORE_APPROVALS)).allow
+
+    def test_a_link_to_the_store_is_judged_as_the_store(self, claude_dir: Path) -> None:
+        write_links_store(claude_dir)
+        symlink_or_skip(claude_dir / "notes" / "lnk", claude_dir / "requirement-links")
+        assert decide_claude_tool("Write", claude_dir, file_path="notes/lnk/x.approvals.json") == (
+            copilot_guard.Decision(allow=False, reason=LINKS_STORE_REASON.format(kind="edit"))
+        )
+        assert decide_claude_bash(claude_dir, "rm -rf notes/lnk/") == copilot_guard.Decision(
+            allow=False, reason=LINKS_STORE_REASON.format(kind="command")
+        )
+
+    @pytest.mark.parametrize("command", ["rm -rf requirement-links", f"echo '{{}}' > {STORE_APPROVALS}"])
+    def test_a_command_naming_the_store_outside_a_read_is_denied(self, claude_dir: Path, command: str) -> None:
+        write_links_store(claude_dir)
+        assert decide_claude_bash(claude_dir, command) == copilot_guard.Decision(
+            allow=False, reason=LINKS_STORE_REASON.format(kind="command")
+        )
+
+    @pytest.mark.parametrize("command", LINKS_APPLY_COMMANDS)
+    def test_links_apply_is_denied_by_the_manifest_rule(self, claude_dir: Path, command: str) -> None:
+        write_links_store(claude_dir)
+        assert decide_claude_bash(claude_dir, command) == copilot_guard.Decision(
+            allow=False, reason=GUARD_INPUT_REASON.format(kind="command")
+        )
+
+    @pytest.mark.parametrize("command", LINKS_STORE_READS)
+    def test_a_read_of_the_store_is_allowed(self, claude_dir: Path, command: str) -> None:
+        write_links_store(claude_dir)
+        assert decide_claude_bash(claude_dir, command).allow
+        assert decide_claude_tool("Read", claude_dir, file_path=STORE_APPROVALS).allow
 
 
 class TestClaudeHandOff:

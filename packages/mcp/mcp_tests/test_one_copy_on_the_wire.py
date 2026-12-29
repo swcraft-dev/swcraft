@@ -69,6 +69,7 @@ CALLS: dict[str, Callable[[Path], dict[str, Any]]] = {
     "resource_report": lambda project: {},
     "architecture_metrics": lambda project: {"since": "HEAD"},
     "guide": lambda project: {"search": "reading"},
+    "propose_links": lambda project: {"document": "no-document"},
     "build": lambda project: {},
     "validate": lambda project: {},
     "export_component": lambda project: {
@@ -87,6 +88,7 @@ MAPPING_ANSWERED: dict[str, Callable[[dict[str, Any]], bool]] = {
     "resource_report": lambda body: body.get("response") == "resources",
     "architecture_metrics": lambda body: body.get("response") == "metrics" and body.get("movement") is not None,
     "guide": lambda body: body.get("response") == "guide" and bool(body.get("hits")),
+    "propose_links": lambda body: body.get("done") is True,
     "model_diff": lambda body: body.get("response") == "diff",
     "change_set": lambda body: "error" not in body,
     "change_plan": lambda body: body.get("status") == "staged",

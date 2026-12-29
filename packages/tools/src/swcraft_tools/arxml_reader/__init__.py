@@ -24,7 +24,7 @@ The package's modules, in layer order (a module imports only those listed before
 - ``reporting``: what the reader reports instead of reading;
 - ``type_readers``: the readers of data types, interfaces, constants and value specifications;
 - ``component_readers``: the readers of components, compositions, timing and SWCraft's markers;
-- ``walk``: :func:`read_arxml` and the package walk.
+- ``walk``: :func:`read_arxml`, the package walk and :data:`LIST_READ_FROM_ITS_CONTAINER`.
 
 This facade only re-exports, so a name is patched on the module that looks it up, never here.
 """
@@ -130,7 +130,7 @@ from swcraft_tools.arxml_reader.reporting import (
     report_uncarried_uuid,
 )
 from swcraft_tools.arxml_reader.type_readers import parse_xsd_boolean
-from swcraft_tools.arxml_reader.walk import read_arxml
+from swcraft_tools.arxml_reader.walk import LIST_READ_FROM_ITS_CONTAINER, read_arxml
 
 __all__ = [
     "ABORT",
@@ -173,6 +173,7 @@ __all__ = [
     "ImplDataTypeInfo",
     "ImplSubElementInfo",
     "ImportModel",
+    "LIST_READ_FROM_ITS_CONTAINER",
     "MAPPED_PORT_KINDS",
     "MultidimensionalTimeInfo",
     "OTHER_LIMIT",

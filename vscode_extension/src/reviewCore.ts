@@ -585,6 +585,23 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
+/** ` name="value"`, the value escaped: an attribute of a page's element. */
+export function attribute(name: string, value: string): string {
+  return ` ${name}="${escapeHtml(value)}"`;
+}
+
+/** Whether a page's *message* holds exactly *keys*, no more and no fewer. */
+export function exactKeys(message: Record<string, unknown>, keys: readonly string[]): boolean {
+  const present = Object.keys(message).sort();
+  const wanted = [...keys].sort();
+  return present.length === wanted.length && wanted.every((key, at) => present[at] === key);
+}
+
+/** *count* and *noun*, *many* when the count is not one. */
+export function plural(count: number, noun: string, many = `${noun}s`): string {
+  return `${count} ${count === 1 ? noun : many}`;
+}
+
 /** A CSP nonce's alphabet (base64); anything else could break out of its attribute. */
 const NONCE_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 

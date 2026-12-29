@@ -36,17 +36,17 @@ import {
   tableReach,
   withoutCommentLines,
 } from "./testSupport";
-import { TRACE_NON_SPAWNING_COMMANDS } from "./traceCore";
+import { TRACE_TAB_COMMANDS } from "./tracePageTab";
 
-// --- Build: the six steps of the build graph ---------------------------------
+// --- Build: the seven steps of the build graph ---------------------------------
 //
-// `Build` is a pure step list run by one loop in the adapter, and not six more `CliCommandKind`
+// `Build` is a pure step list run by one loop in the adapter, and not seven more `CliCommandKind`
 // members: a kind is 1:1 with a VS Code command id and with the key its status is recorded under,
 // and a step records none of its own.
 
 const MANIFEST = "examples/basic/swcraft.yaml";
 
-test("buildBuildSteps: the six argv in order, each with --project <manifest>, validate's then --report", () => {
+test("buildBuildSteps: the seven argv in order, each with --project <manifest>, validate's then --report", () => {
   assert.deepEqual(
     buildBuildSteps(MANIFEST).map((step) => step.argv),
     [
@@ -55,6 +55,7 @@ test("buildBuildSteps: the six argv in order, each with --project <manifest>, va
       ["generate", "arxml", "--project", MANIFEST],
       ["generate", "diagrams", "--project", MANIFEST],
       ["generate", "needs", "--project", MANIFEST],
+      ["generate", "trace", "--project", MANIFEST],
       ["validate", "--project", MANIFEST, "--report"],
     ],
   );
@@ -104,6 +105,7 @@ test("buildBuildSteps: every step carries a distinct label spelled like its subc
     "generate arxml",
     "generate diagrams",
     "generate needs",
+    "generate trace",
     "validate",
   ]);
   for (const step of steps) {
@@ -113,14 +115,15 @@ test("buildBuildSteps: every step carries a distinct label spelled like its subc
   }
 });
 
-test("buildBuildSteps: the needs.json step comes after the diagrams and before the gate", () => {
+test("buildBuildSteps: the needs.json and trace steps come after the diagrams and before the gate", () => {
   const labels = buildBuildSteps(MANIFEST).map((step) => step.label);
   const needs = labels.indexOf("generate needs");
   assert.ok(
     needs > labels.indexOf("generate diagrams"),
     "generate needs follows generate diagrams",
   );
-  assert.equal(labels[needs + 1], "validate", "validate, the gate, follows generate needs");
+  assert.equal(labels[needs + 1], "generate trace", "generate trace follows generate needs");
+  assert.equal(labels[needs + 2], "validate", "validate, the gate, follows generate trace");
 });
 
 test("no argv builder emits the retired rst format: generate rst is the CLI's usage error", () => {
@@ -328,7 +331,7 @@ function templateMoonTasks(): MoonTask[] {
 }
 
 test("buildBuildSteps: the order is a topological order of the template moon.yml's task graph", () => {
-  // The three generators are siblings in the graph, so the order is *a* linearisation, not *the*
+  // The four generators are siblings in the graph, so the order is *a* linearisation, not *the*
   // one: every edge is asserted, never the literal list a second time. A step is matched to its
   // moon task by argv (the template's manifest is `swcraft.yaml`), not by name: the gate task is
   // `validate-arxml` and the step is `validate`, and a name mapping here would be a second truth.
@@ -415,7 +418,7 @@ function scriptedRunner(exitCodes: ReadonlyMap<string, number | null>) {
   };
 }
 
-test("runBuildSteps: every step succeeding runs all six in order and is one success", async () => {
+test("runBuildSteps: every step succeeding runs all seven in order and is one success", async () => {
   const runner = scriptedRunner(new Map());
   const steps = buildBuildSteps(MANIFEST);
   const result = await runBuildSteps(steps, runner.run);
@@ -489,13 +492,13 @@ test("runBuildSteps: a success carries no stderr, whatever the steps printed", a
 test("runBuildSteps: a failing gate is the last step and still a failure", async () => {
   const runner = scriptedRunner(new Map([["validate", 1]]));
   const result = await runBuildSteps(buildBuildSteps(MANIFEST), runner.run);
-  assert.equal(runner.ran.length, 6);
+  assert.equal(runner.ran.length, 7);
   assert.match(buildRunMessage(result) ?? "", /Build \(validate\) failed \(exit code 1\)/);
 });
 
 test("runBuildSteps: a step that could not be started stops the run like a failing one", async () => {
   // `spawnCli` answers `null` when the executable could not be launched at all;
-  // the next step would fail the same way, five more times.
+  // the next step would fail the same way, six more times.
   const runner = scriptedRunner(new Map([["clean-outputs", null]]));
   const result = await runBuildSteps(buildBuildSteps(MANIFEST), runner.run);
   assert.deepEqual(runner.ran, ["clean-outputs"]);
@@ -595,21 +598,22 @@ test("buildRunRefreshesResources: a green Build refreshes the view, a failure at
 
 // --- what a running Build or Diagrams says -----------------------------------------
 //
-// Only what is known is shown: Build is six steps the extension starts itself,
+// Only what is known is shown: Build is seven steps the extension starts itself,
 // so its text names the step and its place; Diagrams is one command that prints
 // nothing until it has rendered every view, so it gets words and no fraction.
 
-test("describeBuildProgress: 'Build — <k>/6 <step>' for each step, in the derived order", () => {
+test("describeBuildProgress: 'Build — <k>/7 <step>' for each step, in the derived order", () => {
   const steps = buildBuildSteps(MANIFEST);
   assert.deepEqual(
     steps.map((_, index) => describeBuildProgress(steps, index)),
     [
-      "Build — 1/6 clean-outputs",
-      "Build — 2/6 check-model",
-      "Build — 3/6 generate arxml",
-      "Build — 4/6 generate diagrams",
-      "Build — 5/6 generate needs",
-      "Build — 6/6 validate",
+      "Build — 1/7 clean-outputs",
+      "Build — 2/7 check-model",
+      "Build — 3/7 generate arxml",
+      "Build — 4/7 generate diagrams",
+      "Build — 5/7 generate needs",
+      "Build — 6/7 generate trace",
+      "Build — 7/7 validate",
     ],
   );
 });
@@ -623,10 +627,10 @@ test("runBuildSteps: the progress advances by step — each step is announced as
     ran.push(step.label);
     return { exitCode: 0, stderr: "", spawnFailed: false };
   });
-  assert.equal(shown.length, 6);
+  assert.equal(shown.length, 7);
   assert.deepEqual(
     shown,
-    ran.map((label, index) => `Build — ${index + 1}/6 ${label}`),
+    ran.map((label, index) => `Build — ${index + 1}/7 ${label}`),
   );
 });
 
@@ -638,9 +642,9 @@ test("runBuildSteps: a failed step is the last one announced", async () => {
     return { exitCode: step.label === "generate arxml" ? 1 : 0, stderr: "", spawnFailed: false };
   });
   assert.deepEqual(shown, [
-    "Build — 1/6 clean-outputs",
-    "Build — 2/6 check-model",
-    "Build — 3/6 generate arxml",
+    "Build — 1/7 clean-outputs",
+    "Build — 2/7 check-model",
+    "Build — 3/7 generate arxml",
   ]);
 });
 
@@ -701,7 +705,7 @@ test("buildRunGenerations: a failure after generate diagrams generated the views
 });
 
 test("buildRunGenerations: the diagrams step is found by its words, not by its index", () => {
-  // The order of the three generators is a choice; if it moved, the rule must move with it rather
+  // The order of the four generators is a choice; if it moved, the rule must move with it rather
   // than read a stale index.
   const steps = buildBuildSteps(MANIFEST);
   const diagramsAt = steps.findIndex((step) => step.label === "generate diagrams");
@@ -748,21 +752,21 @@ test("every command that spawns the toolchain shows that it is running, and only
     "SPAWNING_COMMAND_LABELS must name exactly the commands whose call shows the indicator",
   );
   // The commands that show nothing: the guide server, which is not
-  // expected to exit, so there is no run to be in flight; the Trace Links
-  // view's commands that only edit the proposals file or open a file; the
+  // expected to exit, so there is no run to be in flight; the
   // Pending Change Sets view's two, which re-read the reviews directory and open a
-  // review tab; the Resources view's Clear and row click; and Show in Diagram, which
-  // reads the diagrams' index and shows a page — stated lists, so a
+  // review tab; the Resources view's Clear and row click; Show in Diagram, which
+  // reads the diagrams' index and shows a page; and Show Traceability, which shows the last
+  // written trace page, its tab's buttons running `generate trace` — stated lists, so a
   // new command that spawns without the indicator still fails.
   assert.deepEqual(
     [...reach.keys()].filter((id) => !covered.includes(id)).sort(),
     [
       "swcraft.openGuide",
-      ...TRACE_NON_SPAWNING_COMMANDS,
       ...REVIEW_VIEW_COMMANDS,
       ...RESOURCE_NON_SPAWNING_COMMANDS,
       ...IMPACT_NON_SPAWNING_COMMANDS,
       ...DIAGRAM_EDITOR_COMMANDS,
+      ...TRACE_TAB_COMMANDS,
     ].sort(),
   );
 });

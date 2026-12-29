@@ -1,0 +1,642 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SWCraft requirements import: the summary before the import, schemaVersion 1",
+  "description": "What `swcraft import requirements --dry-run --summary` prints: what an import of one needs file under the answers in effect would do, for a form to show before the user imports. Package data beside its writer, `requirements_import.py`. It writes nothing; a value of the file is any JSON value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "schemaVersion",
+    "source",
+    "answersChange",
+    "delivery",
+    "imported",
+    "leftOut",
+    "consequences",
+    "asil",
+    "emptyFields",
+    "answers",
+    "kept",
+    "notKept",
+    "builtKeys",
+    "emptyKeys",
+    "absentContext",
+    "example",
+    "plan"
+  ],
+  "properties": {
+    "kind": {
+      "const": "requirements-summary"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "source": {
+      "description": "The file's source: how the file was placed, a new project it is recognised by, and what the import does with the requirements of other sources and of none.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "file",
+        "project",
+        "heldRequirements",
+        "recognisedBy",
+        "recordedFile",
+        "rename",
+        "keptAsStub",
+        "leftOutShared",
+        "takenOver",
+        "withoutSource",
+        "orphanKeys"
+      ],
+      "properties": {
+        "key": {
+          "description": "The key of the file's source in the requirements_import block.",
+          "type": "string"
+        },
+        "file": {
+          "description": "The name of the file read.",
+          "type": "string"
+        },
+        "project": {
+          "description": "The file's Sphinx-Needs project; null when it names none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "heldRequirements": {
+          "description": "How many requirements the model holds from this source before the import.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "recognisedBy": {
+          "description": "How the file was placed: by the ids it shares with one source, as the one source of its project that holds no requirement, as the first source of an empty block, or by the run's answer to the source question (new version: --as-source; new source: --new-source).",
+          "enum": [
+            "shared ids",
+            "empty source",
+            "first source",
+            "new version",
+            "new source"
+          ]
+        },
+        "recordedFile": {
+          "description": "The file the requirements_import block records for the source before the import, for display only; null for a new source or one recording none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rename": {
+          "description": "The project the source records before the import and the file's project it is recognised by after it, when they differ; null otherwise. Its key, its answers and its requirements stay.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "from",
+                "to"
+              ],
+              "properties": {
+                "from": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "to": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "keptAsStub": {
+          "description": "How many ids the file removes by their status stay a stub because a requirement names them: the report's Kept as a stub.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "leftOutShared": {
+          "description": "How many needs of a type not imported or removed by their status share an id with a requirement of another source and are left alone.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "takenOver": {
+          "description": "How many requirements of no source the file delivers become this source's.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "withoutSource": {
+          "description": "How many requirements of no source the file does not deliver: they stay as they are.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "orphanKeys": {
+          "description": "Each import_source key naming no source of the block, with how many requirements hold it, in key order; those requirements belong to no source.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "count"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "answersChange": {
+      "description": "Whether the answers in effect differ from those swcraft.yaml holds for the source; the file's name is not counted.",
+      "type": "boolean"
+    },
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "origin"
+      ],
+      "properties": {
+        "version": {
+          "description": "The delivery version the import records; null when neither --baseline nor the file gives one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "enum": [
+            "file",
+            "baseline",
+            null
+          ]
+        }
+      }
+    },
+    "imported": {
+      "description": "Each type imported, with every type_name its needs give and how many requirements it gives, the largest count first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/type"
+      }
+    },
+    "leftOut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "types",
+        "statuses"
+      ],
+      "properties": {
+        "types": {
+          "description": "Each type answered not imported, as imported lists them.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/type"
+          }
+        },
+        "statuses": {
+          "description": "Each status value answered removes, with how many needs it leaves out, in first occurrence.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "count"
+            ],
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "consequences": {
+      "description": "What each field question answered none means.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "answer",
+          "sentence"
+        ],
+        "properties": {
+          "answer": {
+            "$ref": "#/$defs/question"
+          },
+          "sentence": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "asil": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "levels",
+        "notSet"
+      ],
+      "properties": {
+        "levels": {
+          "description": "Each level the imported requirements get, in the standard's order, with the spellings that gave it, per field.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "level",
+              "count",
+              "spellings"
+            ],
+            "properties": {
+              "level": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "spellings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "field",
+                    "value",
+                    "count"
+                  ],
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "notSet": {
+          "description": "The imported requirements whose ASIL fields hold only values answered not set.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "count",
+            "spellings"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "spellings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "field",
+                  "value",
+                  "count"
+                ],
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "emptyFields": {
+      "description": "Per field question that names fields and per imported type, how many requirements fill none of them; a zero is left out.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "answer",
+          "code",
+          "count"
+        ],
+        "properties": {
+          "answer": {
+            "$ref": "#/$defs/question"
+          },
+          "code": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "answers": {
+      "description": "The answers in effect.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "types",
+        "asil",
+        "parent",
+        "document",
+        "status",
+        "context"
+      ],
+      "properties": {
+        "types": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "asil": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/meanings"
+              }
+            }
+          ]
+        },
+        "parent": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "document": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "status": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/meanings"
+              }
+            }
+          ]
+        },
+        "context": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "kept": {
+      "description": "What is kept and given to the AI with each requirement's text: type, then the context fields in the answer's order.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "notKept": {
+      "description": "Every field of the team's that no answer names and a read need fills, in file order: not kept.",
+      "$ref": "#/$defs/named"
+    },
+    "builtKeys": {
+      "description": "Every key Sphinx-Needs writes itself, in file order: not kept.",
+      "$ref": "#/$defs/named"
+    },
+    "emptyKeys": {
+      "description": "Every field of the team's that no answer names and every read need leaves empty (\"\", null or []), in file order: not kept.",
+      "$ref": "#/$defs/named"
+    },
+    "absentContext": {
+      "description": "Each field the context answer keeps that no read need holds.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "example": {
+      "description": "One imported need, as delivered and as SWCraft would store it; null when nothing is imported.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "need",
+            "delivered",
+            "leftOut",
+            "leftOutEmpty",
+            "stored"
+          ],
+          "properties": {
+            "need": {
+              "type": "string"
+            },
+            "delivered": {
+              "description": "The need's keys and values, the keys Sphinx-Needs writes itself and the keys every read need leaves empty left out.",
+              "type": "object"
+            },
+            "leftOut": {
+              "description": "How many keys of the need Sphinx-Needs wrote itself.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "leftOutEmpty": {
+              "description": "How many other keys of the need every read need leaves empty (\"\", null or []).",
+              "type": "integer",
+              "minimum": 0
+            },
+            "stored": {
+              "description": "The requirement file, byte for byte what the import writes for it.",
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "counts",
+        "report",
+        "digest",
+        "changesNothing"
+      ],
+      "properties": {
+        "counts": {
+          "description": "The five counts of the report's Summary: line.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "added",
+            "changed",
+            "removed",
+            "stubsCreated",
+            "sourceUpdates"
+          ],
+          "properties": {
+            "added": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "changed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "removed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "stubsCreated": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sourceUpdates": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "report": {
+          "description": "The dry run's report, as Markdown.",
+          "type": "string"
+        },
+        "digest": {
+          "description": "What --expect-plan takes; null when the delivery has no version.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changesNothing": {
+          "description": "Whether the import writes and removes no file, swcraft.yaml included: a project, a file name or an answer the source records, a link or a stub description the counts leave out are each a write.",
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "question": {
+      "enum": [
+        "asil",
+        "parent",
+        "document",
+        "status"
+      ]
+    },
+    "type": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "typeNames",
+        "count"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "typeNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "named": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "names",
+        "count"
+      ],
+      "properties": {
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "meanings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

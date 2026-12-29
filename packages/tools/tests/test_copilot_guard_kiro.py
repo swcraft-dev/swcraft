@@ -29,10 +29,14 @@ from copilot_guard_support import (
     HANDOFF_REASON,
     HOME_REASON,
     KIRO_WRITE_TOOLS,
+    LINKS_APPLY_COMMANDS,
+    LINKS_STORE_READS,
+    LINKS_STORE_REASON,
     MODEL_READ_REASON,
     NATIVE_DRIVES,
     SHARED_GUARD_INPUTS,
     SHELL_REASON,
+    STORE_APPROVALS,
     UNJUDGED_MARK,
     UNREADABLE_MANIFESTS,
     captured_payload,
@@ -52,6 +56,7 @@ from copilot_guard_support import (
     write_claude_settings,
     write_codex_hook,
     write_kiro_hooks,
+    write_links_store,
     write_unreadable_manifest,
 )
 from filesystem_support import accepts_path_segment
@@ -748,6 +753,55 @@ class TestKiroGuardInputs:
     def test_a_read_of_a_guard_input_is_allowed(self, kiro_dir: Path, name: str) -> None:
         assert decide_kiro_tool("read_file", kiro_dir, path=name).allow
         assert decide_kiro_bash(kiro_dir, f"cat {name}").allow
+
+    def test_the_trace_page_build_runs_and_one_naming_another_output_is_denied(self, kiro_dir: Path) -> None:
+        assert decide_kiro_bash(kiro_dir, "swcraft generate trace --project swcraft.yaml").allow
+        assert not decide_kiro_bash(
+            kiro_dir, "swcraft generate trace --project swcraft.yaml --output notes/trace.html"
+        ).allow
+
+
+class TestKiroLinksStore:
+    """The links store is a containment root: a write of it, or a command naming it outside a read, is denied."""
+
+    @pytest.mark.parametrize("name", [STORE_APPROVALS, "requirement-links"])
+    @pytest.mark.parametrize(("tool", "key"), KIRO_WRITE_TOOLS)
+    def test_a_write_of_the_store_is_denied(self, kiro_dir: Path, tool: str, key: str, name: str) -> None:
+        write_links_store(kiro_dir)
+        assert decide_kiro_tool(tool, kiro_dir, **{key: name}) == copilot_guard.Decision(
+            allow=False, reason=LINKS_STORE_REASON.format(kind="edit")
+        )
+
+    @pytest.mark.parametrize(("tool", "key"), KIRO_WRITE_TOOLS)
+    def test_a_link_to_the_store_is_judged_as_the_store(self, kiro_dir: Path, tool: str, key: str) -> None:
+        write_links_store(kiro_dir)
+        symlink_or_skip(kiro_dir / "notes" / "lnk", kiro_dir / "requirement-links")
+        assert decide_kiro_tool(tool, kiro_dir, **{key: "notes/lnk/x.approvals.json"}) == copilot_guard.Decision(
+            allow=False, reason=LINKS_STORE_REASON.format(kind="edit")
+        )
+        assert decide_kiro_bash(kiro_dir, "rm -rf notes/lnk/") == copilot_guard.Decision(
+            allow=False, reason=LINKS_STORE_REASON.format(kind="command")
+        )
+
+    @pytest.mark.parametrize("command", ["rm -rf requirement-links", f"echo '{{}}' > {STORE_APPROVALS}"])
+    def test_a_command_naming_the_store_outside_a_read_is_denied(self, kiro_dir: Path, command: str) -> None:
+        write_links_store(kiro_dir)
+        assert decide_kiro_bash(kiro_dir, command) == copilot_guard.Decision(
+            allow=False, reason=LINKS_STORE_REASON.format(kind="command")
+        )
+
+    @pytest.mark.parametrize("command", LINKS_APPLY_COMMANDS)
+    def test_links_apply_is_denied_by_the_manifest_rule(self, kiro_dir: Path, command: str) -> None:
+        write_links_store(kiro_dir)
+        assert decide_kiro_bash(kiro_dir, command) == copilot_guard.Decision(
+            allow=False, reason=GUARD_INPUT_REASON.format(kind="command")
+        )
+
+    @pytest.mark.parametrize("command", LINKS_STORE_READS)
+    def test_a_read_of_the_store_is_allowed(self, kiro_dir: Path, command: str) -> None:
+        write_links_store(kiro_dir)
+        assert decide_kiro_bash(kiro_dir, command).allow
+        assert decide_kiro_tool("read_file", kiro_dir, path=STORE_APPROVALS).allow
 
 
 class TestKiroHandOff:

@@ -38,7 +38,10 @@ from swcraft_tools.copilot_guard.shell import (
     guard_input_ancestors,
     guard_input_reason,
     guard_inputs,
+    in_links_store,
     lexical,
+    links_store_paths,
+    links_store_reason,
     model_ancestors,
     model_folder_reason,
     unjudged_reason,
@@ -186,6 +189,7 @@ class _WriteTargets:
     project_root: str
     ancestors: frozenset[str]
     model_folders: frozenset[str]
+    store: tuple[str, ...]
 
 
 def decide_claude_write(
@@ -199,9 +203,10 @@ def decide_claude_write(
 
     Denied when any path under *keys* resolves into ``model_root``, onto a guard input or a folder strictly between the
     project directory and one (resolved or as named), onto such a folder of the model root (:func:`model_ancestors`),
-    or into the hand-off directory, or cannot be judged; a write naming no path is denied too. With *deletes* (Kiro's
-    ``delete_file``) a path that is the project directory or a folder holding it or the model root, or a folder holding
-    the hand-off directory (no filesystem root), is denied as well. With *scope*'s home, a path in it, and under
+    into the links store (:func:`links_store_paths`) or into the hand-off directory, or cannot be judged; a write
+    naming no path is denied too. With *deletes* (Kiro's ``delete_file``) a path that is the project directory or a
+    folder holding it or the model root, or a folder holding the hand-off directory (no filesystem root), is denied as
+    well. With *scope*'s home, a path in it, and under
     *deletes* a folder holding it (no filesystem root), is denied; the hand-off reason comes first. Last,
     :func:`model_path_decision` judges each path.
     """
@@ -222,6 +227,7 @@ def decide_claude_write(
         project_root=project_root,
         ancestors=ancestors,
         model_folders=model_folders,
+        store=links_store_paths(project),
     )
     for path in written:
         if (denial := _claude_path_denial(path, targets)) is not None:
@@ -242,6 +248,8 @@ def _claude_path_denial(path: str | None, targets: _WriteTargets) -> Decision | 
     forms = (folded, lexical(targets.base, path).casefold())
     if (denial := _claude_project_form_denial(forms, targets)) is not None:
         return denial
+    if in_links_store(targets.store, forms):
+        return Decision(allow=False, reason=links_store_reason("edit"))
     return _claude_outside_form_denial(forms, targets)
 
 

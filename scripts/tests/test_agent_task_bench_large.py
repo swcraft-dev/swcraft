@@ -181,10 +181,6 @@ def _replies(task_id: str) -> tuple[str, str]:
         sites = answer["with_layer"]
         lines = [f"- {site.get('owner') or site['name']} ({site['layer']})" for site in sites]
         return "\n".join(lines), "\n".join([f"- {sites[0].get('owner') or sites[0]['name']}", *lines[1:]])
-    if "candidates" in answer:
-        rule = answer["candidates"]
-        lines = [f"- {name}: shares the term {rule['terms'][name][0]}" for name in rule["top"]]
-        return "\n".join(lines), "\n".join(lines[1:])
     if "with_owner" in answer:
         lines = [f"- {pair['owner']}.{pair['name']}" for pair in answer["with_owner"]]
         return "\n".join(lines), "\n".join(lines[1:])
@@ -406,18 +402,6 @@ def _about(model: dict[str, Any], words: tuple[str, ...]) -> tuple[list[str], li
     matches = sorted((rid for rid, text in texts.items() if phrase.search(text)), key=str)
     unrelated = sorted((rid for rid, text in texts.items() if not any(w.search(text) for w in each)), key=str)
     return matches, unrelated
-
-
-def test_22_the_candidates_are_the_trace_searchs(large: Path, tmp_path: Path) -> None:
-    run = _copy(large, tmp_path)
-    document = json.loads(_cli(run, "experiment", "trace", "--format", "json"))
-    entry = next(r for r in document["requirements"] if r["id"] == "Rq17abcdef")
-    places = {candidate["place"]: candidate for candidate in reversed(entry["candidates"]) if candidate["place"] <= 3}
-    rule = _answer("22-candidates-for-a-requirement")["candidates"]
-    assert [places[place]["group"]["name"] for place in sorted(places)] == rule["top"]
-    for candidate in places.values():
-        terms = {term for evidence in candidate["group"]["evidence"] for term in evidence.get("terms", [])}
-        assert set(rule["terms"][candidate["group"]["name"]]) <= terms
 
 
 # ---------------------------------------------------------------------------

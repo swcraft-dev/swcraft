@@ -573,7 +573,8 @@ class TestCliImportComponent:
         real_write_text = Path.write_text
 
         def write_text(self: Path, *args: Any, **kwargs: Any) -> int:
-            if self == report:
+            # The report is written to a new sibling of PATH, then renamed onto it.
+            if self.parent == report.parent and self.name.startswith(f"{report.name}."):
                 raise OSError(28, "No space left on device")
             return real_write_text(self, *args, **kwargs)
 

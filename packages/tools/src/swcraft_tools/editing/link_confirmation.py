@@ -26,7 +26,7 @@ operations create is not confirmed and stays a warning of the staged model.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -40,14 +40,17 @@ from swcraft_tools.editing.protocol import (
     UpdateOperation,
     is_positive_int,
 )
-from swcraft_tools.editing.trace_candidates import protocol_address
-from swcraft_tools.trace import LinkSite, is_element_form, link_sites_of_state, parse_link, stale_link
-from swcraft_tools.trace_search import site_target
+from swcraft_tools.link_identity import site_target
+from swcraft_tools.trace import LinkSite, is_element_form, link_sites_of_state, parse_link, site_kind_layer, stale_link
+from swcraft_tools.trace_address import TargetAddress
 
 __all__ = ["LinkConfirmationNotApplicable", "VersionStatedTwice", "link_confirmations"]
 
 #: The field a link list is.
 _LINK_FIELD = "satisfies"
+
+#: A component member's kind -> the component's collection holding it.
+_OWNED_FIELDS: Mapping[str, str] = {"port": "ports", "runnable": "runnables"}
 
 
 class LinkConfirmationNotApplicable(ValueError):
@@ -86,9 +89,21 @@ def _applies(operation: UpdateOperation) -> bool:
     )
 
 
+def _protocol_address(target: TargetAddress) -> Address:
+    """The protocol address of the element or member *target* names, where its ``satisfies`` list is."""
+    layer = site_kind_layer(target.kind)
+    if target.owner is not None:
+        return Address(
+            layer=layer,
+            element=target.owner,
+            path=(FieldStep(_OWNED_FIELDS[target.kind]), MemberStep(target.name)),
+        )
+    return Address(layer=layer, element=target.name)
+
+
 def _list_address(layer: str, element: Any, site: LinkSite) -> Address:
-    """The address of the ``satisfies`` list *site* sits in: its holder's, as ``find`` for a requirement names it."""
-    holder = protocol_address(site_target(layer, element, site))
+    """The address of the ``satisfies`` list *site* sits in: its holder's."""
+    holder = _protocol_address(site_target(layer, element, site))
     return Address(layer=holder.layer, element=holder.element, path=(*holder.path, FieldStep(_LINK_FIELD)))
 
 

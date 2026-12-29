@@ -313,7 +313,7 @@ def _literal_codes() -> set[str]:
 
 def test_every_code_the_checker_spells_is_one_of_codes_and_each_is_spelt() -> None:
     assert _literal_codes() == set(CHECK.CODES)
-    assert len(CHECK.CODES) == len(set(CHECK.CODES)) == 20
+    assert len(CHECK.CODES) == len(set(CHECK.CODES)) == 19
 
 
 def test_the_failures_of_a_broken_run_carry_their_codes(tmp_path: Path) -> None:
@@ -339,7 +339,6 @@ def test_every_answer_check_has_its_own_code() -> None:
         "first_of": {"candidates": ["Gamma", "Delta"], "expected": "Gamma"},
         "with_layer": [{"name": "Epsilon", "layer": "swc"}],
         "with_owner": [{"owner": "Eta", "name": "Theta"}],
-        "candidates": {"top": ["Zeta"], "terms": {"Zeta": ["brake"]}},
     }
     codes = [failure.code for failure in CHECK.check_answer_coded("Beta, then Delta and Gamma.", expected)]
     assert codes == [
@@ -348,7 +347,6 @@ def test_every_answer_check_has_its_own_code() -> None:
         "answer.number",
         "answer.with_layer",
         "answer.with_owner",
-        "answer.candidates",
         "answer.first_of",
     ]
     names = [f"Name{index:02d}" for index in range(25)]

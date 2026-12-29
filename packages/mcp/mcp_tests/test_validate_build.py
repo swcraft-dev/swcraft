@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
 from engine_model import assign_uuids
+from protocol_client import list_tools
 from swcraft_mcp.server import (
     build,
     export_component,
     validate,
 )
 from swcraft_tools import arxml_validation, validator
+from swcraft_tools.writer import trace_page
+from symlink_support import symlink_or_skip
 
 # ---------------------------------------------------------------------------
 # The hardware the `model_root` fixture deliberately does not write
@@ -94,6 +98,9 @@ def test_validate_reports_no_connector_finding_on_a_consistent_model(model_root)
     assert result["errors"] == []
 
 
+#: What a reply says of a written trace page: its project-relative name and the editor's link.
+_TRACE_LINES = f"trace.html generated: dist/trace.html\nOpen it in VS Code: {trace_page.TRACE_LINK}"
+
 # ---------------------------------------------------------------------------
 # build — standalone (no moon workspace) direct-call path
 # ---------------------------------------------------------------------------
@@ -133,8 +140,10 @@ def test_build_standalone_valid_model_generates_all_artifacts(model_root):
     assert not (project_root / "views" / "model.c4").exists()
     assert (project_root / "dist" / "needs.json").is_file()
     assert not (project_root / "dist" / "needs").exists()
+    assert (project_root / "dist" / "trace.html").is_file()
     assert result["output"].endswith(
-        "\nDiagrams generated: views (3 views, report views/report.txt)\nneeds.json generated: dist/needs.json"
+        "\nDiagrams generated: views (3 views, report views/report.txt)\nneeds.json generated: dist/needs.json\n"
+        + _TRACE_LINES
     )
 
 
@@ -236,7 +245,7 @@ def test_build_names_an_absolute_needs_output_by_its_storage_name(model_root, tm
     result = build()
 
     assert result["success"] is True, result["errors"]
-    assert result["output"].endswith("\nneeds.json generated: published/needs.json")
+    assert result["output"].endswith(f"\nneeds.json generated: published/needs.json\n{_TRACE_LINES}")
     assert absolute not in repr(result)
     assert str(tmp_path) not in repr(result)
     assert (tmp_path / "published" / "needs.json").is_file()
@@ -1033,7 +1042,7 @@ class TestTheRepliesCarryWarnings:
         assert (project_root / "dist" / "model.arxml").exists()
         assert (project_root / "views" / "index.html").exists()
         assert (project_root / "dist" / "needs.json").is_file()
-        assert result["output"].endswith("\nneeds.json generated: dist/needs.json")
+        assert result["output"].endswith(f"\nneeds.json generated: dist/needs.json\n{_TRACE_LINES}")
 
     @_THE_TWO_GATES
     def test_two_warnings_are_carried_in_the_composers_order(self, model_root, tool):
@@ -1159,3 +1168,212 @@ class TestTheRepliesCarryWarnings:
         exported = export_component("SpeedSensorSWC")
         assert exported["success"] is True, exported["errors"]
         assert list(exported) == ["success", "errors", "output"]
+
+
+# ---------------------------------------------------------------------------
+# build's `outputs`: the trace page alone
+# ---------------------------------------------------------------------------
+
+
+def _previous_trace_page(project_root: Path) -> Path:
+    """A previous build's ``dist/trace.html``, which a failing build must not leave to be read as the model."""
+    previous = project_root / "dist" / "trace.html"
+    previous.parent.mkdir(parents=True, exist_ok=True)
+    previous.write_bytes(b"<p>old page</p>\n")
+    return previous
+
+
+class TestTheTracePageAlone:
+    def test_it_writes_the_page_and_nothing_else_and_names_it_by_its_project_relative_name(self, model_root, tmp_path):
+        _make_model_consistent(model_root)
+        project_root = Path(model_root).parent
+
+        result = build(outputs=["trace"])
+
+        assert result == {"success": True, "errors": [], "warnings": [], "output": _TRACE_LINES}
+        assert not (project_root / "dist" / "model.arxml").exists()
+        assert not (project_root / "dist" / "needs.json").exists()
+        assert not (project_root / "views").exists()
+        assert str(tmp_path) not in repr(result) and tmp_path.as_posix() not in repr(result)
+        page = (project_root / "dist" / "trace.html").read_text(encoding="utf-8")
+        assert page == trace_page.render_trace_page(model_root, "test-project")
+
+    def test_a_model_with_an_error_finding_still_draws(self, model_root):
+        """The fixture lacks its processor, an error finding: the page shows a model with faults too."""
+        assert not validator.check_cross_layer_consistency(model_root).consistent
+        result = build(outputs=["trace"])
+        assert result["success"] is True, result["errors"]
+        assert (Path(model_root).parent / "dist" / "trace.html").is_file()
+
+    def test_a_model_it_cannot_read_is_refused_and_removes_the_previous_page(self, model_root, tmp_path):
+        previous = _previous_trace_page(Path(model_root).parent)
+        (Path(model_root) / "requirements" / "REQ_001.yaml").write_text("id: [unclosed\n", encoding="utf-8")
+
+        result = build(outputs=["trace"])
+
+        assert result["success"] is False
+        (error,) = result["errors"]
+        assert error["path"] == "" and str(tmp_path) not in error["message"], error
+        assert not previous.exists()
+
+    def test_a_write_that_fails_leaves_no_previous_page(self, model_root):
+        _make_model_consistent(model_root)
+        previous = _previous_trace_page(Path(model_root).parent)
+
+        with patch.object(trace_page, "write_trace_page", side_effect=OSError(28, "No space left on device")) as write:
+            result = build(outputs=["trace"])
+
+        write.assert_called_once()
+        assert [error["message"] for error in result["errors"]] == ["[Errno 28] No space left on device"]
+        assert not previous.exists()
+
+    def test_a_link_at_the_page_is_replaced_and_what_it_points_to_is_left(self, model_root, tmp_path_factory):
+        """A ``dist/trace.html`` link out of the project: the page takes the link's place, the reply names no path."""
+        _make_model_consistent(model_root)
+        page = Path(model_root).parent / "dist" / "trace.html"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        victim = tmp_path_factory.mktemp("outside") / "victim.html"
+        victim.write_bytes(b"not the project's\n")
+        symlink_or_skip(page, victim)
+
+        result = build(outputs=["trace"])
+
+        assert result == {"success": True, "errors": [], "warnings": [], "output": _TRACE_LINES}
+        assert str(victim.parent) not in repr(result) and victim.parent.as_posix() not in repr(result)
+        assert victim.read_bytes() == b"not the project's\n"
+        assert not page.is_symlink()
+        assert page.read_text(encoding="utf-8") == trace_page.render_trace_page(model_root, "test-project")
+
+    def test_a_refused_page_removes_a_link_at_it_and_not_what_it_points_to(self, model_root, tmp_path_factory):
+        page = Path(model_root).parent / "dist" / "trace.html"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        victim = tmp_path_factory.mktemp("outside") / "victim.html"
+        victim.write_bytes(b"not the project's\n")
+        symlink_or_skip(page, victim)
+        (Path(model_root) / "requirements" / "REQ_001.yaml").write_text("id: [unclosed\n", encoding="utf-8")
+
+        result = build(outputs=["trace"])
+
+        assert result["success"] is False
+        assert victim.parent.as_posix() not in repr(result) and str(victim.parent) not in repr(result)
+        assert victim.read_bytes() == b"not the project's\n"
+        assert not page.is_symlink() and not page.exists()
+
+    def test_the_override_command_does_not_answer_a_narrower_list(self, monkeypatch, model_root):
+        monkeypatch.setenv("SWCRAFT_MCP_BUILD_COMMAND", "moon run :build")
+        with patch("swcraft_tools.builder.subprocess.run") as run:
+            result = build(outputs=["trace"])
+        run.assert_not_called()
+        assert result["success"] is True, result["errors"]
+
+    def test_the_override_command_answers_a_list_naming_all_four(self, monkeypatch, model_root):
+        monkeypatch.setenv("SWCRAFT_MCP_BUILD_COMMAND", "moon run :build")
+        with patch("swcraft_tools.builder.subprocess.run") as run:
+            run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+            result = build(outputs=["trace", "needs", "diagrams", "arxml"])
+        assert run.call_args[0][0] == ["moon", "run", ":build"]
+        assert result["success"] is True, result["errors"]
+        assert not (Path(model_root).parent / "dist" / "trace.html").exists()
+
+    def test_an_empty_list_names_no_output_and_writes_nothing(self, model_root):
+        project_root = Path(model_root).parent
+        before = sorted(path.as_posix() for path in project_root.rglob("*"))
+        result = build(outputs=[])
+        assert result["success"] is False
+        assert result["errors"][0]["message"].startswith("outputs names no output")
+        assert sorted(path.as_posix() for path in project_root.rglob("*")) == before
+
+
+class TestTheOutputsList:
+    def test_the_published_schema_offers_the_four_outputs(self):
+        (tool,) = [tool for tool in list_tools() if tool.name == "build"]
+        schema = json.dumps(tool.inputSchema["properties"]["outputs"])
+        assert all(f'"{name}"' in schema for name in ("arxml", "diagrams", "needs", "trace"))
+        assert "outputs" not in tool.inputSchema.get("required", [])
+
+    def test_a_list_without_the_page_writes_what_it_names_after_the_check(self, model_root):
+        _make_model_consistent(model_root)
+        project_root = Path(model_root).parent
+        previous = _previous_trace_page(project_root)
+
+        result = build(outputs=["needs", "arxml"])
+
+        assert result["success"] is True, result["errors"]
+        assert result["output"].startswith("ARXML generated: dist/model.arxml")
+        assert result["output"].endswith("\nneeds.json generated: dist/needs.json")
+        assert not (project_root / "views").exists()
+        assert previous.read_bytes() == b"<p>old page</p>\n", "a page it was not asked for is left as it was"
+
+    def test_a_list_with_the_page_and_a_gated_output_runs_the_check(self, model_root):
+        """The fixture lacks its processor: `needs` is gated, so the page is not written either.
+
+        What the removal does not reach: the refused check removes nothing, so a previous page stays as it was.
+        """
+        previous = _previous_trace_page(Path(model_root).parent)
+        result = build(outputs=["trace", "needs"])
+        assert result["success"] is False
+        assert previous.read_bytes() == b"<p>old page</p>\n"
+
+    @pytest.mark.parametrize("outputs", [None, ["trace"], ["arxml"]], ids=["default", "trace", "arxml"])
+    def test_an_arxml_output_on_the_page_is_refused_and_the_file_is_left(self, model_root, tmp_path, outputs):
+        """``outputs.arxml: dist/trace.html`` is refused at load: neither file is written over the other."""
+        _make_model_consistent(model_root)
+        (tmp_path / "swcraft.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "name": "test-project",
+                    "schema_version": "1.0",
+                    "model_root": "model",
+                    "dist_root": "dist",
+                    "views_root": "views",
+                    "outputs": {"arxml": "dist/trace.html"},
+                },
+                sort_keys=False,
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+        previous = _previous_trace_page(tmp_path)
+
+        result = build() if outputs is None else build(outputs=outputs)
+
+        assert result["success"] is False
+        (error,) = result["errors"]
+        assert "'outputs.arxml' names the trace page in 'dist_root'" in error["message"], error
+        assert str(tmp_path) not in repr(result) and tmp_path.as_posix() not in repr(result)
+        assert previous.read_bytes() == b"<p>old page</p>\n"
+        assert sorted(path.name for path in previous.parent.iterdir()) == ["trace.html"]
+
+    def test_a_full_build_whose_arxml_is_refused_leaves_no_previous_page(self, model_root):
+        _make_model_consistent(model_root)
+        previous = _previous_trace_page(Path(model_root).parent)
+
+        with patch("swcraft_tools.arxml_validation.check_arxml", return_value=_invalid_outcome("XSD")):
+            result = build()
+
+        assert result["success"] is False
+        assert not previous.exists()
+
+    @pytest.mark.parametrize(
+        "outputs",
+        [None, ["arxml"], ["diagrams"], ["needs"], ["trace", "diagrams"]],
+        ids=["default", "arxml", "diagrams", "needs", "trace-and-diagrams"],
+    )
+    def test_every_list_naming_a_gated_output_runs_the_check_before_any_write(self, model_root, outputs):
+        """The fixture lacks its processor: each gated list answers the check's error and writes or removes nothing."""
+        project_root = Path(model_root).parent
+        previous = _previous_trace_page(project_root)
+        with (
+            patch("swcraft_tools.writer.generate_arxml") as mock_arxml,
+            patch("swcraft_tools.writer.generate_diagrams") as mock_diagrams,
+            patch("swcraft_tools.writer.write_needs_json") as mock_needs,
+            patch.object(trace_page, "write_trace_page") as mock_trace,
+        ):
+            result = build() if outputs is None else build(outputs=outputs)
+
+        assert result["success"] is False
+        (error,) = result["errors"]
+        assert "processor" in error["message"], error
+        for mock in (mock_arxml, mock_diagrams, mock_needs, mock_trace):
+            mock.assert_not_called()
+        assert previous.read_bytes() == b"<p>old page</p>\n"

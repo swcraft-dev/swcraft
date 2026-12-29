@@ -15,6 +15,7 @@ import {
   type SwcraftTreeNode,
   TREE_VIEW_ID,
 } from "./activityTree";
+import { loadClientTable } from "./agentClients";
 import { BuildFlow, type BuildHost } from "./buildFlow";
 import { CheckModelFlow, type CheckModelHost, createFindingsItem } from "./checkModelFlow";
 import {
@@ -28,6 +29,7 @@ import {
   buildCliArgv,
   currentPlatform,
   describeRunning,
+  errorText,
   resolveManifest,
   SerialRunner,
   SPAWNING_COMMAND_LABELS,
@@ -44,6 +46,7 @@ import {
   type EditorHealthHost,
   installedExtensionOf,
   logClientSwcraftFailure,
+  projectEntryPresent,
   resolutionOf,
 } from "./editorHealth";
 import { rememberWorkspaceSetting } from "./exchangeAdapter";
@@ -59,6 +62,8 @@ import { RuleLinkResolver } from "./helpLinks";
 import { IMPACT_VIEW_ID, ImpactView } from "./impactView";
 import { ImportTabs } from "./importTabCore";
 import { LayerFileContext } from "./layerFile";
+import { watchLinksStore } from "./linkingAdapter";
+import { LINKING_AGENT_KEY, LinkingTab, type LinkingTabHost } from "./linkingTab";
 import { registerMcpPublication } from "./mcpAdapter";
 import type { SwcraftMcpServerProvider } from "./mcpProvider";
 import { ModelChanges, type ModelChangesHost } from "./modelChanges";
@@ -66,11 +71,16 @@ import { registerNavigationProviders } from "./navigationAdapter";
 import { loadReferences, type References } from "./navigationCore";
 import { fsRequestReader, type NavigationHost } from "./navigationFlow";
 import { AGENT_PROFILE_NOTICE_DISMISSED_KEY } from "./onboarding";
-import { OnboardProject, type OnboardProjectHost } from "./onboardProject";
+import { OnboardProject, type OnboardProjectHost, onboardingAssetsDir } from "./onboardProject";
 import { findingKey, findingTargets, problemsTarget } from "./problemsAdapter";
 import { findManifest, readManifestPaths, resolveModelRoot } from "./project";
 import { ReportRuns, type ReportRunsHost } from "./reportRuns";
-import { impactTreeItem, registerReportView, resourceTreeItem } from "./reportViewsAdapter";
+import {
+  impactTreeItem,
+  registerReportView,
+  resourceTreeItem,
+  showPreviewTab,
+} from "./reportViewsAdapter";
 import { RESOURCES_VIEW_ID, ResourceView } from "./resourceView";
 import { ReviewTreeDataProvider } from "./reviewAdapter";
 import {
@@ -87,14 +97,7 @@ import { TestTablesPress, type TestTablesPressHost } from "./testTablesPress";
 import { type AnnotationsSettings, annotationsHostOver } from "./testTablesTab";
 import { EXECUTABLE_SETTING, toolchainHome } from "./toolchain";
 import { ToolchainRun, type ToolchainRunHost } from "./toolchainRun";
-import {
-  checkedItems,
-  sameFile,
-  showPreviewTab,
-  TraceTreeDataProvider,
-  watchTraceFile,
-} from "./traceAdapter";
-import { TRACE_VIEW_ID, type TraceElement, TraceLinks, type TraceLinksHost } from "./traceLinks";
+import { TracePageTab, type TracePageTabHost } from "./tracePageTab";
 import { SwcraftTreeDataProvider } from "./treeAdapter";
 import { isOutOfDate, SetupSectionRecord } from "./treeView";
 import { fileSystemSpelling, UuidHelp, type UuidHelpHost } from "./uuidHelp";
@@ -103,6 +106,7 @@ import type {
   HostEnvironment,
   ImpactViewHost,
   OpenDialogOptions,
+  ResolvedProject,
 } from "./viewRunHost";
 
 // The shared channel: every command whose child runs to completion writes its answer here.
@@ -188,6 +192,7 @@ function createModelChangesHost(): ModelChangesHost {
       }
     },
     syncDiagramsTab: () => diagramsTab.syncOutOfDate(),
+    traceTab: () => tracePageTab,
   };
 }
 
@@ -289,7 +294,6 @@ function createReportRunsHost(outputChannel: vscode.OutputChannel): ReportRunsHo
     withRunIndicator: (id, text, task) => withRunIndicator(id, text, task),
     spawn: (executable, argv, cwd) => spawnCli(executable, argv, cwd, outputChannel),
     recordCliOutcome: (commandId, label, run) => recordCliOutcome(commandId, label, run),
-    traceSearch: () => traceSearchCommand(),
     showMarkdownPreview: async (file) => {
       await vscode.commands.executeCommand("markdown.showPreview", vscode.Uri.file(file));
     },
@@ -304,7 +308,7 @@ let reportRuns: ReportRuns;
 
 // --- The model exchange: Export Component and the two imports ------------------
 
-/** The imports' tabs, one panel per title; the trace host's Apply report shares them. */
+/** The imports' tabs, one panel per title; the Link Requirements tab's write shares them. */
 const importTabs = new ImportTabs(importTabPanels(createTabPanel, vscode.ViewColumn.Active));
 
 /**
@@ -345,6 +349,9 @@ function createExchangeFlowsHost(
       vscode.commands.executeCommand<unknown>("markdown.api.render", markdown),
     checkModel: async () => {
       await vscode.commands.executeCommand("swcraft.checkModel");
+    },
+    linkRequirements: async () => {
+      await vscode.commands.executeCommand("swcraft.linkRequirements");
     },
     tabs: importTabs,
   };
@@ -415,6 +422,7 @@ function createBuildHost(outputChannel: vscode.OutputChannel): BuildHost {
     recordBuild: (root, startedAt, generations) =>
       modelChanges.tracker?.recordBuild(root, startedAt, generations),
     reloadViews: () => diagramsTab.reloadViews(),
+    reloadTrace: (startedAt) => tracePageTab?.reloadShown(startedAt),
     notifyWithHelp: (severity, message, topic) => notifyWithHelp(severity, message, topic),
     focusProblems: () => void vscode.commands.executeCommand(PROBLEMS_FOCUS_COMMAND),
     previewReport: (stdout, root) => reportRuns.previewGeneratedReport(stdout, root),
@@ -483,6 +491,34 @@ let diagramsPress: DiagramsPress;
 
 /** The window's diagrams' tab, built by `registerCommands()`. */
 let diagramsTab: DiagramsTabPanel;
+
+/** The traceability tab's VS Code side: each member one existing expression. */
+function createTracePageTabHost(
+  context: vscode.ExtensionContext,
+  outputChannel: vscode.OutputChannel,
+): TracePageTabHost {
+  return {
+    createPanel: createTabPanel,
+    activeColumn: vscode.ViewColumn.Active,
+    besideColumn: vscode.ViewColumn.Beside,
+    extensionPath: context.extensionPath,
+    resolveManifestOrNotify: () => resolveManifestOrNotify(),
+    readManifestPaths: (manifest) => readManifestPaths(manifest),
+    newestModelChange: (manifest) => newestSourceChange(resolveModelRoot(manifest), manifest),
+    executable: () => resolveSwcraftExecutable(),
+    showChannel: () => outputChannel.show(true),
+    withRunIndicator: (id, text, task) => withRunIndicator(id, text, task),
+    queueOutputWrite: (task) => viewsRootWrites.run(task),
+    spawn: (executable, argv, cwd) => spawnCli(executable, argv, cwd, outputChannel),
+    recordCliOutcome: (commandId, label, run) => recordCliOutcome(commandId, label, run),
+    sharedChannelLine: (line) => outputChannel.appendLine(line),
+    openModelFile: (target, column) =>
+      openModelFileAt(target, column, outputChannel, navigationReferences),
+  };
+}
+
+/** The window's traceability tab, built by `registerCommands()`; a model change may come before. */
+let tracePageTab: TracePageTab | undefined;
 
 // --- The diagram lenses' refresh and the reference table -----------------------
 
@@ -791,7 +827,12 @@ export function registerCommands(
   // installed extension.
   diagramsPress = new DiagramsPress(createDiagramsPressHost(outputChannel));
   diagramsTab = new DiagramsTabPanel(createDiagramsTabHost(context, outputChannel));
-  traceLinks = new TraceLinks(createTraceLinksHost(context, outputChannel));
+  tracePageTab = new TracePageTab(createTracePageTabHost(context, outputChannel));
+  linkingTab = new LinkingTab(createLinkingTabHost(context, outputChannel));
+  // The panel's *Link Requirements* item counts the approvals not yet written from the window's open.
+  void linkingTab.countPending().catch((error: unknown) => {
+    outputChannel.appendLine(`SWCraft: the approved links were not counted (${errorText(error)}).`);
+  });
   reviewTabs = new ReviewTabs(createReviewTabsHost());
 
   // The artifacts' state and the model watch whose events mark them out of date. The watch
@@ -847,8 +888,11 @@ export function registerCommands(
     get uuidHelp() {
       return uuidHelp;
     },
-    get traceLinks() {
-      return traceLinks;
+    get linkingTab() {
+      return linkingTab;
+    },
+    get tracePageTab() {
+      return tracePageTab;
     },
     guide: { session: guideSession, channel: guideChannel },
   };
@@ -903,8 +947,7 @@ function createActivityTreeHost(): ActivityTreeHost {
     running: () => runningCommands,
     artifacts: (root) => artifactStates(root),
     toolchainExecutable: () => swcraftResolution().executable,
-    traceProposals: () => traceLinks?.proposals(),
-    traceRootChildren: () => traceLinks?.traceRootChildren() ?? [],
+    linkingPending: () => linkingTab?.pendingNote(),
     clearStatusTimers: () => clearStatusTimers(),
     now: () => new Date(),
   };
@@ -1010,128 +1053,68 @@ export function registerNavigation(context: vscode.ExtensionContext): void {
   registerNavigationProviders(context, refs, lensChanges, createNavigationHost());
 }
 
-// --- The Trace Links tree (the trace link search's panel) -----------------------
-//
-// The trace tree lives in the SWCraft view under *Experiments → Trace Links* (the two mode
-// nodes *Labelling* and *Review*) and in the Trace Links view: document → requirement →
-// items with checkboxes, read from the proposals file the last search wrote. The state and
-// flows are traceLinks.ts's, the tree and the watcher traceAdapter.ts's; this half builds the
-// host they run through and registers the view; its commands are `commandTable.ts`'s.
-
-/** The Trace Links view (`swcraftTrace`), set by `registerTraceView()`. */
-let traceView: vscode.TreeView<TraceElement> | undefined;
-const traceTreeChanged = new vscode.EventEmitter<TraceElement | undefined>();
+// --- Context keys ---------------------------------------------------------------
 
 /** Set the context key *key*, which `when` clauses read: the one forwarding of a key. */
 function setContextKey(key: string, value: unknown): Thenable<unknown> {
   return vscode.commands.executeCommand("setContext", key, value);
 }
 
-/** The Trace Links view's VS Code side: each member one existing expression. */
-function createTraceLinksHost(
+// --- The Link Requirements tab --------------------------------------------------
+//
+// The tab's state, page, runs and write are linkingTab.ts's; this half builds its host.
+
+/** The Link Requirements tab's VS Code side: each member one existing expression. */
+function createLinkingTabHost(
   context: vscode.ExtensionContext,
   outputChannel: vscode.OutputChannel,
-): TraceLinksHost {
+): LinkingTabHost {
   return {
-    projectDir: () => swcraftProjectDir(),
-    modelRoot: () => currentModelRoot(),
-    references: () =>
-      loadReferences(fs.readFileSync(referencesArtifactPath(context), { encoding: "utf8" })),
+    createPanel: createTabPanel,
+    activeColumn: vscode.ViewColumn.Active,
     resolveManifestOrNotify: () => resolveManifestOrNotify(),
     executable: () => resolveSwcraftExecutable(),
-    workspaceState: context.workspaceState,
-    setContext: (key, value) => void setContextKey(key, value),
-    focusView: async (viewId) => {
-      await vscode.commands.executeCommand(`${viewId}.focus`);
-    },
-    refreshTree: () => treeDataProvider?.refresh(),
-    treeChanged: () => traceTreeChanged.fire(undefined),
-    setDescription: (text) => {
-      if (traceView !== undefined) {
-        traceView.description = text;
-      }
-    },
-    dirtyDocument: (file) =>
-      vscode.workspace.textDocuments.some(
-        (document) =>
-          document.uri.scheme === "file" && sameFile(document.uri.fsPath, file) && document.isDirty,
-      ),
-    sameFile: (left, right) => sameFile(left, right),
-    watchFile: (file, onChange) => watchTraceFile(file, onChange),
-    inform: (message) => void vscode.window.showInformationMessage(message),
-    warn: (message) => void vscode.window.showWarningMessage(message),
-    showError: (message) => void vscode.window.showErrorMessage(message),
-    ask: async (message, buttons) =>
-      vscode.window.showWarningMessage(message, { modal: true }, ...buttons),
-    pick: async (items, options) => vscode.window.showQuickPick(items, options),
-    pickMany: async (items, options) =>
-      vscode.window.showQuickPick(items, { ...options, canPickMany: true }),
-    configuration: (workspaceRoot, setting) =>
-      vscode.workspace.getConfiguration(undefined, vscode.Uri.file(workspaceRoot)).get(setting),
     showChannel: () => outputChannel.show(true),
     sharedChannelLine: (line) => outputChannel.appendLine(line),
     withRunIndicator: (id, text, task) => withRunIndicator(id, text, task),
     spawn: (executable, argv, cwd, options) =>
       spawnCli(executable, argv, cwd, outputChannel, options),
-    listModel: (executable, workspaceRoot, manifestRelPath) =>
-      exchangeFlows.listModel(executable, workspaceRoot, manifestRelPath, undefined),
     recordCliOutcome: (commandId, label, run) => recordCliOutcome(commandId, label, run),
+    warn: (message) => void vscode.window.showWarningMessage(message),
     importTabs: () => importTabs,
     renderImportReport: (report) => exchangeFlows.renderReport(report),
-    openPreviewTab: (file, line) => showPreviewTab(file, line),
-    openDocument: async (file) => {
-      await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
-    },
-    markdownPreview: async (file) => {
-      await vscode.commands.executeCommand("markdown.showPreview", vscode.Uri.file(file));
-    },
+    watchStore: (projectDir, onChange) => watchLinksStore(projectDir, onChange),
+    clientTable: () => loadClientTable(onboardingAssetsDir(context.extensionPath)),
+    entryPresent: (projectDir, relative) => projectEntryPresent(projectDir, relative),
+    executeCommand: (command, ...args) => vscode.commands.executeCommand(command, ...args),
+    writeClipboard: (text) => vscode.env.clipboard.writeText(text),
+    pickClient: async (items, title) => (await vscode.window.showQuickPick(items, { title }))?.name,
+    rememberedClient: () => context.workspaceState.get<string>(LINKING_AGENT_KEY),
+    rememberClient: (name) => context.workspaceState.update(LINKING_AGENT_KEY, name),
+    projectQuietly: () => projectQuietly(),
+    pendingChanged: () => treeDataProvider?.refresh(),
   };
 }
 
-/** The Trace Links view, built by `registerCommands()`; `deactivate()` may run before. */
-let traceLinks: TraceLinks | undefined;
-
-/**
- * Set up the Trace Links tree's state. Called from `activate()` after `registerTreeView()`.
- * The remembered proposals file and document sets are shown again, and
- * `swcraft.trace.available` follows the project's detection.
- */
-export function registerTraceView(context: vscode.ExtensionContext): void {
-  const links = traceLinks;
-  if (links === undefined) {
-    throw new Error("registerTraceView() runs after registerCommands()");
-  }
-  links.restoreModes();
-  traceView = vscode.window.createTreeView(TRACE_VIEW_ID, {
-    treeDataProvider: new TraceTreeDataProvider(links, traceTreeChanged.event),
-    manageCheckboxStateManually: true,
-    showCollapseAll: true,
-  });
-  context.subscriptions.push(
-    traceView,
-    traceTreeChanged,
-    traceView.onDidChangeCheckboxState((event) =>
-      links.traceCheckboxChanged(checkedItems(event.items)),
-    ),
-    vscode.workspace.onDidChangeWorkspaceFolders(links.available),
-    { dispose: () => links.dispose() },
-  );
-  links.setTraceBusy(false);
-  links.available();
-  links.refreshTraceView();
+/** The open project, resolved as a command resolves it, but `undefined` without a notification. */
+function projectQuietly(): ResolvedProject | undefined {
+  const workspaceRoot = getWorkspaceRoot();
+  const resolution = workspaceRoot === undefined ? undefined : resolveManifest(workspaceRoot);
+  return workspaceRoot === undefined || resolution === undefined || !resolution.ok
+    ? undefined
+    : {
+        workspaceRoot,
+        manifestPath: resolution.manifestPath,
+        manifestRelPath: resolution.manifestRelPath,
+      };
 }
 
-/**
- * Write the queued edit now and cancel the timer. Every flow that hands the
- * file to the CLI or to an editor flushes first, and so does `deactivate()`.
- */
-export function flushTraceWrites(): Promise<void> {
-  return traceLinks?.flushTraceWrites() ?? Promise.resolve();
-}
+/** The Link Requirements tab, built by `registerCommands()`; `deactivate()` may run before. */
+let linkingTab: LinkingTab | undefined;
 
-/** The trace kind of `ReportRuns.experiment`, through the report runs' host. */
-async function traceSearchCommand(): Promise<void> {
-  await traceLinks?.traceSearchCommand();
+/** Write the tab's queued approvals now: `deactivate()` calls it. */
+export function flushLinkingWrites(): void {
+  linkingTab?.flushLinkingWrites();
 }
 
 // --- The panel review: the review tab and the Pending Change Sets view --------

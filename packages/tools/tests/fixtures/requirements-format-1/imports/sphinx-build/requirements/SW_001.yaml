@@ -1,0 +1,13 @@
+id: SW_001
+title: Brake request latency
+description: The software shall forward a brake request within 10 ms, as :need:`SYS_001`
+  requires.
+req_type: req
+version: 1
+source: external
+derived_from:
+- SYS_001@1
+asil: B(C)
+document: index
+baseline: SYS-2.1
+revision: '2'

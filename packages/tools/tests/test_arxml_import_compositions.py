@@ -32,6 +32,7 @@ from swcraft_tools.arxml_reader import (
     DelegationConnectorInfo,
     ImplDataTypeInfo,
     ImportModel,
+    SkipCategory,
     SRDataElementInfo,
     SRInterfaceInfo,
     SwBaseTypeInfo,
@@ -310,11 +311,15 @@ def _composition_info(
     )
 
 
-def _a_composition_named_like_a_component() -> ImportModel:
-    """One component ``SwcA`` and one composition ``SwcA``: the cross-kind name collision."""
+def _a_composition_named_like_a_component(composition_path: str = "/Pkg/Compositions/SwcA") -> ImportModel:
+    """One component ``SwcA`` (``/Pkg/Components``) and one composition ``SwcA`` at *composition_path*.
+
+    A composition at the component's own path is the one-package pair, which a file read by ``read_arxml`` never
+    hands over (its reader drops the second declaration of one path): only a hand-built model reaches it.
+    """
     model, paths = _base_inline_model()
     _add_swc(model, paths["swc_a"], "SwcA", "pA", "P-PORT-PROTOTYPE")
-    model.compositions.append(_composition_info("/Pkg/Compositions/SwcA", "SwcA"))
+    model.compositions.append(_composition_info(composition_path, "SwcA"))
     model.compositions.append(
         _composition_info(
             paths["comp"],
@@ -323,7 +328,7 @@ def _a_composition_named_like_a_component() -> ImportModel:
                 _prototype(paths["proto_a"], "SwcA_1", paths["swc_a"]),
                 # The colliding composition is instantiated, so the root is
                 # still unambiguous and this case is about the name alone.
-                _prototype("/Pkg/Compositions/Comp1/SwcA_c", "SwcA_c", "/Pkg/Compositions/SwcA", COMPOSITION_DEST),
+                _prototype("/Pkg/Compositions/Comp1/SwcA_c", "SwcA_c", composition_path, COMPOSITION_DEST),
             ],
         )
     )
@@ -1008,34 +1013,27 @@ class TestTheSkipClasses:
             "`rule:composition.duplicate-delegation-link` would refuse the imported project"
         )
 
-    def test_a_composition_named_like_an_imported_component_is_skipped(self) -> None:
-        """A composition named like an imported component is skipped.
+    @pytest.mark.parametrize("verdict", [False, True], ids=["no-verdict", "verdict"])
+    def test_a_composition_named_like_a_component_of_another_package_is_kept(self, verdict: bool) -> None:
+        """A component and a composition of one name in two source packages share no name space; both are mapped."""
+        mapped, skips, _registry, swcs = _map_full(_a_composition_named_like_a_component(), verdict=verdict)
 
-        Both share ``/ComponentTypes``' ``SHORT-NAME`` scope. The whole message is pinned, its prefix included.
-        """
-        model = _a_composition_named_like_a_component()
+        assert sorted(c.name for c in mapped.compositions) == ["Comp1", "SwcA"]
+        assert [imported.swc.name for imported in swcs] == ["SwcA"]
+        assert _skip_reason(skips, "/Pkg/Compositions/SwcA") is None
 
-        mapped, skips, _registry, _swcs = _map_full(model)
+    @pytest.mark.parametrize("verdict", [False, True], ids=["no-verdict", "verdict"])
+    def test_a_composition_named_like_a_component_of_its_own_package_is_skipped(self, verdict: bool) -> None:
+        """The one-package pair breaks ``[constr_2508]``: the composition is skipped and the component kept."""
+        model = _a_composition_named_like_a_component("/Pkg/Components/SwcA")
 
-        assert [c.name for c in mapped.compositions] == ["Comp1"]
-        assert _skip_reason(skips, "/Pkg/Compositions/SwcA") == (
-            "duplicate component-type name 'SwcA' -- a composition and a component are "
-            "siblings in /ComponentTypes and cannot share one SHORT-NAME"
-        )
-
-    def test_the_cross_kind_collision_is_skipped_the_same_way_under_the_verdict(self) -> None:
-        """The cross-kind collision is skipped the same way with the verdict active over all four mappers.
-
-        Does not reach: two compositions of one name (the merge module's subject), nor the sentence a
-        caller passing no verdict gets for it."""
-        model = _a_composition_named_like_a_component()
-
-        mapped, skips, _registry, _swcs = _map_full(model, verdict=True)
+        mapped, skips, _registry, swcs = _map_full(model, verdict=verdict)
 
         assert [c.name for c in mapped.compositions] == ["Comp1"]
-        assert _skip_reason(skips, "/Pkg/Compositions/SwcA") == (
-            "duplicate component-type name 'SwcA' -- a composition and a component are "
-            "siblings in /ComponentTypes and cannot share one SHORT-NAME"
+        assert [imported.swc.name for imported in swcs] == ["SwcA"]
+        assert _skip_reason(skips, "/Pkg/Components/SwcA") == (
+            "duplicate component-type name 'SwcA' -- a composition and a component declared in one package "
+            "(/Pkg/Components) share its name space -- this declaration is dropped"
         )
 
 
@@ -1044,6 +1042,13 @@ class TestTheSkipClasses:
 
 def _imported(name: str, path: str | None = None):
     return ImportedSwc(swc=SWComponent(name=name, type="application"), group="Components", path=path or f"/Pkg/{name}")
+
+
+def _registry_beside(compositions: list[Composition]) -> PathRegistry:
+    """A registry recording each composition at ``/Pkg/{name}``, the package :func:`_imported` declares in."""
+    registry = PathRegistry()
+    registry.composition_source_paths.update({c.name: f"/Pkg/{c.name}" for c in compositions})
+    return registry
 
 
 class TestTheReservedNamePassSeesOneComponentTypeNamespace:
@@ -1068,7 +1073,7 @@ class TestTheReservedNamePassSeesOneComponentTypeNamespace:
             Composition(name="A_Implementation_app", title="Taken"),
         ]
 
-        reconciled = reconcile_reserved_names([], [], swcs, [], compositions, PathRegistry(), [])
+        reconciled = reconcile_reserved_names([], [], swcs, [], compositions, _registry_beside(compositions), [])
 
         component_type_names = [s.swc.name for s in reconciled.swcs] + [c.name for c in reconciled.compositions]
         assert len(component_type_names) == len(set(component_type_names)), component_type_names
@@ -1087,7 +1092,7 @@ class TestTheReservedNamePassSeesOneComponentTypeNamespace:
             ),
             Composition(name="B_Implementation", title="Derived"),
         ]
-        registry = PathRegistry()
+        registry = _registry_beside(compositions)
 
         reconciled = reconcile_reserved_names([], [], swcs, [], compositions, registry, [])
 
@@ -1127,7 +1132,9 @@ class TestTheReservedNamePassSeesOneComponentTypeNamespace:
             ),
         ]
 
-        reconciled = reconcile_reserved_names([], [], swcs, connectors, compositions, PathRegistry(), [])
+        reconciled = reconcile_reserved_names(
+            [], [], swcs, connectors, compositions, _registry_beside(compositions), []
+        )
 
         root = next(c for c in reconciled.compositions if c.name == "Root")
         assert [(m.name, m.type, m.composition) for m in root.members] == [
@@ -1262,30 +1269,57 @@ class TestADerivedRootThatDoesNotSurviveIsRefused:
 
         assert "/Pkg/Compositions/Top" in str(excinfo.value)
 
-    def test_a_root_colliding_with_a_component_name_is_an_import_error(self) -> None:
+    @staticmethod
+    def _root_named_like_a_component(root_path: str) -> ImportModel:
         model, paths = _base_inline_model()
         _add_swc(model, paths["swc_a"], "SwcA", "pA", "P-PORT-PROTOTYPE")
+        # Inner places no component: a prototype of `SwcA` would also name a root declared at its path.
+        model.compositions.append(_composition_info("/Pkg/Compositions/Inner", "Inner"))
         model.compositions.append(
             _composition_info(
-                "/Pkg/Compositions/Inner",
-                "Inner",
-                prototypes=[_prototype("/Pkg/Compositions/Inner/SwcA_1", "SwcA_1", paths["swc_a"])],
+                root_path,
+                "SwcA",
+                prototypes=[_prototype(f"{root_path}/Inner_1", "Inner_1", "/Pkg/Compositions/Inner", COMPOSITION_DEST)],
             )
         )
+        return model
+
+    def test_a_root_named_like_a_component_of_its_own_package_is_an_import_error_naming_the_defect(self) -> None:
+        with pytest.raises(ValueError) as excinfo:
+            _map_full(self._root_named_like_a_component("/Pkg/Components/SwcA"))
+
+        assert "/Pkg/Components/SwcA" in str(excinfo.value)
+        assert "a composition and a component declared in one package (/Pkg/Components)" in str(excinfo.value)
+
+    def test_a_root_named_like_a_component_of_another_package_is_mapped(self) -> None:
+        mapped, _skips, _registry, _swcs = _map_full(self._root_named_like_a_component("/Pkg/Compositions/SwcA"))
+
+        assert sorted((c.name, c.root) for c in mapped.compositions) == [("Inner", False), ("SwcA", True)]
+
+
+class TestTwoCompositionsOfOneName:
+    def test_with_no_verdict_the_second_by_document_order_is_not_supported(self) -> None:
+        """The model names a composition by its name alone, so two in two packages cannot both be kept."""
+        model, _paths = _base_inline_model()
+        model.compositions.append(_composition_info("/Pkg/Left/Inner", "Inner"))
+        model.compositions.append(_composition_info("/Pkg/Right/Inner", "Inner"))
         model.compositions.append(
             _composition_info(
-                "/Pkg/Compositions/SwcA",
-                "SwcA",
+                "/Pkg/Compositions/Top",
+                "Top",
                 prototypes=[
-                    _prototype("/Pkg/Compositions/SwcA/Inner_1", "Inner_1", "/Pkg/Compositions/Inner", COMPOSITION_DEST)
+                    _prototype("/Pkg/Compositions/Top/Inner_1", "Inner_1", "/Pkg/Left/Inner", COMPOSITION_DEST),
+                    _prototype("/Pkg/Compositions/Top/Inner_2", "Inner_2", "/Pkg/Right/Inner", COMPOSITION_DEST),
                 ],
             )
         )
 
-        with pytest.raises(ValueError) as excinfo:
-            _map_full(model)
+        mapped, skips, _registry, _swcs = _map_full(model)
 
-        assert "/Pkg/Compositions/SwcA" in str(excinfo.value)
+        assert mapped.composition_source_paths["Inner"] == "/Pkg/Left/Inner"
+        (entry,) = [entry for entry in skips if entry.path == "/Pkg/Right/Inner"]
+        assert entry.category == SkipCategory.NOT_SUPPORTED
+        assert entry.reason.startswith("duplicate composition name 'Inner'")
 
 
 class TestTheDuplicateLinkKeyMirrorsTheValidators:
@@ -1345,8 +1379,10 @@ class TestTheMappedHierarchyNamesTheSourcePathOfEachWrittenElement:
     """``map_compositions`` returns the connector and composition name/path maps it keeps."""
 
     def test_every_connector_and_composition_maps_to_its_own_path(self, composition_nested_model) -> None:
-        mapped, _skips, _registry, _swcs = _map_full(composition_nested_model)
+        mapped, _skips, registry, _swcs = _map_full(composition_nested_model)
 
+        # One map, so the reserved-name pass (the registry's) and placement (the hierarchy's) read the same paths.
+        assert mapped.composition_source_paths is registry.composition_source_paths
         assert mapped.connector_source_paths == {
             "Assembly_Inner_to_Actuator": "/Acme/Chassis/Compositions/OuterComposition/Assembly_Inner_to_Actuator"
         }

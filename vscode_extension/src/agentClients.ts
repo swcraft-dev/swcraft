@@ -38,6 +38,8 @@ export interface AgentClient {
   preselectInHosts: string[];
   /** The line shown whenever the row's hook file was written, when the row has one. */
   hookNotice: string | undefined;
+  /** The names the client gives itself in the MCP handshake, as observed; empty when the row names none. */
+  handshakeNames: string[];
 }
 
 /** A combination that works but clashes: its warning is shown when every one of `clients` is chosen. */
@@ -47,12 +49,17 @@ export interface ClientConflict {
   guideSection: string;
 }
 
-/** The combination rule: `settings` into `file` when `with` is chosen together with any of `anyOf`. */
+/**
+ * The combination rule: when `with` is chosen together with any of `anyOf`, `settings` go into
+ * `file` and the asset `profile.asset` (the agent profile without its body) is written to
+ * `profile.file`, one of `with`'s files, in place of the row's own.
+ */
 export interface CompanionSettings {
   file: string;
   with: string;
   anyOf: string[];
   settings: Record<string, unknown>;
+  profile: { file: string; asset: string };
 }
 
 /** The whole table, as the extension reads it. */
@@ -75,9 +82,10 @@ function fail(what: string): never {
 /** The keys `swcraft_tools.agent_clients` requires, each set exactly (the table also allows `$comment`). */
 const TABLE_KEYS = ["template", "default", "clients", "conflicts", "copilotCompanionSettings"];
 const ROW_KEYS = ["name", "label", "files", "hook", "server", "guideSection"];
-const OPTIONAL_ROW_KEYS = ["preselectInHosts", "hookNotice"];
+const OPTIONAL_ROW_KEYS = ["preselectInHosts", "hookNotice", "handshakeNames"];
 const CONFLICT_KEYS = ["clients", "warning", "guideSection"];
-const COMPANION_KEYS = ["file", "with", "anyOf", "settings"];
+const COMPANION_KEYS = ["file", "with", "anyOf", "settings", "profile"];
+const PROFILE_KEYS = ["file", "asset"];
 
 /** Whether *value* holds exactly *keys* (*optional* allowed beside them). */
 function hasExactKeys(
@@ -181,6 +189,8 @@ function parseRow(row: unknown, index: number): AgentClient {
         ? stringList(row.preselectInHosts, `${where} preselectInHosts`)
         : [],
     hookNotice,
+    handshakeNames:
+      "handshakeNames" in row ? stringList(row.handshakeNames, `${where} handshakeNames`) : [],
   };
 }
 
@@ -236,6 +246,12 @@ export function parseClientTable(text: string): ClientTable {
       fail(`preselectInHosts names the host ${host} in two rows`);
     }
   }
+  const handshakes = clients.flatMap((client) => client.handshakeNames);
+  for (const name of handshakes) {
+    if (handshakes.indexOf(name) !== handshakes.lastIndexOf(name)) {
+      fail(`handshakeNames names ${name} in two rows`);
+    }
+  }
   const known = (list: string[], where: string): string[] => {
     for (const name of list) {
       if (!names.has(name)) {
@@ -259,6 +275,7 @@ export function parseClientTable(text: string): ClientTable {
     fail("its companion settings must be a non-empty object");
   }
   const where = "the companion settings rule";
+  const withClient = known([nonEmptyString(companion.with, `${where} client`)], where)[0];
   return {
     template: nonEmptyString(parsed.template, "its template"),
     default: known(stringList(parsed.default, "its default"), "the default"),
@@ -266,11 +283,35 @@ export function parseClientTable(text: string): ClientTable {
     conflicts,
     copilotCompanionSettings: {
       file: relativePath(nonEmptyString(companion.file, `${where} file`), `${where} file`),
-      with: known([nonEmptyString(companion.with, `${where} client`)], where)[0],
+      with: withClient,
       anyOf: known(stringList(companion.anyOf, `${where} pairs`), where),
       settings: companion.settings,
+      profile: readCompanionProfile(
+        companion.profile,
+        clients.find((row) => row.name === withClient),
+      ),
     },
   };
+}
+
+/** The companion rule's `profile`: one of *owner*'s files and a bare asset name. */
+function readCompanionProfile(
+  value: unknown,
+  owner: AgentClient | undefined,
+): { file: string; asset: string } {
+  const where = "the companion profile";
+  if (!isPlainObject(value) || !hasExactKeys(value, PROFILE_KEYS)) {
+    fail(`${where} must hold exactly the keys ${PROFILE_KEYS.join(", ")}`);
+  }
+  const file = relativePath(nonEmptyString(value.file, `${where} file`), `${where} file`);
+  const asset = nonEmptyString(value.asset, `${where} asset`);
+  if (asset.includes("/") || asset.includes("\\") || asset === "." || asset === "..") {
+    fail(`${where} asset must be a bare file name: ${asset}`);
+  }
+  if (owner === undefined || !owner.files.includes(file)) {
+    fail(`${where} file must be one of its client's files`);
+  }
+  return { file, asset };
 }
 
 /** The table shipped in *assetsDir* (`dist/onboarding-assets/`, or `fixtures/agents/` under `node --test`). */
@@ -346,6 +387,29 @@ export function clientInUse(
     .some((client) => client.files.some((file) => !own.includes(file) && exists(file)));
 }
 
+/**
+ * The names of the clients the project whose files *exists* answers is set up for, in the table's
+ * row order: a row counts when some file of its own that no other row lists is present. A project
+ * with no client file has none, unlike {@link clientInUse}, whose fallback does not apply here; a
+ * shared file (`AGENTS.md`) identifies no row. What this does not reach: a user's own file at a
+ * row's path reads as that client set up.
+ */
+export function clientsSetUp(
+  table: ClientTable,
+  exists: (relativePath: string) => boolean,
+): string[] {
+  const ownFile = (client: AgentClient, file: string) =>
+    table.clients.every((other) => other === client || !other.files.includes(file));
+  return table.clients
+    .filter((client) => client.files.some((file) => ownFile(client, file) && exists(file)))
+    .map((client) => client.name);
+}
+
+/** The name a sentence calls a client's chat by: its label without a closing parenthesis (`Codex`). */
+export function chatName(client: AgentClient): string {
+  return client.label.replace(/\s*\([^)]*\)$/, "");
+}
+
 /** The labels of the *chosen* clients, in the table's row order. */
 export function clientLabelsFor(table: ClientTable, chosen: readonly string[]): string[] {
   return table.clients.filter((client) => chosen.includes(client.name)).map((row) => row.label);
@@ -379,6 +443,21 @@ export function hookNoticesFor(table: ClientTable, written: readonly string[]): 
 export function companionApplies(table: ClientTable, chosen: readonly string[]): boolean {
   const rule = table.copilotCompanionSettings;
   return chosen.includes(rule.with) && rule.anyOf.some((name) => chosen.includes(name));
+}
+
+/** The companion profile: the agent profile's path and the asset, without its body, written there. */
+export type CompanionProfile = CompanionSettings["profile"];
+
+/**
+ * The companion profile when the companion rule applies to the *chosen* set, else `undefined`.
+ * Whether a project then takes it is `onboarding.ts`'s `companionProfileFor()`, which also reads
+ * the project's `AGENTS.md` and settings.
+ */
+export function companionProfile(
+  table: ClientTable,
+  chosen: readonly string[],
+): CompanionProfile | undefined {
+  return companionApplies(table, chosen) ? table.copilotCompanionSettings.profile : undefined;
 }
 
 /**

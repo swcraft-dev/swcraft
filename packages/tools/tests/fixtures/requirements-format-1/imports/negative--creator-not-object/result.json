@@ -1,0 +1,18 @@
+{
+  "case": "negative--creator-not-object",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/creator-not-object.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/creator-not-object.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/creator-not-object.json: /versions/SRS-1/creator: must be a JSON object\n",
+  "written": [],
+  "removed": []
+}

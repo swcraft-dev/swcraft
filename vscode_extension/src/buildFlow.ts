@@ -1,4 +1,4 @@
-// Build: the six steps `moon run :build` runs in the template, one after another, as one queued
+// Build: the seven steps `moon run :build` runs in the template, one after another, as one queued
 // run with one status, its warning, its record of what it generated and its ending.
 // vscode-free behind `BuildHost`, so it runs under plain `node --test`; commands.ts builds the one
 // host, each member one existing expression.
@@ -56,6 +56,11 @@ export interface BuildHost {
   recordBuild(root: string, startedAt: number, generations: BuildRunGenerations): void;
   /** Re-read the diagrams' tab's page and redraw the diagram lenses. */
   reloadViews(): void;
+  /**
+   * Re-read the traceability tab's page, if it is open: every run removes or rewrites it. A change
+   * made after *startedAt*, the run's start, is not on a page the run wrote.
+   */
+  reloadTrace(startedAt: number): void;
   /** Show *message* at *severity*, with *Learn more* for *topic*. */
   notifyWithHelp(
     severity: "warning" | "error",
@@ -83,9 +88,10 @@ export class BuildFlow {
   constructor(private readonly host: BuildHost) {}
 
   /**
-   * `SWCraft: Build`: run, one after another, the six commands `moon run :build` runs in the
+   * `SWCraft: Build`: run, one after another, the seven commands `moon run :build` runs in the
    * template (`clean-outputs`, `check-model`, `generate arxml`, `generate diagrams`, `generate
-   * needs`, `validate`), so every artifact comes out of the editor with no moon and no terminal.
+   * needs`, `generate trace`, `validate`), so every artifact comes out of the editor with no moon
+   * and no terminal.
    *
    * Steps, order and stop rule are `buildBuildSteps()`/`runBuildSteps()`'s; the first step
    * that does not exit 0 ends the run. **One status is recorded for the whole run**, and one
@@ -94,7 +100,8 @@ export class BuildFlow {
    * and the diagram lenses are redrawn. The whole run goes through the `views_root` queue, and
    * it refuses while a toolchain run is in flight. What it generated is recorded for the panel,
    * stamped before the run waited its turn: the views once `generate diagrams` succeeded, the
-   * ARXML only when the whole run did.
+   * ARXML only when the whole run did. The traceability tab, when open, re-reads its page after
+   * every run.
    *
    * **How the run ends** (`buildRunEnding()`): a failure at `check-model` moves the focus to
    * Problems; a run whose `validate` step ran, passed or failed, opens the build report its
@@ -138,6 +145,8 @@ export class BuildFlow {
     );
     const generations = buildRunGenerations(result);
     this.host.recordBuild(workspaceRoot, startedAt, generations);
+    // `clean-outputs` removed the trace page and `generate trace` may have written it again.
+    this.host.reloadTrace(startedAt);
     if (generations.views) {
       // The pages were rewritten: the open tab re-reads its page, and the diagram lenses
       // read the new index whether or not a tab is open.

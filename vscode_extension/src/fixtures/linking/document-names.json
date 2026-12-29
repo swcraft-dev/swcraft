@@ -1,0 +1,58 @@
+[
+  [
+    "docs/score/time.rst",
+    "score / time"
+  ],
+  [
+    "docs/other/time.rst",
+    "other / time"
+  ],
+  [
+    "requirements/index.rst",
+    "index"
+  ],
+  [
+    "features/brake/requirements.md",
+    "brake"
+  ],
+  [
+    "Spec A",
+    "Spec A"
+  ],
+  [
+    "a/same.rst",
+    "a / same"
+  ],
+  [
+    "b/a/same.rst",
+    "b / a / same"
+  ],
+  [
+    "x/plain.rst",
+    "x / plain"
+  ],
+  [
+    "x/plain.md",
+    "x / plain"
+  ],
+  [
+    "/leading/slash.txt",
+    "slash"
+  ],
+  [
+    "folder/",
+    "folder"
+  ],
+  [
+    "/",
+    "/"
+  ],
+  [
+    "module_docs/src-req/Pump Spec.v2.rst",
+    "Pump Spec.v2"
+  ],
+  [
+    "a/b.1",
+    "b.1"
+  ]
+]

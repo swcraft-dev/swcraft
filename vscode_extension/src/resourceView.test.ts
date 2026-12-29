@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
+import { BUSY_REFUSAL } from "./busyRefusal";
 import { buildCliArgv, COMMAND_IDS, resourceReportJsonArgv } from "./commandCore";
 import { placeSubject } from "./diagnosticsCore";
 import {
@@ -40,7 +41,6 @@ import {
   settle,
   shippedReferences,
 } from "./testSupport";
-import { BUSY_REFUSAL } from "./traceCore";
 import { isOutOfDate } from "./treeView";
 
 const PRESS: ResourceReportOptions = { report: true };
@@ -174,7 +174,7 @@ test("the Resources view's run: --format json, its stdout captured, the channel 
   assert.ok([...host.events, ...fresh.events].every((event) => !event.includes(BASIC)));
 });
 
-test("the Resources view's runs are refused while one is in progress, the busy refusal of Trace Links", async () => {
+test("the Resources view's runs are refused while one is in progress, the shared busy refusal", async () => {
   const host = new FakeViewRunHost();
   host.runs.push(ran(BASIC));
   const view = new ResourceView(host);
@@ -407,7 +407,7 @@ test("a workspace-folder change drops a report read in another folder, never one
   assert.equal(moving.events.filter((event) => event.startsWith("outcome ")).length, 2);
 });
 
-test("a Resources row's click opens one preview tab, Trace Links' showPreviewTab, never a split", async () => {
+test("a Resources row's click opens one preview tab, showPreviewTab's, never a split", async () => {
   const document = documentOf(BASIC);
   const host = withProject(new FakeViewRunHost());
   host.files.set(CORE0_FILE, CORE0_TEXT);

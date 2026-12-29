@@ -1,0 +1,12 @@
+id: SWR-12
+title: Wheel speed plausibility
+description: The software shall reject a wheel speed above 400 km/h.
+req_type: req
+version: 1
+source: external
+derived_from:
+- SG-1@1
+asil: B(D)
+document: SRS Brake Control
+baseline: SRS-2.3
+revision: '7'

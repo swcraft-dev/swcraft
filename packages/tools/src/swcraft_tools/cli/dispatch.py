@@ -24,6 +24,7 @@ from swcraft_tools.cli.guard_command import add_guard_parser, cmd_guard
 from swcraft_tools.cli.handover import add_agent_parser, add_mcp_serve_parser, cmd_agent, cmd_mcp_serve
 from swcraft_tools.cli.import_commands import add_import_parser, cmd_import
 from swcraft_tools.cli.init_command import add_init_parser, cmd_init
+from swcraft_tools.cli.links_command import add_links_parser, cmd_links
 from swcraft_tools.cli.passport_command import add_passport_parser, cmd_passport
 from swcraft_tools.cli.project_args import load_env_file_unless_passport
 from swcraft_tools.cli.query_command import add_query_parser, cmd_query
@@ -79,6 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_passport_parser(subparsers)
     add_metrics_parser(subparsers)
     add_uuid_parser(subparsers)
+    add_links_parser(subparsers)
 
     return parser
 
@@ -136,6 +138,8 @@ def main() -> None:
             cmd_metrics(args)
         elif args.command == "uuid":
             cmd_uuid(args)
+        elif args.command == "links":
+            cmd_links(args)
         else:
             parser.print_help()
             sys.exit(1)
@@ -151,6 +155,9 @@ def _single_read_for(args: argparse.Namespace) -> contextlib.AbstractContextMana
     """
 
     if args.command in {"check-model", "validate", "resource-report"}:
+        return model_state.single_read()
+    # `links apply` writes the model, so only the view reads in a block.
+    if args.command == "links" and args.action == "view":
         return model_state.single_read()
     if args.command == "generate" and not (args.component or args.all_components):
         return model_state.single_read()

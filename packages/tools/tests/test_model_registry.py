@@ -504,6 +504,10 @@ ADDED_KINDS = (
     | ADDED_KINDS_12_7
 )
 
+#: Contract ``12.12.0``'s requirement ``delivered`` and ``import_source``, after ``stub``. Graded positively by
+#: :func:`test_the_12_12_0_addition_is_exactly_the_added_rows`.
+ADDED_FIELDS_12_12 = frozenset({("requirement", "delivered"), ("requirement", "import_source")})
+
 #: The ``uuid`` pairs on the graded kinds the frozen table carries; elsewhere a kind set hides them already.
 ADDED_FIELDS_12_10 = frozenset(pair for pair in ADDED_UUID_PAIRS_12_10 if pair[0] not in ADDED_KINDS | UNGRADED_KINDS)
 
@@ -539,6 +543,7 @@ HIDDEN_FIELDS = (
     | ADDED_FIELDS_12_2
     | ADDED_FIELDS_12_10
     | ADDED_FIELDS_12_11
+    | ADDED_FIELDS_12_12
 )
 
 
@@ -559,9 +564,10 @@ def _graded_field_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _annotation_rows_before_12_10() -> dict[tuple[str, str], dict[str, Any]]:
-    """The projected field annotations by ``(kind, field)``, without the ``uuid`` rows 12.10.0 and 12.11.0 add."""
+    """The projected field annotations by ``(kind, field)``, without the rows 12.10.0 and every later contract add."""
     rows = _rows_by_key(_serialize_field_annotations(FIELD_ANNOTATIONS))
-    return {key: row for key, row in rows.items() if key not in ADDED_UUID_PAIRS_12_10 | ADDED_UUID_PAIRS_12_11}
+    later = ADDED_UUID_PAIRS_12_10 | ADDED_UUID_PAIRS_12_11 | ADDED_FIELDS_12_12
+    return {key: row for key, row in rows.items() if key not in later}
 
 
 # ---------------------------------------------------------------------------
@@ -644,7 +650,7 @@ def test_the_projected_collection_specs_are_the_frozen_rows() -> None:
     # The graded collections: the frozen rows outside the hidden kinds and fields.
     assert len(projected) == len(frozen) == 10
     # Every collection the contract declares; an added collection moves it.
-    assert len(_TABLES.collection_specs) == 47
+    assert len(_TABLES.collection_specs) == 48
 
 
 def _fields_the_frozen_tables_disagree_about() -> frozenset[tuple[str, str]]:
@@ -739,6 +745,7 @@ def test_the_frozen_exclusion_is_exactly_the_replaced_layer() -> None:
         ADDED_FIELDS_12_2,
         ADDED_FIELDS_12_10,
         ADDED_FIELDS_12_11,
+        ADDED_FIELDS_12_12,
     ):
         assert added.isdisjoint(frozen_fields)
         assert {pair[0] for pair in added} <= frozen_kinds - UNGRADED_KINDS
@@ -886,6 +893,8 @@ def test_the_access_additions_are_exactly_the_added_rows() -> None:
         | ADDED_FIELDS_12_2
         # Contract `12.3.0`'s one: a data-received event's disabled modes.
         | {("data_event", "disabled_modes")}
+        # Contract `12.12.0`'s one: a requirement's delivered fields.
+        | {("requirement", "delivered")}
     )
 
 
@@ -1839,6 +1848,30 @@ def test_the_12_11_0_addition_is_exactly_the_added_rows() -> None:
         assert row["immutable"] is None, row
     collections = _rows_by_key(_serialize_collection_specs(_TABLES.collection_specs))
     assert not [key for key in collections if key[1] == "uuid"]
+
+
+def test_the_12_12_0_addition_is_exactly_the_added_rows() -> None:
+    """The requirement gains ``delivered``, a ``whole_value`` map, and ``import_source``, a string, after ``stub``.
+
+    What it does not reach: the descriptions' wording, which the prose oracle over the ``full`` discover vectors holds.
+    """
+    rows = _rows_by_key(_serialize_field_annotations(FIELD_ANNOTATIONS))
+    for kind, field in sorted(ADDED_FIELDS_12_12):
+        row = rows[(kind, field)]
+        assert row["description"] and row["unit"] is None and row["reference"] is None, row
+        assert row["immutable"] is None, row
+    requirement = [field for owner, field in rows if owner == "requirement"]
+    assert requirement[-3:] == ["stub", "delivered", "import_source"]
+    collections = _rows_by_key(_serialize_collection_specs(_TABLES.collection_specs))
+    assert collections[("requirement", "delivered")] == {
+        "kind": "requirement",
+        "field": "delivered",
+        "member_identity": "whole_value",
+        "identity_field": None,
+        "identity_fields": [],
+        "description": None,
+    }
+    assert ("requirement", "import_source") not in collections
 
 
 def test_every_projected_attribute_is_compared_against_the_frozen_table() -> None:

@@ -1,9 +1,10 @@
-// Activation: the order of the registrations, the two guards, the two unawaited calls and the
-// deactivation's flush, driven over `FakeActivationHost`, so no `vscode` is loaded.
+// Activation: the order of the registrations, the two guards and the two unawaited calls, driven
+// over `FakeActivationHost`, so no `vscode` is loaded.
 //
 // What this file does not reach: extension.ts's two one-line exports and its host's members, one
 // expression each (the activation smoke runs `activate()`, and a window closed in the walk runs
-// `deactivate()`), and what each registration then does, which is its own module's test's.
+// `deactivate()`, whose flush is linkingTab.test.ts's), and what each registration then does,
+// which is its own module's test's.
 
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
@@ -12,7 +13,6 @@ import {
   activatedLine,
   activateWith,
   agentProfileFailedLine,
-  deactivateWith,
   MCP_REGISTRATION_WARNING,
   mcpRegistrationFailedLine,
   NAVIGATION_WARNING,
@@ -27,7 +27,6 @@ const ROOT = "/work/project";
 /** The registrations after the commands, in activation's order. */
 const VIEW_REGISTRATIONS = [
   "registerTreeView",
-  "registerTraceView",
   "registerResourceView",
   "registerImpactView",
   "registerReviewView",
@@ -167,20 +166,4 @@ test("navigation is registered last, and its throw leaves every earlier registra
     `error ${navigationFailedLine(failure)}`,
     `warn ${NAVIGATION_WARNING}`,
   ]);
-});
-
-test("deactivateWith returns the very promise the host's flush returns", async () => {
-  // VS Code awaits deactivate(); the flush itself (the timer cancelled, the queued edit written)
-  // is traceLinks.test.ts's.
-  const flushed = Promise.resolve();
-  let calls = 0;
-  const answer = deactivateWith({
-    flushTraceWrites: () => {
-      calls += 1;
-      return flushed;
-    },
-  });
-  assert.equal(answer, flushed);
-  assert.equal(calls, 1);
-  await answer;
 });

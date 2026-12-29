@@ -117,6 +117,11 @@ def fit_identifier(stem: str, suffix: str = "") -> str:
     return f"{stem[:budget]}{suffix}"
 
 
+def source_package(path: str) -> str:
+    """The package path *path* is declared in: everything before its last ``/``."""
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
 def stub_name(leaf: str, rank: int, claimed: Collection[str]) -> tuple[str, int]:
     """The external stub name ``<leaf>_ext<X>`` and its X: the first free X from *rank* up.
 
@@ -395,6 +400,11 @@ class PathRegistry:
     # export and not by the platform. A CONFLICTING group's name is in it, at the
     # first member met, because the group claims the name without importing a member.
     interface_source_paths: dict[str, str] = field(default_factory=dict)
+    # Composition name, before any reserved-name rename -> its ARXML path; `map_compositions` fills it and hands
+    # this one dict out as `MappedCompositions.composition_source_paths`. Kept here for the reserved-name pass,
+    # which receives this registry: a composition is reserved against a component's generated form only in one
+    # source package.
+    composition_source_paths: dict[str, str] = field(default_factory=dict)
     # Every port com-spec init `map_interfaces` decided: the decision needs the
     # element's type and init, which only that loop has, and its use needs the kept
     # ports, which only `map_swcs` and `map_compositions` have.
@@ -459,8 +469,8 @@ class PathRegistry:
     def carried_renames(self, written: Mapping[str, Collection[str]]) -> list[str]:
         """The rename lines about an element the project is written with.
 
-        *written* maps a layer to the names it is written with -- ``swc`` holding the
-        compositions too. A data type's line asks its ARXML path; every other line
+        *written* maps a layer to the names it is written with -- ``swc`` and
+        ``compositions`` apart. A data type's line asks its ARXML path; every other line
         follows its name through later renames of the same element.
         What this does not reach: a line whose layer *written* does not name is dropped.
         """
@@ -690,8 +700,9 @@ class PathRegistry:
             old: the name being replaced.
             new: its replacement.
             reason: why the writer reserves `old`, rendered in the report.
-            layer: the layer the renamed element is written to -- ``swc`` for a
-                composition too, which shares the component types' namespace.
+            layer: the layer the renamed element is written to -- ``compositions`` for a
+                composition, so a rename of one of a component and a composition of one
+                name is never read as the other's.
             moved: whether the element carried `old` before this rename. False for an
                 external stub named past a name another component holds, so that
                 :meth:`carried_renames` never reads that component as renamed.

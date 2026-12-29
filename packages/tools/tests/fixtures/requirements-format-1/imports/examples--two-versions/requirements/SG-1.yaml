@@ -1,0 +1,8 @@
+id: SG-1
+title: Title of SG-1
+description: The software shall do what SG-1 says.
+req_type: req
+version: 1
+source: external
+asil: D
+baseline: SRS-2.3

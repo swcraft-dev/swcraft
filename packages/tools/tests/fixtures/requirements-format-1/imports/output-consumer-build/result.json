@@ -1,0 +1,27 @@
+{
+  "case": "output-consumer-build",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/output/consumer-build/needs.json",
+  "mapping": "packages/tools/tests/fixtures/contracts/requirements-interchange/output/team.needs-mapping.yaml",
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/needs.json",
+    "--project",
+    "swcraft.yaml",
+    "--mapping",
+    "../source/team.needs-mapping.yaml"
+  ],
+  "exit": 0,
+  "stdout": "Requirements import: baseline SYS-2.1 (from the file)\nMapping: ../source/team.needs-mapping.yaml\nNot imported: 1 need of a type the mapping ignores (test)\nSummary: 6 added, 0 changed, 0 removed, 0 stubs created, 0 source updates\n\nAdded:\n  SYS_001 (v1)\n  SYS_002 (v1)\n  SYS_003 (v1)\n  SYS_REQ[12] (v1)\n  SYS_REQ[13] (v1)\n  [[SYS_REQ_14]] (v1)\n",
+  "stderr": "",
+  "written": [
+    "SYS_001.yaml",
+    "SYS_002.yaml",
+    "SYS_003.yaml",
+    "SYS_REQ[12].yaml",
+    "SYS_REQ[13].yaml",
+    "[[SYS_REQ_14]].yaml"
+  ],
+  "removed": []
+}

@@ -23,8 +23,14 @@ from swcraft_tools.component_exchange import (
     export_all_components,
     export_component,
 )
-from swcraft_tools.project import SwcraftProject, is_absolute_anywhere, manifest_keys
-from swcraft_tools.undeclared_keys import UndeclaredKey, held_keys, undeclared_manifest_keys, unknown_key_clauses
+from swcraft_tools.project import ANY_KEY, SwcraftProject, is_absolute_anywhere, manifest_keys
+from swcraft_tools.undeclared_keys import (
+    UndeclaredKey,
+    declared_path,
+    held_keys,
+    undeclared_manifest_keys,
+    unknown_key_clauses,
+)
 from swcraft_tools.validator import ConsistencyIssue, ConsistencyResult, check_cross_layer_consistency, with_records
 from swcraft_tools.writer import DiagramsResult, generate_arxml, generate_diagrams, generate_needs
 from swcraft_tools.writer.arxml_xml import move_previous_arxml, previous_arxml_path
@@ -119,6 +125,12 @@ def cmd_generate(args: argparse.Namespace) -> None:
         elif args.format == "needs":
             out = generate_needs(project.resolved_model_root, project.resolved_needs_path, project.name)
             print(f"Generated needs.json: {out}")
+        elif args.format == "trace":
+            # Imported here alone, so `generate arxml` and `validate` never load the page's module.
+            from swcraft_tools.writer import trace_page  # noqa: PLC0415 -- start-up: off the ARXML path
+
+            out = trace_page.generate_trace_page(project.resolved_model_root, project.resolved_trace_path, project.name)
+            print(f"Generated trace.html: {out}")
     except SystemExit:
         raise
     except Exception as exc:  # noqa: BLE001 -- entry: a failed generation is an Error: line and exit 1
@@ -137,15 +149,17 @@ def _manifest_unknown_key_records(
     """One :data:`MANIFEST_UNKNOWN_KEY_RULE` error per undeclared manifest key, in document order.
 
     No subject (the manifest is no layer). ``target`` is the top-level key the finding sits under
-    (``outputs`` for a key inside it; ``None`` for an empty key), where VS Code places it. The message
-    names no file.
+    (``outputs`` for a key inside it or below it; ``None`` for an empty key), where VS Code places it. A
+    nested key's message names the dotted path of its mapping (``requirements_import.sources.brake``). The
+    message names no file.
     """
     records: list[ConsistencyIssue] = []
     for item in found:
         nested = item.locator[0][1] if item.locator else None
-        declared = keys.get("" if nested is None else str(nested), frozenset())
+        declared = keys.get(declared_path(item), frozenset())
         carried, hint = unknown_key_clauses(item.key, declared, held_keys(document, item.locator))
-        where = "The manifest" if nested is None else f"The manifest's `{nested}`"
+        path = ".".join(str(name) for _, name in item.locator)
+        where = "The manifest" if nested is None else f"The manifest's `{path}`"
         records.append(
             ConsistencyIssue(
                 rule=MANIFEST_UNKNOWN_KEY_RULE,
@@ -168,7 +182,9 @@ def _manifest_records(manifest: str) -> list[ConsistencyIssue]:
     text = Path(manifest).read_text(encoding="utf-8")
     document = load_yaml_document(text)
     keys = manifest_keys()
-    return _manifest_unknown_key_records(undeclared_manifest_keys(text, document, keys), keys, document)
+    return _manifest_unknown_key_records(
+        undeclared_manifest_keys(text, document, keys, any_key=ANY_KEY), keys, document
+    )
 
 
 def _findings_refuse(result: ConsistencyResult, warnings_as_errors: bool) -> bool:
@@ -452,7 +468,9 @@ _WARNINGS_AS_ERRORS_HELP = (
 def add_generate_parser(subparsers: argparse._SubParsersAction) -> None:
     """The ``swcraft generate`` parser: an output format, the project, the component scope and its outputs."""
     gen_parser = subparsers.add_parser("generate", help="Generate output files from the YAML model")
-    gen_parser.add_argument("format", choices=["arxml", "diagrams", "needs", "test-tables"], help="Output format")
+    gen_parser.add_argument(
+        "format", choices=["arxml", "diagrams", "needs", "trace", "test-tables"], help="Output format"
+    )
     gen_parser.add_argument(
         "--project",
         default=None,

@@ -1,8 +1,8 @@
 """The MCP tools' integer arguments read an integer as the protocol schema does, over the wire.
 
-``protocol.schema.json`` types ``read``'s ``limit`` and ``find``'s ``candidates`` as integers:
+``protocol.schema.json`` types ``read``'s ``limit`` as an integer:
 ``2.0`` is the integer ``2``; ``2.5``, ``true`` and ``"2"`` are not. FastMCP validates arguments in
-pydantic's lax mode before the protocol parser runs, so this suite pins, per tool: the integral
+pydantic's lax mode before the protocol parser runs, so this suite pins: the integral
 float answers what the integer answers, byte for byte (``1e19`` too, past the 64 bits pydantic
 converts itself); the three others are refused as a transport tool error; and the published
 ``inputSchema`` still says integer or null and nothing wider. ``impact_of`` is not a protocol
@@ -21,14 +21,13 @@ from fastmcp.exceptions import ToolError
 from protocol_client import call, list_tools
 
 _READ = {"address": {"layer": "swc"}, "form": "index"}
-_FIND = {"for_requirement": "REQ_001"}
 
 #: One integer argument per protocol tool: (tool, the other arguments, the argument, its integer).
-PROTOCOL_ARGUMENTS = [("read", _READ, "limit", 1), ("find", _FIND, "candidates", 2)]
+PROTOCOL_ARGUMENTS = [("read", _READ, "limit", 1)]
 
 
 @pytest.mark.usefixtures("model_root")
-@pytest.mark.parametrize(("tool", "arguments", "key", "number"), PROTOCOL_ARGUMENTS, ids=["read", "find"])
+@pytest.mark.parametrize(("tool", "arguments", "key", "number"), PROTOCOL_ARGUMENTS, ids=["read"])
 class TestTheProtocolToolsReadTheSchemasInteger:
     def test_an_integral_float_answers_what_the_integer_answers(
         self, tool: str, arguments: dict[str, Any], key: str, number: int
@@ -58,7 +57,7 @@ class TestTheProtocolToolsReadTheSchemasInteger:
             call(tool, **arguments, **{key: value})
 
 
-@pytest.mark.parametrize(("tool", "key"), [(tool, key) for tool, _, key, _ in PROTOCOL_ARGUMENTS], ids=["read", "find"])
+@pytest.mark.parametrize(("tool", "key"), [(tool, key) for tool, _, key, _ in PROTOCOL_ARGUMENTS], ids=["read"])
 def test_the_published_input_schema_is_still_the_integer(tool: str, key: str) -> None:
     (listed,) = [entry for entry in list_tools() if entry.name == tool]
     published = dict(listed.inputSchema["properties"][key])

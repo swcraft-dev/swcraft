@@ -81,7 +81,8 @@ REFERENCE_PROJECT = "examples/basic"
 REFERENCE_MANIFEST = "swcraft.yaml"
 
 #: Every file the chain generates, relative to ``REFERENCE_PROJECT``, in generation order: the
-#: manifest's ``outputs:`` and, between them, every file ``generate diagrams`` writes. Mirrored
+#: manifest's ``outputs:``, between them every file ``generate diagrams`` writes, and last the trace
+#: page ``generate trace`` writes in ``dist_root``. Mirrored
 #: here because this script cannot parse YAML or ask the generator; ``test_dev_build.py`` pins
 #: the list. Named file by file because the build's first step removes named files, never a
 #: directory.
@@ -100,6 +101,7 @@ REFERENCE_OUTPUTS = (
     "views/report.txt",
     "views/index.html",
     "dist/needs.json",
+    "dist/trace.html",
 )
 
 #: Where ``dev.py schemas`` writes the editor JSON Schemas (from ``swcraft_tools.editor_schema``),
@@ -127,6 +129,18 @@ AGENTS_MD_PROFILE = AGENT_PROFILES[0]
 AGENTS_MD_FILES = (
     "packages/tools/src/swcraft_tools/templates/vehicle-architecture/AGENTS.md",
     "vscode_extension/fixtures/agents/AGENTS.md",
+)
+
+#: The project ``CLAUDE.md`` files: the same text as ``AGENTS.md``, byte for byte.
+CLAUDE_MD_FILES = (
+    "packages/tools/src/swcraft_tools/templates/vehicle-architecture/CLAUDE.md",
+    "vscode_extension/fixtures/agents/swcraft.claude.md",
+)
+
+#: The profile written for Copilot beside ``AGENTS.md``: the template profile's frontmatter alone.
+COMPANION_PROFILE_FILES = (
+    "packages/tools/src/swcraft_tools/templates/swcraft-architect.companion.agent.md",
+    "vscode_extension/fixtures/agents/swcraft-architect.companion.agent.md",
 )
 
 #: Kiro's steering files: the same profile body behind the Kiro preamble, in the template and
@@ -178,8 +192,13 @@ FAST_TEST_TIMEOUT = ("--timeout=720",)
 #: The suites ``test-xsd`` runs, selected by *path*, not a marker: they run in the fast gate too,
 #: skipping loudly without the licensed schemas, and the stage re-runs them with
 #: ``--require-autosar-xsd`` to turn that skip into a failure. The second suite re-derives the
-#: oracle's XSD map from the same schemas.
-XSD_CONFORMANCE_SUITE: tuple[str, ...] = ("tests/test_arxml_xsd_conformance.py", "tests/test_io_oracle_xsd_map.py")
+#: oracle's XSD map from the same schemas; the third looks up every AUTOSAR name the ARXML import
+#: states in them.
+XSD_CONFORMANCE_SUITE: tuple[str, ...] = (
+    "tests/test_arxml_xsd_conformance.py",
+    "tests/test_io_oracle_xsd_map.py",
+    "tests/test_import_names_in_xsd.py",
+)
 
 #: The **only** commands allowed to reach the network; anything else that installs uses
 #: ``--no-index``. ``runtime`` fetches the pinned Node.js, CPython and companion extensions and is a
@@ -1061,6 +1080,7 @@ def plan_build(context: Context) -> list[Step]:
         _cli_step(context, "generate", "arxml", label="generate arxml (examples/basic)"),
         _cli_step(context, "generate", "diagrams", label="generate diagrams (examples/basic)"),
         _cli_step(context, "generate", "needs", label="generate needs (examples/basic)"),
+        _cli_step(context, "generate", "trace", label="generate trace (examples/basic)"),
         Step(
             label="provision the AUTOSAR XSD (optional)",
             argv=(context.python, str(context.repo_root / "scripts" / "download_autosar_schema.py")),
@@ -1352,12 +1372,14 @@ def plan_package(context: Context) -> list[Step]:
 
 
 def _agents_md_step(context: Context, command: str) -> Step:
-    """The step that renders :data:`AGENTS_MD_FILES` and :data:`KIRO_STEERING_FILES` from :data:`AGENTS_MD_PROFILE`.
+    """The step that renders the project instruction files from :data:`AGENTS_MD_PROFILE`.
 
-    ``schemas`` and ``docs-reference`` both end with it, since each rewrites a region of that profile.
+    They are :data:`AGENTS_MD_FILES`, :data:`CLAUDE_MD_FILES`, :data:`KIRO_STEERING_FILES` and
+    :data:`COMPANION_PROFILE_FILES`. ``schemas`` and ``docs-reference`` both end with it, since each
+    rewrites a region of that profile.
     """
     return Step(
-        label=f"{command} (the project AGENTS.md and Kiro steering file from the template profile)",
+        label=f"{command} (the project AGENTS.md, CLAUDE.md, Kiro steering file and companion profile)",
         argv=(
             context.python,
             "-m",
@@ -1369,7 +1391,12 @@ def _agents_md_step(context: Context, command: str) -> Step:
                 for relative in KIRO_STEERING_FILES
                 for word in ("--kiro-steering", str(context.repo_root / Path(relative)))
             ),
-            *(str(context.repo_root / Path(relative)) for relative in AGENTS_MD_FILES),
+            *(
+                word
+                for relative in COMPANION_PROFILE_FILES
+                for word in ("--companion-profile", str(context.repo_root / Path(relative)))
+            ),
+            *(str(context.repo_root / Path(relative)) for relative in (*AGENTS_MD_FILES, *CLAUDE_MD_FILES)),
         ),
         cwd=context.repo_root,
     )

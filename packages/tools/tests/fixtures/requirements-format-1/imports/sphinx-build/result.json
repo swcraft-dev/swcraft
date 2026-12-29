@@ -1,0 +1,25 @@
+{
+  "case": "sphinx-build",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/sphinx-build/needs.json",
+  "mapping": "packages/tools/tests/fixtures/contracts/requirements-interchange/sphinx-build/team.needs-mapping.yaml",
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/needs.json",
+    "--project",
+    "swcraft.yaml",
+    "--mapping",
+    "../source/team.needs-mapping.yaml"
+  ],
+  "exit": 0,
+  "stdout": "Requirements import: baseline SYS-2.1 (from the file)\nMapping: ../source/team.needs-mapping.yaml\nNot imported: 1 need of a type the mapping ignores (test)\nSummary: 4 added, 0 changed, 0 removed, 0 stubs created, 0 source updates\n\nAdded:\n  SW_001 (v1)\n  SW_002 (v1)\n  SW_003 (v1)\n  SYS_001 (v1)\n\nRemoved by status, not in the model:\n  SYS_002 (status 'obsolete')\n",
+  "stderr": "",
+  "written": [
+    "SW_001.yaml",
+    "SW_002.yaml",
+    "SW_003.yaml",
+    "SYS_001.yaml"
+  ],
+  "removed": []
+}

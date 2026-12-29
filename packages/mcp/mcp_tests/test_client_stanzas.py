@@ -85,6 +85,7 @@ MINIMAL_ARGUMENTS: dict[str, dict[str, Any]] = {
     "change_plan": {"close": "pl-1"},
     "impact_of": {"name": "X"},
     "guide": {"section": "index"},
+    "propose_links": {"document": "X"},
     "import_component": {"source": "component.arxml", "baseline": "B1"},
 }
 

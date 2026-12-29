@@ -587,8 +587,13 @@ class ImportReport:
     #: same lines, unlike :attr:`replaced_scaffold_lines`.
     file_suffix_lines: list[str] = field(default_factory=list)
     #: One line per element package placement moved into a sub-package, because its home would otherwise
-    #: hold a name differing from it only in case (``[constr_2508]``). Not a skip: nothing is lost.
+    #: hold a name differing from it only in case, or a component and a composition of one name (or of a
+    #: generated form's), in one package (``[constr_2508]``). Not a skip: nothing is lost.
     package_placement_lines: list[str] = field(default_factory=list)
+    #: One line per path two declarations of a written composition share (a port and a member, say) where at most
+    #: one is imported, naming which. Not a skip: each declaration not imported has its own line, and the repeat
+    #: itself loses nothing (``[constr_2508]``).
+    shared_path_lines: list[str] = field(default_factory=list)
     #: One line per written base type whose ``SW-BASE-TYPE`` carried no (or an empty) ``NATIVE-DECLARATION``,
     #: which the standard permits. Nothing is invented and nothing skipped; ``check-model`` reports each.
     native_declaration_missing_lines: list[str] = field(default_factory=list)
@@ -905,6 +910,12 @@ class ImportReport:
             lines.append("")
             lines.append(package_placement_heading(len(self.package_placement_lines)))
             for line in self.package_placement_lines:
+                lines.append(f"  - {line}")
+
+        if self.shared_path_lines:
+            lines.append("")
+            lines.append(f"{SHARED_PATH_HEADING} ({len(self.shared_path_lines)}; {SHARED_PATH_HEADING_TAIL}):")
+            for line in self.shared_path_lines:
                 lines.append(f"  - {line}")
 
         if self.native_declaration_missing_lines:
@@ -1361,10 +1372,15 @@ def reserved_device_name_skips(
     return skips
 
 
+#: The heading over :attr:`ImportReport.shared_path_lines`, before its count, and the words after the count.
+SHARED_PATH_HEADING = "One path declared twice in a composition"
+SHARED_PATH_HEADING_TAIL = "the declaration named is imported, nothing more is lost"
+
+
 def package_placement_heading(count: int) -> str:
     """The heading over the package-placement lines -- shared by both importers."""
     return (
-        f"Placed in a sub-package to keep a case-insensitive name unique ({count}; the name and every reference "
+        f"Placed in a sub-package to keep a name unique in its package ({count}; the name and every reference "
         "are unchanged, only the element's ARXML path moves):"
     )
 

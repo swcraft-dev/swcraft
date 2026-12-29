@@ -1,0 +1,18 @@
+{
+  "case": "negative--need-source",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/need-source.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/need-source.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/need-source.json: /versions/SRS-1/needs/SWR-1/source: 'source' is refused: every imported requirement is written 'source: external'\n",
+  "written": [],
+  "removed": []
+}

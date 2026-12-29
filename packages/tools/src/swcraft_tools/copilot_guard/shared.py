@@ -35,19 +35,24 @@ COPILOT, CODEX, CLAUDE, KIRO = HOSTS
 
 #: The tools that read one file or list one directory. ``Read``, ``NotebookRead`` and ``LS`` are the hook-side
 #: names; ``view`` is the SDK name a host may send; ``read`` is the custom-agent alias of ``Read`` and
-#: ``NotebookRead``, judged although no hook payload naming it was observed. A name matches casefolded (every
-#: alias is case-insensitive), so ``READ`` or ``ls`` is one.
-READ_TOOLS = frozenset({"Read", "read", "view", "NotebookRead", "LS"})
+#: ``NotebookRead``, judged although no hook payload naming it was observed; ``read_file`` is the read tool a
+#: Copilot CLI custom agent's profile may list. A name matches casefolded (every alias is case-insensitive), so
+#: ``READ`` or ``ls`` is one.
+READ_TOOLS = frozenset({"Read", "read", "view", "NotebookRead", "LS", "read_file"})
 
 #: The tools that search a tree, under both name sets, ``rg``, and ``search`` -- the custom-agent alias for
-#: ``Grep`` and ``Glob``, judged on the same terms as ``read``. Matched casefolded.
-SEARCH_TOOLS = frozenset({"Grep", "Glob", "grep", "glob", "rg", "search"})
+#: ``Grep`` and ``Glob``, judged on the same terms as ``read`` -- and the search tools a Copilot CLI custom agent's
+#: profile may list, ``grep_search``, ``file_search`` and ``semantic_search``, which name no root: each is rooted
+#: at the payload's ``cwd``. Matched casefolded.
+SEARCH_TOOLS = frozenset(
+    {"Grep", "Glob", "grep", "glob", "rg", "search", "grep_search", "file_search", "semantic_search"}
+)
 
 READ_FOLDED = frozenset(tool.casefold() for tool in READ_TOOLS)
 _SEARCH_FOLDED = frozenset(tool.casefold() for tool in SEARCH_TOOLS)
 
-#: Where a read tool's path arrives; every key present is judged.
-READ_PATH_KEYS = ("path", "file_path", "notebook_path")
+#: Where a read tool's path arrives; every key present is judged. ``filePath`` is ``read_file``'s.
+READ_PATH_KEYS = ("path", "file_path", "notebook_path", "filePath")
 
 #: Where a search tool's root arrives, every key present judged: ``path`` a string, ``paths`` the list a
 #: ``Grep`` carries. Without a root the root is the payload's ``cwd``.

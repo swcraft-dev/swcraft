@@ -1,25 +1,22 @@
-"""The import boundaries of the trace link search's Apply and of the modules around it.
+"""The import boundaries of Apply and of the modules around it.
 
 Each rule is a pure function over a parsed module, checked against the real modules and shown to **fire**
 against a synthetic offender -- a guard never seen to fail proves nothing.
 
 **The rules:**
 
-- ``trace_terms.py`` imports nothing from ``swcraft_tools``: the leaf the search and the requirements
-  import's report share;
-- ``trace_records.py`` imports neither ``writer``, ``editing``, ``allocation`` nor ``scipy``;
-- ``trace_search.py`` imports none of ``writer``, ``editing``, ``allocation``, ``scipy`` or ``trace_apply``;
-- ``trace_apply.py`` imports ``writer.elements`` and neither ``editing``, ``allocation`` nor ``scipy``;
-- ``requirements_import.py`` imports ``trace_terms`` and not ``trace_search``.
+- ``trace_terms.py`` imports nothing from ``swcraft_tools``: the leaf of the import's report;
+- ``trace_apply.py`` imports none of ``editing``, ``allocation`` or ``scipy``;
+- ``requirements_import.py`` imports ``trace_terms`` and not ``trace_apply``;
+- the leaves ``link_identity.py`` and ``strict_json.py``, the store ``requirement_links.py`` and its parts
+  ``requirement_link_parts.py`` import none of ``writer``, ``editing``, ``allocation``, ``scipy`` or ``trace_apply``.
 
-**The edges.** ``trace_search`` imports ``trace_records`` at its top; both take the target address from the
-leaf ``trace_address``, so the two never import each other. ``trace_apply`` imports two private names of
-``requirements_import`` (``create_staging``, ``visible``). The last test witnesses that ``generate arxml``
-and ``validate`` over ``examples/basic`` load neither the search, its records nor Apply.
+**The edges.** ``trace_address`` is a stdlib leaf. ``trace_apply`` imports two private names of
+``requirements_import`` (``create_staging``, ``visible``). The last test witnesses that ``generate arxml`` and
+``validate`` over ``examples/basic`` load neither Apply, the links store, its parts nor its leaves.
 
 **What these do not reach:** an import spelled through ``importlib`` or ``__import__`` with a computed name
-(the raw-text check refuses the two names outright in the four modules), and a module these import that
-itself imports a forbidden one -- their own imports are the boundary stated, not their closure.
+(the raw-text check refuses the two names outright), and a forbidden import in these modules' closure.
 
 **The change report:** ``change_report.py`` reads exactly one private name of another module,
 ``writer.arxml_generation.document._build_document`` (by a ``from`` import or off an imported module), and imports
@@ -40,21 +37,25 @@ import pytest
 from swcraft_tools import (
     change_report,
     change_report_render,
+    link_identity,
+    requirement_link_parts,
+    requirement_links,
     requirements_import,
+    strict_json,
     trace_address,
     trace_apply,
-    trace_records,
-    trace_search,
     trace_terms,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-#: The four trace modules, by the name the rules use.
+#: Apply, the two leaves, the links store and its parts and the terms leaf, by the name the rules use.
 TRACE_MODULES = {
+    "link_identity": Path(link_identity.__file__),
+    "requirement_link_parts": Path(requirement_link_parts.__file__),
+    "requirement_links": Path(requirement_links.__file__),
+    "strict_json": Path(strict_json.__file__),
     "trace_apply": Path(trace_apply.__file__),
-    "trace_records": Path(trace_records.__file__),
-    "trace_search": Path(trace_search.__file__),
     "trace_terms": Path(trace_terms.__file__),
 }
 REQUIREMENTS_IMPORT = Path(requirements_import.__file__)
@@ -76,16 +77,19 @@ ALLOCATION = "swcraft_tools.allocation"
 SCIPY = "scipy"
 TRACE_ADDRESS = "swcraft_tools.trace_address"
 TRACE_APPLY = "swcraft_tools.trace_apply"
-TRACE_RECORDS = "swcraft_tools.trace_records"
-TRACE_SEARCH = "swcraft_tools.trace_search"
 TRACE_TERMS = "swcraft_tools.trace_terms"
 REQUIREMENTS_IMPORT_MODULE = "swcraft_tools.requirements_import"
 
+#: What a leaf of the links never imports.
+KEPT_LEAF_FORBIDDEN = (WRITER, EDITING, ALLOCATION, SCIPY, TRACE_APPLY)
+
 #: Each module's forbidden roots: a name equal to a root or beneath it is refused.
 FORBIDDEN: dict[str, tuple[str, ...]] = {
+    "link_identity": KEPT_LEAF_FORBIDDEN,
+    "requirement_link_parts": KEPT_LEAF_FORBIDDEN,
+    "requirement_links": KEPT_LEAF_FORBIDDEN,
+    "strict_json": KEPT_LEAF_FORBIDDEN,
     "trace_terms": ("swcraft_tools",),
-    "trace_records": (WRITER, EDITING, ALLOCATION, SCIPY),
-    "trace_search": (WRITER, EDITING, ALLOCATION, SCIPY, TRACE_APPLY),
     "trace_apply": (EDITING, ALLOCATION, SCIPY),
 }
 
@@ -171,24 +175,17 @@ def test_apply_takes_the_staging_directory_from_the_requirements_import() -> Non
     }
 
 
-def test_the_requirements_import_reaches_the_terms_and_no_other_trace_module() -> None:
+def test_the_requirements_import_reaches_the_terms_and_not_apply() -> None:
     names = imported_modules(_tree(REQUIREMENTS_IMPORT))
     assert TRACE_TERMS in names
-    assert [
-        name for name in sorted(names) if any(_within(name, m) for m in (TRACE_SEARCH, TRACE_RECORDS, TRACE_APPLY))
-    ] == []
+    assert [name for name in sorted(names) if _within(name, TRACE_APPLY)] == []
 
 
-def test_the_search_imports_the_records_and_both_take_the_address_from_the_leaf() -> None:
-    """No cycle: the search imports the records at its top, the records import nothing of the search anywhere."""
-    records = _tree(TRACE_MODULES["trace_records"])
-    search = _tree(TRACE_MODULES["trace_search"])
+def test_the_address_is_a_stdlib_leaf_apply_and_the_store_take_at_their_top() -> None:
     address = _tree(Path(trace_address.__file__))
-    assert any(_within(name, TRACE_RECORDS) for name in top_level_imports(search))
-    assert not any(_within(name, TRACE_SEARCH) for name in imported_modules(records))
-    assert TRACE_ADDRESS in top_level_imports(records)
-    assert TRACE_ADDRESS in top_level_imports(search)
     assert forbidden_imports(address, ("swcraft_tools",)) == []
+    assert TRACE_ADDRESS in top_level_imports(_tree(TRACE_MODULES["trace_apply"]))
+    assert TRACE_ADDRESS in top_level_imports(_tree(TRACE_MODULES["requirement_links"]))
 
 
 # ---------------------------------------------------------------------------
@@ -214,19 +211,16 @@ def test_the_leaf_rule_fires_on_any_package_import() -> None:
     ]
 
 
-def test_the_records_rule_fires_on_an_offender() -> None:
-    assert forbidden_imports(OFFENDER, FORBIDDEN["trace_records"]) == [
+def test_the_kept_leaf_rule_fires_on_an_offender_even_inside_a_function() -> None:
+    assert forbidden_imports(OFFENDER, KEPT_LEAF_FORBIDDEN) == [
         "scipy.optimize",
         "swcraft_tools.allocation",
         "swcraft_tools.editing",
         "swcraft_tools.editing.engine",
+        "swcraft_tools.trace_apply",
         "swcraft_tools.writer.elements",
         "swcraft_tools.writer.elements.element_to_dict",
     ]
-
-
-def test_the_search_rule_fires_on_apply_even_inside_a_function() -> None:
-    assert "swcraft_tools.trace_apply" in forbidden_imports(OFFENDER, FORBIDDEN["trace_search"])
 
 
 def test_the_apply_rule_fires_on_an_offender_and_lets_the_writer_through() -> None:
@@ -259,13 +253,12 @@ def test_the_staging_edge_check_fires_on_a_wider_import() -> None:
     }
 
 
-def test_the_direction_check_fires_on_the_inverted_edge_and_on_a_deferred_import() -> None:
-    inverted = ast.parse("def later():\n    from swcraft_tools.trace_search import TargetAddress\n")
-    assert any(_within(name, TRACE_SEARCH) for name in imported_modules(inverted))
-    deferred = ast.parse("def run():\n    from swcraft_tools import trace_records\n")
-    assert not any(_within(name, TRACE_RECORDS) for name in top_level_imports(deferred))
-    top = ast.parse("from swcraft_tools import trace_records\n")
-    assert any(_within(name, TRACE_RECORDS) for name in top_level_imports(top))
+def test_the_top_level_check_fires_on_a_top_level_import_and_not_on_a_deferred_one() -> None:
+    inverted = ast.parse("def later():\n    from swcraft_tools.trace_apply import ApplyPlan\n")
+    assert any(_within(name, TRACE_APPLY) for name in imported_modules(inverted))
+    assert not any(_within(name, TRACE_APPLY) for name in top_level_imports(inverted))
+    top = ast.parse("from swcraft_tools import trace_address\n")
+    assert TRACE_ADDRESS in top_level_imports(top)
     assert forbidden_imports(ast.parse("from swcraft_tools.trace import parse_link\n"), ("swcraft_tools",)) == [
         "swcraft_tools.trace",
         "swcraft_tools.trace.parse_link",
@@ -388,10 +381,11 @@ def test_the_private_name_check_fires_on_a_read_off_an_imported_module() -> None
 # ---------------------------------------------------------------------------
 
 
-def test_the_arxml_path_loads_none_of_the_three_trace_modules_that_search_or_apply(tmp_path: Path) -> None:
-    """``generate arxml`` and ``validate`` load none of the trace modules.
+def test_the_arxml_path_loads_neither_apply_nor_the_links_modules(tmp_path: Path) -> None:
+    """``generate arxml`` and ``validate`` load none of the link modules.
 
-    They load neither the search, its records, Apply, the change report's two modules nor the diagram module it calls.
+    They load neither Apply, the links store, its parts and its two leaves, the change report's two modules nor the
+    diagram module it calls.
 
     ``trace_terms`` is loaded (``cli/import_commands.py`` imports ``requirements_import`` at module level) and
     brings nothing else along. Only ``validate --report`` loads the build report.

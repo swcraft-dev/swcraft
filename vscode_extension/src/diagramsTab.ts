@@ -95,7 +95,7 @@ export function tabCsp(nonce: string, scriptHash?: string): string {
 }
 
 /** Throw unless *nonce* is base64: it is written into attributes. */
-function assertNonce(nonce: string): void {
+export function assertNonce(nonce: string): void {
   if (!NONCE_PATTERN.test(nonce)) {
     throw new Error("a CSP nonce must be base64");
   }
@@ -194,13 +194,13 @@ export type TabDocument =
   | { kind: "refused"; reason: PageRefusal; line: string };
 
 /** The page script's start tag (`page.py`'s `<script>{PAGE_SCRIPT}</script>`): the one executable script. */
-const PAGE_SCRIPT_TAG = "<script>";
+export const PAGE_SCRIPT_TAG = "<script>";
 
 /** The style start tag the generator writes — the page's own and the SVG's (`svg.py`) — with no attribute. */
-const STYLE_TAG = "<style>";
+export const STYLE_TAG = "<style>";
 
 /** A JSON data block's start tag, exactly as `page.py` writes it. */
-function jsonBlockTag(id: string): string {
+export function jsonBlockTag(id: string): string {
   return `<script type="application/json" id="${id}">`;
 }
 
@@ -230,16 +230,16 @@ interface GeneratedTag {
 
 /**
  * Every `<script`/`<style` token of *html*, each the start of one of
- * `GENERATED_TAGS`, or `undefined` when any token is not. The whole text is
+ * *allowed*, or `undefined` when any token is not. The whole text is
  * scanned, script text included, so no tag hides inside another; the generator
  * writes none there (its JSON escapes `<`).
  */
-function generatedTags(html: string): GeneratedTag[] | undefined {
+function generatedTags(html: string, allowed: readonly string[]): GeneratedTag[] | undefined {
   const tags: GeneratedTag[] = [];
   RAW_TEXT_TOKEN.lastIndex = 0;
   for (let match = RAW_TEXT_TOKEN.exec(html); match !== null; match = RAW_TEXT_TOKEN.exec(html)) {
     const at = match.index;
-    const tag = GENERATED_TAGS.find((candidate) => html.startsWith(candidate, at));
+    const tag = allowed.find((candidate) => html.startsWith(candidate, at));
     if (tag === undefined) {
       return undefined;
     }
@@ -315,54 +315,68 @@ export function scriptJson(value: unknown): string {
     .replace(/\u2029/g, "\\u2029");
 }
 
+/** What `rewriteGeneratedPage()` puts into a generated page, and the lines it refuses one with. */
+export interface PageRewrite {
+  nonce: string;
+  /** The page script's hash this release shipped. */
+  scriptHash: string;
+  /** Every `<script`/`<style` start tag the page's generator writes, byte for byte; it holds `<script>` and `<style>`. */
+  tags: readonly string[];
+  /** The bridge's script text, a complete statement; it is nonced and runs before the page's script. */
+  bridge: string;
+  /** The tab's stylesheet, nonced, last in `<head>`. */
+  style: string;
+  /** The line of a page it cannot take apart. */
+  unreadableLine: string;
+  /** The line of a page whose script is not this release's. */
+  otherReleaseLine: string;
+}
+
 /**
- * The rewrite of a diagram page's file text for the webview:
+ * The rewrite of a generated page's file text for the webview:
  *
  * 1. the CSP `<meta>` (`tabCsp()`) as the first child of `<head>`;
  * 2. `nonce="N"` on every `<style>`; the JSON blocks are data and get nothing;
  * 3. the one executable `<script>` allowed only through `'sha256-P'`: its text
  *    must hash to *scriptHash*, else the page is refused (`other-release`);
- * 4. the bridge (`BRIDGE_SCRIPT` called with *state*, nonced) before the page's
- *    script, or last in `<body>` on the index, which has no script;
- * 5. `TAB_STYLE`, nonced, last in `<head>`, so it wins at equal specificity.
+ * 4. the bridge (nonced) before the page's script, or last in `<body>` on a page
+ *    with no script;
+ * 5. the tab's style, nonced, last in `<head>`, so it wins at equal specificity.
  *
- * Refused besides: every `PageRefusal` (an attribute of any kind, a `src` or a
- * token inside another tag's attribute is `foreign-tag`). A *nonce* outside
- * base64 throws. Nothing of *html* is evaluated.
+ * Refused besides: every `PageRefusal`, a tag outside *tags* being `foreign-tag` (an
+ * attribute of any kind, a `src` or a token inside another tag's attribute too). A
+ * *nonce* outside base64 throws. Nothing of *html* is evaluated.
  *
  * What it does not reach: it is a scan of tokens, not an HTML parser. An exact
  * `<style>` inside a comment or attribute value is nonced in place (harmless: it
  * allows at most a style); markup `FRAME_MOVING_TOKEN` does not name (an event
  * attribute, an `<a>`, an `<img>`) is left to the CSP and the bridge.
  */
-export function webviewDocument(
-  html: string,
-  options: { nonce: string; scriptHash: string; state: BridgeState },
-): TabDocument {
-  const { nonce, scriptHash, state } = options;
+export function rewriteGeneratedPage(html: string, rewrite: PageRewrite): TabDocument {
+  const { nonce, scriptHash } = rewrite;
   assertNonce(nonce);
   const headEnd = HEAD_END.exec(html)?.index ?? -1;
   if (!html.startsWith(GENERATED_HEAD_PREFIX) || headEnd < GENERATED_HEAD_PREFIX.length) {
-    return { kind: "refused", reason: "no-head", line: UNREADABLE_PAGE_LINE };
+    return { kind: "refused", reason: "no-head", line: rewrite.unreadableLine };
   }
   if (!onlyGeneratedMeta(html)) {
-    return { kind: "refused", reason: "foreign-meta", line: UNREADABLE_PAGE_LINE };
+    return { kind: "refused", reason: "foreign-meta", line: rewrite.unreadableLine };
   }
-  const tags = generatedTags(html);
+  const tags = generatedTags(html, rewrite.tags);
   if (tags === undefined || FRAME_MOVING_TOKEN.test(html)) {
-    return { kind: "refused", reason: "foreign-tag", line: UNREADABLE_PAGE_LINE };
+    return { kind: "refused", reason: "foreign-tag", line: rewrite.unreadableLine };
   }
   const executable = tags.filter((tag) => tag.tag === PAGE_SCRIPT_TAG);
   if (executable.length > 1) {
-    return { kind: "refused", reason: "several-scripts", line: UNREADABLE_PAGE_LINE };
+    return { kind: "refused", reason: "several-scripts", line: rewrite.unreadableLine };
   }
   const script = executable[0];
   if (script !== undefined && cspHash(scriptText(html, script.textStart)) !== scriptHash) {
-    return { kind: "refused", reason: "other-release", line: OTHER_RELEASE_LINE };
+    return { kind: "refused", reason: "other-release", line: rewrite.otherReleaseLine };
   }
-  const bridge = `<script nonce="${nonce}">${BRIDGE_SCRIPT}(${scriptJson(state)});</script>\n`;
+  const bridge = `<script nonce="${nonce}">${rewrite.bridge}</script>\n`;
   const csp = `\n<meta http-equiv="Content-Security-Policy" content="${tabCsp(nonce, scriptHash)}">`;
-  const tabStyle = `<style nonce="${nonce}">\n${TAB_STYLE}</style>\n`;
+  const tabStyle = `<style nonce="${nonce}">\n${rewrite.style}</style>\n`;
   const headOpenEnd = GENERATED_HEAD_PREFIX.length;
   const bodyClose = asciiLower(html).lastIndexOf("</body>");
   // Each validated `<style>` takes the nonce right after its name: `<style nonce="N">`.
@@ -381,6 +395,25 @@ export function webviewDocument(
     out = out.slice(0, at) + text + out.slice(at);
   }
   return { kind: "page", html: out };
+}
+
+/**
+ * A diagram page's rewrite (`rewriteGeneratedPage()`): `GENERATED_TAGS`, the bridge
+ * (`BRIDGE_SCRIPT` called with *state*) and `TAB_STYLE`.
+ */
+export function webviewDocument(
+  html: string,
+  options: { nonce: string; scriptHash: string; state: BridgeState },
+): TabDocument {
+  return rewriteGeneratedPage(html, {
+    nonce: options.nonce,
+    scriptHash: options.scriptHash,
+    tags: GENERATED_TAGS,
+    bridge: `${BRIDGE_SCRIPT}(${scriptJson(options.state)});`,
+    style: TAB_STYLE,
+    unreadableLine: UNREADABLE_PAGE_LINE,
+    otherReleaseLine: OTHER_RELEASE_LINE,
+  });
 }
 
 /** Whether a refusal may be the extension's own stale hash: only `other-release` asks for a re-read. */
@@ -1223,7 +1256,8 @@ export type TabMessage =
 /** The longest string a message may carry; a page writes far shorter ones. */
 const MESSAGE_TEXT_LIMIT = 4096;
 
-function boundedString(value: unknown): value is string {
+/** Whether *value* is a string no longer than a message may carry. */
+export function boundedString(value: unknown): value is string {
   return typeof value === "string" && value.length <= MESSAGE_TEXT_LIMIT;
 }
 

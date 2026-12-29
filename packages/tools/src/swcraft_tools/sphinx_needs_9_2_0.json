@@ -1,0 +1,171 @@
+{
+  "release": "9.2.0",
+  "identity_keys": {
+    "id": "id",
+    "type": "type"
+  },
+  "body_key": "content",
+  "written_keys": {
+    "title": "title",
+    "tags": "tags"
+  },
+  "bookkeeping": [
+    {
+      "group": "NeedsCoreFields, read by the reader itself",
+      "source": "data.py, NeedsCoreFields (its 46 keys equal in 7.0.0, 8.5.0 and 9.2.0): id, title and type, which the reader reads itself; the body key content is the fourth, and no group holds it",
+      "keys": [
+        "id",
+        "title",
+        "type"
+      ]
+    },
+    {
+      "group": "NeedsCoreFields, written by the author",
+      "source": "data.py, NeedsCoreFields: the 10 entries whose CoreFieldParameters carry allow_default: True; a project's own field holds what schema/config.py's FieldSchemaTypes admits: a string, a boolean, an integer or a number (FieldBaseSchemaTypes), or an array of one of them (FieldMultiValueSchemaType)",
+      "written_by": "author",
+      "keys": [
+        "status",
+        "tags",
+        "collapse",
+        "hide",
+        "layout",
+        "style",
+        "template",
+        "pre_template",
+        "post_template",
+        "constraints"
+      ]
+    },
+    {
+      "group": "NeedsCoreFields, written by the build",
+      "source": "data.py, NeedsCoreFields: the 32 entries without allow_default, less id, title, type and content; docname, the name of the document that defines the need, is offered as a document; type_name, the display name of the need's type, names the type",
+      "written_by": "build",
+      "keys": [
+        "docname",
+        "lineno",
+        "lineno_content",
+        "arch",
+        "is_import",
+        "is_external",
+        "external_url",
+        "external_css",
+        "type_name",
+        "type_prefix",
+        "type_color",
+        "type_style",
+        "is_modified",
+        "modifications",
+        "is_need",
+        "is_part",
+        "parts",
+        "id_parent",
+        "id_complete",
+        "jinja_content",
+        "pre_content",
+        "post_content",
+        "has_dead_links",
+        "has_forbidden_dead_links",
+        "constraints_results",
+        "constraints_passed",
+        "constraints_error",
+        "doctype",
+        "sections",
+        "section_name",
+        "signature",
+        "parent_need"
+      ],
+      "offered_as_document": [
+        "docname"
+      ],
+      "names_the_type": "type_name"
+    },
+    {
+      "group": "the built-in link types",
+      "source": "the link types every project has, labelled links in a version's needs_schema; parent_needs is the build's back-link of parent_need, so the import does not keep it",
+      "keys": [
+        "links",
+        "parent_needs"
+      ],
+      "not_kept": [
+        "parent_needs"
+      ]
+    },
+    {
+      "group": "the needgantt extras",
+      "source": "the extra fields Sphinx-Needs adds itself for needgantt",
+      "keys": [
+        "duration",
+        "completion"
+      ]
+    },
+    {
+      "group": "the GitHub service keys of 8.x and 9.0",
+      "source": "the GitHub service's keys, written as null on every need by 8.x and 9.0; 9.1.0 stopped writing them, and the import keeps none of them",
+      "keys": [
+        "url",
+        "user",
+        "avatar",
+        "service",
+        "created_at",
+        "updated_at",
+        "closed_at",
+        "query",
+        "specific",
+        "max_amount",
+        "max_content_lines",
+        "id_prefix"
+      ],
+      "not_kept": [
+        "url",
+        "user",
+        "avatar",
+        "service",
+        "created_at",
+        "updated_at",
+        "closed_at",
+        "query",
+        "specific",
+        "max_amount",
+        "max_content_lines",
+        "id_prefix"
+      ]
+    }
+  ],
+  "backlink_suffix": "_back",
+  "link_grammar": {
+    "part_separator": ".",
+    "condition_open": "[",
+    "condition_close": "]"
+  },
+  "link_field_label": {
+    "properties": "properties",
+    "field_type": "field_type",
+    "links": "links"
+  },
+  "envelope": {
+    "document_keys": [
+      "current_version",
+      "versions",
+      "created",
+      "project",
+      "format_version"
+    ],
+    "version_keys": [
+      "needs",
+      "created",
+      "creator",
+      "needs_amount",
+      "filters",
+      "filters_amount",
+      "needs_schema",
+      "needs_defaults_removed"
+    ],
+    "current_version": "current_version",
+    "versions": "versions",
+    "project": "project",
+    "needs": "needs",
+    "needs_amount": "needs_amount",
+    "format_version": 1
+  },
+  "dynamic_function_marker": "[["
+}

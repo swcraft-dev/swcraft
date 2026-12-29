@@ -74,7 +74,7 @@ Impact view*) and **Show in Diagram** are asked from an element's file. The Mode
 last.
 
 - **SWCraft: Build** — runs what `moon run :build` runs, with no moon: `swcraft clean-outputs`,
-  `check-model`, `generate arxml`, `generate diagrams`, `generate needs` and `validate`, in that order, into
+  `check-model`, `generate arxml`, `generate diagrams`, `generate needs`, `generate trace` and `validate`, in that order, into
   one output, and the first step that fails ends the run. Its last step, `swcraft validate`, is the
   gate; it runs with `--report`, so it also writes `build-report.md` in the manifest's `dist_root` (beside the ARXML in a
   scaffolded project) — the verdict
@@ -156,6 +156,15 @@ last.
   state the architecture is in and where it is heading. If `HEAD` cannot be read, the report says why
   and the run still succeeds; a revision you named that cannot be read fails the run. It writes
   nothing into the model and is no gate.
+- **SWCraft: Show Traceability** — opens the **Traceability** tab on the page `swcraft generate
+  trace` wrote last, `trace.html` in the manifest's `dist_root`: which requirements are linked, to
+  which elements, and where a chain breaks. Opening it runs nothing; with no page yet the tab offers
+  **Draw the traceability**, one run of `swcraft generate trace`. A click on a band, a name or a
+  count only selects it; **Clear filter**, or a click on an empty place of the picture, clears it.
+  Once the model changed after the page was drawn, a bar with **Reload** appears above it. A run that
+  succeeds leaves the output channel closed; one that fails opens it and shows its `Error:` line in
+  place of the page. The page checks nothing and no count on it is evidence: `swcraft validate` is
+  the gate.
 - **SWCraft: Export Component** — offers the project's components and writes a component-scoped,
   self-contained ARXML export of the one you pick: the component itself, the interfaces its ports
   reference and their transitive data types — no composition, no connectors, no other components.
@@ -165,9 +174,12 @@ last.
   path when the export printed one. *Import Component*, next, brings such an export back in.
 - **SWCraft: Import Component** — `swcraft import component`: brings one component's ARXML file
   into the model. It asks for an `.arxml` file, always runs the import with `--dry-run` first and
-  opens its report in the tab *Component Import Report*, in the same form as the requirements
-  import's tab below: the report, rendered Markdown headed by the file's name, with *Write* and
-  *Cancel* under it. Only *Write* runs the same command without `--dry-run`; its report replaces the
+  opens its report in the tab *Component Import Report*, never saved, in the form of the change-set
+  review tab: the report, rendered Markdown headed by the file's name, with *Write* and *Cancel*
+  under it. The report is the Markdown file the command writes (`--report` with a `.md` path in a
+  temporary folder outside the project, deleted once read), rendered by VS Code's built-in Markdown
+  support (plain text, with a line saying so, when that is turned off); a command line `Warning:`
+  line stands in a yellow block above it. Only *Write* runs the same command without `--dry-run`; its report replaces the
   dry run's in the same tab, which then offers *Check Model*, run only on a click. *Cancel* closes the
   tab and writes nothing. When the project already has the component and the file changes it (the
   command's exit status 3), the tab offers *Show Update* and *Cancel*: *Show Update* runs the dry run
@@ -176,34 +188,47 @@ last.
   button. The extension never passes `--replace-access-lists`, so an update keeps the project's
   read, write and call lists; it reads no model file and decides nothing: the CLI writes the files.
 - **SWCraft: Import Requirements** — `swcraft import requirements`: brings requirements from the
-  requirements team's `needs.json` into the model. It asks for the file, then for the mapping — the
-  one used last (*last used*), *Choose another mapping file…* or *SWCraft's own names (no mapping)*,
-  the choice remembered at once in `swcraft.requirementsImport.mapping` — then for the delivery's
-  version, in a box filled with the file's own `current_version` (Enter keeps it and passes no
-  `--baseline`; a typed value is passed as `--baseline`; with no version in the file the box is empty
-  and an answer is required). Both runs carry the same `--mapping` and `--baseline`. A delivery is
-  the complete set: a requirement the file no longer holds is in the report's *Removed* list. It
-  always runs the import with `--dry-run` first and opens its report in the tab *Requirements Import Report*, never saved, in the
-  form of the change-set review tab: the report on top, *Write* and *Cancel* under it, with the dry
-  run's count in the report's summary line. The report is the Markdown file the
-  command writes (`--report` with a `.md` path in a temporary folder outside the project, deleted
-  once read), rendered by VS Code's built-in Markdown support (plain text, with a line saying so,
-  when that is turned off).
-  One click decides. Only *Write* runs the
-  same command without `--dry-run`; *Cancel* closes the tab, as *Reject* does in the review tab, and
-  applies nothing, and so does closing the tab. The buttons are disabled while the import runs. The
-  import's report replaces the dry run's in the same tab, the two buttons gone, and the tab offers
-  *Check Model* beside the import's count, run only on a click. A command line `Warning:` line stands in a yellow block above
-  the report. A refused dry run is shown in the report, ending with *Nothing was written.*, with no
-  buttons; a refused or failed applied run is shown there too and offers nothing; either way the
-  item reads failed and a warning names it. The extension reads no model file for this and decides nothing: it
-  runs the CLI, which writes the requirement files.
+  requirements team's `needs.json` into the model. It asks for the file, then asks its questions in
+  a form, in the tab *Import Requirements*: which types are requirements, which fields hold the
+  ASIL, the parents, the document and the status, which status values leave a requirement out, and,
+  optionally, which other fields should be kept. Each is one list to tick, built from what the file
+  holds; *There is no such field* says the file has none, and the form says what will then be
+  missing. A file SWCraft cannot place is asked about first: another file with other requirements,
+  or a new version of a file the project knows. The questions are asked once per file; a later
+  delivery asks only about what is new. Every change is checked by `swcraft import requirements
+  --questions`, which writes nothing. **Show summary** runs the import as a dry run and shows what it
+  would do: for a new file how many requirements are imported and what is left out, the ASIL levels,
+  the fields kept and not kept and one requirement as an example; for a later delivery *N new, N
+  changed, N removed*, with *Show changes* for the dry run's report. The version is asked only when
+  the file names none (`--baseline`). Only *Import* writes: it runs the import with the same answers
+  and the summary's plan (`--expect-plan`), so a file, answers or model changed in between write
+  nothing and the summary is shown again. The import stores the answers in `swcraft.yaml` under
+  `requirements_import`; the extension never writes that file, and closing the tab writes nothing.
+  *Change answers* goes back to the questions with the answers kept. A successful import ends in
+  *N requirements imported*, with *Link Requirements* and *Check Model*, and leaves the output panel
+  closed; a refused or failed one shows its `Error:` lines with no button, the item reads failed, a
+  warning names it, and the output panel opens. The extension reads no model file and no needs file
+  for this and decides nothing: it runs the CLI, which writes the requirement files.
+- **SWCraft: Assign UUIDs** — `swcraft uuid assign`: gives a UUID to every element of the model,
+  and every entry of its lists, that lacks one. It runs the command with `--dry-run` first and asks
+  once, with the count, whether to assign them; only *Assign* writes, and no UUID already there is
+  replaced. It refuses while a model file has unsaved changes, and runs the model check again after
+  it writes. The command line writes the `uuid` lines; the extension changes no text itself.
 - **SWCraft: Allocation Experiment (CARMA)** — `swcraft experiment allocation`: which components
   could move to another partition, and what each move would buy. It runs with the configuration file
   the setting `swcraft.experiments.allocation.config` names (see *Settings*), or with the
   experiment's defaults when the setting is empty; the run shows in the SWCraft output channel, and
   on success the report opens in the Markdown preview. A refusal stays in the channel and opens
   nothing.
+- **SWCraft: Link Requirements** — opens the *Link Requirements* tab, one per window, over
+  `swcraft links view`: your requirements document by document, where you approve or choose the
+  element each one belongs to (a list of every component, port and runnable, filtered as you type).
+  The approvals are kept in `requirement-links/` beside `swcraft.yaml`, never in the model. *Write N
+  approved to the model…* runs `swcraft links apply --dry-run` and shows every link it would write in
+  a preview tab; only its *Write* writes them, exactly that plan, and *Cancel* writes nothing.
+  An unfolded requirement shows, under its own fields, the fields the import kept under the
+  requirements team's names: the team's type, the fields `swcraft.yaml`'s answers chose to keep, then
+  the status fields, an empty one hidden; past the fifth, *Show N more fields* shows the rest.
 - **SWCraft: Install Toolchain** — see *What you need before you start*.
 - **SWCraft: Update Toolchain** — the same run with one comparison in front of it: an archive
   **older** than the installed toolchain is refused, naming both versions, because going back a
@@ -248,10 +273,10 @@ checked against the registration and the panel, so a new one cannot leave a stal
 The Activity Bar gets a SWCraft icon with a view of its own, so every command is one click away
 rather than a palette search. The tree shows the detected project (or "no SWCraft project
 detected" / "no workspace open") and three sections: **Model** (Build, Check Model,
-Diagrams, Test Tables, Change Report, Resource Report, Architecture Metrics, Export Component, Import
-Component, Import Requirements — the three that ask a question last),
-**Experiments** (Allocation (CARMA) and Trace Links — right after Model, because they ask a question
-of the same model) and **Setup** (Install Toolchain, Update Toolchain, Onboard Project — the
+Diagrams, Link Requirements, Test Tables, Change Report, Resource Report, Architecture Metrics, Traceability, Export Component, Import
+Component, Import Requirements, Assign UUIDs — the four that ask a question last),
+**Experiments** (Allocation (CARMA) — right after Model, because
+it asks a question of the same model) and **Setup** (Install Toolchain, Update Toolchain, Onboard Project — the
 toolchain first, because it is what must exist before onboarding has an executable to run). Model
 and Experiments are always expanded. Setup is expanded until the toolchain is installed and the
 open project is onboarded (its `swcraft.yaml` and the Copilot agent profile Onboard Project copies
@@ -278,7 +303,7 @@ keeps only its log too.
 
 ## The Resources view
 
-**Resources** sits below the SWCraft view and the Trace Links view, collapsed until it is used;
+**Resources** sits below the SWCraft view, collapsed until it is used;
 before the first run it holds a sentence and a **Resource Report** button. **Resource Report** fills
 it on request, with or without a Build, opens it and opens the report in a tab. The `↻` in its
 title bar updates the view only, and a green **Build** fills it as well, without opening it and
@@ -405,9 +430,7 @@ Toolchain**, and onboarding stops without touching the target folder.
 
 The extension ships one JSON Schema per model layer and one for `swcraft.yaml`, and associates them
 with your model files by directory (`**/tasks/*.yaml`, `**/swc/**/*.yaml`, `swcraft.yaml` by
-basename). A custom `model_root` needs no settings and no `$schema` line in the YAML. A third kind,
-`requirements-mapping.schema.json`, is for the requirements import's mapping file and is attached by
-name, to every file whose name ends in `needs-mapping.yaml`.
+basename). A custom `model_root` needs no settings and no `$schema` line in the YAML.
 
 With `redhat.vscode-yaml` installed, a model file offers the declared field set and enum members on
 completion with the defaults pre-filled, shows each field's description on hover, and underlines an
@@ -611,9 +634,9 @@ full, `swcraft query --request FILE --project PATH`, for you to run.
 
 ## Settings
 
-The extension contributes settings of its own for five things only — the executable to run, one
-configuration file per experiment, the revisions Architecture Metrics compares against, the
-mapping file Import Requirements last used, and the annotations folder Test Tables last used:
+The extension contributes settings of its own for four things only — the executable to run, one
+configuration file per experiment, the revisions Architecture Metrics compares against, and the
+annotations folder Test Tables last used:
 
 - **`swcraft.executable`** — an absolute path to the `swcraft` executable to run. Leave it empty to
   use the workstation installation (`%LOCALAPPDATA%\SWCraft\current\Scripts\swcraft.exe` on
@@ -626,19 +649,10 @@ mapping file Import Requirements last used, and the annotations folder Test Tabl
   `--config`. Leave it empty to run the experiment with its defaults. It is a resource-scoped
   setting, so a workspace's `.vscode/settings.json` may name it — it names a file the command reads
   as data, never a program to run.
-- **`swcraft.experiments.trace.config`** — the configuration file the **Trace Links** search runs
-  with: a path relative to the project directory, passed to `swcraft experiment trace` as `--config`.
-  Leave it empty to search with the defaults. Resource-scoped, like the allocation one.
 - **`swcraft.metricsSince`** — the git revisions **Architecture Metrics** compares the working tree
   against, a list of strings, empty by default; each entry is passed as one `--since=<rev>` word, the
   first being the base. Leave it empty to compare against `HEAD`. Resource-scoped, so a workspace may
   set it; a revision is data, never a command.
-- **`swcraft.requirementsImport.mapping`** — the mapping file **Import Requirements** last used,
-  passed to `swcraft import requirements` as `--mapping`: a path relative to the project directory,
-  or an absolute one for a file outside it. The import writes it into the workspace folder's
-  `.vscode/settings.json` when you pick a mapping file and clears it when you pick *SWCraft's own
-  names*; only that folder's value is read. Resource-scoped, so a team may commit it; it names a file
-  the command reads as data, and the command refuses one inside the model directory.
 - **`swcraft.testTables.annotations`** — the test team's annotations folder **Test Tables** last
   used, passed to `swcraft generate test-tables` as `--annotations`: a path relative to the project
   directory, or an absolute one for a folder outside it. The first press writes it into the workspace

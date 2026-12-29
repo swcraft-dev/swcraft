@@ -1,4 +1,4 @@
-"""The four leaves that broke the package's import cycles, and the import-graph gate that keeps them broken.
+"""The leaves that broke the package's import cycles, and the import-graph gate that keeps them broken.
 
 Each leaf took definitions from a former owner, which re-exports the names its importers take
 (``import X as X``). A re-export is the same object at both paths, so code that imports the old
@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 from repo_scripts import dev_module
-from swcraft_tools import cli, guide_reference, toolchain_pin, trace_address, trace_search
+from swcraft_tools import cli, guide_reference, toolchain_pin
 from swcraft_tools.component_exchange import capabilities, report, report_lines
 from swcraft_tools.guide_reference import catalogue
 
@@ -37,19 +37,6 @@ PACKAGE = TOOLS_ROOT / "src" / "swcraft_tools"
 #: (former owner, leaf, the names the owner re-exports).
 RE_EXPORTS = (
     (cli, toolchain_pin, ("toolchain_pin_problem",)),
-    (
-        trace_search,
-        trace_address,
-        (
-            "TargetAddress",
-            "TraceError",
-            "TraceExperimentError",
-            "GroupKey",
-            "address_order_key",
-            "id_order_key",
-            "exact_decimal",
-        ),
-    ),
     (capabilities, report_lines, ("NONE",)),
     (
         guide_reference,
@@ -136,14 +123,14 @@ def test_every_contract_is_kept_on_the_package_as_it_is(package_copy: Path, tmp_
 
 
 def test_the_acyclic_contract_breaks_on_a_cycle_hidden_in_a_function_body(package_copy: Path, tmp_path: Path) -> None:
-    """The edge the trace leaf removed, planted back inside a function: grimp counts it all the same."""
-    _plant(package_copy / "trace_records.py", "def _planted():\n    from swcraft_tools import trace_search")
+    """The store's leaf importing the store, inside a function: grimp counts the cycle all the same."""
+    _plant(package_copy / "link_identity.py", "def _planted():\n    from swcraft_tools import requirement_links")
     run = _lint_imports(tmp_path)
     assert run.returncode == 1
     assert "No import cycle between siblings BROKEN" in run.stdout
     broken = run.stdout.split("Broken contracts", 1)[1]
-    assert ".trace_search" in broken
-    assert ".trace_records" in broken
+    assert ".requirement_links" in broken
+    assert ".link_identity" in broken
 
 
 #: (package, dotted below ``swcraft_tools``; a submodule to plant the forbidden import in; a name the package's

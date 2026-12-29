@@ -475,6 +475,29 @@ _SCALAR_NAMES: dict[type, str] = {str: "string", bool: "boolean", int: "integer"
 #: named here.
 _RECURSIVE_ALIAS_TYPE_NAME = "value"
 
+#: What a named alias of a scalar or a list of scalars is published as: a value a
+#: requirements tool delivered, whose shape no other field decides. Matched by the
+#: alias's shape, never its name; an alias of any other shape is still ``value``.
+_FIELD_VALUE_TYPE_NAME = "field_value"
+
+_FIELD_VALUE_SCALARS = frozenset(_SCALAR_NAMES)
+
+
+def _is_field_value_alias(alias: TypeAliasType) -> bool:
+    """Whether *alias* names a scalar or a list of scalars, each member a scalar type."""
+    members = _union_members(alias.__value__)
+    if members is None:
+        return False
+    for member in members:
+        if get_origin(member) is list:
+            (item,) = get_args(member)
+            items = _union_members(item) or (item,)
+            if not set(items) <= _FIELD_VALUE_SCALARS:
+                return False
+        elif member not in _FIELD_VALUE_SCALARS:
+            return False
+    return True
+
 
 def _union_members(annotation: Any) -> tuple[Any, ...] | None:
     """The members of ``A | B`` / ``Union[A, B]``, or ``None`` if it is not a union."""
@@ -535,7 +558,7 @@ def _scalar_type_name(annotation: Any, kind_names: dict[type[BaseModel], str]) -
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
         return _kind_name(annotation, kind_names)
     if isinstance(annotation, TypeAliasType):
-        return _RECURSIVE_ALIAS_TYPE_NAME
+        return _FIELD_VALUE_TYPE_NAME if _is_field_value_alias(annotation) else _RECURSIVE_ALIAS_TYPE_NAME
     return _SCALAR_NAMES.get(annotation, "string")
 
 
@@ -545,7 +568,8 @@ def _type_name(annotation: Any, kind_names: dict[type[BaseModel], str]) -> str:
     ``list[Port]`` -> ``list[port]``, ``list[TimingEvent | InitEvent]`` ->
     ``list[timing_event | init_event]``, ``dict[str, int]`` ->
     ``map[string, integer]``, ``float | None`` and ``int | float | None`` ->
-    ``number``, and a named recursive alias -> ``value``.
+    ``number``, a named recursive alias -> ``value``, and a map of a named alias of
+    scalars or a list of scalars -> ``map[string, field_value]``.
     """
     annotation = _strip_optional(annotation)
     origin = get_origin(annotation)

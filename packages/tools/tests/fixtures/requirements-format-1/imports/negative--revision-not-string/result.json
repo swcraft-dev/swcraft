@@ -1,0 +1,18 @@
+{
+  "case": "negative--revision-not-string",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/negative/revision-not-string.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/revision-not-string.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/revision-not-string.json: /versions/SRS-1/needs/SWR-1/revision: must be a string\n",
+  "written": [],
+  "removed": []
+}

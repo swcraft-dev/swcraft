@@ -34,6 +34,8 @@ FIXTURE_SCHEMA_FILENAMES = {
     "init_values.arxml": "AUTOSAR_4-2-2.xsd",
     "minimal_swc_4_3_0.arxml": "AUTOSAR_4-3-0.xsd",
     "data_types_4_3_0.arxml": "AUTOSAR_4-3-0.xsd",
+    "one_name_in_two_packages.arxml": "AUTOSAR_4-3-0.xsd",
+    "one_name_generated_form.arxml": "AUTOSAR_4-3-0.xsd",
 }
 
 #: Every XSD filename any fixture may declare. A fixture must name its own and none of the others, so a

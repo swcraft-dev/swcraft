@@ -33,6 +33,7 @@ HELPER_MODULES = (
 ASSERTING_SUPPORT_MODULES = (
     "component_import_support",
     "engine_refusal",
+    "link_store_support",
     "merge_verdict_support",
     "model_import_support",
     "runtime_payloads_support",

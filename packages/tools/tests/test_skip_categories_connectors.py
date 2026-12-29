@@ -717,10 +717,24 @@ class TestSwcraftsOwnNameSpacesStaySectionTwo:
         assert (entry.category, entry.rule) == (CATEGORY_NOT_SUPPORTED, None)
         assert entry.reason.startswith("duplicate connector name 'A_to_B' (already produced by ")
 
-    def test_a_composition_named_like_a_component(self) -> None:
-        entry = _composition_skip(_a_composition_named_like_a_component(), "/Pkg/Compositions/SwcA")
-        assert (entry.category, entry.rule) == (CATEGORY_NOT_SUPPORTED, None)
-        assert entry.reason.startswith("duplicate component-type name 'SwcA'")
+    def test_a_composition_named_like_a_component_of_another_package_is_no_skip(self) -> None:
+        assert [entry for entry in _every_skip(_a_composition_named_like_a_component()) if "SwcA" in entry.path] == []
+
+
+class TestAComponentAndACompositionOfOnePackage:
+    """``[constr_2508]`` for a composition declared beside a component of its name, unless the file is variant-rich."""
+
+    @pytest.mark.parametrize("variant_rich", [False, True])
+    def test_the_composition_is_skipped(self, variant_rich: bool) -> None:
+        model = _a_composition_named_like_a_component("/Pkg/Components/SwcA")
+        model.variant_rich = variant_rich
+        entry = _composition_skip(model, "/Pkg/Components/SwcA")
+        assert_duplicate_under_one_parent(
+            entry,
+            "duplicate component-type name 'SwcA' -- a composition and a component declared in one package "
+            "(/Pkg/Components) share its name space -- this declaration is dropped",
+            variant_rich=variant_rich,
+        )
 
 
 class TestAnUnresolvedEndIsSplitByWhatTheFileDeclares:
@@ -1645,7 +1659,7 @@ EXPECTED_SITES = {
     "_skip_port": 5,
     "record_chained": 17,
     "record_chained_to": 7,
-    "record_reason": 49,
+    "record_reason": 54,
 }
 
 

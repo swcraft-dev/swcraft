@@ -632,7 +632,7 @@ def test_every_collection_publishes_its_member_identity(response: dict[str, Any]
         if "collection" in field
     ]
     # Declared collections across every kind; a contract that adds or retires one moves it.
-    assert len(collections) == 47, [name for name, _field, _c in collections]
+    assert len(collections) == 48, [name for name, _field, _c in collections]
     for _kind, _field, collection in collections:
         assert collection["kind"] in {"list", "map"}
         assert collection["member_identity"] in {"field", "composite", "whole_value"}

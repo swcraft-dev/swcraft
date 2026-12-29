@@ -103,7 +103,7 @@ export function rowClassOf(state: string): string {
 // clears its setting because that import asks every time.
 
 /** What an item of the annotations pick stands for. */
-export type AnnotationsChoice = SettingPathChoice;
+export type AnnotationsChoice = Exclude<SettingPathChoice, "found">;
 
 /** One item of the annotations pick: a `QuickPickItem`'s fields and the choice it stands for. */
 export interface AnnotationsPickItem {

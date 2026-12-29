@@ -34,7 +34,7 @@
       "project": {
         "name": "swcraft-basic-example",
         "arxml_version": "4.2.2",
-        "swcraft_version": "0.26.0"
+        "swcraft_version": "0.27.0"
       },
       "baseline": "rev1:kk7N755-pYf2txfvyVl9Kw",
       "reads": {
@@ -296,7 +296,7 @@
                   "type": "string",
                   "required": false,
                   "immutable": false,
-                  "description": "The one sub-package of `/ComponentTypes` this composition is emitted in, a single SHORT-NAME segment: the composition and every reference to it take `/ComponentTypes/{package}/`. Absent means `/ComponentTypes` itself. SWCraft's importers record it for an element whose source path is exactly `/ComponentTypes/{package}/{name}`, SWCraft's own layout, so a project's export imports back placed; and for an element that would otherwise share `/ComponentTypes` with a name differing from its own only in case. An author may set it to place an element or to resolve such a collision. It is held to the AUTOSAR Identifier rule."
+                  "description": "The one sub-package of `/ComponentTypes` this composition is emitted in, a single SHORT-NAME segment: the composition and every reference to it take `/ComponentTypes/{package}/`. Absent means `/ComponentTypes` itself. SWCraft's importers record it for an element whose source path is exactly `/ComponentTypes/{package}/{name}`, SWCraft's own layout, so a project's export imports back placed; for an element that would otherwise share `/ComponentTypes` with a name differing from its own only in case; and for a composition that would otherwise share it with a component of its own name, or with one of a component's generated forms. An author may set it to place an element or to resolve such a collision. It is held to the AUTOSAR Identifier rule."
                 },
                 {
                   "name": "satisfies",

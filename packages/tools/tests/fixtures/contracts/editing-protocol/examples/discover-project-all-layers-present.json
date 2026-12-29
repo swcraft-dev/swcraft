@@ -33,7 +33,7 @@
       "project": {
         "name": "swcraft-basic-example",
         "arxml_version": "4.2.2",
-        "swcraft_version": "0.26.0"
+        "swcraft_version": "0.27.0"
       },
       "baseline": "rev1:kk7N755-pYf2txfvyVl9Kw",
       "reads": {
@@ -2568,6 +2568,18 @@
                 {
                   "name": "stub",
                   "type": "boolean"
+                },
+                {
+                  "name": "delivered",
+                  "type": "map[string, field_value]",
+                  "collection": {
+                    "kind": "map",
+                    "member_identity": "whole_value"
+                  }
+                },
+                {
+                  "name": "import_source",
+                  "type": "string"
                 }
               ]
             }

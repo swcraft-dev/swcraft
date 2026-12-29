@@ -1,0 +1,18 @@
+{
+  "case": "examples--empty-current-version",
+  "needs": "packages/tools/tests/fixtures/contracts/requirements-interchange/examples/empty-current-version.json",
+  "mapping": null,
+  "argv": [
+    "import",
+    "requirements",
+    "--source",
+    "../source/empty-current-version.json",
+    "--project",
+    "swcraft.yaml"
+  ],
+  "exit": 1,
+  "stdout": "",
+  "stderr": "Error: ../source/empty-current-version.json: the delivery records its version: pass --baseline (the requirements team's commit or baseline); the file's current_version is empty.\n",
+  "written": [],
+  "removed": []
+}

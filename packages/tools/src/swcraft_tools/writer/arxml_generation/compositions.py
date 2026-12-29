@@ -32,6 +32,8 @@ from swcraft_tools.writer.arxml_generation.naming import (
     placed_path,
 )
 from swcraft_tools.writer.arxml_xml import (
+    COMPOSITIONS_LAYER,
+    SWC_LAYER,
     ArxmlPackage,
     ShortNameScope,
     reference_element,
@@ -74,10 +76,10 @@ def _component_type_path(
             raise ValueError(f"Composition '{owner}' places component '{name}', which is not declared in swc/.")
         if swc.external:
             return swc.external_ref, swc.external_dest
-        return placed_path(HOME_PACKAGE.COMPONENT_TYPES, name), APPLICATION_SWC_TAG
+        return placed_path(HOME_PACKAGE.COMPONENT_TYPES, name, layer=SWC_LAYER), APPLICATION_SWC_TAG
     if name not in composition_index:
         raise ValueError(f"Composition '{owner}' places composition '{name}', which is not declared in compositions/.")
-    return placed_path(HOME_PACKAGE.COMPONENT_TYPES, name), COMPOSITION_SWC_TAG
+    return placed_path(HOME_PACKAGE.COMPONENT_TYPES, name, layer=COMPOSITIONS_LAYER), COMPOSITION_SWC_TAG
 
 
 def _declared_ports(
@@ -223,7 +225,7 @@ def _emit_assembly_connector(
         reference_element(
             wrapper,
             "CONTEXT-COMPONENT-REF",
-            f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, owner.name)}/{member.name}",
+            f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, owner.name, layer=COMPOSITIONS_LAYER)}/{member.name}",
             dest="SW-COMPONENT-PROTOTYPE",
         )
         reference_element(wrapper, target_tag, f"{type_path}/{endpoint.port}", dest=target_dest)
@@ -345,7 +347,7 @@ def _emit_delegation(
     reference_element(
         instance,
         "CONTEXT-COMPONENT-REF",
-        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, composition.name)}/{member.name}",
+        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, composition.name, layer=COMPOSITIONS_LAYER)}/{member.name}",
         dest="SW-COMPONENT-PROTOTYPE",
     )
     type_path, _dest = _component_type_path(
@@ -359,7 +361,7 @@ def _emit_delegation(
     reference_element(
         node,
         "OUTER-PORT-REF",
-        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, composition.name)}/{delegation.port}",
+        f"{placed_path(HOME_PACKAGE.COMPONENT_TYPES, composition.name, layer=COMPOSITIONS_LAYER)}/{delegation.port}",
         dest=port_dest,
     )
     return node
@@ -389,7 +391,7 @@ def _emit_composition(
         _composition_port_interface(composition, port, tables.interface_registry) for port in composition.ports
     ]
 
-    node = package.create_element(COMPOSITION_SWC_TAG, composition.name, composition.uuid)
+    node = package.create_element(COMPOSITION_SWC_TAG, composition.name, composition.uuid, layer=COMPOSITIONS_LAYER)
     if composition.title != composition.name:
         set_long_name(node, composition.title)
     set_description(node, composition.description)

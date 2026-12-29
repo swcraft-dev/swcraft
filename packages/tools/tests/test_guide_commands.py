@@ -26,6 +26,7 @@ Markdown text, shown to fire on a mutated page.
   quoting ``HEAD~1`` states its own exit code; ``impact`` exits 0 for an element that does not
   exist, so a misspelled element is not a finding.
 - Other platforms: the executions run on the host that runs them; Windows is unmeasured.
+- The release notes, the current release's one included: :data:`EXCLUDED_SECTIONS`.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from standalone_project import make_git_repository
 from swcraft_agent import cli as swcraft_agent_cli
 from swcraft_tools.cli.dispatch import build_parser
 from swcraft_tools.guide_reference import cli as guide_reference_cli
+from test_guide_surface import GENERATED_SECTION
 from test_onboarding_guide import _cli_violation, _program, command_lines
 
 EXAMPLE_PROJECT = REPO_ROOT / "examples" / "basic"
@@ -82,12 +84,12 @@ PARSE_ONLY_COMMANDS: dict[str, str] = {
     "agent": "execs the assistant, which reads a conversation from stdin and does not return",
     "clean-outputs": "deletes the project's two generated directories, which is a write by removal",
     "experiment": "writes its report under the dist root, or where its configuration's output names, the report and "
-    "the result of the experiment it runs, and for the trace kind its proposals file; and `trace --apply` writes "
-    "the decided links into the model",
+    "the result of the experiment it runs",
     "guard": "reads a hook payload on stdin; nothing for the executed gate to answer",
     "change-report": "writes its report, the Markdown, the JSON and the overview pictures, under the dist root",
     "passport": "writes the model's passport, to stdout or to the file its --output names",
     "uuid": "writes uuid values into the model through the editing engine, with no review prompt",
+    "links": "its apply action writes the approved links into the model and marks the approvals files",
 }
 
 #: A line may state the exit code it expects with a trailing ``# exits N``; without one it is 0. Kept
@@ -97,13 +99,27 @@ _EXIT_ANNOTATION = re.compile(r"\s*#\s*exits\s+(\d+)\s*$")
 
 _PROJECT_OPTION = "--project"
 
+#: The guide sections this gate does not read, as path prefixes relative to ``docs/guide/``: the
+#: build-generated *Release notes*, whose notes describe their own release, not today's parsers.
+EXCLUDED_SECTIONS = (f"{GENERATED_SECTION}/",)
+
 
 # Reading the pages
 
 
-def guide_pages() -> tuple[Path, ...]:
-    """Every Markdown page of the guide, generated ones included (``version.md`` when a build left it)."""
-    return tuple(committed_pages(pattern="*.md").values())
+def is_excluded(relative: str) -> bool:
+    """Whether the page at *relative*, a POSIX path from ``docs/guide/``, is outside this gate."""
+    return relative.startswith(EXCLUDED_SECTIONS)
+
+
+def guide_pages(pages: dict[str, Path] | None = None) -> tuple[Path, ...]:
+    """Every Markdown page of the guide but :data:`EXCLUDED_SECTIONS` (``version.md`` when a build left it).
+
+    Args:
+        pages: The pages keyed by their path relative to ``docs/guide/``; the guide's own by default.
+    """
+    pages = committed_pages(pattern="*.md") if pages is None else pages
+    return tuple(path for relative, path in pages.items() if not is_excluded(relative))
 
 
 def stated_exit_code(line: str) -> tuple[str, int]:
@@ -325,6 +341,12 @@ class TestCommandClassification:
 class TestQuotedCommandsParse:
     def test_the_guide_has_pages(self) -> None:
         assert guide_pages(), f"no guide page under {GUIDE_DIR}"
+
+    def test_a_page_of_the_release_notes_section_is_not_collected(self) -> None:
+        """Whether or not a build left the section on disk, its pages are not held to today's parsers."""
+        kept = {name: GUIDE_DIR / name for name in ("cli.md", "release-notes.md")}
+        note = f"{GENERATED_SECTION}/0.1.0.md"
+        assert guide_pages({**kept, note: GUIDE_DIR / note}) == tuple(kept.values())
 
     def test_the_guide_quotes_product_commands_for_the_gate_to_read(self) -> None:
         """Both directions of this module are per-line, so an empty corpus passes every one of them.

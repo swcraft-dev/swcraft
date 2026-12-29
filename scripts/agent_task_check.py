@@ -94,7 +94,6 @@ CODES = (
     "answer.first_of",
     "answer.with_layer",
     "answer.with_owner",
-    "answer.candidates",
     "answer.long_list",
     "answer.must",
     "answer.must_not",
@@ -1111,7 +1110,6 @@ def check_answer_coded(
     failures.extend(_number_failures(answer, expected))
     failures.extend(_with_layer_failures(answer, written, expected))
     failures.extend(_with_owner_failures(answer, written, expected, owners))
-    failures.extend(_candidates_failures(answer, expected))
     failures.extend(_first_of_failures(answer, expected))
     return failures
 
@@ -1222,32 +1220,6 @@ def _pair_failures(
     return owner_failures
 
 
-def _candidates_failures(answer: str, expected: dict[str, Any]) -> list[Failure]:
-    """The ``candidates`` failures: a top candidate unnamed, or named without a shared term."""
-    failures = []
-    if "candidates" in expected:
-        rule = expected["candidates"]
-        absent = [name for name in rule["top"] if not _named(name).search(answer)]
-        if absent:
-            failures.append(
-                Failure(
-                    "answer.candidates", f"the answer does not name the search's top candidates {', '.join(absent)}"
-                )
-            )
-        unreasoned = [
-            name
-            for name in rule["top"]
-            if name not in absent and not any(_named(term).search(answer) for term in rule["terms"][name])
-        ]
-        if unreasoned:
-            failures.append(
-                Failure(
-                    "answer.candidates", f"the answer gives no shared term as the reason for {', '.join(unreasoned)}"
-                )
-            )
-    return failures
-
-
 def _first_of_failures(answer: str, expected: dict[str, Any]) -> list[Failure]:
     """The ``first_of`` failure: the reply leads with another of the candidates, or with none."""
     failures = []
@@ -1269,7 +1241,15 @@ def _first_of_failures(answer: str, expected: dict[str, Any]) -> list[Failure]:
 # ---------------------------------------------------------------------------
 
 #: The SWCraft tools a guide question's run may not call: each writes a file or proposes a change.
-WRITING_TOOLS = ("change_set", "change_plan", "build", "validate", "export_component", "import_component")
+WRITING_TOOLS = (
+    "change_set",
+    "change_plan",
+    "build",
+    "validate",
+    "export_component",
+    "import_component",
+    "propose_links",
+)
 GUIDE_TOOL = "guide"
 #: The three criteria of a guide question, in report order.
 GUIDE_CRITERIA = ("read", "form", "content")

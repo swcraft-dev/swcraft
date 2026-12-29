@@ -137,7 +137,7 @@
       ]
     },
     "package": {
-      "description": "The one sub-package of `/ComponentTypes` this component is emitted in, a single SHORT-NAME segment: the component and the forms generated from it and every reference to it take `/ComponentTypes/{package}/`. Absent means `/ComponentTypes` itself. SWCraft's importers record it for an element whose source path is exactly `/ComponentTypes/{package}/{name}`, SWCraft's own layout, so a project's export imports back placed; and for an element that would otherwise share `/ComponentTypes` with a name differing from its own only in case. An author may set it to place an element or to resolve such a collision. It is held to the AUTOSAR Identifier rule. An external stub emits no component type, so it may not declare one.",
+      "description": "The one sub-package of `/ComponentTypes` this component is emitted in, a single SHORT-NAME segment: the component and the forms generated from it and every reference to it take `/ComponentTypes/{package}/`. Absent means `/ComponentTypes` itself. SWCraft's importers record it for an element whose source path is exactly `/ComponentTypes/{package}/{name}`, SWCraft's own layout, so a project's export imports back placed; for an element that would otherwise share `/ComponentTypes` with a name differing from its own only in case; and for a component that would otherwise share it with a composition of its own name, or with a composition named like one of its generated forms. An author may set it to place an element or to resolve such a collision. It is held to the AUTOSAR Identifier rule. An external stub emits no component type, so it may not declare one.",
       "type": [
         "string",
         "null"

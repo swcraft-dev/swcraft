@@ -640,6 +640,8 @@ test("readManifestPaths rule 4: an outputs.needs naming a file the project keeps
       ["outputs:\n  needs: swcraft.yaml\n", collides],
       ["outputs:\n  needs: dist/build-report.md\n", collides],
       ["outputs:\n  needs: Dist/Build-Report.MD\n", collides],
+      ["outputs:\n  needs: dist/trace.html\n", collides],
+      ["outputs:\n  needs: DIST/Trace.HTML\n", collides],
       ["outputs:\n  needs: views/index.html\n", collides],
       ["outputs:\n  needs: views/report.txt\n", collides],
       ["outputs:\n  needs: views/ibd-Chassis.svg\n", collides],
@@ -678,6 +680,34 @@ test("readManifestPaths rule 4: an outputs.needs naming a file the project keeps
       ["outputs:\n  arxml: dist/model.\n  needs: dist/model_old.\n", undefined],
     ];
     for (const [manifest, expected] of refused) {
+      assert.deepEqual(verdict(dir, `name: p\n${manifest}`), expected, manifest);
+    }
+  } finally {
+    cleanup(dir);
+  }
+});
+
+// Rule 5, measured against `require_project` (`test_project.py`'s
+// `test_an_outputs_arxml_on_the_trace_page_is_refused` and its `..._beside_the_trace_page_loads`).
+test("readManifestPaths rule 5: an outputs.arxml on the trace page, case-folded", () => {
+  const dir = mkWorkspace();
+  try {
+    const collides = { field: "outputs.arxml", rule: "collides" };
+    const cases: [string, unknown][] = [
+      ["outputs:\n  arxml: dist/trace.html\n", collides],
+      ["outputs:\n  arxml: DIST/Trace.HTML\n", collides],
+      ["dist_root: out\noutputs:\n  arxml: out/trace.html\n", collides],
+      // Rule 4 is judged first: a needs.json on the same page names the needs field.
+      [
+        "outputs:\n  arxml: dist/trace.html\n  needs: dist/trace.html\n",
+        { field: "outputs.needs", rule: "collides" },
+      ],
+      ["outputs:\n  arxml: dist/trace.arxml\n", undefined],
+      ["outputs:\n  arxml: dist/trace.html.arxml\n", undefined],
+      ["outputs:\n  arxml: dist/sub/trace.html\n", undefined],
+      ["outputs:\n  arxml: trace.html\n", undefined],
+    ];
+    for (const [manifest, expected] of cases) {
       assert.deepEqual(verdict(dir, `name: p\n${manifest}`), expected, manifest);
     }
   } finally {

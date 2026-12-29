@@ -275,6 +275,20 @@ test("a watcher event takes its arrival stamp, then the file's mtime, the views 
   ]);
 });
 
+test("a watcher event marks the traceability tab with the views, once it is built", async () => {
+  const { host, changes } = await startedOf();
+  host.traceTabBuilt = true;
+  host.mtimes.set(LAYER_FILE, 700);
+  changes.noteModelChange(LAYER_FILE);
+  await settle();
+  assert.deepEqual(host.events.slice(2), [
+    "resources marked 700",
+    "impact marked 700",
+    "trace marked 700",
+    "stamp 700",
+  ]);
+});
+
 test("a deleted file's event is stamped with the time its stat failed", async () => {
   const { host, changes } = await startedOf();
   const release = host.hold("stat");
@@ -382,6 +396,7 @@ test("a change under model_root or of the manifest marks and starts no process",
   const _roles: Record<keyof ModelChangesHost, "reads" | "marks" | "watches" | "redraws"> = {
     resourceView: "marks",
     impactView: "marks",
+    traceTab: "marks",
     stat: "reads",
     now: "reads",
     resolveManifest: "reads",

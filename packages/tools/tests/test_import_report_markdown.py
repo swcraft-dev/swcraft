@@ -26,10 +26,14 @@ from swcraft_tools.requirements_import import (
     DeliveryVersion,
     ImportPlan,
     Removed,
+    SourceCounts,
     Stub,
+    render_refusal,
+    render_refusal_markdown,
     render_report,
     render_report_markdown,
 )
+from swcraft_tools.requirements_interchange import InterchangeError, KeyRow
 
 # The two readers
 
@@ -432,7 +436,8 @@ def _plan(**fields: object) -> ImportPlan:
     empty: dict[str, object] = {
         "model_root": Path("model"),
         "baseline": DeliveryVersion("SRS-1", given=False),
-        "ignored_types": (),
+        "skipped_types": (),
+        "removes_by_status": True,
         "writes": (),
         "removals": (),
         "added": (),
@@ -467,10 +472,10 @@ def _every_section() -> ImportPlan:
 
 
 def _mapped_delivery() -> ImportPlan:
-    """A delivery read through a mapping that ignored needs, its version given, a returning id and a stub."""
+    """A delivery whose answers skipped needs, its version given, a returning id and a stub."""
     return _plan(
         baseline=DeliveryVersion("R-2", given=True),
-        ignored_types=("story", "epic", "story"),
+        skipped_types=("story", "epic", "story"),
         writes=(),
         removals=("requirements/SWR-7.yaml",),
         added=(("SWR-1", 1), ("SWR-6", 3)),
@@ -480,22 +485,81 @@ def _mapped_delivery() -> ImportPlan:
     )
 
 
+#: A key table with a row of every fate, one field and two build keys not kept, one field empty in every need,
+#: one key holding Markdown metacharacters.
+_KEYS = (
+    KeyRow("id", "identity", 2, 2, 2),
+    KeyRow("type", "identity", 2, 2, 2),
+    KeyRow("title", "title", 2, 2, 2),
+    KeyRow("content", "description", 2, 2, 2),
+    KeyRow("safety", "field", 1, 2, 1, fields=("asil",)),
+    KeyRow("*owner*", "kept", 1, 2, 1),
+    KeyRow("priority", "not kept", 1, 2, 1),
+    KeyRow("layout", "not kept", 2, 2, 0),
+    KeyRow("docname", "built", 2, 2, 2),
+    KeyRow("lineno", "built", 1, 2, 1),
+    KeyRow("satisfies_back", "mirror", 1, 2, 1, link="satisfies"),
+)
+
+
+def _refused() -> InterchangeError:
+    """A refusal while the needs were read, carrying :data:`_KEYS`."""
+    refusal = InterchangeError("/versions/SRS-1/needs/SWR-1/*owner*", "must be a string, a number, true or false")
+    refusal.keys = _KEYS
+    return refusal
+
+
+def _several_sources() -> ImportPlan:
+    """A delivery beside other sources: stubs kept and described, a takeover, an orphan key, links that follow."""
+    return _plan(
+        source="sw",
+        changed=(Changed("SYS-1", 3, 4, ("replaced by a stub: status 'rejected'",)),),
+        kept_as_stub=(("SYS-1", ("SW-1",)), ("SG-9", ("SWC 'A'", "SWR-2"))),
+        sources=SourceCounts(taken_over=1, without_source=2, left_out_shared=1, orphans=(("gone", 1),)),
+        links_updated=(
+            ("SW-1", (("SYS-1@3", "SYS-1@4"),)),
+            ("SW-*2*", (("SYS-1@3", "SYS-1@4"), ("SYS-5@1", "SYS-5@2"))),
+        ),
+        stubs_described=(Stub("SG-9", 2, ("SW-7", "SYS-2")),),
+    )
+
+
 _REQUIREMENTS_FIXTURES = {
-    "every section, applied": (_every_section, False, None),
-    "every section, dry run": (_every_section, True, None),
-    "no change": (lambda: _plan(), True, None),
-    "a mapping, ignored needs, a returning id": (_mapped_delivery, False, "../mappings/needs-mapping.yaml"),
+    "every section, applied": (_every_section, False),
+    "every section, dry run": (_every_section, True),
+    "no change": (lambda: _plan(), True),
+    "skipped needs, a returning id": (_mapped_delivery, False),
+    "no status removes": (lambda: _plan(removes_by_status=False, added=(("SWR-1", 1),)), True),
+    "the key table": (lambda: _plan(added=(("SWR-1", 1),), keys=_KEYS), True),
+    "several sources": (_several_sources, False),
 }
 
 
 class TestTheRequirementsReportsTwoFormsCarryTheSameFacts:
     @pytest.mark.parametrize("name", sorted(_REQUIREMENTS_FIXTURES))
     def test_the_facts_are_equal(self, name: str) -> None:
-        make, dry_run, mapping = _REQUIREMENTS_FIXTURES[name]
+        make, dry_run = _REQUIREMENTS_FIXTURES[name]
         plan = make()
-        text = render_report(plan, dry_run=dry_run, mapping=mapping)
-        markdown = render_report_markdown(plan, dry_run=dry_run, mapping=mapping)
+        text = render_report(plan, dry_run=dry_run)
+        markdown = render_report_markdown(plan, dry_run=dry_run)
         assert _markdown_facts(markdown, entries="verbatim") == _text_facts(text)
+
+
+class TestTheRefusalReportsTwoFormsCarryTheSameFacts:
+    def test_the_facts_are_equal(self) -> None:
+        text = render_refusal(_refused())
+        markdown = render_refusal_markdown(_refused())
+        assert _markdown_facts(markdown, entries="verbatim") == _text_facts(text)
+
+    def test_the_heading_is_the_refused_title_and_the_key_table_a_section(self) -> None:
+        markdown = render_refusal_markdown(_refused())
+        assert markdown.startswith("# Requirements import\\: refused\n\nRefused\\: ")
+        assert "## Keys of the needs file\n\n- id\\: identity (2 of 2 needs)\n" in markdown
+        assert "- Written by Sphinx-Needs, not kept (2 keys)\\: docname, lineno\n" in markdown
+        assert "- Named by no answer, not kept (1 field)\\: priority\n" in markdown
+        assert "- Empty in every need, not kept (1 field)\\: layout\n" in markdown
+        assert "- \\*owner\\*\\: kept (1 of 2 needs)\n" in markdown
+        assert "- safety\\: read into asil (1 of 2 needs)\n" in markdown
 
 
 class TestTheRequirementsReportsMarkdown:
@@ -503,8 +567,6 @@ class TestTheRequirementsReportsMarkdown:
         markdown = render_report_markdown(_every_section(), dry_run=True)
         assert markdown.startswith(
             "# Requirements import\\: baseline SRS-1 (from the file)\n"
-            "\n"
-            "Mapping\\: none (SWCraft's own names)\n"
             "\n"
             "Dry run\\: nothing was written\\.\n"
             "\n"
@@ -525,8 +587,6 @@ class TestTheRequirementsReportsMarkdown:
         assert markdown == (
             "# Requirements import\\: baseline SRS-1 (from the file)\n"
             "\n"
-            "Mapping\\: none (SWCraft's own names)\n"
-            "\n"
             "**Summary\\: 0 added, 0 changed, 0 removed, 0 stubs created, 0 source updates**\n"
             "\n"
             "No change\\.\n"
@@ -535,10 +595,8 @@ class TestTheRequirementsReportsMarkdown:
     def test_the_heading_names_the_baseline_and_no_source_line_follows(self) -> None:
         """The requirements title names no source path, so its Markdown heading is the title whole."""
         markdown = render_report_markdown(_every_section(), dry_run=False)
-        assert markdown.splitlines()[:5] == [
+        assert markdown.splitlines()[:3] == [
             "# Requirements import\\: baseline SRS-1 (from the file)",
-            "",
-            "Mapping\\: none (SWCraft's own names)",
             "",
             "**Summary\\: 2 added, 1 changed, 1 removed, 1 stubs created, 1 source updates**",
         ]
@@ -551,14 +609,43 @@ class TestTheRequirementsReportsMarkdown:
         assert "- \\[SWR\\](http\\:\\/\\/e\\.com) (v1)\n- &lt;b> (v1)\n" in markdown
         assert _markdown_facts(markdown, entries="verbatim") == _text_facts(render_report(plan, dry_run=False))
 
-    def test_the_mapping_and_the_needs_not_imported_are_paragraphs_under_the_heading(self) -> None:
-        markdown = render_report_markdown(_mapped_delivery(), dry_run=False, mapping="../mappings/needs-mapping.yaml")
-        assert markdown.splitlines()[:7] == [
+    def test_the_lines_on_other_sources_are_paragraphs_and_the_stubs_kept_a_section(self) -> None:
+        markdown = render_report_markdown(_several_sources(), dry_run=False)
+        assert markdown.splitlines()[:10] == [
+            "# Requirements import\\: baseline SRS-1 (from the file)",
+            "",
+            "Source 'gone' is not in requirements\\_import\\: the 1 requirement naming it in import\\_source "
+            "belongs to no source\\.",
+            "",
+            "1 requirement of no source taken over by sw\\.",
+            "",
+            "2 imported requirements belong to no source and stay as they are; import the file they came from, or "
+            "delete them by hand\\.",
+            "",
+            "1 left-out need shares an id with another source and was not touched\\.",
+            "",
+        ]
+        assert (
+            "## Kept as a stub\n\n"
+            "- SYS-1\\: removed by its status in this file, kept as a stub because SW-1 names it\n"
+            "- SG-9\\: removed by its status in this file, kept as a stub because SWC 'A', SWR-2 name it\n"
+        ) in markdown
+
+    def test_the_links_that_follow_and_the_stubs_described_are_sections_of_their_own(self) -> None:
+        markdown = render_report_markdown(_several_sources(), dry_run=False)
+        assert "## Stub descriptions updated\n\n- SG-9 (v2), named by SW-7, SYS-2\n" in markdown
+        assert (
+            "## Links updated in other sources\n\n"
+            "- SW-1 (SYS-1\\@3 → SYS-1\\@4)\n"
+            "- SW-\\*2\\* (SYS-1\\@3 → SYS-1\\@4, SYS-5\\@1 → SYS-5\\@2)\n"
+        ) in markdown
+
+    def test_the_needs_not_imported_are_a_paragraph_under_the_heading(self) -> None:
+        markdown = render_report_markdown(_mapped_delivery(), dry_run=False)
+        assert markdown.splitlines()[:5] == [
             "# Requirements import\\: baseline R-2",
             "",
-            "Mapping\\: \\.\\.\\/mappings\\/needs-mapping\\.yaml",
-            "",
-            "Not imported\\: 3 needs of types the mapping ignores (epic, story)",
+            "Not imported\\: 3 needs of types answered not imported (epic, story)",
             "",
             "**Summary\\: 2 added, 0 changed, 2 removed, 1 stubs created, 0 source updates**",
         ]
